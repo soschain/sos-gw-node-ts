@@ -9,6 +9,10 @@ import { getClaimValue } from './claims';
 import { isFinalizedDigitalTwinResearchRecord } from './digital-twin-research-projection';
 import { randomUUID } from 'node:crypto';
 
+/** The existing statistical reporting operation and its HL7 v3 ActReason purpose. */
+export const PUBLIC_HEALTH_STATISTICS_REPORT = 'PublicHealthStatistic/$report';
+export const PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE = 'PUBHLTH';
+
 export type PublicHealthStatisticLedgerMapping = Readonly<{
   statisticId: string;
   contribution: PublicHealthStatisticsContribution;

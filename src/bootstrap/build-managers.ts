@@ -1,3 +1,5 @@
+import { scopePhysicalCollectionName } from '../config/storage-layout';
+import { parseStatisticsCountryZones, PublicHealthStatisticsCollection } from '../services/PublicHealthStatisticsCollection';
 import type { IServerConfig } from '../config';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
@@ -231,10 +233,27 @@ export function buildManagers(options: {
     tenantManager,
     config.hostExternalDomain,
   );
-  const blockchainAdapterMem = new BlockchainAdapterMem();
+  const statisticsCountryZones = parseStatisticsCountryZones(process.env.PUBLIC_HEALTH_STATISTICS_COUNTRY_ZONES_JSON);
+  const demo = config.networkMode === 'test';
+  const blockchainAdapterMem = new BlockchainAdapterMem(demo ? {
+    repository: vaultRepository,
+    collection: options.hostCollectionName,
+    countryZones: statisticsCountryZones,
+  } : undefined);
+  const humanStatisticsCollection = demo ? '' : String(process.env.PUBLIC_HEALTH_STATISTICS_HUMAN_COLLECTION || '').trim();
+  if (humanStatisticsCollection && !/^[A-Za-z0-9._-]+$/.test(humanStatisticsCollection)) {
+    throw new Error('PUBLIC_HEALTH_STATISTICS_HUMAN_COLLECTION must be one collection name.');
+  }
+  const humanStatistics = humanStatisticsCollection ? new PublicHealthStatisticsCollection({
+    repository: vaultRepository,
+    collection: scopePhysicalCollectionName(humanStatisticsCollection),
+    countryZones: statisticsCountryZones,
+  }) : undefined;
   const blockchainAdapterFabric = shouldUseFabricLedger() ? new BlockchainAdapterFabric() : undefined;
-  const blockchainAdapter: IBlockchainAdapter = blockchainAdapterFabric
-    ? new BlockchainAdapterMulti({ discoveryAdapter: blockchainAdapterMem, writeAdapter: blockchainAdapterFabric })
+  const blockchainAdapter: IBlockchainAdapter = blockchainAdapterFabric || humanStatistics
+    ? new BlockchainAdapterMulti({
+      discoveryAdapter: blockchainAdapterMem, writeAdapter: blockchainAdapterFabric, humanStatistics,
+    })
     : blockchainAdapterMem;
 
 
@@ -257,7 +276,7 @@ export function buildManagers(options: {
     config,
   );
 
-  const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager);
+  const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager, kmsService);
   const twinCompositionManager = new TwinCompositionManager(vaultRepository, compositionManager);
   const documentReferenceManager = new DocumentReferenceManager(vaultRepository, blockchainAdapter, tenantManager);
   const { taskService, taskManager } = buildUnidManagers({ tenantManager });

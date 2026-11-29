@@ -1,3 +1,6 @@
+import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import { readProjectedDocumentReference } from './projected-document-reference';
+import { DocumentReferenceClaim } from 'fhir-data-utils-ts/claims';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { buildFhirClaimKeys, getFirstClaimValueByKeys } from './claims';
 import { getSubjectScopedSectionId, SubjectSectionScope } from './individual-sections';
@@ -24,8 +27,9 @@ export function filterDocumentReferenceMatches(
   if (!requiredIdentifier && !requiredAttachmentHash) return matches;
 
   return matches.filter((record: any) => {
-    const identifier = String(getFirstClaimValueByKeys(record, buildFhirClaimKeys('DocumentReference.identifier')) || '').trim();
-    const attachmentHash = String(getFirstClaimValueByKeys(record, buildFhirClaimKeys('DocumentReference.contenthash')) || '').trim();
+    const claims = record?.meta?.claims ?? record;
+    const identifier = String(getFirstClaimValueByKeys(claims, buildFhirClaimKeys(DocumentReferenceClaim.Identifier)) || '').trim();
+    const attachmentHash = String(getFirstClaimValueByKeys(claims, buildFhirClaimKeys(DocumentReferenceClaim.ContentHash)) || '').trim();
 
     if (requiredIdentifier && identifier !== requiredIdentifier) return false;
     if (requiredAttachmentHash && attachmentHash !== requiredAttachmentHash) return false;
@@ -104,20 +108,18 @@ export async function filterCommunicationMatches(
   scope: SubjectSectionScope,
   matches: any[],
   filters: CommunicationRecordSearchFilters,
+  kmsService?: IKmsService,
 ): Promise<any[]> {
   if (!Array.isArray(matches)) return [];
   let allowedDocumentReferences: Set<string> | undefined;
   if (filters.attachmentHash) {
     const documentReferenceSectionId = getSubjectScopedSectionId(subject, scope, 'document-references');
-    const documentReferences = await vaultRepository.listContainersInSection(tenantVaultId, documentReferenceSectionId);
+    const records = await vaultRepository.getContainersInSection(tenantVaultId, documentReferenceSectionId);
+    const documentReferences = await Promise.all(
+      records.map(record => readProjectedDocumentReference(record, tenantVaultId, kmsService)),
+    );
     allowedDocumentReferences = new Set(
-      documentReferences
-        .filter((record: any) => {
-          const attachmentHash = String(
-            getFirstClaimValueByKeys(record, buildFhirClaimKeys('DocumentReference.contenthash')) || '',
-          ).trim();
-          return attachmentHash === filters.attachmentHash;
-        })
+      filterDocumentReferenceMatches(documentReferences, { attachmentHash: filters.attachmentHash })
         .map((record: any) => String(record?.id || '').trim())
         .filter(Boolean),
     );

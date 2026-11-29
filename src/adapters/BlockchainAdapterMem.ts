@@ -1,5 +1,6 @@
 // src/adapters/BlockchainAdapterMem.ts
 
+import { PublicHealthStatisticsCollection, type StatisticsCollectionOptions } from '../services/PublicHealthStatisticsCollection';
 import { IBlockchainAdapter } from './IBlockchainAdapter';
 import type { ResearchAssetVersionMapping } from '../utils/research-asset-versioning';
 import type { PublicHealthStatisticLedgerMapping } from '../utils/public-health-statistics';
@@ -12,7 +13,10 @@ export class BlockchainAdapterMem implements IBlockchainAdapter {
   private ledger: Map<string, string>;
   private consentAccessBundles: Map<string, Record<string, unknown>>;
 
-  constructor() {
+  private readonly statistics?: PublicHealthStatisticsCollection;
+
+  constructor(statistics?: StatisticsCollectionOptions) {
+    if (statistics) this.statistics = new PublicHealthStatisticsCollection(statistics);
     // Pre-populate the mock ledger with some test data
     this.ledger = new Map<string, string>();
     this.consentAccessBundles = new Map<string, Record<string, unknown>>();
@@ -65,7 +69,8 @@ export class BlockchainAdapterMem implements IBlockchainAdapter {
     _channel: string,
     _chaincode: string,
   ): Promise<{ accepted: number; txId?: string }> {
-    return { accepted: mappings.length, txId: `mem-public-statistics-${Date.now()}` };
+    if (this.statistics) return this.statistics.register(mappings);
+    return { accepted: 0 };
   }
 
   public async registerConsentAccessBundle(params: {

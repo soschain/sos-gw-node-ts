@@ -42,6 +42,10 @@ export class BlockchainAdapterFabric implements IBlockchainAdapter {
     channel: string,
     chaincode: string,
   ): Promise<{ accepted: number; txId?: string }> {
+    if (mappings.some(({ contribution }) => contribution.projection.subjectKind !== 'animal')) {
+      throw new TypeError('Fabric accepts animal public-health statistics only.');
+    }
+    if (!mappings.length) return { accepted: 0 };
     const config = loadFabricBlockchainConfig();
     const manager = new ManageAssetArtifact({ chaincodeName: chaincode, channelName: channel });
     const data = mappings.map(({ statisticId, contribution }) => ({

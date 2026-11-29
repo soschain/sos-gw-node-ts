@@ -4,6 +4,8 @@
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import type { IDecodedDidcommPayload } from 'sos-data-utils-ts/confidential-job';
 import type { BundleEntryResponse, BundleJsonApi, ErrorEntry } from 'sos-data-utils-ts/bundle-contract';
+import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import { isProjectedDocumentReference, readProjectedDocumentReference } from '../utils/projected-document-reference';
 import type { RecordBase } from 'sos-data-utils-ts/confidential-storage';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
@@ -167,6 +169,7 @@ export class CompositionManager implements IJobProcessor {
     private readonly vaultRepository: IVaultRepository,
     private readonly blockchainAdapter?: IBlockchainAdapter,
     private readonly tenantsCacheManager?: ITenantsManager,
+    private readonly kmsService?: IKmsService,
   ) {
     this.twinCompositionManager = new TwinCompositionManager(vaultRepository);
   }
@@ -340,9 +343,19 @@ export class CompositionManager implements IJobProcessor {
       context.scope,
       search.useDocumentReferenceSection ? 'document-references' : search.useCommunicationSection ? 'communications' : 'composition',
     );
-    const matchesRaw = await this.vaultRepository.listContainersInSection(search.tenantVaultId, sectionId);
+    const matchesRaw = search.useDocumentReferenceSection
+      ? await this.vaultRepository.getContainersInSection(search.tenantVaultId, sectionId)
+      : await this.vaultRepository.listContainersInSection(search.tenantVaultId, sectionId);
+    if (search.useDocumentReferenceSection && search.documentReferenceFilters.identifier) {
+      const registrationDate = (record: RecordBase) =>
+        isProjectedDocumentReference(record) ? record.audit?.created || '' : '';
+      matchesRaw.sort((left, right) => registrationDate(right).localeCompare(registrationDate(left)));
+    }
     const matches = search.useDocumentReferenceSection
-      ? this.filterDocumentReferenceMatches(matchesRaw, search.documentReferenceFilters)
+      ? this.filterDocumentReferenceMatches(
+        await Promise.all(matchesRaw.map(record => readProjectedDocumentReference(record, search.tenantVaultId, this.kmsService))),
+        search.documentReferenceFilters,
+      )
       : search.useCommunicationSection
         ? await filterCommunicationMatches(
           this.vaultRepository,
@@ -351,6 +364,7 @@ export class CompositionManager implements IJobProcessor {
           context.scope,
           matchesRaw,
           search.communicationFilters,
+          this.kmsService,
         )
         : this.filterMatchesBySectionsAndTypes(
           matchesRaw,

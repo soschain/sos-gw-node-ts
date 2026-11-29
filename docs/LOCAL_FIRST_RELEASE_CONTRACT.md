@@ -67,6 +67,69 @@ the resources it created through their supported APIs. Keep the test host
 in place for tenant and professional journeys. Test the host's own
 decommissioning separately with an isolated host and its own authorization.
 
+### PDF fingerprint on local Fabric
+
+Run the [PDF fingerprint probe](../scripts/runtime-tests/local-fabric-policy-cid-proof.mjs)
+after `npm run build`, against the prepared local network with the artifact
+contract installed.
+The local profile supplies the enrolled Fabric identity. If the profile
+names the peer using Docker DNS, run the probe inside that Docker network.
+
+```bash
+docker run --rm --pull=never --network "$LOCAL_FABRIC_DOCKER_NETWORK" \
+  --volume "$PWD:/workspace:ro" --workdir /workspace node:26.13.0-alpine \
+  node --env-file="$LOCAL_FABRIC_PROFILE" --import ./scripts/register-tsnode.mjs \
+  scripts/runtime-tests/local-fabric-policy-cid-proof.mjs
+```
+
+Set `LOCAL_FABRIC_PROFILE` to the path within the mounted checkout. The
+probe prints both transaction IDs after reading the two version records
+and their respective histories back from Fabric. The record contains the SHA3-384 fingerprint and artifact
+type, alongside the ledger's own audit fields. The CID serves as both the
+record key and the fingerprint field that the artifact contract validates.
+The logical document identifier (`DocumentReference.identifier`) stays in
+the protected index. The SHA3-384 CID identifies the exact file version
+(`DocumentReference.contenthash`). To link several versions of one policy,
+the sender can supply the same document identifier for all of them. A PDF
+sent on its own gets a generated reference and carries no version history.
+An authorized search by subject and `DocumentReference?identifier=…`
+returns the recorded versions from the protected index. Fabric history
+reads operate on a single artifact key. They cannot group several CIDs
+under a confidential document identifier.
+
+To register a new version, send the same document identifier and the new PDF.
+The identifier can refer to a policy, contract, invoice or another document.
+A search by that identifier returns the latest registration first. Earlier
+files remain available, and retrying one does not make it current. The index
+uses its registration time for ordering. Fabric records the transaction and
+the technical signing identity. Attribution to the person using the portal
+requires separately linking the authenticated sender with the receipt.
+
+This transaction writes the shared state of the selected Fabric channel.
+The PDF, download link and subject identity stay in the protected index.
+The incoming portal request can be a Bundle. The current SOS path writes
+one ledger record per PDF.
+
+This probe covers the ledger step. The two-Gateway portal test also needs
+an authorized sender, correct index selection and private document readback.
+
+### FHIR clinical document versions
+
+A clinical document uses the same distinction between a document identifier
+and the fingerprint of one version. Use the first Composition's
+`Composition.identifier` as the stable identifier shared by the versions.
+The SOS clinical import can fall back to `Composition.id` within the same
+source when the logical identifier is absent. To verify the complete
+clinical document, the fingerprint covers the whole submitted document
+Bundle, including its referenced entries. The Gateway's protected
+DocumentReference index groups these attachments by the first
+Composition's identifier when no explicit document identifier was supplied.
+Each version retains its submitted bytes and a SHA3-384 CID covering them.
+The clinical projection separately computes a version of the Composition
+claims. The local Bundle attachment test exercises readback when only a
+referenced entry changes. The PDF Fabric probe covers the ledger step for
+PDFs. [HL7 FHIR R4 Composition](https://www.hl7.org/fhir/R4/composition.html)
+
 ### Persistent PostgreSQL and IPFS profile
 
 Use a prepared local Fabric profile with the local ICA, trusted OIDC and

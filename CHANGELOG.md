@@ -1,3 +1,52 @@
+## Unreleased
+
+- Document the SOSChain Statistic Reports and SOSChain Digital Twins service
+  names, clinical verification categories and Fundación UNID's research role.
+
+- Explain how a portal reaches the organization Gateway and the separate
+  Gateway serving a person's or animal's index. Document the local Fabric
+  probe and the portal readback required to validate a document submission.
+
+- Check the subject's active statistical opposition before registering a
+  professional contribution. Return its outcome alongside the successful
+  clinical write in Communication batch and document responses.
+
+- Document the public-health statistics flow, the authority to use source
+  clinical data and the current storage for human and animal events.
+
+- Group protected FHIR document Bundle attachments by the first Composition's
+  logical identifier when there is no explicit document identifier. Keep
+  the complete submitted bytes and their own SHA3-384 CID for each version.
+
+- Route network human statistics to the configured off-chain vault
+  collection and animal statistics to Fabric. A missing human collection
+  returns no receipt.
+
+- Store accepted public-health statistics in the Demo Gateway vault by
+  reporting purpose and zone. Preserve approved species codes for internal
+  aggregates. A Demo collection receipt carries no Fabric transaction ID.
+
+- Group PDF uploads under their generic document identifier and return the
+  most recently registered file first. Retrying an earlier file leaves its
+  original registration order intact.
+
+- Register the SHA3-384 content commitment of an inline PDF projected from a
+  Communication through the configured artifact ledger. Send the CID and the
+  artifact type in the record Fabric commits. Keep the file and subject
+  metadata private. A rejected commitment leaves the message and that PDF's
+  index entry unpublished. An unverified provider URL has no file commitment.
+
+- Validate projected Communication attachments before writing the message.
+  A DocumentReference addressed to a different subject leaves no Communication
+  or document record for the rejected entry.
+
+- Seal DocumentReference projections from completed Communications through the
+  confidential vault. A file attachment is indexed by CIDv1 raw SHA3-384
+  over its exact bytes. A remote link retains its location while the bytes
+  remain unreceived.
+- Read protected attachment metadata through Bundle search while retaining
+  historical index compatibility and withholding inline file data in search.
+
 ## 2.2.0 - 2026-11-23
 
 - Verify registered individual wallet presentations against the current device

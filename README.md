@@ -148,6 +148,20 @@ Browser-side role or card selection is never authorization. Production
 deployments must validate trusted professional authority and fail closed when
 the required identity, consent or subject scope is absent.
 
+## Organization Gateways and individual indexes
+
+An organization's Gateway serves its catalogue and staff roles. A person or
+animal can have an index served by another Gateway, even in another
+jurisdiction. The hosted index identifies itself to the portal. A printed
+card can use a different public domain. Its signed index record connects
+the card to the individual that the index serves.
+
+See the [Portal to Gateway contract](docs/101-PORTAL_BFF_CONTRACT.md) for
+the responsibilities of each layer and the
+[local Fabric guide](docs/LOCAL_FIRST_RELEASE_CONTRACT.md#reusing-a-local-fabric-environment)
+for the difference between a readiness check and an accepted portal
+journey with ledger readback.
+
 ## Documentation
 
 Start with [the documentation index](docs/README.md):
@@ -157,6 +171,7 @@ Start with [the documentation index](docs/README.md):
 - [API and interoperability](docs/api-and-interoperability.md)
 - [Organization sectors and admission](https://github.com/soschain/sos-data-utils-ts/blob/main/docs/ORGANIZATION_SECTORS.md)
 - [Identifier-free public-health statistics](docs/PUBLIC_HEALTH_STATISTICS.md)
+- [Uso secundario de códigos clínicos para vigilancia epidemiológica](docs/PUBLIC_HEALTH_STATISTICS_SECONDARY_USE.md)
 - [Security and deployment](docs/security-and-deployment.md)
 - [Security report and operator deliverables](deliverables/README.md)
 - [Upstream projects and history](docs/upstream-and-history.md)

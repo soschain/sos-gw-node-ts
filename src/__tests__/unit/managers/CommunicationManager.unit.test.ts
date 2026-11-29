@@ -12,11 +12,18 @@
 // Description: Unit tests for the CommunicationManager.
 
 import { jest } from '@jest/globals';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { normalizeClaimsFromFhirResource } from 'fhir-data-utils-ts/clinical-resource-adapters';
 import { ObservationClaim } from 'fhir-data-utils-ts/observation-claims';
 import { CommunicationManager } from '../../../managers/CommunicationManager';
+import { BlockchainAdapterMem } from '../../../adapters/BlockchainAdapterMem';
+import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
+import { PublicHealthStatisticsCollection } from '../../../services/PublicHealthStatisticsCollection';
+import { PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE, PUBLIC_HEALTH_STATISTICS_REPORT } from '../../../utils/public-health-statistics';
+import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { PublicHealthStatisticsCollectionPurposes } from 'sos-data-utils-ts/public-health-statistics-policy';
 import { TwinCompositionManager } from '../../../managers/TwinCompositionManager';
 import type { TenantsCacheManager } from '../../../managers/TenantsCacheManager';
 import { testCommunicationAppointmentFhirR4, testCommMsgExtAppointmentRequest, testAppointmentRequestText } from '../../data/appointment.data';
@@ -28,16 +35,18 @@ import { createServer, type Server } from 'node:http';
 import type { IVaultRepository } from '../../../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../../../gdc-backend-utils-node/models/IKmsService';
 import { getSubjectScopedSectionId } from '../../../utils/individual-sections';
+import { persistConsentRuleAndAttachment } from '../../../utils/consent-storage';
 import { buildCommunicationParticipantSearchParameters, buildCommunicationParticipantIndexAttributes, CommunicationParticipantPrefixes } from 'fhir-data-utils-ts/communication-participant-search';
 import { BundleEditableResourceTypes, BundleEditor, BundleOperations } from 'sos-data-utils-ts/bundle-contract';
 import { buildExampleCommunicationParticipantProjection, buildExampleCommunicationParticipantSearchInput } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { ConfidentialDocumentIndex } from 'sos-data-utils-ts/confidential-storage';
-import { CompositionAttesterModes, CompositionClaim, ConsentDecisions, ConsentStatuses } from "fhir-data-utils-ts/claims";
+import { CompositionAttesterModes, CompositionClaim, ConsentDecisions, ConsentStatuses, DocumentReferenceClaim } from "fhir-data-utils-ts/claims";
 import { ResourceTypesFhirR4 } from "fhir-data-utils-ts/constants";
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
-import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { ClaimConsent, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { ServiceCapability } from 'sos-data-utils-ts/service-capabilities';
 import { CommunicationClaim } from "fhir-data-utils-ts/claims";
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
@@ -732,8 +741,35 @@ describe('CommunicationManager Unit Tests', () => {
       )).toBeDefined();
     });
 
-    it('registers anonymous public statistics when a qualified professional certifies opted-in coded evidence', async () => {
+    it.each([
+      { rule: 'absent', denied: false },
+      { rule: 'active statistical opposition', denied: true },
+      { rule: 'revoked statistical opposition', denied: false },
+      { rule: 'digital twin opposition', denied: false },
+    ])('checks $rule separately from clinical certification', async ({ rule, denied }) => {
       const assignment = `urn:uuid:${EXAMPLE_KYC_CONTROLLER_UUID}`;
+      if (rule !== 'absent') {
+        const twinOnly = rule === 'digital twin opposition';
+        await persistConsentRuleAndAttachment({
+          vaultRepository: mockVaultRepository,
+          tenantVaultId: 'animal-care_acme',
+          sector: 'animal-care',
+          claims: {
+            [ClaimConsent.identifier]: `urn:uuid:${EXAMPLE_CLIENT_INSTANCE_UUID}`,
+            [ClaimConsent.subject]: subjectDid,
+            [ClaimConsent.actorIdentifier]: testServerDid,
+            [ClaimConsent.actorRole]: '*',
+            [ClaimConsent.date]: '2026-10-23',
+            [ClaimConsent.status]: rule === 'revoked statistical opposition' ? ConsentStatuses.Inactive : ConsentStatuses.Active,
+            [ClaimConsent.purpose]: twinOnly ? HealthcareConsentPurposes.Research : PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE,
+            [ClaimConsent.action]: twinOnly ? ServiceCapability.DigitalTwinReader : PUBLIC_HEALTH_STATISTICS_REPORT,
+            [ClaimConsent.decision]: ConsentDecisions.Deny,
+            [ClaimConsent.sourceReference]: testServerDid,
+            [ClaimConsent.attachmentContentType]: 'application/odrl+json',
+            [ClaimConsent.attachmentData]: Buffer.from('{}').toString('base64'),
+          },
+        });
+      }
       await mockVaultRepository.put('animal-care_acme', [{
         id: assignment,
         kind: FhirIpsCreatorKinds.Professional,
@@ -748,10 +784,9 @@ describe('CommunicationManager Unit Tests', () => {
           .filter(([key]) => key.startsWith(`${vaultId}|${sectionId}|`))
           .map(([, value]) => value));
       mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
-      const registerPublicHealthStatistics = jest.fn(async () => ({
-        accepted: 1,
-        txId: 'public-statistics-tx',
-      }));
+      const statisticsOptions = { repository: new VaultMemRepository(), collection: REPOSITORY_SAFE_EXAMPLES.tenantId };
+      const blockchainAdapter = new BlockchainAdapterMem(statisticsOptions);
+      const registerPublicHealthStatistics = jest.spyOn(blockchainAdapter, 'registerPublicHealthStatistics');
       communicationManager = new CommunicationManager({
         tenantsCacheManager: mockTenantsCacheManager,
         vaultRepository: mockVaultRepository,
@@ -759,7 +794,7 @@ describe('CommunicationManager Unit Tests', () => {
         compositionManager: mockCompositionManager as any,
         individualManager: mockIndividualManager as any,
         taskManager: mockTaskManager as any,
-        blockchainAdapter: { registerPublicHealthStatistics } as any,
+        blockchainAdapter,
       });
 
       const job = buildClinicalBatchJob([{
@@ -788,6 +823,26 @@ describe('CommunicationManager Unit Tests', () => {
       const response = await communicationManager.process(job);
 
       expect((response.body as any).data[0].response.status).toBe('201');
+      if (denied) {
+        await expect(mockVaultRepository.get(
+          'animal-care_acme',
+          'observation-public-statistics',
+          getSubjectScopedSectionId(subjectDid, 'individual', 'observations'),
+        )).resolves.toBeDefined();
+        expect((response.body as any).data[0].response.outcome.issue).toEqual([
+          expect.objectContaining({ severity: IssueLevel.Information, code: IssueType.Suppressed }),
+        ]);
+        expect(registerPublicHealthStatistics).not.toHaveBeenCalled();
+        await expect(new PublicHealthStatisticsCollection(statisticsOptions).summarize({
+          purpose: PublicHealthStatisticsCollectionPurposes.ClinicalStatistics,
+          zone: 'na',
+          subjectKind: 'animal',
+        })).resolves.toEqual([]);
+        return;
+      }
+      expect((response.body as any).data[0].response.outcome.issue).toEqual([
+        expect.objectContaining({ severity: IssueLevel.Information, code: IssueType.Informational }),
+      ]);
       expect(registerPublicHealthStatistics).toHaveBeenCalledWith(
         [expect.objectContaining({
           statisticId: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -807,6 +862,11 @@ describe('CommunicationManager Unit Tests', () => {
       );
       expect(JSON.stringify(registerPublicHealthStatistics.mock.calls))
         .not.toMatch(/patient-1|clinic-a|provider|qualifiedCreator|attachmentPresent|reviewAttested/);
+      await expect(new PublicHealthStatisticsCollection(statisticsOptions).summarize({
+        purpose: PublicHealthStatisticsCollectionPurposes.ClinicalStatistics,
+        zone: 'na',
+        subjectKind: 'animal',
+      })).resolves.toEqual([expect.objectContaining({ code: '386661006', count: 1 })]);
     });
 
     it('lets an individual later report only authoritative professional-origin evidence', async () => {
@@ -1281,12 +1341,14 @@ describe('CommunicationManager Unit Tests', () => {
     it.each([
       ['application/fhir+json', Buffer.from(JSON.stringify({ resourceType: 'Observation', status: 'final' }), 'utf8').toString('base64')],
       ['application/pdf', Buffer.from('%PDF-1.7 fake', 'utf8').toString('base64')],
+      ['application/pdf', undefined],
       ['image/png', Buffer.from('png-binary', 'utf8').toString('base64')],
       ['image/jpeg', Buffer.from('jpg-binary', 'utf8').toString('base64')],
     ])('persists DocumentReference projection for %s', async (contentType, dataBase64) => {
       mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
       mockVaultRepository.vaultExists.mockResolvedValue(true as any);
 
+      const url = dataBase64 ? undefined : REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl + '/policy.pdf';
       const decoded: IDecodedDidcommPayload = {
         jti: randomUUID(),
         thid: `thid-${contentType}`,
@@ -1314,7 +1376,7 @@ describe('CommunicationManager Unit Tests', () => {
                 status: 'completed',
                 subject: { reference: subjectDid },
                 recipient: [{ reference: subjectDid }],
-                payload: [{ contentAttachment: { contentType, data: dataBase64, title: 'sample' } }],
+                payload: [{ contentAttachment: { contentType, data: dataBase64, url, title: 'sample' } }],
               },
             },
           ],
@@ -1343,13 +1405,26 @@ describe('CommunicationManager Unit Tests', () => {
       const putCalls = mockVaultRepository.put.mock.calls.filter((args) => args[0] === tenantVaultId && args[2] === docRefSectionId);
       expect(putCalls.length).toBeGreaterThan(0);
       const record = (putCalls[0][1] as any[])[0];
-      const readCanonicalClaim = (claim: string) => record[claim] || record[`${Format.FHIR_API}.${claim}`];
-      expect(record['@context']).toBe(Format.FHIR_API);
+      const readCanonicalClaim = (claim: string) => record.content.claims[claim]?.[0];
+      expect(record.contentType).toBe(ResourceTypesFhirR4.DocumentReference);
+      expect(Object.keys(record.content)).toEqual(['claims']);
+      expect(record[DocumentReferenceClaim.Subject]).toBeUndefined();
+      expect(record.indexed.attributes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: `protected:${DocumentReferenceClaim.Identifier}` }),
+      ]));
       expect(readCanonicalClaim('DocumentReference.subject')).toBe(subjectDid);
       expect(readCanonicalClaim('DocumentReference.contenttype')).toBe(contentType);
       expect(String(readCanonicalClaim('DocumentReference.identifier')).startsWith('urn:uuid:')).toBe(true);
-      expect(String(readCanonicalClaim('DocumentReference.contenthash')).startsWith('z')).toBe(true);
-      expect(record[`${Format.FHIR_R4}.DocumentReference.subject`]).toBeUndefined();
+      if (url) {
+        expect(readCanonicalClaim(DocumentReferenceClaim.Location)).toBe(url);
+        expect(readCanonicalClaim(DocumentReferenceClaim.ContentHash)).toBeUndefined();
+      } else {
+        expect(String(readCanonicalClaim(DocumentReferenceClaim.ContentHash)).startsWith('z')).toBe(true);
+        expect(readCanonicalClaim(DocumentReferenceClaim.ContentData)).toBeUndefined();
+        const attachmentSection = getSubjectScopedSectionId(subjectDid, 'individual', 'attachments');
+        const attachment = await mockVaultRepository.get(tenantVaultId, record.id, attachmentSection) as any;
+        expect(attachment?.content?.claims[DocumentReferenceClaim.ContentData]).toEqual([dataBase64]);
+      }
     });
 
     it('does not persist the same DocumentReference attachment twice when contenthash already exists', async () => {
@@ -1427,14 +1502,14 @@ describe('CommunicationManager Unit Tests', () => {
       expect(secondDocRefPuts).toHaveLength(0);
     });
 
-    it('persists DocumentReference projection when Communication carries an embedded DocumentReference attachment', async () => {
+    it.each(['matching subject', 'different subject'])('validates an embedded DocumentReference with %s before writing', async (scope) => {
       mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
       mockVaultRepository.vaultExists.mockResolvedValue(true as any);
 
       const embeddedDocumentReference = {
         resourceType: 'DocumentReference',
         id: 'docref-ips-001',
-        subject: { reference: subjectDid },
+        subject: { reference: scope === 'matching subject' ? subjectDid : REPOSITORY_SAFE_EXAMPLES.didWeb },
         date: '2026-05-17T10:00:00Z',
         description: 'IPS Medication Summary',
         identifier: [{ value: 'urn:uuid:docref-ips-001' }],
@@ -1501,17 +1576,24 @@ describe('CommunicationManager Unit Tests', () => {
         content: decoded,
       };
 
-      await communicationManager.process(job);
+      const result = await communicationManager.process(job);
 
       const tenantVaultId = 'health-care_acme';
+      if (scope === 'different subject') {
+        expect(result.body).toMatchObject({
+          data: [{ response: { outcome: { issue: [{ diagnostics: 'Attachment subject differs from the Communication subject.' }] } } }],
+        });
+        expect(mockVaultRepository.put.mock.calls.filter(args => args[0] === tenantVaultId)).toHaveLength(0);
+        return;
+      }
       const docRefSectionId = getSubjectScopedSectionId(subjectDid, 'individual', 'document-references');
       const putCalls = mockVaultRepository.put.mock.calls.filter((args) => args[0] === tenantVaultId && args[2] === docRefSectionId);
       expect(putCalls.length).toBeGreaterThan(0);
       const record = (putCalls[0][1] as any[])[0];
-      expect(record['DocumentReference.subject'] || record['org.hl7.fhir.r4.DocumentReference.subject']).toBe(subjectDid);
-      expect(record['DocumentReference.identifier'] || record['org.hl7.fhir.r4.DocumentReference.identifier']).toBe('urn:uuid:docref-ips-001');
-      expect(record['DocumentReference.description'] || record['org.hl7.fhir.r4.DocumentReference.description']).toBe('IPS Medication Summary');
-      expect(record['DocumentReference.contenttype'] || record['org.hl7.fhir.r4.DocumentReference.contenttype']).toBe('application/fhir+json');
+      expect(record.content.claims['DocumentReference.subject']?.[0]).toBe(subjectDid);
+      expect(record.content.claims['DocumentReference.identifier']?.[0]).toBe('urn:uuid:docref-ips-001');
+      expect(record.content.claims['DocumentReference.description']?.[0]).toBe('IPS Medication Summary');
+      expect(record.content.claims['DocumentReference.contenttype']?.[0]).toBe('application/fhir+json');
     });
   });
 
@@ -2501,6 +2583,7 @@ describe('CommunicationManager Unit Tests', () => {
       const documentBundle = {
         resourceType: 'Bundle',
         type: 'document',
+        meta: { claims: { registerResearchMetadata: true } },
         entry: [
           {
             resource: {
@@ -2682,7 +2765,12 @@ describe('CommunicationManager Unit Tests', () => {
       };
 
       const result = await communicationManager.process(job);
-      expect(result.body).toMatchObject({ data: [{ response: { status: '200' } }] });
+      expect(result.body).toMatchObject({ data: [{ response: {
+        status: '200',
+        outcome: { issue: expect.arrayContaining([
+          expect.objectContaining({ severity: IssueLevel.Information, code: IssueType.Processing }),
+        ]) },
+      } }] });
 
       const tenantVaultId = 'health-care_acme';
       const medicationsSectionId = getSubjectScopedSectionId(subjectDid, 'individual', 'medications');

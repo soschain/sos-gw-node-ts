@@ -4,6 +4,7 @@ import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { buildFhirResourceFromIndexedClaims } from './fhir-resource-rehydration';
 import { getClaimValue } from './claims';
+import { isProjectedDocumentReference } from './projected-document-reference';
 import { getSubjectScopedSectionId, SubjectSectionScope } from './individual-sections';
 import { determineResourceId } from './resource';
 import {
@@ -192,6 +193,8 @@ export async function buildConsolidatedIpsBundleDocument(
   const documentReferenceSectionId = getSubjectScopedSectionId(params.subject, params.scope, DataCollectionIds.documentReferences);
   const documentReferenceRecords = await params.vaultRepository.listContainersInSection(params.tenantVaultId, documentReferenceSectionId);
   for (const documentReferenceRecord of documentReferenceRecords) {
+    // Protected Communication attachments have no assignment to an IPS section.
+    if (isProjectedDocumentReference(documentReferenceRecord)) continue;
     const matchingSectionTokens = Array.from(includedSectionTokens)
       .filter((sectionToken) => belongsToSection(documentReferenceRecord, sectionToken, false));
     if (params.requiredSections.length > 0 && matchingSectionTokens.length === 0) {
