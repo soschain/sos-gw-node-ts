@@ -16,6 +16,7 @@ import { buildAsyncJobInfrastructure } from '../../../bootstrap/build-async-job-
 import { AsyncJobPayloadObjectStorageGcs } from '../../../adapters/async-job-payload-store.gcs';
 import { AsyncJobPayloadStoreEncrypted } from '../../../adapters/async-job-payload-store';
 import { QueueAdapterMem } from '../../../adapters/queue-mem';
+import { startQueueMetricsServer } from '../../../services/queue-operational-metrics';
 
 class FirestoreDocumentFake {
   public value: Record<string, unknown> | undefined;
@@ -85,9 +86,11 @@ describe('async queue startup selection', () => {
 
   it('starts only Pub/Sub when publishing and consuming are available', async () => {
     const { params, subscription, testPermissions } = setup();
-    const { queueAdapter } = await buildAsyncJobInfrastructure(params);
+    const runtime = await buildAsyncJobInfrastructure(params);
+    const { queueAdapter } = runtime;
     try {
       expect(queueAdapter).toBeInstanceOf(QueueAdapterGcpPubSub);
+      expect(runtime).toHaveProperty('queueStartup', { primary: 'gcp-pubsub', secondary: 'mem', active: 'gcp-pubsub', outcome: 'primary' });
       expect(testPermissions).toHaveBeenCalledWith('pubsub.topics.publish', expect.any(Object));
       expect(testPermissions).toHaveBeenCalledWith('pubsub.subscriptions.consume', expect.any(Object));
       expect(subscription.listenerCount('message')).toBe(1);
@@ -100,15 +103,20 @@ describe('async queue startup selection', () => {
     const { client, params, subscription, testPermissions, worker } = setup();
     // gRPC UNAVAILABLE is the provider failure under test.
     testPermissions.mockRejectedValueOnce(Object.assign(new Error('service unavailable'), { code: 14 }));
-    const { queueAdapter, asyncResponseStore } = await buildAsyncJobInfrastructure(params);
+    const runtime = await buildAsyncJobInfrastructure(params);
+    const { queueAdapter, asyncResponseStore } = runtime;
     try {
       expect(queueAdapter).toBeInstanceOf(QueueAdapterMem);
+      expect(runtime).toHaveProperty('queueStartup', { primary: 'gcp-pubsub', secondary: 'mem', active: 'mem', outcome: 'primary-unavailable' });
       expect(subscription.listenerCount('message')).toBe(0);
       expect(client.close).toHaveBeenCalledTimes(1);
       const thid = 'thread-queue-startup';
       const request = { tenantId: 'host', content: { thid } } as any;
       await queueAdapter.addJob('host:Organization:_status', request);
+      expect(queueAdapter).toHaveProperty('getUsage', expect.any(Function));
+      expect((queueAdapter as any).getUsage()).toEqual({ pending: 1, active: 0 });
       await (queueAdapter as QueueAdapterMem).waitForEmptyQueue();
+      expect((queueAdapter as any).getUsage()).toEqual({ pending: 0, active: 0 });
       expect(worker.process).toHaveBeenCalledTimes(1);
       await expect(asyncResponseStore.get(thid)).resolves.toMatchObject({ status: 'COMPLETED', result: 'encrypted-result' });
     } finally {
@@ -173,6 +181,30 @@ describe('async queue startup selection', () => {
       expect(testPermissions).not.toHaveBeenCalled();
     } finally {
       queueAdapter.stop();
+    }
+  });
+
+  it('exposes queue startup and process usage only to an authenticated scraper', async () => {
+    const { params, testPermissions } = setup();
+    testPermissions.mockRejectedValueOnce(Object.assign(new Error('service unavailable'), { code: 14 }));
+    const { queueAdapter, queueStartup } = await buildAsyncJobInfrastructure(params);
+    const token = 'synthetic-queue-metrics-scrape-token';
+    const server = await startQueueMetricsServer({ port: 0, token, startup: queueStartup, queue: queueAdapter });
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Metrics listener did not bind TCP.');
+      const url = `http://127.0.0.1:${address.port}/metrics`;
+      expect((await fetch(url)).status).toBe(401);
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      expect(response.status).toBe(200);
+      const metrics = await response.text();
+      expect(metrics).toContain('sos_gateway_queue_startup_info{primary="gcp-pubsub",secondary="mem",active="mem",outcome="primary-unavailable"} 1');
+      expect(metrics).toContain('sos_gateway_queue_memory_jobs{state="pending"} 0');
+      expect(metrics).toMatch(/sos_gateway_process_resident_memory_bytes [1-9][0-9]*/);
+      expect(metrics).not.toContain(token);
+    } finally {
+      queueAdapter.stop();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     }
   });
 });

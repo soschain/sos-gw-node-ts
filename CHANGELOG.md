@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Export queue startup selection, fallback outcome, in-memory job counts and
+  process memory on an opt-in, authenticated Prometheus listener.
+
 - Allow SOS Gateway startup tests to opt in to an in-memory queue when
   Google Pub/Sub is temporarily unavailable. Keep the configured response
   store, preserve configuration and permission failures, and pin the queue

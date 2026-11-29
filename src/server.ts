@@ -99,6 +99,7 @@ import { registerAddonRouters } from './bootstrap/register-addon-routers';
 import { buildInfrastructure } from './bootstrap/build-infrastructure';
 import { buildManagers } from './bootstrap/build-managers';
 import { buildAsyncJobInfrastructure } from './bootstrap/build-async-job-infrastructure';
+import { startQueueMetricsServer } from './services/queue-operational-metrics';
 
 function loadSwaggerSpecFromDisk(): any {
   try {
@@ -409,7 +410,7 @@ async function startServer(options?: StartServerOptions) {
     subjectIdentityManager,
   };
   const worker = new Worker(managerRegistry, config.apiBaseUrl, kmsService);
-  const { asyncResponseStore, queueAdapter } = await buildAsyncJobInfrastructure({
+  const { asyncResponseStore, queueAdapter, queueStartup } = await buildAsyncJobInfrastructure({
     queueProvider: config.queueProvider,
     responseStoreProvider: process.env.ASYNC_RESPONSE_STORE_PROVIDER,
     worker,
@@ -612,6 +613,25 @@ async function startServer(options?: StartServerOptions) {
     swaggerUi.setup(undefined, createApiDocsSetupOptions('/swagger-spec.json', OPENAPI_PROFILE_DOCS) as any),
   );
 
+  const metricsPortSetting = process.env.GW_METRICS_PORT?.trim();
+  const metricsServer = options?.listen !== false && metricsPortSetting
+    ? await (async () => {
+        try {
+          const port = Number(metricsPortSetting);
+          const token = process.env.GW_METRICS_BEARER_TOKEN?.trim();
+          if (!Number.isInteger(port) || port < 1 || port > 65535 || port === Number(config.port) || !token) {
+            throw new Error('GW_METRICS_PORT requires a separate TCP port and GW_METRICS_BEARER_TOKEN.');
+          }
+          return await startQueueMetricsServer({ port, token, startup: queueStartup, queue: queueAdapter });
+        } catch (error) {
+          queueAdapter.stop();
+          await queueAdapter.close?.();
+          kmsService.destroy?.();
+          throw error;
+        }
+      })()
+    : undefined;
+
   const server =
     options?.listen === false
       ? undefined
@@ -624,6 +644,11 @@ async function startServer(options?: StartServerOptions) {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       try {
+        if (metricsServer) {
+          await new Promise<void>((resolve, reject) => {
+            metricsServer.close(error => error ? reject(error) : resolve());
+          });
+        }
         queueAdapter.stop();
         await queueAdapter.close?.();
         await new Promise<void>((resolve, reject) => {
