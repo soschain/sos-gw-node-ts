@@ -13,15 +13,21 @@ import { AsyncJobPayloadStoreEncrypted, type AsyncJobPayloadProtection } from '.
 
 type Environment = Record<string, string | undefined>;
 type QueueAdapterRuntime = QueueAdapter & { stop(): void };
+export type QueueStartup = {
+  primary: string;
+  secondary: string;
+  active: string;
+  outcome: 'primary' | 'primary-unavailable';
+};
 type QueueAdapterCandidate = {
   name: string;
   prepare(): Promise<(() => QueueAdapterRuntime) | undefined>;
 };
 
-async function startQueue(candidates: QueueAdapterCandidate[]): Promise<QueueAdapterRuntime> {
+async function startQueue(candidates: QueueAdapterCandidate[]): Promise<{ queueAdapter: QueueAdapterRuntime; active: string }> {
   for (const candidate of candidates) {
     const start = await candidate.prepare();
-    if (start) return start();
+    if (start) return { queueAdapter: start(), active: candidate.name };
     console.warn(`[async-queue] ${candidate.name} unavailable at startup. Trying the configured fallback.`);
   }
   throw new Error('No configured async queue provider is available.');
@@ -61,7 +67,7 @@ export async function buildAsyncJobInfrastructure(params: {
   env?: Environment;
   firestoreFactory?: () => any;
   pubSubFactory?: (projectId?: string) => Promise<any> | any;
-}): Promise<{ asyncResponseStore: IAsyncResponseStore; queueAdapter: QueueAdapterRuntime }> {
+}): Promise<{ asyncResponseStore: IAsyncResponseStore; queueAdapter: QueueAdapterRuntime; queueStartup: QueueStartup }> {
   const env = params.env || process.env;
   const queueProvider = String(params.queueProvider || 'mem').trim().toLowerCase();
   const fallbackProvider = String(env.QUEUE_STARTUP_FALLBACK || '').trim().toLowerCase();
@@ -97,6 +103,7 @@ export async function buildAsyncJobInfrastructure(params: {
     return {
       asyncResponseStore,
       queueAdapter: new QueueAdapterMem(asyncResponseStore, params.worker),
+      queueStartup: { primary: queueProvider, secondary: '', active: queueProvider, outcome: 'primary' },
     };
   }
 
@@ -149,5 +156,15 @@ export async function buildAsyncJobInfrastructure(params: {
   if (fallbackProvider) {
     candidates.push({ name: fallbackProvider, prepare: async () => () => new QueueAdapterMem(asyncResponseStore, params.worker) });
   }
-  return { asyncResponseStore, queueAdapter: await startQueue(candidates) };
+  const { queueAdapter, active } = await startQueue(candidates);
+  return {
+    asyncResponseStore,
+    queueAdapter,
+    queueStartup: {
+      primary: queueProvider,
+      secondary: fallbackProvider,
+      active,
+      outcome: active === queueProvider ? 'primary' : 'primary-unavailable',
+    },
+  };
 }

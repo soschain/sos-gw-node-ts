@@ -95,6 +95,10 @@ export class QueueAdapterMem implements QueueAdapter {
     this.intervalId = setInterval(() => { this.processQueue(); }, 50);
   }
 
+  public getUsage(): { pending: number; active: number } {
+    return { pending: this.queue.length, active: this.activeJobs };
+  }
+
   /**
    * Stops the worker's processing loop. Essential for graceful shutdowns in tests.
    */
