@@ -7,12 +7,15 @@ import { KmsService } from '../../../services/KmsService';
 import { InMemoryEnvelopeAdapter } from '../../../services/kms-envelope-adapter';
 import { InMemoryWrappedKeyRepository } from '../../../services/wrapped-key-repository';
 import { EventEmitter } from 'node:events';
+import { createServer } from 'node:net';
+import { PubSub } from '@google-cloud/pubsub';
 import { AsyncResponseStoreFirestore } from '../../../adapters/async-response-store.firestore';
 import { QueueAdapterGcpPubSub } from '../../../adapters/queue-gcp-pubsub';
 import { enqueueAsyncJob } from '../../../services/async-job-submission';
 import { buildAsyncJobInfrastructure } from '../../../bootstrap/build-async-job-infrastructure';
 import { AsyncJobPayloadObjectStorageGcs } from '../../../adapters/async-job-payload-store.gcs';
 import { AsyncJobPayloadStoreEncrypted } from '../../../adapters/async-job-payload-store';
+import { QueueAdapterMem } from '../../../adapters/queue-mem';
 
 class FirestoreDocumentFake {
   public value: Record<string, unknown> | undefined;
@@ -50,6 +53,129 @@ class FirestoreFake {
 class SubscriptionFake extends EventEmitter {
   async close(): Promise<void> {}
 }
+
+describe('async queue startup selection', () => {
+  function setup() {
+    const subscription = new SubscriptionFake();
+    const testPermissions = jest.fn(async (permission: string) => [{ [permission]: true }]);
+    const client = {
+      topic: jest.fn(() => ({ iam: { testPermissions } })),
+      subscription: jest.fn(() => Object.assign(subscription, { iam: { testPermissions } })),
+      close: jest.fn(async () => undefined),
+    };
+    const env = {
+      NETWORK_MODE: 'test-network',
+      QUEUE_STARTUP_FALLBACK: 'mem',
+      GCP_PUBSUB_TOPIC: 'gw-jobs',
+      GCP_PUBSUB_SUBSCRIPTION: 'gw-jobs-worker',
+      GCP_PUBSUB_JOB_BUCKET: 'private-job-bucket',
+    };
+    const worker = { process: jest.fn().mockResolvedValue('encrypted-result') };
+    const params = {
+      queueProvider: 'gcp-pubsub',
+      responseStoreProvider: 'firestore',
+      worker: worker as any,
+      payloadProtection: {} as any,
+      env,
+      firestoreFactory: () => new FirestoreFake(),
+      pubSubFactory: jest.fn(async () => client),
+    };
+    return { client, env, params, subscription, testPermissions, worker };
+  }
+
+  it('starts only Pub/Sub when publishing and consuming are available', async () => {
+    const { params, subscription, testPermissions } = setup();
+    const { queueAdapter } = await buildAsyncJobInfrastructure(params);
+    try {
+      expect(queueAdapter).toBeInstanceOf(QueueAdapterGcpPubSub);
+      expect(testPermissions).toHaveBeenCalledWith('pubsub.topics.publish', expect.any(Object));
+      expect(testPermissions).toHaveBeenCalledWith('pubsub.subscriptions.consume', expect.any(Object));
+      expect(subscription.listenerCount('message')).toBe(1);
+    } finally {
+      queueAdapter.stop();
+    }
+  });
+
+  it('uses memory for an unavailable primary and persists the completed job in the existing store', async () => {
+    const { client, params, subscription, testPermissions, worker } = setup();
+    // gRPC UNAVAILABLE is the provider failure under test.
+    testPermissions.mockRejectedValueOnce(Object.assign(new Error('service unavailable'), { code: 14 }));
+    const { queueAdapter, asyncResponseStore } = await buildAsyncJobInfrastructure(params);
+    try {
+      expect(queueAdapter).toBeInstanceOf(QueueAdapterMem);
+      expect(subscription.listenerCount('message')).toBe(0);
+      expect(client.close).toHaveBeenCalledTimes(1);
+      const thid = 'thread-queue-startup';
+      const request = { tenantId: 'host', content: { thid } } as any;
+      await queueAdapter.addJob('host:Organization:_status', request);
+      await (queueAdapter as QueueAdapterMem).waitForEmptyQueue();
+      expect(worker.process).toHaveBeenCalledTimes(1);
+      await expect(asyncResponseStore.get(thid)).resolves.toMatchObject({ status: 'COMPLETED', result: 'encrypted-result' });
+    } finally {
+      queueAdapter.stop();
+    }
+  });
+
+  it('rejects missing Pub/Sub permissions without starting either consumer', async () => {
+    const { params, subscription, testPermissions } = setup();
+    testPermissions
+      .mockResolvedValueOnce([{ 'pubsub.topics.publish': false }])
+      .mockRejectedValueOnce(Object.assign(new Error('service unavailable'), { code: 14 }));
+    const result = await buildAsyncJobInfrastructure(params).then(value => {
+      value.queueAdapter.stop();
+      return value;
+    }, error => error);
+    expect(result).toEqual(expect.objectContaining({ message: expect.stringContaining('pubsub.topics.publish') }));
+    expect(subscription.listenerCount('message')).toBe(0);
+  });
+
+  it('uses memory when the real Pub/Sub client cannot establish a local connection', async () => {
+    const server = createServer(socket => socket.destroy());
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const address = server.address();
+    try {
+      if (!address || typeof address === 'string') throw new Error('The probe did not bind TCP.');
+      const { params } = setup();
+      const { queueAdapter } = await buildAsyncJobInfrastructure({
+        ...params,
+        pubSubFactory: () => new PubSub({ apiEndpoint: `127.0.0.1:${address.port}`, projectId: 'queue-startup-test' }),
+      });
+      try {
+        expect(queueAdapter).toBeInstanceOf(QueueAdapterMem);
+      } finally {
+        queueAdapter.stop();
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
+  it('rejects memory fallback for Network before contacting Pub/Sub', async () => {
+    const { env, params } = setup();
+    env.NETWORK_MODE = 'network';
+    const result = await buildAsyncJobInfrastructure(params).then(value => {
+      value.queueAdapter.stop();
+      return value;
+    }, error => error);
+    expect(result).toEqual(expect.objectContaining({ message: expect.stringContaining('QUEUE_STARTUP_FALLBACK') }));
+    expect(params.pubSubFactory).not.toHaveBeenCalled();
+  });
+
+  it('keeps existing Pub/Sub startup behavior when fallback is disabled', async () => {
+    const { env, params, testPermissions } = setup();
+    env.QUEUE_STARTUP_FALLBACK = '';
+    const { queueAdapter } = await buildAsyncJobInfrastructure(params);
+    try {
+      expect(queueAdapter).toBeInstanceOf(QueueAdapterGcpPubSub);
+      expect(testPermissions).not.toHaveBeenCalled();
+    } finally {
+      queueAdapter.stop();
+    }
+  });
+});
 
 describe('durable async job adapters', () => {
   it.each(['GCS', 'independent object storage'])('protects jobs written to %s', async (provider) => {
