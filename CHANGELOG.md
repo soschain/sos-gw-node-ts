@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Allow SOS Gateway startup tests to opt in to an in-memory queue when
+  Google Pub/Sub is temporarily unavailable. Keep the configured response
+  store, preserve configuration and permission failures, and pin the queue
+  selection for the life of the process.
+
 - Document the SOSChain Statistic Reports and SOSChain Digital Twins service
   names, clinical verification categories and Fundación UNID's research role.
 

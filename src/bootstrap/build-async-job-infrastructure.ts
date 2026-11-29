@@ -1,4 +1,6 @@
 import { getFirestore } from 'firebase-admin/firestore';
+import { status as grpcStatus } from '@grpc/grpc-js';
+import type { PubSub } from '@google-cloud/pubsub';
 import type { Worker } from '../worker';
 import type { IAsyncResponseStore } from '../adapters/async-response-store.mem';
 import { AsyncResponseStoreMem } from '../adapters/async-response-store.mem';
@@ -11,6 +13,45 @@ import { AsyncJobPayloadStoreEncrypted, type AsyncJobPayloadProtection } from '.
 
 type Environment = Record<string, string | undefined>;
 type QueueAdapterRuntime = QueueAdapter & { stop(): void };
+type QueueAdapterCandidate = {
+  name: string;
+  prepare(): Promise<(() => QueueAdapterRuntime) | undefined>;
+};
+
+async function startQueue(candidates: QueueAdapterCandidate[]): Promise<QueueAdapterRuntime> {
+  for (const candidate of candidates) {
+    const start = await candidate.prepare();
+    if (start) return start();
+    console.warn(`[async-queue] ${candidate.name} unavailable at startup. Trying the configured fallback.`);
+  }
+  throw new Error('No configured async queue provider is available.');
+}
+
+function isTemporaryPubSubError(error: unknown): boolean {
+  const code = (error as { code?: number | string } | null)?.code;
+  return code === grpcStatus.UNAVAILABLE || code === grpcStatus.DEADLINE_EXCEEDED
+    || ['EAI_AGAIN', 'ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH'].includes(String(code));
+}
+
+async function probePubSub(client: PubSub, topicName: string, subscriptionName: string): Promise<boolean> {
+  const publish = 'pubsub.topics.publish';
+  const consume = 'pubsub.subscriptions.consume';
+  const options = { timeout: 3000, retry: null };
+  const checks = await Promise.allSettled([
+    client.topic(topicName).iam.testPermissions(publish, options),
+    client.subscription(subscriptionName).iam.testPermissions(consume, options),
+  ]);
+
+  for (const [index, permission] of [publish, consume].entries()) {
+    const check = checks[index];
+    if (check.status === 'rejected') {
+      if (!isTemporaryPubSubError(check.reason)) throw check.reason;
+    } else if (check.value[0][permission] !== true) {
+      throw new Error(`Pub/Sub startup requires ${permission} on the configured resource.`);
+    }
+  }
+  return checks.every(check => check.status === 'fulfilled');
+}
 
 export async function buildAsyncJobInfrastructure(params: {
   queueProvider: string;
@@ -23,6 +64,7 @@ export async function buildAsyncJobInfrastructure(params: {
 }): Promise<{ asyncResponseStore: IAsyncResponseStore; queueAdapter: QueueAdapterRuntime }> {
   const env = params.env || process.env;
   const queueProvider = String(params.queueProvider || 'mem').trim().toLowerCase();
+  const fallbackProvider = String(env.QUEUE_STARTUP_FALLBACK || '').trim().toLowerCase();
   const responseStoreProvider = String(params.responseStoreProvider || env.ASYNC_RESPONSE_STORE_PROVIDER || 'mem')
     .trim()
     .toLowerCase();
@@ -32,6 +74,13 @@ export async function buildAsyncJobInfrastructure(params: {
   }
   if (!['mem', 'gcp-pubsub'].includes(queueProvider)) {
     throw new Error(`Unsupported QUEUE_PROVIDER=${queueProvider}. Use mem or gcp-pubsub.`);
+  }
+  if (fallbackProvider && (
+    queueProvider !== 'gcp-pubsub' || fallbackProvider !== 'mem'
+    || !['test', 'local-network', 'test-network'].includes(String(env.NETWORK_MODE || '').trim().toLowerCase())
+    || String(env.DEPLOYMENT_ENV || '').trim().toLowerCase() === 'production'
+  )) {
+    throw new Error('QUEUE_STARTUP_FALLBACK=mem requires gcp-pubsub and an explicit test, local-network or test-network mode outside production.');
   }
   if (queueProvider === 'gcp-pubsub' && responseStoreProvider !== 'firestore') {
     throw new Error('QUEUE_PROVIDER=gcp-pubsub requires ASYNC_RESPONSE_STORE_PROVIDER=firestore.');
@@ -64,26 +113,41 @@ export async function buildAsyncJobInfrastructure(params: {
   if (!jobBucket) {
     throw new Error('QUEUE_PROVIDER=gcp-pubsub requires GCP_PUBSUB_JOB_BUCKET or GCS_BUCKET_NAME.');
   }
-  const client = params.pubSubFactory
-    ? await params.pubSubFactory(projectId)
-    : await (async () => {
-        const { PubSub } = await import('@google-cloud/pubsub');
-        return new PubSub(projectId ? { projectId } : undefined);
-      })();
+  const candidates: QueueAdapterCandidate[] = [{
+    name: queueProvider,
+    async prepare() {
+      let client: PubSub | undefined;
+      let selected = false;
+      try {
+        const preparedClient: PubSub = params.pubSubFactory
+          ? await params.pubSubFactory(projectId)
+          : new (await import('@google-cloud/pubsub')).PubSub(projectId ? { projectId } : undefined);
+        client = preparedClient;
+        if (fallbackProvider && !await probePubSub(preparedClient, topicName, subscriptionName)) return undefined;
 
-  return {
-    asyncResponseStore,
-    queueAdapter: new QueueAdapterGcpPubSub(asyncResponseStore, params.worker, {
-      client,
-      topicName,
-      subscriptionName,
-      payloadStore: new AsyncJobPayloadStoreEncrypted(
-        jobBucket,
-        payloadProtection,
-        new AsyncJobPayloadObjectStorageGcs(jobBucket),
-        env.GCP_PUBSUB_JOB_PREFIX || 'async-jobs',
-      ),
-      maxOutstandingMessages: Number(env.GCP_PUBSUB_MAX_OUTSTANDING_MESSAGES || 10),
-    }),
-  };
+        selected = true;
+        return () => new QueueAdapterGcpPubSub(asyncResponseStore, params.worker, {
+          client: preparedClient,
+          topicName,
+          subscriptionName,
+          payloadStore: new AsyncJobPayloadStoreEncrypted(
+            jobBucket,
+            payloadProtection,
+            new AsyncJobPayloadObjectStorageGcs(jobBucket),
+            env.GCP_PUBSUB_JOB_PREFIX || 'async-jobs',
+          ),
+          maxOutstandingMessages: Number(env.GCP_PUBSUB_MAX_OUTSTANDING_MESSAGES || 10),
+        });
+      } catch (error) {
+        if (fallbackProvider && isTemporaryPubSubError(error)) return undefined;
+        throw error;
+      } finally {
+        if (!selected) await client?.close();
+      }
+    },
+  }];
+  if (fallbackProvider) {
+    candidates.push({ name: fallbackProvider, prepare: async () => () => new QueueAdapterMem(asyncResponseStore, params.worker) });
+  }
+  return { asyncResponseStore, queueAdapter: await startQueue(candidates) };
 }
