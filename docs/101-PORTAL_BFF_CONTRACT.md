@@ -26,6 +26,31 @@ deliberately not a deployed product BFF. Its SOS equivalent must execute this
 contract against the gateway so the lifecycle can be proved without making
 `sos-sdk-node-ts` the owner of portal routes.
 
+### How to read acceptance evidence
+
+The product BFF lives in CH Personal or CH Professional. The portal flavour
+selects presentation and available features. The authenticated server profile,
+provider and sector policy determine what a caller may do with a particular
+subject or organization. The CH use-case catalogues own the screen-level
+journeys and their evidence.
+
+| Evidence | Boundary exercised |
+| --- | --- |
+| SDK virtual BFF or transport harness | High-level client calls, request and response contracts, and authority or failure handling within the configured harness. Identify the SDK and the service actually connected in that run. |
+| Local CH Demo | Normal browser, CH BFF and the configured Demo adapter. Current cross-portal CH scenarios can use the authenticated peer BFF and transactional memory without a GW. |
+| Local gateway-backed portal journey | Browser, real CH BFF, high-level SDK and the selected gateway or DataConv profile. Assert authoritative readback and at least one denied access case. |
+| Online Demo or Test Network | The exact deployed flavour, provider and authorized actor. Record both the deployment revision and the observed journey for the selected mode. |
+
+The [gateway HTTP integration test](../src/__tests__/integration/composition.bundle-search.api.test.ts)
+uses a loopback listener with `NETWORK_MODE=test`. It submits and polls
+Communication, reads back the subject-scoped DocumentReference and verifies
+the PDF's SHA3-384 content commitment in the memory ledger adapter. PDF
+bytes and subject metadata stay in confidential storage. An external URL
+without downloaded bytes has no file commitment. The browser journey must
+also prove authenticated portal-to-Gateway submission and readback. The
+`local-network` lane repeats the applicable gateway workflow with Fabric and
+records a real transaction identifier.
+
 ## Separate portal surfaces
 
 One deployment may reuse the same shell and SDK, but these are independent

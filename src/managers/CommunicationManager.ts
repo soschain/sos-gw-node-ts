@@ -11,7 +11,7 @@ import { DataCollectionIds, FhirResourceTypeDataCollections } from 'sos-data-uti
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { CommunicationClaim } from 'fhir-data-utils-ts';
-import { CompositionAttesterModes, CompositionClaim } from 'fhir-data-utils-ts';
+import { CompositionAttesterModes, CompositionClaim, DocumentReferenceClaim } from 'fhir-data-utils-ts';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
@@ -33,22 +33,27 @@ import {
 import { compositionFhirR4ToFlat } from 'fhir-data-utils-ts';
 import { observationFhirR4ToFlatGraph } from 'fhir-data-utils-ts/converters';
 import { buildClinicalDocumentSearchAttributes } from '../utils/clinical-document-search-attributes';
-import { requireClaimsOnlyResourceShape } from '../utils/fhir-flat-claims';
+import { flatClaimsToIndexedAttributes, requireClaimsOnlyResourceShape } from '../utils/fhir-flat-claims';
+import {
+  buildProjectedPdfArtifact,
+  normalizeProjectedDocumentReferenceClaims,
+  selectProjectedDocumentReferenceClaims,
+} from '../utils/projected-document-reference';
 import { IDecodedDidcommPayload } from 'sos-data-utils-ts/confidential-job';
 import { BundleJsonApi, BundleEntryResponse, ErrorEntry } from 'sos-data-utils-ts/bundle-contract';
 import type { OperationOutcome } from 'fhir-data-utils-ts/operation-outcome';
 import { determineResourceId } from '../utils/resource';
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import { IJobProcessor } from './registry';
 import type { ITenantsManager } from './ITenantsManager';
 import { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { getTenantVaultId } from '../utils/tenant';
 import { IVaultRepository } from '../database/repositories/vault/vault.repository';
-import { getSubjectScopedSectionId } from '../utils/individual-sections';
+import { getIndividualSectionId, getSubjectScopedSectionId } from '../utils/individual-sections';
 import { getEnvSectionId } from '../utils/section-env';
 import { createHash } from 'crypto';
-import { encodeBase58btc } from 'antifraud-data-utils-ts/encoding';
-import { applyFhirCidVersioningToEntry, fhirResourceToCid } from '../utils/fhir-versioning';
+import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
+import { applyFhirCidVersioningToEntry } from '../utils/fhir-versioning';
 import { canonicalizeFhirClaims, getClaimValue, normalizeContextualizedClaims } from '../utils/claims';
 import { persistConsentRuleAndAttachment } from '../utils/consent-storage';
 import { SUBJECT_SECTION_DIGITAL_TWIN, SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
@@ -67,7 +72,8 @@ import {
   listEnabledDigitalTwinStudyTargets,
 } from '../utils/digital-twin-secondary-use';
 import { getAuthenticatedJobActorIdentifiers } from '../utils/authenticated-job-actor';
-import { ClaimConsent, ConsentStatuses } from 'fhir-data-utils-ts';
+import { ClaimConsent, ConsentDecisions, ConsentStatuses, type ConsentRule } from 'fhir-data-utils-ts';
+import { isConsentRuleActive } from 'sos-data-utils-ts/consent-coverage';
 import { canonicalizeBundleEntryMetadata } from '../utils/canonical-entry-metadata';
 import { FhirIpsCreatorKinds, type AuthenticatedClinicalCreatorEvidence, type ClinicalCreatorBinding } from 'sos-data-utils-ts/clinical-creator-contract';
 import { resolveClinicalCreatorBinding } from 'sos-sdk-core-ts/clinical-creator';
@@ -78,7 +84,7 @@ import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import type { IBlockchainAdapter } from '../adapters/IBlockchainAdapter';
-import { ClinicalEvidenceChaincode } from '../utils/ledger';
+import { ClinicalEvidenceChaincode, resolveClinicalDataChannel } from '../utils/ledger';
 import {
   buildResearchAssetVersionMapping,
   resolveResearchDataChannel,
@@ -87,6 +93,8 @@ import {
 import { createOperationOutcome } from '../utils/outcome';
 import { PublicHealthStatisticsContributionPaths } from 'sos-data-utils-ts/public-health-statistics-policy';
 import {
+  PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE,
+  PUBLIC_HEALTH_STATISTICS_REPORT,
   buildPublicHealthStatisticLedgerMappingFromClinicalClaims,
   buildPublicHealthStatisticLedgerMappingFromSelfReport,
 } from '../utils/public-health-statistics';
@@ -117,6 +125,11 @@ type ProjectionConfig = {
   subjectClaimKeys: string[];
   identifierClaimKeys: string[];
 };
+
+function documentClaimValues(claims: Record<string, unknown>, key: string): readonly unknown[] {
+  const value = getClaimValue<unknown>(claims, key);
+  return Array.isArray(value) ? value : value === undefined ? [] : [value];
+}
 
 type ResolvedCommunicationAttachment = {
   transportAttachment: Record<string, any>;
@@ -366,14 +379,18 @@ export class CommunicationManager implements IJobProcessor {
           entry,
           fhirResource,
         );
-        await this.persistCommunicationChannelRecord(job, entry as any, fhirResource, commMsg);
         const projectsAttachedClinicalState = this.shouldProjectAttachedClinicalState(entry, fhirResource);
+        const documentProjections = projectsAttachedClinicalState
+          ? this.prepareDocumentReferenceProjections(entry, fhirResource)
+          : [];
+        await this.persistDocumentReferenceProjections(job, documentProjections);
+        await this.persistCommunicationChannelRecord(job, entry as any, fhirResource, commMsg);
         if (projectsAttachedClinicalState) {
           await this.persistCompositionProjectionFromCommunication(job, entry as any, fhirResource, serverDid);
-          await this.persistDocumentReferenceProjectionFromCommunication(job, entry as any, fhirResource);
         }
+        const documentStatisticIssues: OperationOutcome['issue'] = [];
         const clinicalBatchResponses = projectsAttachedClinicalState
-          ? await this.persistProjectedResourcesFromCommunication(job, entry as any, fhirResource)
+          ? await this.persistProjectedResourcesFromCommunication(job, entry as any, fhirResource, documentStatisticIssues)
           : [];
 
         const embeddedSearchResponseEntries = projectsAttachedClinicalState
@@ -395,7 +412,12 @@ export class CommunicationManager implements IJobProcessor {
         const resourceId = determineResourceId(identifierClaim, process.env.NODE_ENV);
         
         bundleEntries.push({
-          response: { status: String(HttpStatusCodes.Ok) },
+          response: {
+            status: String(HttpStatusCodes.Ok),
+            ...(documentStatisticIssues.length ? {
+              outcome: { resourceType: ResourceTypesFhirR4.OperationOutcome, issue: documentStatisticIssues },
+            } : {}),
+          },
           id: resourceId,
           type: COMMUNICATION_ENTRY_TYPE,
           resource: commMsg,
@@ -1052,19 +1074,14 @@ export class CommunicationManager implements IJobProcessor {
     return `${normalizedSystem}|${normalizedCode}`;
   }
 
-  private async persistDocumentReferenceProjectionFromCommunication(
-    job: JobRequest,
+  private prepareDocumentReferenceProjections(
     entry: any,
     fhirResource: FhirCommunication,
-  ): Promise<void> {
-    const tenantVaultId = getTenantVaultId(job.sector as string, job.tenantId as string);
-    const tenantExists = await this.tenantsCacheManager.tenantExists(tenantVaultId);
-    if (!tenantExists) return;
-
-    const nowIso = new Date().toISOString();
+  ) {
     const subject = this.resolveCommunicationSubject(entry, fhirResource);
-    if (!subject) return;
-    const communicationSent = this.resolveCommunicationSent(entry, fhirResource) || nowIso;
+    if (!subject) return [];
+    const communicationSent = this.resolveCommunicationSent(entry, fhirResource) || new Date().toISOString();
+    const projections = [];
 
     for (const resolvedAttachment of this.resolveCommunicationAttachments(entry, fhirResource)) {
       const attachment = resolvedAttachment?.documentAttachment;
@@ -1075,94 +1092,127 @@ export class CommunicationManager implements IJobProcessor {
       const url = typeof attachment.url === 'string' ? attachment.url.trim() : '';
       if (!dataBase64 && !url) continue;
 
-      const cid = this.deriveAttachmentCid({
-        attachmentId: typeof attachment.id === 'string' ? attachment.id : undefined,
-        contentType,
-        dataBase64: dataBase64 || undefined,
-        url: url || undefined,
-      });
-      if (!cid) continue;
-
+      const cid = this.deriveAttachmentCid(dataBase64);
+      const recordId = this.buildStableProjectionRecordId('documentreference-from-communication', cid || url);
       const documentReference = resolvedAttachment.documentReference;
-      const embeddedClaims = documentReference?.meta?.claims && typeof documentReference.meta.claims === 'object'
-        ? normalizeContextualizedClaims(documentReference.meta.claims as Record<string, any>)
+      const embeddedClaims = canonicalizeFhirClaims(
+        normalizeContextualizedClaims(documentReference?.meta?.claims || {}),
+        Format.FHIR_API,
+      );
+      const embeddedSubjects = [
+        documentReference?.subject?.reference,
+        ...documentClaimValues(embeddedClaims, DocumentReferenceClaim.Subject),
+      ].map(value => this.normalizeOptionalString(value)).filter(Boolean);
+      if (embeddedSubjects.some(reference => reference?.replace(/^Patient\//i, '') !== subject)) {
+        throw new ManagerError('Attachment subject differs from the Communication subject.', IssueType.Invalid);
+      }
+      const bundleComposition = this.asDocumentBundle(this.parseAttachmentJson(attachment))?.entry[0]?.resource;
+      const bundleDocumentIdentifier = bundleComposition?.resourceType === ResourceTypesFhirR4.Composition
+        ? this.normalizeOptionalString(
+          compositionFhirR4ToFlat(bundleComposition)[CompositionClaim.Identifier] || bundleComposition.id,
+        )
         : undefined;
       const documentIdentifier =
         this.normalizeOptionalString(documentReference?.identifier?.[0]?.value)
-        || this.getFirstClaimValue(embeddedClaims || {}, ['DocumentReference.identifier', 'DocumentReference.identifier.value'])
-        || `urn:uuid:${uuidv4()}`;
-      const claims = canonicalizeFhirClaims({
-        ...(embeddedClaims || {}),
-        '@context': Format.FHIR_API,
-        'DocumentReference.identifier': documentIdentifier,
-        'DocumentReference.contenthash': cid,
-        'DocumentReference.subject': this.normalizeOptionalString(documentReference?.subject?.reference)?.replace(/^Patient\//i, '').trim() || subject,
-        'DocumentReference.contenttype': contentType,
-        'DocumentReference.date': this.normalizeOptionalString(documentReference?.date) || String(communicationSent),
-      }, Format.FHIR_API);
-      if (url) (claims as Record<string, string>)['DocumentReference.location'] = url;
-      const description =
-        this.normalizeOptionalString(documentReference?.description)
-        || this.normalizeOptionalString(attachment.title)
-        || this.getFirstClaimValue(claims, ['DocumentReference.description']);
-      if (description) {
-        (claims as Record<string, string>)['DocumentReference.description'] = description;
-      }
+        || this.normalizeOptionalString(documentClaimValues(embeddedClaims, DocumentReferenceClaim.Identifier)[0])
+        || this.getFirstClaimValue(embeddedClaims, ['DocumentReference.identifier.value'])
+        || bundleDocumentIdentifier
+        || `urn:uuid:${uuidv5(recordId, uuidv5.URL)}`;
+      const { [DocumentReferenceClaim.ContentData]: _, ...attachmentMetadata } =
+        selectProjectedDocumentReferenceClaims(embeddedClaims);
+      const claims = normalizeProjectedDocumentReferenceClaims({
+        ...attachmentMetadata,
+        [DocumentReferenceClaim.Identifier]: documentIdentifier,
+        [DocumentReferenceClaim.Subject]: subject,
+        [DocumentReferenceClaim.ContentType]: contentType,
+        [DocumentReferenceClaim.ContentHash]: cid,
+        [DocumentReferenceClaim.Location]: url,
+        [DocumentReferenceClaim.Date]: this.normalizeOptionalString(documentReference?.date) || communicationSent,
+        [DocumentReferenceClaim.Description]: this.normalizeOptionalString(documentReference?.description)
+          || this.normalizeOptionalString(attachment.title)
+          || this.getFirstClaimValue(embeddedClaims, [DocumentReferenceClaim.Description]),
+      });
+      const attachmentClaims = cid ? normalizeProjectedDocumentReferenceClaims({
+        [DocumentReferenceClaim.Identifier]: documentIdentifier,
+        [DocumentReferenceClaim.Subject]: subject,
+        [DocumentReferenceClaim.ContentType]: contentType,
+        [DocumentReferenceClaim.ContentHash]: cid,
+        [DocumentReferenceClaim.ContentData]: dataBase64,
+      }) : undefined;
+      projections.push({ subject, recordId, cid, claims, attachmentClaims });
+    }
+    return projections;
+  }
 
+  private async persistDocumentReferenceProjections(
+    job: JobRequest,
+    projections: ReturnType<CommunicationManager['prepareDocumentReferenceProjections']>,
+  ): Promise<void> {
+    if (!projections.length) return;
+    const tenantVaultId = getTenantVaultId(job.sector as string, job.tenantId as string);
+    if (!await this.tenantsCacheManager.tenantExists(tenantVaultId)) return;
+    for (const { subject, recordId, cid, claims, attachmentClaims } of projections) {
       const sectionId = getSubjectScopedSectionId(subject, SUBJECT_SECTION_INDIVIDUAL, 'document-references');
-      const alreadyIndexed = await this.hasSectionRecordWithClaims(tenantVaultId, sectionId, [
-        { name: 'DocumentReference.contenthash', value: cid },
-      ]);
-      if (alreadyIndexed) continue;
-      const recordId = this.buildStableProjectionRecordId('documentreference-from-communication', cid);
-      await this.vaultRepository.put(tenantVaultId, [{ id: recordId, ...claims } as any], sectionId);
-    }
-  }
-
-  private deriveAttachmentCid(params: {
-    attachmentId?: string;
-    contentType?: string;
-    dataBase64?: string;
-    url?: string;
-  }): string | undefined {
-    const attachmentId = String(params.attachmentId || '').trim();
-    if (attachmentId.startsWith('z') && attachmentId.length > 10) return attachmentId;
-
-    const contentType = String(params.contentType || '').toLowerCase();
-    const dataBase64 = String(params.dataBase64 || '').trim();
-    if (contentType.includes('fhir') && dataBase64) {
-      try {
-        const parsed = JSON.parse(Buffer.from(dataBase64, 'base64').toString('utf8'));
-        if (parsed && typeof parsed === 'object') {
-          return fhirResourceToCid(parsed as Record<string, unknown>).cid;
+      if (cid) {
+        const [protectedHash] = await this.kmsService.protectAttributesNameAndValue(
+          [{ name: DocumentReferenceClaim.ContentHash, value: cid, unique: false, type: 'string' }],
+          tenantVaultId,
+        );
+        if (await this.hasSectionRecordWithClaims(tenantVaultId, sectionId, [protectedHash])) continue;
+      }
+      if (await this.vaultRepository.get(tenantVaultId, recordId, sectionId)) continue;
+      const attributes = flatClaimsToIndexedAttributes(claims, new Set([
+        DocumentReferenceClaim.Identifier, DocumentReferenceClaim.ContentHash,
+      ])).map(attribute => ({ ...attribute, type: 'string' }));
+      const document: ConfidentialStorageDoc = {
+        id: recordId,
+        status: EntityLifecycleStatus.Active,
+        sequence: 0,
+        contentType: ResourceTypesFhirR4.DocumentReference,
+        content: { claims },
+        indexed: { attributes: await this.kmsService.protectAttributesNameAndValue(attributes, tenantVaultId) },
+      };
+      if (attachmentClaims) {
+        const attachmentSection = getSubjectScopedSectionId(subject, SUBJECT_SECTION_INDIVIDUAL, 'attachments');
+        if (!await this.vaultRepository.get(tenantVaultId, recordId, attachmentSection)) {
+          const protectedAttachment = await this.kmsService.protectConfidentialData({
+            ...document,
+            content: { claims: attachmentClaims },
+            indexed: undefined,
+          }, tenantVaultId);
+          if (!await this.vaultRepository.put(tenantVaultId, [protectedAttachment], attachmentSection)) {
+            throw new ManagerError('Attachment persistence failed.', IssueType.Exception);
+          }
         }
-      } catch {
+      }
+      if (cid && claims[DocumentReferenceClaim.ContentType]?.[0] === 'application/pdf'
+        && this.blockchainAdapter?.registerArtifactBundle) {
+        // Only the content commitment and resource kind belong on the ledger.
+        const receipt = await this.blockchainAdapter.registerArtifactBundle({
+          ...buildProjectedPdfArtifact(cid),
+          channel: resolveClinicalDataChannel(job.sector, job.jurisdiction),
+        });
+        if (receipt.accepted !== 1) {
+          throw new ManagerError('PDF evidence ledger registration failed.', IssueType.Exception);
+        }
+      }
+      document.audit = { created: new Date().toISOString() };
+      const protectedDocument = await this.kmsService.protectConfidentialData(document, tenantVaultId);
+      if (!await this.vaultRepository.put(tenantVaultId, [protectedDocument], sectionId)) {
+        throw new ManagerError('Attachment index persistence failed.', IssueType.Exception);
       }
     }
-
-    if (dataBase64) {
-      try {
-        const bytes = Buffer.from(dataBase64, 'base64');
-        return this.rawBytesToCid(bytes);
-      } catch {
-        return undefined;
-      }
-    }
-
-    const url = String(params.url || '').trim();
-    if (url) return this.rawBytesToCid(Buffer.from(url, 'utf8'));
-    return undefined;
   }
 
-  private rawBytesToCid(input: Uint8Array): string {
-    const digest = createHash('sha256').update(input).digest();
-    const multihash = Buffer.concat([Buffer.from([0x12, 0x20]), digest]);
-    const cidBytes = Buffer.concat([
-      Buffer.from([0x01]),
-      Buffer.from([0x55]),
-      multihash,
-    ]);
-    return encodeBase58btc(new Uint8Array(cidBytes));
+  private deriveAttachmentCid(dataBase64: string): string | undefined {
+    if (!dataBase64) return undefined;
+    const normalized = dataBase64.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Buffer.from(normalized, 'base64');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized) || !bytes.length ||
+        bytes.toString('base64').replace(/=+$/, '') !== normalized.replace(/=+$/, '')) {
+      throw new ManagerError('Attachment data must be valid base64.', IssueType.Invalid);
+    }
+    return buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest());
   }
 
   private buildStableProjectionRecordId(prefix: string, identity: string): string {
@@ -1221,6 +1271,7 @@ export class CommunicationManager implements IJobProcessor {
     job: JobRequest,
     entry: any,
     fhirResource: FhirCommunication,
+    documentStatisticIssues: OperationOutcome['issue'],
   ): Promise<Array<BundleEntryResponse | ErrorEntry>> {
     const tenantVaultId = getTenantVaultId(job.sector as string, job.tenantId as string);
     const tenantExists = await this.tenantsCacheManager.tenantExists(tenantVaultId);
@@ -1308,7 +1359,7 @@ export class CommunicationManager implements IJobProcessor {
         const resourceType = this.getSupportedProjectedResourceType(resource?.resourceType);
         if (!resource || !resourceType) return;
 
-        await this.persistProjectedClinicalResource({
+        const projected = await this.persistProjectedClinicalResource({
           job,
           resource,
           resourceType,
@@ -1324,6 +1375,7 @@ export class CommunicationManager implements IJobProcessor {
           isSubsettedDocumentIndex,
           ...(deferResearchProjection ? { deferredResearchProjections } : {}),
         });
+        documentStatisticIssues.push(...(projected.publicStatisticsOutcome?.issue || []));
       };
       for (const resource of resources) {
         await persistResource(resource, this.observationGraphParents.has(resource));
@@ -1380,7 +1432,7 @@ export class CommunicationManager implements IJobProcessor {
     if (
       rawResourceType === ResourceTypesFhirR4.Parameters
       && requestMethod === 'POST'
-      && this.normalizeOptionalString(request?.url) === 'PublicHealthStatistic/$report'
+      && this.normalizeOptionalString(request?.url) === PUBLIC_HEALTH_STATISTICS_REPORT
     ) {
       return this.processIndividualPublicHealthStatisticReport({
         job: input.job,
@@ -1447,7 +1499,12 @@ export class CommunicationManager implements IJobProcessor {
           response: {
             status: created.created ? '201' : '200',
             etag: `W/"${created.versionId}"`,
-            ...(created.terminologyWarning ? { outcome: created.terminologyWarning } : {}),
+            ...(created.publicStatisticsOutcome || created.terminologyWarning ? {
+              outcome: {
+                resourceType: ResourceTypesFhirR4.OperationOutcome,
+                issue: [...(created.publicStatisticsOutcome?.issue || []), ...(created.terminologyWarning?.issue || [])],
+              },
+            } : {}),
           },
           resource: { resourceType, id: created.recordId },
         };
@@ -1528,7 +1585,12 @@ export class CommunicationManager implements IJobProcessor {
           response: {
             status: '200',
             etag: `W/"${updated.versionId}"`,
-            ...(updated.terminologyWarning ? { outcome: updated.terminologyWarning } : {}),
+            ...(updated.publicStatisticsOutcome || updated.terminologyWarning ? {
+              outcome: {
+                resourceType: ResourceTypesFhirR4.OperationOutcome,
+                issue: [...(updated.publicStatisticsOutcome?.issue || []), ...(updated.terminologyWarning?.issue || [])],
+              },
+            } : {}),
           },
           resource: { resourceType, id: updated.recordId },
         };
@@ -1659,7 +1721,13 @@ export class CommunicationManager implements IJobProcessor {
     documentStatusRequired?: boolean;
     isSubsettedDocumentIndex?: boolean;
     deferredResearchProjections?: Array<() => Promise<void>>;
-  }): Promise<{ recordId: string; versionId: string; created: boolean; terminologyWarning?: OperationOutcome }> {
+  }): Promise<{
+    recordId: string;
+    versionId: string;
+    created: boolean;
+    terminologyWarning?: OperationOutcome;
+    publicStatisticsOutcome?: OperationOutcome;
+  }> {
     // A source-authored URN is import provenance, not the importing BFF's
     // identity. It may be persisted once; the existing-record authorization
     // below deliberately prevents that local actor from replacing it.
@@ -1893,17 +1961,18 @@ export class CommunicationManager implements IJobProcessor {
     if (!alreadyIndexed) {
       await this.vaultRepository.put(input.tenantVaultId, [record as any], sectionId);
     }
-    const publicStatisticsWarning = !alreadyIndexed
+    const publicStatisticsOutcome = !alreadyIndexed
       && input.documentClaims?.registerResearchMetadata === true
       ? await this.registerCertifiedPublicHealthStatistic({
           job: input.job,
           tenantVaultId: input.tenantVaultId,
           resourceType: input.resourceType,
-          subjectIdentifier: input.communicationSubject,
+          subjectIdentifier: subjectRef,
           section: input.explicitSection,
           claims: persistedClaims,
         })
       : undefined;
+    const persistedClinicalResult = { recordId, versionId, created: !alreadyIndexed, publicStatisticsOutcome };
     const projectResearch = async () => {
       if (
         !isMinimalIndexProjection
@@ -1994,26 +2063,13 @@ export class CommunicationManager implements IJobProcessor {
             })) || terminologyWarning;
           }
         }
-        if (studyTargets.length > 0) return {
-          recordId,
-          versionId,
-          created: !alreadyIndexed,
-          ...((publicStatisticsWarning || terminologyWarning)
-            ? { terminologyWarning: publicStatisticsWarning || terminologyWarning }
-            : {}),
-        };
+        if (studyTargets.length > 0) return { ...persistedClinicalResult, terminologyWarning };
       }
-      return {
-        recordId,
-        versionId,
-        created: !alreadyIndexed,
-        ...(publicStatisticsWarning ? { terminologyWarning: publicStatisticsWarning } : {}),
-      };
+      return persistedClinicalResult;
     };
     if (input.deferredResearchProjections) {
       input.deferredResearchProjections.push(async () => { await projectResearch(); });
-      return { recordId, versionId, created: !alreadyIndexed,
-        ...(publicStatisticsWarning ? { terminologyWarning: publicStatisticsWarning } : {}) };
+      return persistedClinicalResult;
     }
     return projectResearch();
   }
@@ -2027,12 +2083,12 @@ export class CommunicationManager implements IJobProcessor {
     job: JobRequest;
     tenantVaultId: string;
     resourceType: SupportedProjectedResourceType;
-    subjectIdentifier?: string;
+    subjectIdentifier: string;
     section: string;
     claims: Record<string, unknown>;
-  }): Promise<OperationOutcome | undefined> {
+  }): Promise<OperationOutcome> {
     if (!this.blockchainAdapter?.registerPublicHealthStatistics) return createOperationOutcome(
-      IssueLevel.Warning,
+      IssueLevel.Information,
       IssueType.Processing,
       'Public health statistics registration is not configured.',
     );
@@ -2054,6 +2110,29 @@ export class CommunicationManager implements IJobProcessor {
           reviewAttested: isProfessionallyAttestedResearchRecord(input.claims),
         },
       });
+      const indexProviderDid = await this.tenantsCacheManager.getTenantDid(input.tenantVaultId);
+      if (!indexProviderDid) throw new Error('Missing index provider for public-health statistics.');
+      const rules = await this.vaultRepository.listContainersInSection<ConsentRule & { id: string }>(
+        input.tenantVaultId,
+        getIndividualSectionId(input.subjectIdentifier, 'rules'),
+      );
+      const opposed = rules.some((rule) => {
+        const purposes = String(getClaimValue(rule, ClaimConsent.purpose) || '').split(',');
+        const actions = String(getClaimValue(rule, ClaimConsent.action) || '').split(',');
+        const recipients = String(getClaimValue(rule, ClaimConsent.actorIdentifier) || '').split(',');
+        return getClaimValue(rule, ClaimConsent.decision) === ConsentDecisions.Deny
+          && isConsentRuleActive(rule, { subject: input.subjectIdentifier })
+          && purposes.some((purpose) => purpose.trim().split('|').at(-1) === PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE)
+          && actions.some((action) => action.trim() === PUBLIC_HEALTH_STATISTICS_REPORT)
+          && recipients.some((recipient) => recipient.trim() === '*' || recipient.trim() === indexProviderDid);
+      });
+      if (opposed) {
+        return createOperationOutcome(
+          IssueLevel.Information,
+          IssueType.Suppressed,
+          'Public-health statistics contribution was withheld.',
+        );
+      }
       const submitted = await this.blockchainAdapter.registerPublicHealthStatistics(
         [mapping],
         resolveResearchDataChannel(input.job.sector, input.job.jurisdiction),
@@ -2062,11 +2141,15 @@ export class CommunicationManager implements IJobProcessor {
       if (submitted.accepted !== 1) {
         throw new Error(`Public statistics registration accepted ${submitted.accepted}/1 resources.`);
       }
-      return undefined;
+      return createOperationOutcome(
+        IssueLevel.Information,
+        IssueType.Informational,
+        'Public-health statistics contribution was accepted.',
+      );
     } catch (error) {
       console.error('[PublicHealthStatisticsLedger] Registration failed after private write.', error);
       return createOperationOutcome(
-        IssueLevel.Warning,
+        IssueLevel.Information,
         IssueType.Processing,
         'Public health statistics registration is temporarily unavailable.',
       );
@@ -2918,6 +3001,7 @@ export class CommunicationManager implements IJobProcessor {
       [CommunicationClaim.ContentAttachmentType]: this.normalizeOptionalString(record[CommunicationClaim.ContentAttachmentType]),
       [CommunicationClaim.ContentAttachmentData]: this.normalizeOptionalString(record[CommunicationClaim.ContentAttachmentData]),
       [CommunicationClaim.ContentAttachmentTitle]: this.normalizeOptionalString(record[CommunicationClaim.ContentAttachmentTitle]),
+      [CommunicationClaim.ContentAttachmentUrl]: this.normalizeOptionalString(record[CommunicationClaim.ContentAttachmentUrl]),
       ...(this.normalizeOptionalString(record[CommunicationClaim.NoteText])
         ? { [CommunicationClaim.NoteText]: this.normalizeOptionalString(record[CommunicationClaim.NoteText]) }
         : {}),
@@ -3228,6 +3312,7 @@ export class CommunicationManager implements IJobProcessor {
           contentType: attachment.contentType,
           data: attachment.data,
           title: attachment.title,
+          url: attachment.url,
         }));
       }
     }
@@ -3286,8 +3371,9 @@ export class CommunicationManager implements IJobProcessor {
     const data = this.normalizeOptionalString(claims[CommunicationClaim.ContentAttachmentData]);
     const contentType = this.normalizeOptionalString(claims[CommunicationClaim.ContentAttachmentType]);
     const title = this.normalizeOptionalString(claims[CommunicationClaim.ContentAttachmentTitle]);
-    if (!data && !contentType && !title) return undefined;
-    const attachment = { data, contentType, title };
+    const url = this.normalizeOptionalString(claims[CommunicationClaim.ContentAttachmentUrl]);
+    if (!data && !url && !contentType && !title) return undefined;
+    const attachment = { data, contentType, title, url };
     return {
       transportAttachment: attachment,
       documentAttachment: attachment,
@@ -3314,7 +3400,9 @@ export class CommunicationManager implements IJobProcessor {
         && this.normalizeOptionalString(candidate.documentAttachment?.contentType)
           === this.normalizeOptionalString(nativeAttachment.documentAttachment?.contentType)
         && this.normalizeOptionalString(candidate.documentAttachment?.title)
-          === this.normalizeOptionalString(nativeAttachment.documentAttachment?.title));
+          === this.normalizeOptionalString(nativeAttachment.documentAttachment?.title)
+        && this.normalizeOptionalString(candidate.documentAttachment?.url)
+          === this.normalizeOptionalString(nativeAttachment.documentAttachment?.url));
       if (!duplicate) resolved.push(nativeAttachment);
     }
     return resolved;
@@ -3423,20 +3511,12 @@ export class CommunicationManager implements IJobProcessor {
 
     for (const resolved of this.resolveCommunicationAttachments(entry, fhirResource)) {
       const attachment = resolved.documentAttachment;
-      const contentType = String(attachment.contentType || 'application/octet-stream').trim();
       const dataBase64 = typeof attachment.data === 'string' ? attachment.data.trim() : '';
       const url = typeof attachment.url === 'string' ? attachment.url.trim() : '';
       if (!dataBase64 && !url) continue;
 
-      const cid = this.deriveAttachmentCid({
-        attachmentId: typeof attachment.id === 'string' ? attachment.id : undefined,
-        contentType,
-        dataBase64: dataBase64 || undefined,
-        url: url || undefined,
-      });
-      if (!cid) continue;
-
-      const recordId = `documentreference-from-communication-${determineResourceId(String(cid), process.env.NODE_ENV)}`;
+      const cid = this.deriveAttachmentCid(dataBase64);
+      const recordId = this.buildStableProjectionRecordId('documentreference-from-communication', cid || url);
       references.push(`DocumentReference/${recordId}`);
     }
 

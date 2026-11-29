@@ -1,5 +1,7 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
+import { createHash } from 'node:crypto';
+import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 // Flow contract: locally authored Consent projections require one cryptographically verified actor and dual-profile search readback.
 import { extractBundleSearchResources } from "sos-sdk-core-ts/gateway-response-reader";
 import { invokeExpress } from './helpers/invokeExpress';
@@ -30,6 +32,10 @@ import {
 } from 'sos-data-utils-ts/gateway-flow-examples';
 import { configureAuthenticatedTestActor } from './helpers/authenticated-test-actor';
 import { CommunicationClaim } from "fhir-data-utils-ts/claims";
+import {
+  PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE,
+  PUBLIC_HEALTH_STATISTICS_REPORT,
+} from '../../utils/public-health-statistics';
 
 const ODRL_MEDIA_TYPE = 'application/odrl+json';
 const FHIR_JSON_MEDIA_TYPE = 'application/fhir+json';
@@ -46,7 +52,7 @@ function buildCommunicationBatchPath(
 
 function buildIdentifierUuidForTesting(
   resourceType: 'consent',
-  qualifier: 'professional' | 'organization' | 'jurisdictions' | 'draft',
+  qualifier: 'professional' | 'organization' | 'jurisdictions' | 'draft' | 'statistics',
   sequence: number,
 ): string {
   return `urn:uuid:${resourceType}-${qualifier}-${String(sequence).padStart(3, '0')}`;
@@ -250,7 +256,7 @@ describe('Consent via Communication API (integration)', () => {
       expect(batchPayload?.resourceType).toBe('Bundle');
       expect(batchPayload?.data?.[0]?.response?.status).toBe('200');
 
-      const attachments = await vaultRepository.getContainersInSection(
+      const attachments = await vaultRepository.getContainersInSection<{ id: string; contentType?: string }>(
         tenantVaultId,
         getIndividualSectionId(subjectDid, 'attachments'),
       );
@@ -263,7 +269,14 @@ describe('Consent via Communication API (integration)', () => {
         getSubjectScopedSectionId(subjectDid, 'individual', 'consents'),
       );
 
-      expect(attachments).toHaveLength(3);
+      const expectedConsentAttachmentIds = [consent1, consent2, consent3].map(({ meta: { claims } }) =>
+        createHash('sha3-384').update(Buffer.from(claims[ClaimConsent.attachmentData], 'base64')).digest('hex'),
+      );
+      expect(attachments.filter(attachment => attachment.contentType === ODRL_MEDIA_TYPE).map(({ id }) => id).sort())
+        .toEqual(expectedConsentAttachmentIds.sort());
+      expect(attachments.filter(attachment => attachment.contentType === ResourceTypesFhirR4.DocumentReference))
+        .toHaveLength(3);
+      expect(attachments).toHaveLength(6);
       expect(rules).toHaveLength(3);
       expect(consents).toHaveLength(3);
       expect(rules.map((rule: any) => getClaimValue(rule, ClaimConsent.identifier)).sort()).toEqual([
@@ -472,6 +485,64 @@ describe('Consent via Communication API (integration)', () => {
       expect(
         readableCommunicationClaims.some((claims: any) => claims?.[CommunicationClaim.NoteText] === consentBundleSummaryNote),
       ).toBe(true);
+
+      const statisticalOpposition = makeConsentResource(
+        buildIdentifierUuidForTesting('consent', 'statistics', 1),
+        tenantConfig.didDocument.id,
+        PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE,
+        PUBLIC_HEALTH_STATISTICS_REPORT,
+        makeAttachment('public-health statistical opposition'),
+      );
+      const oppositionClaims = {
+        ...statisticalOpposition.meta.claims,
+        [ClaimConsent.decision]: ConsentDecisions.Deny,
+        [ClaimConsent.status]: ConsentStatuses.Active,
+      };
+      const consentPath = `/${testTenant1TenantId}/cds-${EXAMPLE_HEALTHCARE_JURISDICTION}/v1/${GatewaySector.HEALTH_CARE}/individual/${communicationFormat}/Consent`;
+      const oppositionThread = 'statistical-opposition-001';
+      const oppositionSubmit = await invokeExpress(app, {
+        method: 'POST',
+        url: `${consentPath}/_batch`,
+        headers: { 'content-type': 'application/json', authorization: authenticatedActor.authorizationHeader },
+        body: {
+          thid: oppositionThread,
+          body: {
+            resourceType: ResourceTypesFhirR4.Bundle,
+            type: 'batch',
+            entry: [{
+              request: { method: 'POST', url: `individual/${communicationFormat}/Consent` },
+              resource: { resourceType: ResourceTypesFhirR4.Consent, meta: { claims: oppositionClaims } },
+            }],
+          },
+        },
+      });
+      expect(oppositionSubmit.status).toBe(202);
+
+      let oppositionResult: unknown;
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const response = await invokeExpress(app, {
+          method: 'POST',
+          url: `${consentPath}/_batch-response`,
+          headers: { 'content-type': 'application/json', authorization: authenticatedActor.authorizationHeader },
+          body: { thid: oppositionThread },
+        });
+        if (response.status === 200) {
+          oppositionResult = JSON.parse(response.text);
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(oppositionResult).toMatchObject({ data: [{ response: { status: '201' } }] });
+      const savedRules = await vaultRepository.getContainersInSection(
+        tenantVaultId, getIndividualSectionId(subjectDid, 'rules'),
+      );
+      const statisticalRule = savedRules.find(rule =>
+        getClaimValue(rule, ClaimConsent.action) === PUBLIC_HEALTH_STATISTICS_REPORT);
+      expect(statisticalRule).toBeDefined();
+      expect(getClaimValue(statisticalRule!, ClaimConsent.decision)).toBe(ConsentDecisions.Deny);
+      expect(getClaimValue(statisticalRule!, ClaimConsent.subject)).toBe(subjectDid);
+      expect(getClaimValue(statisticalRule!, ClaimConsent.actorIdentifier)).toBe(tenantConfig.didDocument.id);
+      expect(savedRules).toHaveLength(4);
     } finally {
       queueAdapter.stop();
     }

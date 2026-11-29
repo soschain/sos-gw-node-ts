@@ -1,5 +1,6 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 // Ingest clinical sections, read the current summary, delete one
 // exact authored resource through a batch, then prove operational and permitted
@@ -10,6 +11,10 @@ import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 // TDD contract: write this test red first; make it green only with complete behavior.
 import { invokeExpress } from './helpers/invokeExpress';
 import { createHash } from 'crypto';
+import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
+import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
+import { BlockchainAdapterMem } from '../../adapters/BlockchainAdapterMem';
 import { readFileSync } from 'fs';
 import { getTenantVaultId, generateTenantCollectionNameFromClaims } from '../../utils/tenant';
 import { SchemaOrgOrganizationClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
@@ -22,7 +27,7 @@ import { getSubjectScopedSectionId } from '../../utils/individual-sections';
 import { ResourceTypesFhirR4 } from "fhir-data-utils-ts/constants";
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
-import { CompositionAttesterModes } from "fhir-data-utils-ts/claims";
+import { CompositionAttesterModes, DocumentReferenceClaim } from "fhir-data-utils-ts/claims";
 import { testTenant1TenantId } from '../data/organization.data';
 import {
   getDigitalTwinSubjectAliasSectionId,
@@ -537,8 +542,9 @@ describe('Composition Bundle _search API (integration)', () => {
     }
   });
 
-  it('supports Bundle/_search for DocumentReference by contenthash', async () => {
+  it.each(['historical', 'protected', 'different subject', 'ledger rejected', 'versions', 'bundle versions'])('checks Communication attachment handling for %s DocumentReference', async (storage) => {
     process.env.NODE_ENV = 'test';
+    process.env.NETWORK_MODE = 'test';
     process.env.DB_PROVIDER = 'mem';
     process.env.STORAGE_PROVIDER = 'mem';
     process.env.QUEUE_PROVIDER = 'mem';
@@ -556,8 +562,20 @@ describe('Composition Bundle _search API (integration)', () => {
 
     resetServerConfig();
 
-    const { app, queueAdapter, tenantManager, vaultRepository, kmsService } = await startServer({ listen: false });
+    const { app, queueAdapter, tenantManager, vaultRepository, kmsService, blockchainAdapter } = await startServer({ listen: false });
+    const server = createServer(app);
     try {
+      await new Promise<void>((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing local Gateway address');
+      const post = async (url: string, body: unknown) => {
+        const response = await fetch(`http://127.0.0.1:${address.port}${url}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: 'Bearer demo-token' },
+          body: JSON.stringify(body),
+        });
+        return { status: response.status, text: await response.text() };
+      };
       const hostBootstrapClaims = {
         [SchemaOrgOrganizationClaim.AddressCountry]: process.env.ORG_HOST_JURISDICTION,
         [SchemaOrgOrganizationClaim.IdentifierType]: process.env.ORG_HOST_ID_TYPE,
@@ -582,28 +600,209 @@ describe('Composition Bundle _search API (integration)', () => {
       await vaultRepository.put(hostCollectionName, [secureTenantRecord as any], getEnvSectionId('tenants'));
       await tenantManager.getTenant(tenantVaultId);
 
-      const subjectDid = 'did:web:api.acme.org:individual:123';
-      const cid = 'zb2rhfJk6M9MHiMagUhM6YJ6R7Sx9nN2m7r8cfDkQ2uYbGxZq';
-      const sectionId = getEnvSectionId(`individual_document_references_${createHash('sha256').update(subjectDid, 'utf8').digest('hex')}`);
-      await vaultRepository.put(
-        tenantVaultId,
-        [{
+      const subjectDid = EXAMPLE_SUBJECT_DID;
+      const route = `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4`;
+      const pdf = Buffer.from('%PDF-1.7\n%%EOF\n');
+      const cid = storage === 'historical'
+        // Fixed legacy search value deliberately exercises readback of a historical CID.
+        ? 'zb2rhfJk6M9MHiMagUhM6YJ6R7Sx9nN2m7r8cfDkQ2uYbGxZq'
+        : buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(pdf).digest());
+      const sectionId = getSubjectScopedSectionId(subjectDid, 'individual', 'document-references');
+      if (storage === 'versions' || storage === 'bundle versions') {
+        const identifier = `urn:uuid:${REPOSITORY_SAFE_EXAMPLES.resourceUuid}`;
+        const jsonBundle = storage === 'bundle versions';
+        const versions = jsonBundle
+          ? [true, false].map(active => Buffer.from(JSON.stringify({
+            resourceType: 'Bundle',
+            type: 'document',
+            entry: [
+              { resource: { resourceType: 'Composition', identifier: { value: identifier }, subject: { reference: subjectDid } } },
+              { resource: { resourceType: 'Patient', id: REPOSITORY_SAFE_EXAMPLES.resourceUuid, active } },
+            ],
+          })))
+          : [pdf, Buffer.from('%PDF-1.7\n% second version\n%%EOF\n')];
+        const cids = versions.map(bytes =>
+          buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest()),
+        );
+        const exchange = async (operation: string, thid: string, body: object) => {
+          expect((await post(`${route}/${operation}`, { thid, body })).status).toBe(202);
+          for (let attempt = 0; attempt < 50; attempt += 1) {
+            const response = await post(`${route}/${operation}-response`, { thid });
+            if (response.status === 200) return JSON.parse(response.text);
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          throw new Error(`Timed out waiting for ${operation}`);
+        };
+        const sendVersion = (thid: string, bytes: Buffer, documentIdentifier: string, sourceDate: string, flat = false) =>
+          exchange('Communication/_batch', thid, {
+            resourceType: 'Bundle',
+            type: 'batch',
+            entry: [{
+              request: { method: 'POST', url: 'Communication' },
+              resource: {
+                resourceType: 'Communication',
+                status: 'completed',
+                subject: { reference: subjectDid },
+                payload: [{
+                  contentAttachment: {
+                    contentType: 'application/fhir+json',
+                    data: jsonBundle ? bytes.toString('base64') : Buffer.from(JSON.stringify({
+                      resourceType: 'DocumentReference',
+                      date: sourceDate,
+                      ...(flat ? { meta: { claims: {
+                        [DocumentReferenceClaim.Identifier]: [documentIdentifier],
+                        [DocumentReferenceClaim.Subject]: [subjectDid],
+                      } } } : {
+                        identifier: [{ value: documentIdentifier }],
+                        subject: { reference: subjectDid },
+                      }),
+                      content: [{ attachment: { contentType: 'application/pdf', data: bytes.toString('base64') } }],
+                    })).toString('base64'),
+                  },
+                }],
+              },
+            }],
+          });
+        const findVersions = async (thid: string) => {
+          const result = await exchange('Bundle/_search', thid, {
+            resourceType: 'Bundle',
+            type: 'batch',
+            entry: [{
+              request: {
+                method: 'GET',
+                url: `DocumentReference?subject=${encodeURIComponent(subjectDid)}&identifier=${encodeURIComponent(identifier)}`,
+              },
+            }],
+          });
+          expect(result?.data?.[0]?.response?.status).toBe('200');
+          return extractBundleSearchResources(result);
+        };
+        const first = await sendVersion('register-original-document', versions[0], identifier, '2026-04-02T12:00:00Z');
+        expect(first?.data?.[0]?.response).toMatchObject({ status: '200' });
+        const revised = await sendVersion('register-current-document', versions[1], identifier, '2026-04-01T12:00:00Z', true);
+        expect(revised?.data?.[0]?.response).toMatchObject({ status: '200' });
+        const replay = await sendVersion('replay-original-document', versions[0], identifier, '2026-04-03T12:00:00Z');
+        expect(replay?.data?.[0]?.response).toMatchObject({ status: '200' });
+        const rows = await findVersions('search-document-version-history');
+        expect(rows).toHaveLength(2);
+        expect(new Set(rows.map(row => row.id)).size).toBe(2);
+        const metadata = rows.map(row => row.meta as { claims: Record<string, string[]> });
+        // A replay and a source-supplied date cannot change registration order.
+        expect(metadata.map(item => item.claims[DocumentReferenceClaim.ContentHash][0])).toEqual([cids[1], cids[0]]);
+        const attachments = await vaultRepository.getContainersInSection<any>(
+          tenantVaultId, getSubjectScopedSectionId(subjectDid, 'individual', 'attachments'),
+        );
+        const storedBytes = await Promise.all(attachments.map(async attachment =>
+          (await kmsService.unprotectConfidentialData<{ claims: Record<string, string[]> }>(attachment, tenantVaultId))
+            .claims[DocumentReferenceClaim.ContentData][0],
+        ));
+        expect(storedBytes).toHaveLength(2);
+        expect(storedBytes).toEqual(expect.arrayContaining(versions.map(bytes => bytes.toString('base64'))));
+        for (const { claims } of metadata) {
+          expect(claims[DocumentReferenceClaim.Identifier]).toEqual([identifier]);
+          expect(claims[DocumentReferenceClaim.ContentData]).toBeUndefined();
+        }
+        return;
+      }
+      if (storage === 'historical') {
+        await vaultRepository.put(tenantVaultId, [{
           id: 'documentreference-001',
           '@context': 'org.hl7.fhir.r4',
-          'DocumentReference.subject': subjectDid,
-          'DocumentReference.identifier': 'urn:uuid:docref-001',
-          'DocumentReference.contenthash': cid,
-          'DocumentReference.contenttype': 'application/pdf',
-        } as any],
-        sectionId,
-      );
+          [DocumentReferenceClaim.Subject]: subjectDid,
+          [DocumentReferenceClaim.Identifier]: 'urn:uuid:docref-001',
+          [DocumentReferenceClaim.ContentHash]: cid,
+          [DocumentReferenceClaim.ContentType]: 'application/pdf',
+        }], sectionId);
+      } else {
+        const thid = 'policy-document-projection';
+        const referenceUrl = REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl + '/policy.pdf';
+        if (storage === 'ledger rejected') {
+          expect(blockchainAdapter).toBeInstanceOf(BlockchainAdapterMem);
+          (blockchainAdapter as BlockchainAdapterMem).registerArtifactBundle = async () => ({ accepted: 0 });
+        }
+        const file = { contentType: 'application/pdf', data: pdf.toString('base64') };
+        const differentSubject = {
+          resourceType: 'DocumentReference',
+          subject: { reference: REPOSITORY_SAFE_EXAMPLES.didWeb },
+          content: [{ attachment: file }],
+        };
+        const submittedAttachment = storage === 'different subject'
+          ? { contentType: 'application/fhir+json', data: Buffer.from(JSON.stringify(differentSubject)).toString('base64') }
+          : file;
+        const submit = await post(`${route}/Communication/_batch`, {
+            thid,
+            body: {
+              resourceType: 'Bundle',
+              type: 'batch',
+              entry: [{
+                request: { method: 'POST', url: 'Communication' },
+                resource: {
+                  resourceType: 'Communication',
+                  status: 'completed',
+                  subject: { reference: subjectDid },
+                  payload: [
+                    { contentAttachment: submittedAttachment },
+                    { contentAttachment: { contentType: 'application/pdf', url: referenceUrl } },
+                  ],
+                },
+              }],
+            },
+        });
+        expect(submit.status).toBe(202);
+        let completed: any;
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+          const reply = await post(`${route}/Communication/_batch-response`, { thid });
+          if (reply.status === 200) {
+            completed = JSON.parse(reply.text);
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        const persisted = await vaultRepository.listContainersInSection<any>(tenantVaultId, sectionId);
+        const attachmentsSectionId = getSubjectScopedSectionId(subjectDid, 'individual', 'attachments');
+        const attachments = await vaultRepository.listContainersInSection<any>(tenantVaultId, attachmentsSectionId);
+        if (storage === 'different subject') {
+          expect(completed?.data?.[0]?.response?.outcome?.issue?.[0]?.diagnostics)
+            .toBe('Attachment subject differs from the Communication subject.');
+          expect(persisted).toHaveLength(0);
+          expect(attachments).toHaveLength(0);
+          const channel = getSubjectScopedSectionId(subjectDid, 'individual', DataCollectionIds.communications);
+          expect(await vaultRepository.listContainersInSection(tenantVaultId, channel)).toHaveLength(0);
+          expect((blockchainAdapter as BlockchainAdapterMem).getConsentAccessBundle(cid)).toBeUndefined();
+          return;
+        }
+        if (storage === 'ledger rejected') {
+          expect(completed?.data?.[0]?.response?.outcome?.issue?.[0]?.diagnostics)
+            .toBe('PDF evidence ledger registration failed.');
+          expect(persisted).toHaveLength(0);
+          const channel = getSubjectScopedSectionId(subjectDid, 'individual', DataCollectionIds.communications);
+          expect(await vaultRepository.listContainersInSection(tenantVaultId, channel)).toHaveLength(0);
+          return;
+        }
+        expect(completed?.data?.[0]?.response?.status).toBe('200');
+        expect(persisted).toHaveLength(2);
+        expect(persisted.every(record => record.jwe && !record[DocumentReferenceClaim.ContentData])).toBe(true);
+        const decrypted = await Promise.all(persisted.map(record =>
+          kmsService.unprotectConfidentialData<{ claims: Record<string, string[]> }>(record, tenantVaultId),
+        ));
+        const link = decrypted.find(record => record.claims[DocumentReferenceClaim.Location]?.[0] === referenceUrl);
+        expect(link?.claims[DocumentReferenceClaim.Location]).toEqual([referenceUrl]);
+        expect(link?.claims[DocumentReferenceClaim.ContentHash]).toBeUndefined();
+        expect(attachments).toHaveLength(1);
+        const attachment = await kmsService.unprotectConfidentialData<{ claims: Record<string, string[]> }>(
+          attachments[0], tenantVaultId,
+        );
+        expect(attachment.claims[DocumentReferenceClaim.ContentData]).toEqual([pdf.toString('base64')]);
+        expect(attachment.claims[DocumentReferenceClaim.ContentHash]).toEqual([cid]);
+        expect(blockchainAdapter).toBeInstanceOf(BlockchainAdapterMem);
+        expect((blockchainAdapter as BlockchainAdapterMem).getConsentAccessBundle(cid)).toEqual({
+          cid,
+          artifactType: ResourceTypesFhirR4.DocumentReference,
+        });
+      }
 
-      const thidSearch = 'bundle-search-docref-hash-001';
-      const searchResp = await invokeExpress(app, {
-        method: 'POST',
-        url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Bundle/_search`,
-        headers: { 'content-type': 'application/json', authorization: 'Bearer demo-token' },
-        body: {
+      const thidSearch = `bundle-search-docref-hash-${storage}`;
+      const searchResp = await post(`${route}/Bundle/_search`, {
           thid: thidSearch,
           body: {
             resourceType: 'Bundle',
@@ -617,18 +816,12 @@ describe('Composition Bundle _search API (integration)', () => {
               },
             ],
           },
-        },
       });
       expect(searchResp.status).toBe(202);
 
       let searchPayload: any;
       for (let i = 0; i < 50; i++) {
-        const pollResp = await invokeExpress(app, {
-          method: 'POST',
-          url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Bundle/_search-response`,
-          headers: { 'content-type': 'application/json' },
-          body: { thid: thidSearch },
-        });
+        const pollResp = await post(`${route}/Bundle/_search-response`, { thid: thidSearch });
         if (pollResp.status === 200) {
           searchPayload = JSON.parse(pollResp.text);
           break;
@@ -641,8 +834,15 @@ describe('Composition Bundle _search API (integration)', () => {
       expect(searchPayload?.data?.[0]?.type).toBe('DocumentReference-search-response-v1.0');
       const matches = extractBundleSearchResources(searchPayload);
       expect(matches).toHaveLength(1);
-      expect(matches[0]?.['DocumentReference.contenthash']).toBe(cid);
+      if (storage === 'historical') {
+        expect(matches[0]?.[DocumentReferenceClaim.ContentHash]).toBe(cid);
+      } else {
+        const metadata = matches[0].meta as { claims: Record<string, string[]> };
+        expect(metadata.claims[DocumentReferenceClaim.ContentHash]).toEqual([cid]);
+        expect(metadata.claims[DocumentReferenceClaim.ContentData]).toBeUndefined();
+      }
     } finally {
+      if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       queueAdapter.stop();
     }
   });

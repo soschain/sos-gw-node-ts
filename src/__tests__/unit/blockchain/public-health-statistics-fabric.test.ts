@@ -30,6 +30,14 @@ describe('Fabric public health statistics boundary', () => {
       await expect(new BlockchainAdapterFabric().registerPublicHealthStatistics?.(
         [mapping], 'animal-care-na-research', 'artifact-sc',
       )).resolves.toEqual({ accepted: 1, txId: transactionId });
+      const humanMapping = { ...mapping, contribution: {
+        ...mapping.contribution,
+        projection: { ...mapping.contribution.projection, subjectKind: 'human' as const, demographics: undefined },
+      } };
+      await expect(new BlockchainAdapterFabric().registerPublicHealthStatistics(
+        [humanMapping], 'health-care-na-research', 'artifact-sc',
+      )).rejects.toThrow('Fabric accepts animal public-health statistics only.');
+      expect(submit).toHaveBeenCalledTimes(1);
       const payload = submit.mock.calls[0][1];
       expect(payload).toEqual({ data: [{
         type: 'PublicHealthStatistic',

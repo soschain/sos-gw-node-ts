@@ -3,6 +3,7 @@
 
 import type { IBlockchainAdapter } from './IBlockchainAdapter';
 import type { ResearchAssetVersionMapping } from '../utils/research-asset-versioning';
+import type { PublicHealthStatisticsCollection } from '../services/PublicHealthStatisticsCollection';
 import type { PublicHealthStatisticLedgerMapping } from '../utils/public-health-statistics';
 
 /**
@@ -14,13 +15,16 @@ import type { PublicHealthStatisticLedgerMapping } from '../utils/public-health-
 export class BlockchainAdapterMulti implements IBlockchainAdapter {
   private readonly discoveryAdapter: IBlockchainAdapter;
   private readonly writeAdapter?: IBlockchainAdapter;
+  private readonly humanStatistics?: Pick<PublicHealthStatisticsCollection, 'register'>;
 
   constructor(params: {
     discoveryAdapter: IBlockchainAdapter;
     writeAdapter?: IBlockchainAdapter;
+    humanStatistics?: Pick<PublicHealthStatisticsCollection, 'register'>;
   }) {
     this.discoveryAdapter = params.discoveryAdapter;
     this.writeAdapter = params.writeAdapter;
+    this.humanStatistics = params.humanStatistics;
   }
 
   public async discoverDidsByHashes(hashes: string[], channel: string, chaincode: string): Promise<(string | undefined)[]> {
@@ -46,13 +50,15 @@ export class BlockchainAdapterMulti implements IBlockchainAdapter {
     channel: string,
     chaincode: string,
   ): Promise<{ accepted: number; txId?: string }> {
-    if (this.writeAdapter?.registerPublicHealthStatistics) {
-      return this.writeAdapter.registerPublicHealthStatistics(mappings, channel, chaincode);
+    if (!mappings.length) return { accepted: 0 };
+    if (mappings.every(({ contribution }) => contribution.projection.subjectKind === 'human')) {
+      return this.humanStatistics ? this.humanStatistics.register(mappings) : { accepted: 0 };
     }
-    if (this.discoveryAdapter.registerPublicHealthStatistics) {
-      return this.discoveryAdapter.registerPublicHealthStatistics(mappings, channel, chaincode);
+    if (!mappings.every(({ contribution }) => contribution.projection.subjectKind === 'animal')) {
+      return { accepted: 0 };
     }
-    return { accepted: 0 };
+    return this.writeAdapter?.registerPublicHealthStatistics?.(mappings, channel, chaincode)
+      ?? { accepted: 0 };
   }
 
   public async registerCidVersionMappings(
