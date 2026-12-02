@@ -3055,7 +3055,7 @@
           "2. Device and Identity Registration"
         ],
         "summary": "Prepare a tenant wallet offer for a registered professional profile",
-        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential.",
+        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential. A supported authorization_code request returns an offer containing server-issued state.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3077,6 +3077,12 @@
                   "credential_configuration_id": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "grant_type": {
+                    "type": "string",
+                    "enum": [
+                      "authorization_code"
+                    ]
                   }
                 }
               }
@@ -3085,7 +3091,7 @@
         },
         "responses": {
           "201": {
-            "description": "Tenant credential offer URL and one-use transaction code"
+            "description": "Tenant credential offer URL and one-use transaction code or an authorization-code credential offer object"
           },
           "400": {
             "description": "Invalid request format"

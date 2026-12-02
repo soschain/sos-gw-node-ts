@@ -336,7 +336,6 @@ it('routes signed external authorization to the exact reviewed wallet configurat
   const clientId = randomUUID();
   const resolveCommand = jest.fn(async (access: { issuer: string; subject: string; clientId: string }, _tenant: unknown) =>
     access.issuer === issuer && access.subject === e.resourceUuid && access.clientId === clientId ? approvedCommand : undefined);
-  const deny = async (): Promise<never> => { throw new Error('External requests must not create pre-authorized offers.'); };
   const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
   const vault = new VaultMemRepository();
   const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
@@ -355,11 +354,16 @@ it('routes signed external authorization to the exact reviewed wallet configurat
       readApproval: async employee => employee.actorDid === employeeDid ? review : undefined },
   });
   const issue = jest.fn(manager.issue.bind(manager));
+  const issuerState = randomUUID();
+  const prepareLaunch = jest.fn(async (_tenant: unknown, command: walletSdk.WalletIssuanceCommand) => {
+    approvedCommand = command;
+    return issuerState;
+  });
   const options = { profile, reviewedIdentity, apiBase: e.httpsBaseUrl, secret: randomBytes(32),
-    store: createMemoryWalletOfferStore(), manager: { begin: deny, reserve: deny, issue },
+    store: createMemoryWalletOfferStore(), manager: { begin: manager.begin.bind(manager), reserve: manager.reserve.bind(manager), issue },
     tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb },
     authorizationCode: {
-      verification, configurationIds: [reviewedIdentity.configurationId], resolveCommand,
+      verification, configurationIds: [reviewedIdentity.configurationId], resolveCommand, prepareLaunch,
       discovery: {
         authorizationServer: { issuer, jwks_uri: jwksUri, authorization_endpoint: issuer + '/authorize',
           token_endpoint: issuer + '/token', pushed_authorization_request_endpoint: issuer + '/par',
@@ -377,10 +381,23 @@ it('routes signed external authorization to the exact reviewed wallet configurat
   try {
     await kms.init();
     await kms.provisionKeys(tenantVaultId);
-    const tenant = { ...reviewedIdentity, tenantVaultId, tenantDid: e.didWeb, authorizationAudience: audience + '/_authorize' };
-    const grant = await manager.begin(tenant, { clientId, presentation: e.resourceUuid });
-    approvedCommand = (await manager.reserve(tenant, grant)).command;
     const app = express().use(express.json()).use(createProfessionalWalletRouter(options));
+    const launchRequest = {client_id: clientId, vp_token: e.resourceUuid, credential_configuration_id: reviewedIdentity.configurationId,
+      grant_type: 'authorization_code'};
+    await request(app).post(path + '/_authorize').send({...launchRequest, issuer_state: 'caller-state'}).expect(400);
+    await request(app).post(path + '/_authorize').send({...launchRequest, credential_configuration_id: profile.configurationId}).expect(403);
+    expect(prepareLaunch).not.toHaveBeenCalled();
+    const launch = await request(app).post(path + '/_authorize').send(launchRequest).expect(201);
+    expect(launch.headers['cache-control']).toBe('no-store');
+    expect(launch.body).toEqual({ credentialOffer: {
+      credential_issuer: audience, credential_configuration_ids: [reviewedIdentity.configurationId],
+      grants: {authorization_code: {authorization_server: issuer, issuer_state: issuerState}},
+    } });
+    expect(prepareLaunch).toHaveBeenCalledWith(
+      expect.objectContaining({tenantDid: e.didWeb, configurationId: reviewedIdentity.configurationId}),
+      approvedCommand,
+    );
+    await request(app).post(path + '/_authorize').send(launchRequest).expect(403);
     const metadata = await request(app).get('/.well-known/openid-credential-issuer' + path).expect(200);
     expect(metadata.body.authorization_servers).toEqual([audience, issuer]);
     expect(metadata.body.credential_configurations_supported[reviewedIdentity.configurationId].scope).toBe(scope);

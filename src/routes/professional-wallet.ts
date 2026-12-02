@@ -36,6 +36,8 @@ export type ProfessionalWalletAuthorizationCode = Readonly<{
     reserveProof(reference: string, ttlSeconds: number): Promise<boolean>;
   }>;
   configurationIds: readonly string[];
+  /** Register the approved command with the external authorization server and return opaque issuer state. */
+  prepareLaunch?(tenant: ProfessionalWalletTenant, command: WalletIssuanceCommand): Promise<string | undefined>;
   /** Trusted authorization-server and protected-resource metadata selected by the host. */
   discovery?: Readonly<{ authorizationServer: unknown; protectedResource: unknown }>;
   resolveCommand(access: Readonly<{ issuer: string; subject: string; clientId: string; tokenId: string; expiresAt: number }>,
@@ -185,8 +187,13 @@ export function createProfessionalWalletRouter(options: {
     },
   });
 
-  if (authorizationCode?.discovery && !Object.hasOwn(issuer, 'createAuthorizationCodeOffer')) {
+  const createAuthorizationCodeOffer = 'createAuthorizationCodeOffer' in issuer
+    && typeof issuer.createAuthorizationCodeOffer === 'function' ? issuer.createAuthorizationCodeOffer : undefined;
+  if (authorizationCode?.discovery && !createAuthorizationCodeOffer) {
     throw new Error('Configured wallet discovery requires an Antifraud SDK with external issuer metadata support.');
+  }
+  if (authorizationCode?.prepareLaunch && !authorizationCode.discovery) {
+    throw new Error('Wallet launch requires validated authorization-server discovery.');
   }
 
   function authorizeOffer(
@@ -199,8 +206,11 @@ export function createProfessionalWalletRouter(options: {
       response.set('Cache-Control', 'no-store');
       if (!request.is('application/json')) return response.status(415).json({ error: 'invalid_request' });
       const body: unknown = request.body;
+      const external = allowConfigurationSelection
+        && hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id', 'grant_type']);
       const fields = hasOnly(body, ['client_id', 'vp_token'])
-        || (allowConfigurationSelection && hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id']));
+        || (allowConfigurationSelection && hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id']))
+        || (external && body.grant_type === 'authorization_code');
       if (!fields || typeof body.client_id !== 'string' || !body.client_id || body.client_id.length > 256
         || typeof body.vp_token !== 'string' || !body.vp_token || body.vp_token.length > 32_768) {
         return response.status(400).json({ error: 'invalid_request' });
@@ -210,11 +220,23 @@ export function createProfessionalWalletRouter(options: {
         (typeof requestedConfiguration !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(requestedConfiguration))) {
         return response.status(400).json({ error: 'invalid_request' });
       }
+      const prepareLaunch = authorizationCode?.prepareLaunch;
+      if (external && (!requestedConfiguration || !externalConfigurations.has(requestedConfiguration)
+        || !prepareLaunch || !createAuthorizationCodeOffer)) {
+        return response.status(403).json({ error: 'access_denied' });
+      }
       try {
         const context = await tenant(requestedConfiguration ?? profile.configurationId);
         if (context) {
           const { command, configurationId } = await prepare(context, { clientId: body.client_id, presentation: body.vp_token });
-          return response.status(201).json(await issuer.prepare(command, configurationId));
+          if (external && prepareLaunch && createAuthorizationCodeOffer && configurationId === requestedConfiguration) {
+            const issuerState = await prepareLaunch(context, command);
+            if (issuerState) {
+              return response.status(201).json({ credentialOffer: createAuthorizationCodeOffer(configurationId, issuerState) });
+            }
+          } else if (!external) {
+            return response.status(201).json(await issuer.prepare(command, configurationId));
+          }
         }
       } catch { /* Never disclose device, evidence or ledger details. */ }
       return response.status(403).json({ error: 'access_denied' });
@@ -227,7 +249,7 @@ export function createProfessionalWalletRouter(options: {
    *   post:
    *     tags: [2. Device and Identity Registration]
    *     summary: Prepare a tenant wallet offer for a registered professional profile
-   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential.
+   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential. A supported authorization_code request returns an offer containing server-issued state.
    *     requestBody:
    *       required: true
    *       content:
@@ -240,8 +262,9 @@ export function createProfessionalWalletRouter(options: {
    *               client_id: { type: string }
    *               vp_token: { type: string }
    *               credential_configuration_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,100}$' }
+   *               grant_type: { type: string, enum: [authorization_code] }
    *     responses:
-   *       '201': { description: Tenant credential offer URL and one-use transaction code }
+   *       '201': { description: Tenant credential offer URL and one-use transaction code or an authorization-code credential offer object }
    *       '400': { description: Invalid request format }
    *       '403': { description: Professional authorization unavailable }
    *       '415': { description: Expected JSON }
