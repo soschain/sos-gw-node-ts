@@ -36,6 +36,8 @@ export type ProfessionalWalletAuthorizationCode = Readonly<{
     reserveProof(reference: string, ttlSeconds: number): Promise<boolean>;
   }>;
   configurationIds: readonly string[];
+  /** Trusted authorization-server and protected-resource metadata selected by the host. */
+  discovery?: Readonly<{ authorizationServer: unknown; protectedResource: unknown }>;
   resolveCommand(access: Readonly<{ issuer: string; subject: string; clientId: string; tokenId: string; expiresAt: number }>,
     tenant: ProfessionalWalletTenant): Promise<WalletIssuanceCommand | undefined>;
 }>;
@@ -153,6 +155,7 @@ export function createProfessionalWalletRouter(options: {
   };
   const externalAuthorization = authorizationCode && {
     verification: authorizationCode.verification,
+    ...(authorizationCode.discovery && { discovery: authorizationCode.discovery }),
     configurationIds: [...externalConfigurations],
     async resolveCommand(access: Parameters<ProfessionalWalletAuthorizationCode['resolveCommand']>[0], configurationId: string) {
       if (!externalConfigurations.has(configurationId)) return undefined;
@@ -181,6 +184,10 @@ export function createProfessionalWalletRouter(options: {
       }
     },
   });
+
+  if (authorizationCode?.discovery && !Object.hasOwn(issuer, 'createAuthorizationCodeOffer')) {
+    throw new Error('Configured wallet discovery requires an Antifraud SDK with external issuer metadata support.');
+  }
 
   function authorizeOffer(
     prepare: (context: ProfessionalWalletTenant, input: WalletProfileProof) => Promise<Readonly<{

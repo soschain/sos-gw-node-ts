@@ -98,9 +98,12 @@ approved reviewed credential configuration IDs. It resolves a newly verified
 token subject and registered OAuth client to the current tenant wallet
 approval. The Gateway passes the resulting command through the same
 employment, reviewed-evidence and wallet key checks used at signing.
-The current integration verifies redemption at the credential endpoint.
-Wallet discovery and initiation through an external authorization server need
-their own configured metadata and acceptance test.
+Supply the host's trusted authorization-server and protected-resource
+metadata snapshots with the authorization-code configuration. The issuer
+validates them before advertising the external server through discovery.
+Credential redemption and discovery are covered locally. Wallet initiation
+requires the hosted authorization server and a launch integration for its
+configured credential offer.
 
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.
