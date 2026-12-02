@@ -87,7 +87,7 @@ describe('native current-state presentation verifier', () => {
 describe('professional wallet issuance authority', () => {
   it('binds a signed registered profile to one tenant and rechecks its current authority at redemption', async () => {
     const fixture = await ledgerFixture();
-    const authority = { actorDid, acr, role: HealthcareActorRoles.GeneralistMedicalPractitioner };
+    const authority = { actorDid, acr, role: HealthcareActorRoles.GeneralistMedicalPractitioner, employeeId: e.resourceUuid };
     const projection = buildProfessionalEmployeeCredential({ actorDid, role: authority.role });
     let licensed = true;
     const verifyRegisteredIdentity = jest.fn<NonNullable<ConstructorParameters<typeof LedgerPresentationVerifier>[0]['verifyRegisteredIdentity']>>(async () => {
@@ -101,7 +101,7 @@ describe('professional wallet issuance authority', () => {
     const request = { tenantDid: e.didWeb, tenantVaultId: e.tenantId, clientId: holder,
       authorizationAudience: audience, presentation: await sign(payload, holderPrivate, holderKey) };
     await expect(verifier.verifyProfessionalWalletEligibility(request)).resolves.toEqual({
-      actorDid, role: authority.role, clientId: holder, presentationId: e.resourceUuid, expiresAt: now + 120,
+      actorDid, role: authority.role, employeeId: authority.employeeId, clientId: holder, presentationId: e.resourceUuid, expiresAt: now + 120,
     });
     expect(verifyRegisteredIdentity).toHaveBeenCalledWith(projection, holder, holderKey,
       expect.objectContaining({ holderVaultId: request.tenantVaultId, tenantDid: request.tenantDid }));

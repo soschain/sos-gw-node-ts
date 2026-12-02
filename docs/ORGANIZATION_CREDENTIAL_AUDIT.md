@@ -23,9 +23,10 @@ The portal prepares the offer through the professional's unlocked profile at
 `/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/wallet/_authorize`.
 The employing tenant serves the offer, issuer metadata, code exchange, nonce
 and credential endpoint. The wallet supplies a signature over the tenant's
-issuer URL and nonce to prove that it controls the key. The tenant rechecks
-the professional's registered device, employment and licence, then signs the
-credential with its own key. The SD-JWT binds to the wallet key and carries
+issuer URL and nonce to prove that it controls the key. The tenant pins the
+employee record, actor, registered device and occupation to the offer. It
+rechecks the binding and active licence before signing and again before
+returning the credential. The SD-JWT binds to the wallet key and carries
 the professional occupation as a selective disclosure. The ICA issues
 organization credentials for admission to the data space.
 

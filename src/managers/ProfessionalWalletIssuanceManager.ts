@@ -22,6 +22,9 @@ export type ProfessionalWalletTenant = Readonly<{
 type WalletAuthorization = Readonly<{
   tenantDid: string;
   clientId: string;
+  employeeId: string;
+  actorDid: string;
+  role: string;
   presentation: string;
   expiresAt: number;
   offered: boolean;
@@ -77,12 +80,12 @@ export class ProfessionalWalletIssuanceManager {
 
   async begin(tenant: ProfessionalWalletTenant, input: { clientId: string; presentation: string }): Promise<string> {
     const { clientId, presentation } = input;
-    const { presentationId, expiresAt } = await this.dependencies.verify({ ...tenant, clientId, presentation });
+    const { presentationId, expiresAt, employeeId, actorDid, role } = await this.dependencies.verify({ ...tenant, clientId, presentation });
     await this.getSigningKeyId(tenant);
     await this.reserveOnce(tenant, 'presentation', `${clientId}:${presentationId}`, expiresAt);
     const reference = randomBytes(32).toString('base64url');
     const { tenantDid, configurationId, vct, authorizationAudience, credentialSigningAlgorithm = 'ES256' } = tenant;
-    await this.write(tenant, reference, { tenantDid, clientId, presentation, expiresAt,
+    await this.write(tenant, reference, { tenantDid, clientId, employeeId, actorDid, role, presentation, expiresAt,
       configurationId, vct, authorizationAudience, credentialSigningAlgorithm, offered: false }, 0);
     return reference;
   }
@@ -105,7 +108,7 @@ export class ProfessionalWalletIssuanceManager {
     const holderKey = validateHolderKey(walletKey);
     const { authorization } = await this.read(tenant, reference);
     if (!authorization.offered) throw new WalletAuthorizationError('Wallet authorization has no reserved offer.');
-    const { role } = await this.dependencies.verify({ ...tenant, clientId: authorization.clientId, presentation: authorization.presentation });
+    await this.assertCurrentEmployment(tenant, authorization);
     const signingKeyId = await this.getSigningKeyId(tenant);
     await this.reserveOnce(tenant, 'sign', reference, authorization.expiresAt);
     if (!await this.dependencies.repository.delete(tenant.tenantVaultId, reference, section())) {
@@ -113,7 +116,7 @@ export class ProfessionalWalletIssuanceManager {
     }
     const issuanceId = `urn:uuid:${randomUUID()}`;
     const issuedAt = this.now();
-    const disclosure = Buffer.from(JSON.stringify([randomBytes(16).toString('base64url'), roleClaim, role])).toString('base64url');
+    const disclosure = Buffer.from(JSON.stringify([randomBytes(16).toString('base64url'), roleClaim, authorization.role])).toString('base64url');
     const credential = await this.dependencies.kms.createCompactJws({
       iss: tenant.tenantDid,
       vct: tenant.vct,
@@ -124,7 +127,17 @@ export class ProfessionalWalletIssuanceManager {
       _sd_alg: 'sha-256',
       _sd: [hash(disclosure).digest('base64url')],
     }, signingKeyId, tenant.tenantVaultId, 'vc_sign', { typ: 'dc+sd-jwt' });
+    await this.assertCurrentEmployment(tenant, authorization);
     return { issuanceId, credential: `${credential}~${disclosure}~` };
+  }
+
+  private async assertCurrentEmployment(tenant: ProfessionalWalletTenant, authorization: WalletAuthorization) {
+    const { clientId, presentation, employeeId, actorDid, role } = authorization;
+    const current = await this.dependencies.verify({ ...tenant, clientId, presentation }).catch(() => undefined);
+    if (!current || authorization.expiresAt <= this.now() || current.clientId !== clientId
+      || current.employeeId !== employeeId || current.actorDid !== actorDid || current.role !== role) {
+      throw new WalletAuthorizationError('Professional wallet employment is no longer authorized.');
+    }
   }
 
   private async getSigningKeyId(tenant: ProfessionalWalletTenant): Promise<string> {
@@ -143,7 +156,7 @@ export class ProfessionalWalletIssuanceManager {
       : undefined;
     if (!document || document.status !== 'active') throw new WalletAuthorizationError('Wallet authorization is unavailable.');
     const authorization = await this.dependencies.kms.unprotectConfidentialData<WalletAuthorization>(document, tenant.tenantVaultId);
-    if (!authorization || authorization.expiresAt <= this.now()
+    if (!authorization?.employeeId || !authorization.actorDid || !authorization.role || authorization.expiresAt <= this.now()
       || authorization.tenantDid !== tenant.tenantDid || authorization.configurationId !== tenant.configurationId
       || (authorization.credentialSigningAlgorithm ?? 'ES256') !== (tenant.credentialSigningAlgorithm ?? 'ES256')
       || authorization.vct !== tenant.vct || authorization.authorizationAudience !== tenant.authorizationAudience) {
