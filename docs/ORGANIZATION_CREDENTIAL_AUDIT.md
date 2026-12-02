@@ -46,6 +46,19 @@ credential continues to use the tenant algorithm advertised by its profile.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
 
+When the host supplies reviewed employer identity, issuer discovery advertises
+a separate configuration. The backend selects its exact
+`credential_configuration_id` on the same `_authorize` route. The host resolves
+the verified employment and registered wallet to a current authorized identity
+review. Only approved `givenName`, `familyName` and `name` can appear as
+selective disclosures. The employee-managed `alternateName` stays in the
+profile. The protected offer pins a digest of the evidence revision, reviewed
+values and RFC 7638 thumbprint of the enrolled wallet key. Before and after
+signing, the gateway checks current employment and approval against that
+digest. The credential endpoint verifies the wallet's possession proof.
+Enabling this configuration requires the host's authoritative employee-to-review
+and wallet-enrollment mapping.
+
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.
 

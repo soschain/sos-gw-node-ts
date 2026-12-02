@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Let a configured tenant issue a reviewed employer identity SD-JWT through
+  the existing professional wallet offer and credential endpoints. Recheck
+  approved names, active employment and the enrolled wallet key at signing.
+
 - Bind each professional wallet offer to the exact employment record, actor,
   device and occupation checked when it was prepared. Recheck that binding
   before signing and before returning the employer-signed credential.
