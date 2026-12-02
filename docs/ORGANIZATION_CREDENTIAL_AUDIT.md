@@ -46,6 +46,19 @@ credential continues to use the tenant algorithm advertised by its profile.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
 
+For certificate-backed ES256 SD-JWT issuance, set
+`PROFESSIONAL_WALLET_ISSUER_CERTIFICATES_JSON` with a leaf-first
+`certificateChain` array and a separate `trustAnchor`. Supply each certificate
+as standard base64 DER. Have the approved issuer authority certify the public
+half of the tenant's `vc_sign` key for the advertised HTTPS hostname. The
+Gateway checks the chain to the configured anchor and confirms the leaf still
+matches the tenant signing key at authorization and redemption. The SD-JWT
+uses the advertised HTTPS issuer URL and carries the leaf and intermediate
+certificates in `x5c`. Its expiry cannot outlast the chain. Keep the tenant
+private signing key in the existing Gateway key custody and configure verifier
+trust independently. When the HTTPS issuer identity changes, obtain a new
+offer. [OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0-final.html#name-issuer-identification-and-k)
+
 When the host supplies reviewed employer identity, issuer discovery advertises
 a separate configuration. The backend selects its exact
 `credential_configuration_id` on the same `_authorize` route. The host resolves

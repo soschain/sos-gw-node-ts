@@ -4,6 +4,7 @@ import { Router, type RequestHandler } from 'express';
 import { type ProfessionalCredentialSigningAlgorithm, type ProfessionalWalletIssuanceManager, type ProfessionalWalletTenant, WalletAuthorizationError } from '../managers/ProfessionalWalletIssuanceManager';
 import type { ITenantsManager } from '../managers/ITenantsManager';
 import { getTenantVaultId } from '../utils/tenant';
+import { validateProfessionalWalletIssuerCertificate } from '../utils/professional-wallet-certificate';
 
 type WalletProfile = Readonly<{
   tenantId: string;
@@ -69,13 +70,15 @@ export function readProfessionalWalletProfile(environment: NodeJS.ProcessEnv) {
   const profileJson = environment.PROFESSIONAL_WALLET_PROFILE_JSON;
   const encodedSecret = environment.PROFESSIONAL_WALLET_OFFER_SECRET;
   const publicOrigin = environment.PROFESSIONAL_WALLET_PUBLIC_ORIGIN;
-  if (!profileJson && !encodedSecret && !publicOrigin) return undefined;
+  const certificatesJson = environment.PROFESSIONAL_WALLET_ISSUER_CERTIFICATES_JSON;
+  if (!profileJson && !encodedSecret && !publicOrigin && !certificatesJson) return undefined;
   const profile: unknown = JSON.parse(profileJson || 'null');
   const secret = Buffer.from(encodedSecret ?? '', 'base64url');
   if (!isProfile(profile) || secret.length < 32 || secret.toString('base64url') !== encodedSecret) {
     throw new Error('Invalid professional wallet issuer configuration.');
   }
-  return { profile, secret, publicOrigin };
+  const issuerCertificates: unknown = certificatesJson ? JSON.parse(certificatesJson) : undefined;
+  return { profile, secret, publicOrigin, issuerCertificates };
 }
 
 function hasOnly(body: unknown, names: string[]): body is Record<string, unknown> {
@@ -88,6 +91,7 @@ export function createProfessionalWalletRouter(options: {
   apiBase: string;
   publicOrigin?: string;
   secret: Uint8Array;
+  issuerCertificates?: unknown;
   store: WalletOfferStore;
   manager: Pick<ProfessionalWalletIssuanceManager, 'begin' | 'reserve' | 'issue'>;
   proofOfAge?: AgeCredentialIssuer;
@@ -123,13 +127,19 @@ export function createProfessionalWalletRouter(options: {
   const ageAction = root + '/_authorize-proof-of-age';
   const ageAudience = new URL(ageAction, apiOrigin).href;
   const credentialIssuer = new URL(root, publicOrigin).href;
+  const issuerCertificate = options.issuerCertificates === undefined ? undefined
+    : validateProfessionalWalletIssuerCertificate(options.issuerCertificates, credentialIssuer);
+  if (issuerCertificate && profiles.every(selected => selected.credentialSigningAlgorithm === 'ML-DSA-65')) {
+    throw new Error('Professional wallet issuer certificates require an ES256 credential configuration.');
+  }
   async function tenant(configurationId: string): Promise<ProfessionalWalletTenant | undefined> {
     const selected = professionalProfiles.get(configurationId);
     if (!selected) return undefined;
     const tenantDid = await tenants.getTenantDid(tenantVaultId);
     if (!tenantDid || !await tenants.isTenantOperational(tenantVaultId)) return undefined;
+    const credentialSigningAlgorithm = selected.credentialSigningAlgorithm ?? 'ES256';
     return { tenantVaultId, tenantDid, authorizationAudience, configurationId, vct: selected.vct,
-      credentialSigningAlgorithm: selected.credentialSigningAlgorithm ?? 'ES256' };
+      credentialSigningAlgorithm, ...(issuerCertificate && credentialSigningAlgorithm === 'ES256' && { issuerCertificate }) };
   }
 
   const externalConfigurations = new Set(authorizationCode?.configurationIds);

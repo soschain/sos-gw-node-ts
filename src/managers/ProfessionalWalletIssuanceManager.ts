@@ -11,6 +11,7 @@ import type { IVaultRepository } from '../database/repositories/vault/vault.repo
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { LedgerPresentationVerifier } from '../services/LedgerPresentationVerifier';
 import { getEnvSectionId } from '../utils/section-env';
+import type { ProfessionalWalletIssuerCertificate } from '../utils/professional-wallet-certificate';
 
 export type ProfessionalCredentialSigningAlgorithm = 'ES256' | 'ML-DSA-65';
 
@@ -21,6 +22,7 @@ export type ProfessionalWalletTenant = Readonly<{
   configurationId: string;
   vct: string;
   credentialSigningAlgorithm?: ProfessionalCredentialSigningAlgorithm;
+  issuerCertificate?: ProfessionalWalletIssuerCertificate;
 }>;
 
 type RegisteredEmployee = Readonly<{
@@ -71,6 +73,7 @@ type WalletAuthorization = Readonly<{
   configurationId: string;
   vct: string;
   credentialSigningAlgorithm?: ProfessionalCredentialSigningAlgorithm;
+  credentialIssuer?: string;
   authorizationAudience: string;
 }>;
 
@@ -114,7 +117,8 @@ export class WalletAuthorizationError extends Error {}
 export class ProfessionalWalletIssuanceManager {
   constructor(private readonly dependencies: {
     repository: Pick<IVaultRepository, 'get' | 'put' | 'delete'>;
-    kms: Pick<IKmsService, 'protectConfidentialData' | 'unprotectConfidentialData' | 'getPublicVerificationKey' | 'createCompactJws'>;
+    kms: Pick<IKmsService, 'protectConfidentialData' | 'unprotectConfidentialData' | 'getPublicVerificationKey'
+      | 'createCompactJws' | 'createCompactJwsFromEncodedPayload'>;
     replay: IReplayProtectionStore;
     verify: LedgerPresentationVerifier['verifyProfessionalWalletEligibility'];
     reviewedIdentity?: EmployerIdentityWalletApproval;
@@ -129,9 +133,10 @@ export class ProfessionalWalletIssuanceManager {
     await this.getSigningKeyId(tenant);
     await this.reserveOnce(tenant, 'presentation', `${clientId}:${presentationId}`, expiresAt);
     const reference = randomBytes(32).toString('base64url');
-    const { tenantDid, configurationId, vct, authorizationAudience, credentialSigningAlgorithm = 'ES256' } = tenant;
+    const { tenantDid, configurationId, vct, authorizationAudience, credentialSigningAlgorithm = 'ES256', issuerCertificate } = tenant;
     await this.write(tenant, reference, { tenantDid, clientId, employeeId, actorDid, role, presentation, expiresAt,
       configurationId, vct, authorizationAudience, credentialSigningAlgorithm, offered: false,
+      ...(issuerCertificate && { credentialIssuer: issuerCertificate.issuer }),
       ...(reviewed && { reviewedApprovalDigest: reviewed.digest }),
     }, 0);
     return reference;
@@ -167,16 +172,23 @@ export class ProfessionalWalletIssuanceManager {
     const claims = reviewed?.claims ?? [[roleClaim, authorization.role]];
     const disclosures = claims.map(([name, value]) =>
       Buffer.from(JSON.stringify([randomBytes(16).toString('base64url'), name, value])).toString('base64url'));
-    const credential = await this.dependencies.kms.createCompactJws({
-      iss: tenant.tenantDid,
+    const certificate = tenant.issuerCertificate;
+    const payload = {
+      iss: certificate?.issuer ?? tenant.tenantDid,
       vct: tenant.vct,
       iat: issuedAt,
-      exp: Math.min(issuedAt + 300, reviewed?.expiresAt ?? Number.POSITIVE_INFINITY),
+      exp: Math.min(issuedAt + 300, reviewed?.expiresAt ?? Infinity, certificate?.validUntil ?? Infinity),
       jti: issuanceId,
       cnf: { jwk: holderKey },
       _sd_alg: 'sha-256',
       _sd: disclosures.map(disclosure => hash(disclosure).digest('base64url')),
-    }, signingKeyId, tenant.tenantVaultId, 'vc_sign', { typ: 'dc+sd-jwt' });
+    };
+    const credential = certificate
+      ? await this.dependencies.kms.createCompactJwsFromEncodedPayload!(
+        Buffer.from(JSON.stringify(payload)).toString('base64url'), signingKeyId, tenant.tenantVaultId, 'vc_sign',
+        { typ: 'dc+sd-jwt', x5c: certificate.x5c },
+      )
+      : await this.dependencies.kms.createCompactJws(payload, signingKeyId, tenant.tenantVaultId, 'vc_sign', { typ: 'dc+sd-jwt' });
     await this.assertCurrentEmployment(tenant, authorization);
     await this.currentReviewedApproval(tenant, authorization, holderKey);
     return { issuanceId, credential: `${credential}~${disclosures.join('~')}~` };
@@ -268,6 +280,15 @@ export class ProfessionalWalletIssuanceManager {
       tenant.tenantVaultId, algorithm === 'ES256' ? algorithm : undefined, 'vc_sign',
     );
     if (!key?.kid || !('alg' in key) || key.alg !== algorithm) throw new Error('Tenant wallet credential signing key is unavailable.');
+    const certificate = tenant.issuerCertificate;
+    if (certificate) {
+      const now = this.now();
+      if (algorithm !== 'ES256' || !this.dependencies.kms.createCompactJwsFromEncodedPayload
+        || now < certificate.validFrom || now >= certificate.validUntil
+        || !certificate.publicKey.equals(createPublicKey({ key, format: 'jwk' }))) {
+        throw new WalletAuthorizationError('The issuer certificate does not match the current tenant wallet key or validity period.');
+      }
+    }
     return key.kid;
   }
 
@@ -279,6 +300,7 @@ export class ProfessionalWalletIssuanceManager {
     const authorization = await this.dependencies.kms.unprotectConfidentialData<WalletAuthorization>(document, tenant.tenantVaultId);
     if (!authorization?.employeeId || !authorization.actorDid || !authorization.role || authorization.expiresAt <= this.now()
       || authorization.tenantDid !== tenant.tenantDid || authorization.configurationId !== tenant.configurationId
+      || authorization.credentialIssuer !== tenant.issuerCertificate?.issuer
       || (authorization.credentialSigningAlgorithm ?? 'ES256') !== (tenant.credentialSigningAlgorithm ?? 'ES256')
       || authorization.vct !== tenant.vct || authorization.authorizationAudience !== tenant.authorizationAudience) {
       throw new WalletAuthorizationError('Wallet authorization is unavailable.');

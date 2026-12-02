@@ -103,6 +103,16 @@ export class DemoKmsService implements IKmsService {
     return this._realKmsService.createCompactJws(payload, signerKid, signerVaultId, purpose, protectedHeader);
   }
 
+  async createCompactJwsFromEncodedPayload(
+    encodedPayload: string, signerKid: string, signerVaultId: string, purpose?: SigningPurpose,
+    protectedHeader?: Readonly<Record<string, unknown>>,
+  ): Promise<string> {
+    if (!this._realKmsService.createCompactJwsFromEncodedPayload) {
+      throw new Error('Encoded compact JWS signing is unavailable.');
+    }
+    return this._realKmsService.createCompactJwsFromEncodedPayload(encodedPayload, signerKid, signerVaultId, purpose, protectedHeader);
+  }
+
   // --- SIMULATED METHODS (Communication Bypass) ---
 
   // These methods override the real KMS behavior to allow for simple, unencrypted

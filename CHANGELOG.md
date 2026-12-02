@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Sign configured ES256 wallet credentials with the tenant key and its
+  validated issuer certificate chain. Bind the offer to the HTTPS issuer
+  and keep the trust anchor out of the issued credential.
+
 - Load the operator's authorization-code provider at Gateway startup for
   the configured tenant's reviewed employer wallet credentials.
 - Verify authorization-code wallet redemption for reviewed human-care

@@ -7,7 +7,13 @@
 // 4. Prepare authorization-code offers in the human-care and veterinary profiles. A DPoP-bound
 // token redeems only its reviewed configuration and resolves through the exact registered wallet.
 // The tenant signs the resulting SD-JWT. Its authorized disclosure preserves source provenance.
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+// 5. Redeem with the public certificate for the tenant key. Reject a certificate for a different
+// key before launching an offer. The trust anchor remains outside the credential.
+import { execFileSync } from 'node:child_process';
+import { createHash, createPublicKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from 'jose';
 import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
@@ -31,6 +37,27 @@ import { AdapterCryptoSdkNode } from '../../gdc-backend-utils-node/adapters/node
 import { KmsService } from '../../services/KmsService';
 import { TenantsCacheManager } from '../../managers/TenantsCacheManager';
 import { getTenantVaultId } from '../../utils/tenant';
+
+function issueTestWalletCertificates(hostname: string, ...publicKeys: JsonWebKey[]) {
+  const directory = mkdtempSync(join(tmpdir(), 'wallet-issuer-certificate-'));
+  const openssl = (...args: string[]) => execFileSync('openssl', args, { cwd: directory, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    openssl('req', '-new', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
+      '-subj', '/CN=Wallet test trust anchor', '-addext', 'basicConstraints=critical,CA:TRUE',
+      '-days', '1', '-keyout', 'ca.key', '-out', 'ca.pem');
+    const trustAnchor = openssl('x509', '-in', 'ca.pem', '-outform', 'DER').toString('base64');
+    writeFileSync(join(directory, 'issuer.ext'), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectAltName=DNS:${hostname}\n`);
+    return publicKeys.map((jwk, index) => {
+      writeFileSync(join(directory, 'tenant.pem'), createPublicKey({ key: jwk, format: 'jwk' }).export({ type: 'spki', format: 'pem' }));
+      const leaf = openssl('x509', '-new', '-force_pubkey', 'tenant.pem', '-CA', 'ca.pem', '-CAkey', 'ca.key',
+        '-subj', '/CN=Wallet test credential issuer', '-extfile', 'issuer.ext', '-set_serial', String(index + 1),
+        '-days', '1', '-outform', 'DER');
+      return { certificateChain: [leaf.toString('base64')], trustAnchor };
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
 
 it('publishes an offer and OpenID metadata only at its configured tenant', async () => {
   const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
@@ -309,6 +336,7 @@ it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s th
 
 it.each([
   ['identity', 'health-care', 'EU', HealthcareActorRoles.GeneralistMedicalPractitioner],
+  ['identity', 'health-tech', 'CA-BC', HealthcareActorRoles.Paramedic],
   ['qualification', 'animal-care', 'CA-BC', HealthcareActorRoles.Veterinarian],
 ] as const)('redeems a reviewed %s authorization-code offer for %s', async (kind, sector, jurisdiction, role) => {
   const profile = { tenantId: e.tenantId, jurisdiction, sector,
@@ -403,9 +431,23 @@ it.each([
   try {
     await kms.init();
     await kms.provisionKeys(tenantVaultId);
-    const app = express().use(express.json()).use(createProfessionalWalletRouter(options));
+    const tenantKey = await kms.getPublicVerificationKey(tenantVaultId, 'ES256', 'vc_sign');
+    if (!tenantKey) throw new Error('Missing tenant wallet signing key');
+    const [issuerCertificates, unrelatedCertificates] = issueTestWalletCertificates(
+      new URL(audience).hostname, tenantKey, holderJwk,
+    );
+    expect(() => createProfessionalWalletRouter({
+      ...options, issuerCertificates: {
+        ...issuerCertificates, certificateChain: [...issuerCertificates.certificateChain, issuerCertificates.trustAnchor],
+      },
+    })).toThrow(/trust anchor must remain outside/i);
+    const certifiedOptions = { ...options, issuerCertificates };
+    const app = express().use(express.json()).use(createProfessionalWalletRouter(certifiedOptions));
     const launchRequest = {client_id: clientId, vp_token: e.resourceUuid, credential_configuration_id: requested.configurationId,
       grant_type: 'authorization_code'};
+    const wrongIssuerOptions = { ...options, issuerCertificates: unrelatedCertificates };
+    const wrongIssuerApp = express().use(express.json()).use(createProfessionalWalletRouter(wrongIssuerOptions));
+    await request(wrongIssuerApp).post(path + '/_authorize').send(launchRequest).expect(403);
     await request(app).post(path + '/_authorize').send({...launchRequest, issuer_state: 'caller-state'}).expect(400);
     await request(app).post(path + '/_authorize').send({...launchRequest, credential_configuration_id: profile.configurationId}).expect(403);
     expect(prepareLaunch).not.toHaveBeenCalled();
@@ -443,10 +485,11 @@ it.each([
     const accepted = await redeem();
     expect(accepted.status).toBe(200);
     const [credential, disclosure] = accepted.body.credentials[0].credential.split('~');
-    const key = await kms.getPublicVerificationKey(tenantVaultId, 'ES256', 'vc_sign');
-    const { payload } = await jwtVerify(credential, await importJWK(key as Parameters<typeof importJWK>[0]), {
-      issuer: e.didWeb, algorithms: ['ES256'], typ: 'dc+sd-jwt',
+    const leaf = new X509Certificate(Buffer.from(issuerCertificates.certificateChain[0], 'base64'));
+    const { payload, protectedHeader } = await jwtVerify(credential, leaf.publicKey, {
+      issuer: audience, algorithms: ['ES256'], typ: 'dc+sd-jwt',
     });
+    expect(protectedHeader.x5c).toEqual(issuerCertificates.certificateChain);
     expect(payload).toMatchObject({ vct: requested.vct, cnf: { jwk: holderJwk },
       _sd: [createHash('sha256').update(disclosure).digest('base64url')] });
     const disclosed = JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1);
