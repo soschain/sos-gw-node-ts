@@ -4,6 +4,9 @@
 // The manager uses encrypted test storage and never accepts browser-supplied evidence. Employer identity
 // uses the same exchange and only returns approved names to the enrolled wallet key. A qualification uses the
 // same protocol, must carry verified source issuer provenance and fails after a proof revision.
+// 4. Prepare authorization-code offers in the human-care and veterinary profiles. A DPoP-bound
+// token redeems only its reviewed configuration and resolves through the exact registered wallet.
+// The tenant signs the resulting SD-JWT. Its authorized disclosure preserves source provenance.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from 'jose';
 import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
@@ -304,10 +307,17 @@ it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s th
 });
 
 
-it('routes signed external authorization to the exact reviewed wallet configuration', async () => {
-  const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
+it.each([
+  ['identity', 'health-care', 'EU', HealthcareActorRoles.GeneralistMedicalPractitioner],
+  ['qualification', 'animal-care', 'CA-BC', HealthcareActorRoles.Veterinarian],
+] as const)('redeems a reviewed %s authorization-code offer for %s', async (kind, sector, jurisdiction, role) => {
+  const profile = { tenantId: e.tenantId, jurisdiction, sector,
     configurationId: 'occupation', vct: `${e.httpsBaseUrl}/types/occupation` };
   const reviewedIdentity = { configurationId: 'reviewed-employer-identity', vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
+  const reviewedQualification = { configurationId: 'reviewed-employer-qualification',
+    vct: `${e.httpsBaseUrl}/types/reviewed-employer-qualification` };
+  const requested = kind === 'identity' ? reviewedIdentity : reviewedQualification;
+  const other = kind === 'identity' ? reviewedQualification : reviewedIdentity;
   const path = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
   const issuer = e.httpsBaseUrl + '/authorization/realm';
   const jwksUri = e.httpsBaseUrl + '/authorization/jwks';
@@ -334,8 +344,9 @@ it('routes signed external authorization to the exact reviewed wallet configurat
   };
   let approvedCommand: walletSdk.WalletIssuanceCommand | undefined;
   const clientId = randomUUID();
-  const resolveCommand = jest.fn(async (access: { issuer: string; subject: string; clientId: string }, _tenant: unknown) =>
-    access.issuer === issuer && access.subject === e.resourceUuid && access.clientId === clientId ? approvedCommand : undefined);
+  const resolveCommand = jest.fn(async (access: { issuer: string; subject: string; clientId: string }, tenant: { configurationId: string }) =>
+    access.issuer === issuer && access.subject === e.resourceUuid && access.clientId === clientId
+      && tenant.configurationId === requested.configurationId ? approvedCommand : undefined);
   const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
   const vault = new VaultMemRepository();
   const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
@@ -343,15 +354,26 @@ it('routes signed external authorization to the exact reviewed wallet configurat
     es256CredentialTenantVaultId: tenantVaultId,
   });
   const employeeDid = e.didWeb + ':employee';
-  const review = { revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(holderJwk),
-    claims: { [SchemaOrgPersonClaim.GivenName]: 'Review' } };
+  const review = { revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(holderJwk) };
+  const sourceIssuer = { organizationReference: e.httpsBaseUrl + '/issuer', legalIdentifier: e.resourceUuid, jurisdiction };
+  const proofReference = e.httpsBaseUrl + '/protected-qualification-proof';
+  const qualification: ProfessionalQualification = {
+    id: e.resourceUuid, subjectReference: employeeDid, type: QualificationType.Certificate,
+    identifier: { value: e.resourceUuid }, code: { system: e.httpsBaseUrl + '/example-codes', code: 'example-certificate' },
+    issuer: sourceIssuer, lifecycleStatus: QualificationLifecycleStatus.Active,
+    proofs: [{ ...sourceIssuer, id: e.resourceUuid, authorityKind: QualificationAuthorityKind.QualificationIssuer,
+      verificationStatus: QualificationVerificationStatus.Verified, verifiedAt: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString(), proofReference }],
+  };
   const manager = new ProfessionalWalletIssuanceManager({
     repository: vault, kms, replay: new ReplayProtectionStoreMem(),
     verify: async input => ({ actorDid: employeeDid, employeeId: e.resourceUuid,
-      role: HealthcareActorRoles.GeneralistMedicalPractitioner, clientId: input.clientId,
+      role, clientId: input.clientId,
       expiresAt: Math.floor(Date.now() / 1000) + 60, presentationId: input.presentation }),
     reviewedIdentity: { configurationId: reviewedIdentity.configurationId,
-      readApproval: async employee => employee.actorDid === employeeDid ? review : undefined },
+      readApproval: async employee => employee.actorDid === employeeDid
+        ? { ...review, claims: { [SchemaOrgPersonClaim.GivenName]: 'Review' } } : undefined },
+    reviewedQualification: { configurationId: reviewedQualification.configurationId,
+      readApproval: async employee => employee.actorDid === employeeDid ? { ...review, qualification } : undefined },
   });
   const issue = jest.fn(manager.issue.bind(manager));
   const issuerState = randomUUID();
@@ -359,11 +381,11 @@ it('routes signed external authorization to the exact reviewed wallet configurat
     approvedCommand = command;
     return issuerState;
   });
-  const options = { profile, reviewedIdentity, apiBase: e.httpsBaseUrl, secret: randomBytes(32),
+  const options = { profile, reviewedIdentity, reviewedQualification, apiBase: e.httpsBaseUrl, secret: randomBytes(32),
     store: createMemoryWalletOfferStore(), manager: { begin: manager.begin.bind(manager), reserve: manager.reserve.bind(manager), issue },
     tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb },
     authorizationCode: {
-      verification, configurationIds: [reviewedIdentity.configurationId], resolveCommand, prepareLaunch,
+      verification, configurationIds: [reviewedIdentity.configurationId, reviewedQualification.configurationId], resolveCommand, prepareLaunch,
       discovery: {
         authorizationServer: { issuer, jwks_uri: jwksUri, authorization_endpoint: issuer + '/authorize',
           token_endpoint: issuer + '/token', pushed_authorization_request_endpoint: issuer + '/par',
@@ -382,7 +404,7 @@ it('routes signed external authorization to the exact reviewed wallet configurat
     await kms.init();
     await kms.provisionKeys(tenantVaultId);
     const app = express().use(express.json()).use(createProfessionalWalletRouter(options));
-    const launchRequest = {client_id: clientId, vp_token: e.resourceUuid, credential_configuration_id: reviewedIdentity.configurationId,
+    const launchRequest = {client_id: clientId, vp_token: e.resourceUuid, credential_configuration_id: requested.configurationId,
       grant_type: 'authorization_code'};
     await request(app).post(path + '/_authorize').send({...launchRequest, issuer_state: 'caller-state'}).expect(400);
     await request(app).post(path + '/_authorize').send({...launchRequest, credential_configuration_id: profile.configurationId}).expect(403);
@@ -390,24 +412,24 @@ it('routes signed external authorization to the exact reviewed wallet configurat
     const launch = await request(app).post(path + '/_authorize').send(launchRequest).expect(201);
     expect(launch.headers['cache-control']).toBe('no-store');
     expect(launch.body).toEqual({ credentialOffer: {
-      credential_issuer: audience, credential_configuration_ids: [reviewedIdentity.configurationId],
+      credential_issuer: audience, credential_configuration_ids: [requested.configurationId],
       grants: {authorization_code: {authorization_server: issuer, issuer_state: issuerState}},
     } });
     expect(prepareLaunch).toHaveBeenCalledWith(
-      expect.objectContaining({tenantDid: e.didWeb, configurationId: reviewedIdentity.configurationId}),
+      expect.objectContaining({tenantDid: e.didWeb, configurationId: requested.configurationId}),
       approvedCommand,
     );
     await request(app).post(path + '/_authorize').send(launchRequest).expect(403);
     const metadata = await request(app).get('/.well-known/openid-credential-issuer' + path).expect(200);
     expect(metadata.body.authorization_servers).toEqual([audience, issuer]);
-    expect(metadata.body.credential_configurations_supported[reviewedIdentity.configurationId].scope).toBe(scope);
+    expect(metadata.body.credential_configurations_supported[requested.configurationId].scope).toBe(scope);
     const { body: nonce } = await request(app).post(path + '/nonce').expect(200);
     const token = await new SignJWT({ scope, client_id: clientId, cnf: { jkt: await calculateJwkThumbprint(holderJwk) } })
       .setIssuer(issuer).setSubject(e.resourceUuid).setAudience(audience).setJti(randomUUID()).setIssuedAt().setExpirationTime('5m')
       .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: issuerJwk.kid }).sign(tokenKey.privateKey);
     const proof = await new SignJWT({ nonce: nonce.c_nonce }).setAudience(audience).setIssuedAt()
       .setProtectedHeader({ alg: 'ES256', typ: 'openid4vci-proof+jwt', jwk: holderJwk }).sign(holder.privateKey);
-    const redeem = async (target = endpoint, configurationId = reviewedIdentity.configurationId) => {
+    const redeem = async (target = endpoint, configurationId = requested.configurationId) => {
       const dpop = await new SignJWT({ htu: target, htm: 'POST', ath: createHash('sha256').update(token).digest('base64url') })
         .setIssuedAt().setJti(randomUUID()).setProtectedHeader({ alg: 'ES256', typ: 'dpop+jwt', jwk: holderJwk }).sign(holder.privateKey);
       return request(app).post(path + '/credential').set('Authorization', `DPoP ${token}`).set('DPoP', dpop)
@@ -416,6 +438,8 @@ it('routes signed external authorization to the exact reviewed wallet configurat
     expect((await redeem(endpoint + '-wrong')).status).toBe(401);
     expect((await redeem(endpoint, profile.configurationId)).status).toBe(400);
     expect(resolveCommand).not.toHaveBeenCalled();
+    expect((await redeem(endpoint, other.configurationId)).status).toBe(400);
+    expect(issue).not.toHaveBeenCalled();
     const accepted = await redeem();
     expect(accepted.status).toBe(200);
     const [credential, disclosure] = accepted.body.credentials[0].credential.split('~');
@@ -423,11 +447,19 @@ it('routes signed external authorization to the exact reviewed wallet configurat
     const { payload } = await jwtVerify(credential, await importJWK(key as Parameters<typeof importJWK>[0]), {
       issuer: e.didWeb, algorithms: ['ES256'], typ: 'dc+sd-jwt',
     });
-    expect(payload).toMatchObject({ vct: reviewedIdentity.vct, cnf: { jwk: holderJwk },
+    expect(payload).toMatchObject({ vct: requested.vct, cnf: { jwk: holderJwk },
       _sd: [createHash('sha256').update(disclosure).digest('base64url')] });
-    expect(JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1)).toEqual(['givenName', 'Review']);
+    const disclosed = JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1);
+    if (kind === 'identity') {
+      expect(disclosed).toEqual(['givenName', 'Review']);
+    } else {
+      expect(disclosed[0]).toBe('hasCredential');
+      expect(disclosed[1]).toMatchObject({ '@type': 'EducationalOccupationalCredential',
+        credentialCategory: QualificationType.Certificate, publisher: { '@id': sourceIssuer.organizationReference } });
+      expect(JSON.stringify(disclosed)).not.toContain(proofReference);
+    }
     expect(resolveCommand).toHaveBeenCalledWith(expect.objectContaining({ issuer, subject: e.resourceUuid, clientId }),
-      expect.objectContaining({ tenantDid: e.didWeb, configurationId: reviewedIdentity.configurationId }));
+      expect.objectContaining({ tenantDid: e.didWeb, configurationId: requested.configurationId }));
     expect(issue).toHaveBeenCalledWith(expect.objectContaining({ tenantDid: e.didWeb }), approvedCommand, holderJwk);
     expect((await redeem()).status).toBe(400);
     expect(issue).toHaveBeenCalledTimes(1);

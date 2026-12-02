@@ -2,6 +2,8 @@
 
 - Load the operator's authorization-code provider at Gateway startup for
   the configured tenant's reviewed employer wallet credentials.
+- Verify authorization-code wallet redemption for reviewed human-care
+  identity and veterinary qualification, including configuration isolation.
 
 - Prepare an authorization-code offer from the verified employee wallet
   route after the trusted authorization server registers the approval.
