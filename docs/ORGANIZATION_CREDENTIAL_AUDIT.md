@@ -46,6 +46,26 @@ credential continues to use the tenant algorithm advertised by its profile.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
 
+For OpenID4VP, configure `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL` with
+the protected HTTPS verifier API. If the wallet fetches request objects from
+a separate origin, set `PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN` to
+that HTTPS origin. Enable an ES256 reviewed credential with an issuer
+certificate chain. The verifier must have the authorized relying-party
+certificate and the tenant issuer's trust chain.
+
+The application's backend posts a fresh registered-profile proof to the
+tenant wallet `_present` route with the reviewed credential configuration
+ID. A successful start returns a wallet request and an opaque Gateway
+reference. The next call includes this reference and a fresh proof from the
+same profile. The Gateway checks current employment and review, uses the
+enrolled wallet key and the server-owned challenge to check the verifier
+result, and consumes the transaction before returning a terminal status. The
+transaction requests holder binding and the credential type and expires
+within five minutes.
+The application receives the status and does not receive the external
+presentation or its disclosures. See the shared wallet examples in
+`docs/openapi-examples/core-flow-examples.json`.
+
 For certificate-backed ES256 SD-JWT issuance, set
 `PROFESSIONAL_WALLET_ISSUER_CERTIFICATES_JSON` with a leaf-first
 `certificateChain` array and a separate `trustAnchor`. Supply each certificate

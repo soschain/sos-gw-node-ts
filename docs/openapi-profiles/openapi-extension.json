@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-02T11:02:01.741Z",
+    "x-profile-generated-at": "2026-12-02T23:28:38.561Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -3098,6 +3098,70 @@
           },
           "403": {
             "description": "Professional authorization unavailable"
+          },
+          "415": {
+            "description": "Expected JSON"
+          }
+        },
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/wallet/_present": {
+      "post": {
+        "tags": [
+          "2. Device and Identity Registration"
+        ],
+        "summary": "Start or check a reviewed professional wallet presentation",
+        "description": "A fresh registered-profile proof targets this exact endpoint. The first call returns the wallet request and a Gateway reference. Each check submits that reference with a fresh proof from the same profile. A terminal result can be read once.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "client_id",
+                  "vp_token",
+                  "credential_configuration_id"
+                ],
+                "properties": {
+                  "client_id": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "vp_token": {
+                    "type": "string",
+                    "maxLength": 32768
+                  },
+                  "credential_configuration_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "reference": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current review outcome"
+          },
+          "201": {
+            "description": "Wallet request and Gateway reference"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Professional presentation unavailable"
+          },
+          "404": {
+            "description": "Professional presentation verifier unavailable"
           },
           "415": {
             "description": "Expected JSON"

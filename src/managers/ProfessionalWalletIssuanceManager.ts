@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, randomBytes, randomUUID } from 'node:crypto';
+import type { BoundSdJwtExpectation, EudiVerifierClient } from 'antifraud-sdk-node-ts';
 import { canonicalRequestDigest } from 'antifraud-data-utils-ts/clearing-house';
 import { isJwkThumbprintSha256Urn, toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { IdentityAttestationCapability } from 'antifraud-data-utils-ts';
@@ -84,8 +85,18 @@ type WalletCommand = Readonly<{
   verificationTransactionId: string;
 }>;
 
+type ProfileProof = Readonly<{ clientId: string; presentation: string }>;
+type WalletPresentation = Readonly<{
+  binding: string;
+  verifierTransactionId: string;
+  expected: BoundSdJwtExpectation;
+  expiresAt: number;
+}>;
+
 const opaqueReference = /^[A-Za-z0-9_-]{43}$/u;
 const section = () => getEnvSectionId('professional-wallet-authorizations');
+const presentationSection = () => getEnvSectionId('professional-wallet-presentations');
+const presentationLifetimeSeconds = 300;
 const hash = (value: string) => createHash('sha256').update(value);
 const reviewedNameClaims = new Map<string, string>([SchemaOrgPersonClaim.GivenName, SchemaOrgPersonClaim.FamilyName,
   SchemaOrgPersonClaim.Name].map(claim => [claim, claim.split('.').at(-1)!]));
@@ -123,8 +134,81 @@ export class ProfessionalWalletIssuanceManager {
     verify: LedgerPresentationVerifier['verifyProfessionalWalletEligibility'];
     reviewedIdentity?: EmployerIdentityWalletApproval;
     reviewedQualification?: EmployerQualificationWalletApproval;
+    presentationVerifier?: Pick<EudiVerifierClient, 'initialize' | 'getBoundSdJwtResult'>;
     now?: () => number;
   }) {}
+
+  /** Create a verifier transaction for the current reviewed credential and enrolled wallet. */
+  async startPresentation(tenant: ProfessionalWalletTenant, proof: ProfileProof) {
+    const verifier = this.dependencies.presentationVerifier;
+    if (!verifier) throw new WalletAuthorizationError('Professional wallet presentation is unavailable.');
+    const { eligibility, review, binding, issuer } = await this.presentationBinding(tenant, proof);
+    await this.reserveOnce(tenant, 'openid4vp-proof', `${eligibility.clientId}:${eligibility.presentationId}`, eligibility.expiresAt);
+    const expiresAt = Math.min(this.now() + presentationLifetimeSeconds, review.expiresAt ?? Infinity,
+      tenant.issuerCertificate?.validUntil ?? Infinity);
+    const nonce = randomBytes(32).toString('base64url');
+    const { configurationId: queryId, vct } = tenant;
+    const transaction = await verifier.initialize({
+      nonce, dcqlQuery: { credentials: [{
+        id: queryId, format: 'dc+sd-jwt', meta: { vct_values: [vct] }, require_cryptographic_holder_binding: true,
+      }] },
+    });
+    if (expiresAt <= this.now()) throw new WalletAuthorizationError('Professional wallet presentation is unavailable.');
+    const reference = randomBytes(32).toString('base64url');
+    const state: WalletPresentation = {
+      binding, expiresAt, verifierTransactionId: transaction.transaction_id,
+      expected: { queryId, issuer, vct, holderThumbprint: review.walletKeyThumbprint, clientId: transaction.client_id, nonce },
+    };
+    const record = await this.dependencies.kms.protectConfidentialData({
+      id: reference, status: 'active', sequence: 0, content: state,
+    } as ConfidentialStorageDoc, tenant.tenantVaultId);
+    if (record.content || !await this.dependencies.repository.put(tenant.tenantVaultId, [record], presentationSection())) {
+      throw new Error('Professional wallet presentation could not be stored securely.');
+    }
+    return { reference, clientId: transaction.client_id, requestUri: transaction.request_uri, requestUriMethod: transaction.request_uri_method };
+  }
+
+  /** Report a verifier outcome once, with a fresh proof from the same enrolled profile. */
+  async checkPresentation(tenant: ProfessionalWalletTenant, input: ProfileProof & { reference: string }) {
+    const unavailable = () => new WalletAuthorizationError('Professional wallet presentation is unavailable.');
+    const verifier = this.dependencies.presentationVerifier;
+    if (!verifier || !opaqueReference.test(input.reference)) throw unavailable();
+    const { eligibility, binding } = await this.presentationBinding(tenant, input);
+    const record = await this.dependencies.repository.get<ConfidentialStorageDoc>(
+      tenant.tenantVaultId, input.reference, presentationSection(),
+    );
+    if (record?.status !== 'active') throw unavailable();
+    const state = await this.dependencies.kms.unprotectConfidentialData<WalletPresentation>(record, tenant.tenantVaultId);
+    if (!state || state.binding !== binding || state.expiresAt <= this.now()) throw unavailable();
+    await this.reserveOnce(tenant, 'openid4vp-proof', `${eligibility.clientId}:${eligibility.presentationId}`, eligibility.expiresAt);
+    const { outcome } = await verifier.getBoundSdJwtResult(state.verifierTransactionId, state.expected);
+    if (outcome === 'pending') {
+      if (state.expiresAt <= this.now()) throw unavailable();
+      return { outcome };
+    }
+    if (outcome === 'verified' && (await this.presentationBinding(tenant, input)).binding !== state.binding) throw unavailable();
+    await this.reserveOnce(tenant, 'openid4vp-result', input.reference, state.expiresAt);
+    if (!await this.dependencies.repository.delete(tenant.tenantVaultId, input.reference, presentationSection())) {
+      throw unavailable();
+    }
+    return { outcome };
+  }
+
+  private async presentationBinding(tenant: ProfessionalWalletTenant, proof: ProfileProof) {
+    const eligibility = await this.dependencies.verify({
+      tenantVaultId: tenant.tenantVaultId, tenantDid: tenant.tenantDid, authorizationAudience: tenant.authorizationAudience,
+      clientId: proof.clientId, presentation: proof.presentation,
+    });
+    const { actorDid, employeeId, clientId, role } = eligibility;
+    const review = await this.readReviewedApproval(tenant, { actorDid, employeeId, clientId });
+    if (!review) throw new WalletAuthorizationError('Reviewed wallet credential is unavailable.');
+    const issuer = tenant.issuerCertificate?.issuer ?? tenant.tenantDid;
+    const binding = canonicalRequestDigest({
+      tenant: tenant.tenantDid, clientId, employeeId, actorDid, role, configurationId: tenant.configurationId,
+      vct: tenant.vct, issuer, reviewDigest: review.digest,
+    });
+    return { eligibility, review, binding, issuer };
+  }
 
   async begin(tenant: ProfessionalWalletTenant, input: { clientId: string; presentation: string }): Promise<string> {
     const { clientId, presentation } = input;

@@ -98,6 +98,10 @@ export function createProfessionalWalletRouter(options: {
   reviewedIdentity?: EmployerWalletProfile;
   reviewedQualification?: EmployerWalletProfile;
   authorizationCode?: ProfessionalWalletAuthorizationCode;
+  presentation?: Readonly<{
+    start: ProfessionalWalletIssuanceManager['startPresentation'];
+    check: ProfessionalWalletIssuanceManager['checkPresentation'];
+  }>;
   tenants: Pick<ITenantsManager, 'isTenantOperational' | 'getTenantDid'>;
 }) {
   const router = Router({ caseSensitive: true, strict: true });
@@ -132,6 +136,9 @@ export function createProfessionalWalletRouter(options: {
   if (issuerCertificate && profiles.every(selected => selected.credentialSigningAlgorithm === 'ML-DSA-65')) {
     throw new Error('Professional wallet issuer certificates require an ES256 credential configuration.');
   }
+  if (options.presentation && (!issuerCertificate || !reviewedProfiles.some(
+    selected => selected.credentialSigningAlgorithm !== 'ML-DSA-65',
+  ))) throw new Error('Professional wallet presentations require a certificate-backed reviewed credential.');
   async function tenant(configurationId: string): Promise<ProfessionalWalletTenant | undefined> {
     const selected = professionalProfiles.get(configurationId);
     if (!selected) return undefined;
@@ -283,6 +290,63 @@ export function createProfessionalWalletRouter(options: {
     const reference = await manager.begin(context, input);
     return manager.reserve(context, reference);
   }, true));
+
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/wallet/_present:
+   *   post:
+   *     tags: [2. Device and Identity Registration]
+   *     summary: Start or check a reviewed professional wallet presentation
+   *     description: A fresh registered-profile proof targets this exact endpoint. The first call returns the wallet request and a Gateway reference. Each check submits that reference with a fresh proof from the same profile. A terminal result can be read once.
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             additionalProperties: false
+   *             required: [client_id, vp_token, credential_configuration_id]
+   *             properties:
+   *               client_id: { type: string, maxLength: 256 }
+   *               vp_token: { type: string, maxLength: 32768 }
+   *               credential_configuration_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,100}$' }
+   *               reference: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+   *     responses:
+   *       '200': { description: Current review outcome }
+   *       '201': { description: Wallet request and Gateway reference }
+   *       '400': { description: Invalid request }
+   *       '403': { description: Professional presentation unavailable }
+   *       '404': { description: Professional presentation verifier unavailable }
+   *       '415': { description: Expected JSON }
+   */
+  const presentation = options.presentation;
+  const presentationPath = root + '/_present';
+  const presentationAudience = new URL(presentationPath, apiOrigin).href;
+  router.post(presentationPath, async (request, response) => {
+    response.set('Cache-Control', 'no-store');
+    if (!presentation) return response.status(404).json({ error: 'not_found' });
+    if (!request.is('application/json')) return response.status(415).json({ error: 'invalid_request' });
+    const body: unknown = request.body;
+    const polling = hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id', 'reference']);
+    if ((!polling && !hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id']))
+      || typeof body.client_id !== 'string' || !body.client_id || body.client_id.length > 256
+      || typeof body.vp_token !== 'string' || !body.vp_token || body.vp_token.length > 32_768
+      || typeof body.credential_configuration_id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(body.credential_configuration_id)
+      || (polling && (typeof body.reference !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(body.reference)))) {
+      return response.status(400).json({ error: 'invalid_request' });
+    }
+    try {
+      const context = await tenant(body.credential_configuration_id);
+      if (context?.issuerCertificate && reviewedProfiles.some(profile => profile.configurationId === context.configurationId)) {
+        const selected = { ...context, authorizationAudience: presentationAudience };
+        const proof = { clientId: body.client_id, presentation: body.vp_token };
+        return typeof body.reference === 'string'
+          ? response.status(200).json(await presentation.check(selected, { ...proof, reference: body.reference }))
+          : response.status(201).json(await presentation.start(selected, proof));
+      }
+    } catch { /* Keep verifier data and review authority private. */ }
+    return response.status(403).json({ error: 'access_denied' });
+  });
 
   /**
    * @openapi

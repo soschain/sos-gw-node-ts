@@ -35,10 +35,15 @@ it('boots the configured tenant issuer and advertises both reviewed employer cre
     PROFESSIONAL_WALLET_PROFILE_JSON: JSON.stringify(profile), PROFESSIONAL_WALLET_OFFER_SECRET: randomBytes(32).toString('base64url'),
     PROFESSIONAL_WALLET_AUTHORIZATION_PROVIDER_PATH: factory };
   delete process.env.PROFESSIONAL_WALLET_REVIEW_AUTHORITY_JSON;
+  delete process.env.PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL;
+  delete process.env.PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN;
 
   let runtime: Awaited<ReturnType<typeof startServer>> | undefined;
   try {
     await expect(startServer({ listen: false })).rejects.toThrow(/configured review authority is required/i);
+    process.env.PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL = origin + '/verifier';
+    await expect(startServer({ listen: false })).rejects.toThrow(/certificate-backed wallet issuer/i);
+    delete process.env.PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL;
     const keys = await generateKeyPair('ES256');
     process.env.PROFESSIONAL_WALLET_REVIEW_AUTHORITY_JSON = JSON.stringify({
       tenantDid: e.didWeb, endpoint: origin + '/reviews', issuer: origin + '/review-authority',
@@ -67,6 +72,7 @@ it('boots the configured tenant issuer and advertises both reviewed employer cre
       [reviewedQualification.configurationId]: { vct: reviewedQualification.vct, scope: credentialScope },
     });
     expect(response.body.credential_configurations_supported[profile.configurationId]).not.toHaveProperty('scope');
+    await request(runtime.app).post(path + '/_present').send({}).expect(404);
   } finally {
     await runtime?.shutdown();
     process.env = previous;

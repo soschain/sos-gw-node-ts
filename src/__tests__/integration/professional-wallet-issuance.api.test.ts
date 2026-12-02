@@ -9,6 +9,8 @@
 // The tenant signs the resulting SD-JWT. Its authorized disclosure preserves source provenance.
 // 5. Redeem with the public certificate for the tenant key. Reject a certificate for a different
 // key before launching an offer. The trust anchor remains outside the credential.
+// 6. Request a verifier transaction for the same reviewed profile. A key-binding presentation
+// finishes only for the initiating client. A verifier token or a repeated result stays private.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -385,6 +387,25 @@ it.each([
   const review = { revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(holderJwk) };
   const sourceIssuer = { organizationReference: e.httpsBaseUrl + '/issuer', legalIdentifier: e.resourceUuid, jurisdiction };
   const proofReference = e.httpsBaseUrl + '/protected-qualification-proof';
+  const verifierOrigin = 'https://verifier.example';
+  const verifierClient = 'x509_hash:workforce-verifier';
+  const verifierRequest = verifierOrigin + '/wallet/request.jwt/workforce';
+  let verifierNonce = '';
+  let externalPresentation: string | undefined;
+  const presentationVerifier = new walletSdk.EudiVerifierClient({
+    baseUrl: verifierOrigin,
+    fetch: async (url, init) => {
+      if (String(url) === verifierOrigin + '/ui/presentations' && init?.method === 'POST') {
+        verifierNonce = (JSON.parse(String(init.body)) as { nonce: string }).nonce;
+        return Response.json({ transaction_id: 'verifier-side-reference', client_id: verifierClient,
+          request_uri: verifierRequest, request_uri_method: 'get' });
+      }
+      expect(String(url)).toBe(verifierOrigin + '/ui/presentations/verifier-side-reference');
+      return externalPresentation
+        ? Response.json({ vp_token: { [requested.configurationId]: [externalPresentation] } })
+        : Response.json({ error: 'PresentationNotSubmitted' }, { status: 400 });
+    },
+  });
   const qualification: ProfessionalQualification = {
     id: e.resourceUuid, subjectReference: employeeDid, type: QualificationType.Certificate,
     identifier: { value: e.resourceUuid }, code: { system: e.httpsBaseUrl + '/example-codes', code: 'example-certificate' },
@@ -393,7 +414,7 @@ it.each([
       verificationStatus: QualificationVerificationStatus.Verified, verifiedAt: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString(), proofReference }],
   };
   const manager = new ProfessionalWalletIssuanceManager({
-    repository: vault, kms, replay: new ReplayProtectionStoreMem(),
+    repository: vault, kms, replay: new ReplayProtectionStoreMem(), presentationVerifier,
     verify: async input => ({ actorDid: employeeDid, employeeId: e.resourceUuid,
       role, clientId: input.clientId,
       expiresAt: Math.floor(Date.now() / 1000) + 60, presentationId: input.presentation }),
@@ -411,6 +432,7 @@ it.each([
   });
   const options = { profile, reviewedIdentity, reviewedQualification, apiBase: e.httpsBaseUrl, secret: randomBytes(32),
     store: createMemoryWalletOfferStore(), manager: { begin: manager.begin.bind(manager), reserve: manager.reserve.bind(manager), issue },
+    presentation: { start: manager.startPresentation.bind(manager), check: manager.checkPresentation.bind(manager) },
     tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb },
     authorizationCode: {
       verification, configurationIds: [reviewedIdentity.configurationId, reviewedQualification.configurationId], resolveCommand, prepareLaunch,
@@ -506,5 +528,22 @@ it.each([
     expect(issue).toHaveBeenCalledWith(expect.objectContaining({ tenantDid: e.didWeb }), approvedCommand, holderJwk);
     expect((await redeem()).status).toBe(400);
     expect(issue).toHaveBeenCalledTimes(1);
+
+    const present = (proof: string, reference?: string, client = clientId) => request(app).post(path + '/_present').send({
+      client_id: client, vp_token: proof, credential_configuration_id: requested.configurationId, ...(reference && { reference }),
+    });
+    const started = await present('start-reviewed-presentation').expect(201);
+    expect(started.body).toEqual({ reference: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
+      clientId: verifierClient, requestUri: verifierRequest, requestUriMethod: 'get' });
+    expect(started.headers['cache-control']).toBe('no-store');
+    await present('another-client', started.body.reference, randomUUID()).expect(403);
+    await present('pending-presentation', started.body.reference).expect(200, { outcome: 'pending' });
+    const sdJwt = credential + '~';
+    const keyBinding = await new SignJWT({
+      nonce: verifierNonce, sd_hash: createHash('sha256').update(sdJwt).digest('base64url'),
+    }).setIssuedAt().setAudience(verifierClient).setProtectedHeader({ typ: 'kb+jwt', alg: 'ES256' }).sign(holder.privateKey);
+    externalPresentation = sdJwt + keyBinding;
+    await present('verified-presentation', started.body.reference).expect(200, { outcome: 'verified' });
+    await present('replayed-presentation', started.body.reference).expect(403);
   } finally { kms.destroy(); vault.clear(); }
 });

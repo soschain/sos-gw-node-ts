@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Start and check a reviewed professional wallet presentation with the
+  authenticated tenant profile. Verify the enrolled wallet and current review,
+  and return a terminal verifier outcome at most once.
+
 - Sign configured ES256 wallet credentials with the tenant key and its
   validated issuer certificate chain. Bind the offer to the HTTPS issuer
   and keep the trust anchor out of the issued credential.

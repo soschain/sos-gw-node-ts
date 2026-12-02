@@ -1,5 +1,5 @@
 import { createReviewedWalletAuthority, readReviewedWalletAuthority } from './services/ReviewedWalletAuthority';
-import { loadOpenId4VciAuthorizationProvider } from 'antifraud-sdk-node-ts';
+import { EudiVerifierClient, loadOpenId4VciAuthorizationProvider } from 'antifraud-sdk-node-ts';
 import { signTenantBackendAssertion } from './services/ClearingHouseService';
 import { createHash } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -227,6 +227,14 @@ async function startServer(options?: StartServerOptions) {
 
   const walletProfile = readProfessionalWalletProfile(process.env);
   const reviewedWalletAuthority = readReviewedWalletAuthority(process.env);
+  const verifierUrl = process.env.PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL;
+  const verifierRequestOrigin = process.env.PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN;
+  if ((!verifierUrl && verifierRequestOrigin) || (verifierUrl && !walletProfile?.issuerCertificates)) {
+    throw new Error('Professional wallet presentations require a verifier URL and a certificate-backed wallet issuer.');
+  }
+  const presentationVerifier = verifierUrl
+    ? new EudiVerifierClient({ baseUrl: verifierUrl, requestUriOrigin: verifierRequestOrigin })
+    : undefined;
   if (options?.proofOfAge && !walletProfile) throw new Error('Proof of Age requires a configured tenant wallet issuer.');
   if ((reviewedWalletAuthority || options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification) && !walletProfile) {
     throw new Error('Reviewed employer credentials require a configured tenant wallet issuer.');
@@ -564,15 +572,19 @@ async function startServer(options?: StartServerOptions) {
         replayProtectionStore.reserveIfNotExists(`professional-wallet:${walletNamespace}:dpop:${reference}`, ttlSeconds),
     },
   };
-  const professionalWalletRouter = walletProfile ? createProfessionalWalletRouter({
+  const professionalWalletManager = walletProfile && new ProfessionalWalletIssuanceManager({
+    repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
+    verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
+    reviewedIdentity, reviewedQualification, presentationVerifier,
+  });
+  const professionalWalletRouter = walletProfile && professionalWalletManager ? createProfessionalWalletRouter({
     ...walletProfile, apiBase: config.apiBaseUrl, tenants: tenantManager,
     store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getFirestore(), walletNamespace),
-    manager: new ProfessionalWalletIssuanceManager({
-      repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
-      verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
-      reviewedIdentity,
-      reviewedQualification,
-    }),
+    manager: professionalWalletManager,
+    presentation: presentationVerifier && {
+      start: professionalWalletManager.startPresentation.bind(professionalWalletManager),
+      check: professionalWalletManager.checkPresentation.bind(professionalWalletManager),
+    },
     reviewedIdentity,
     reviewedQualification,
     authorizationCode,
