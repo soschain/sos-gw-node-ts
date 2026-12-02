@@ -245,8 +245,10 @@ export function createProfessionalWalletRouter(options: {
       const headers = new Headers();
       const contentType = request.get('content-type');
       const authorization = request.get('authorization');
+      const dpop = request.get('dpop');
       if (contentType) headers.set('content-type', contentType);
       if (authorization) headers.set('authorization', authorization);
+      if (dpop) headers.set('dpop', dpop);
       let body: string | undefined;
       if (request.method === 'POST' && request.is('application/x-www-form-urlencoded')) {
         const form = new URLSearchParams();

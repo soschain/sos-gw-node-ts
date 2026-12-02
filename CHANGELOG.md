@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Forward DPoP proofs to the professional wallet issuer and atomically reserve
+  external authorization grants and their nonces in the issuer's existing
+  replay scope.
+
 - Connect Gateway startup to a configured reviewed wallet authority for
   employer identity and qualification. Sign requests with the active tenant
   key and validate fresh, request-bound receipts under the pinned authority.

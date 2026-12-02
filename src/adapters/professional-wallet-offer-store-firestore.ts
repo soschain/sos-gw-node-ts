@@ -1,16 +1,16 @@
 import type {Firestore} from '@google-cloud/firestore'
-import type {StoredWalletOffer, WalletOfferStore} from 'antifraud-sdk-node-ts'
-
-const opaqueIdentifier = /^[A-Za-z0-9_-]{43}$/u
+import type {StoredWalletOffer} from 'antifraud-sdk-node-ts'
+import {isCurrentExternalWalletReservation, opaqueWalletIdentifier, type WalletOfferStoreWithExternalGrants}
+  from './professional-wallet-replay-contract.js'
 
 /** Persists one issuer's wallet grants and replay reservations across gateway instances. */
-export function createFirestoreWalletOfferStore(firestore: Firestore, namespace: string): WalletOfferStore {
+export function createFirestoreWalletOfferStore(firestore: Firestore, namespace: string): WalletOfferStoreWithExternalGrants {
   if (!/^[a-z0-9][a-z0-9-]{0,95}$/u.test(namespace)) {
     throw new TypeError('Wallet offer storage requires a configured issuer namespace')
   }
   const collection = firestore.collection(`wallet-offers-${namespace}`)
-  function document(prefix: 'offer' | 'nonce', id: string) {
-    if (!opaqueIdentifier.test(id)) throw new TypeError('Invalid opaque wallet offer storage identifier')
+  function document(prefix: 'offer' | 'nonce' | 'grant', id: string) {
+    if (!opaqueWalletIdentifier.test(id)) throw new TypeError('Invalid opaque wallet offer storage identifier')
     return collection.doc(`${prefix}_${id}`)
   }
 
@@ -34,6 +34,21 @@ export function createFirestoreWalletOfferStore(firestore: Firestore, namespace:
         if (!current || current.state !== 'offered' || current.revision !== revision || current.expiresAt <= Date.now()
           || next.revision !== revision + 1 || (next.state !== 'offered' && next.state !== 'authorized')) return false
         transaction.set(offer, {...next, deleteAfter: new Date(next.expiresAt)})
+        return true
+      })
+    },
+
+    async consumeExternalForIssuance(input) {
+      if (!isCurrentExternalWalletReservation(input, Date.now())) return false
+      const {grantDigest, grantExpiresAt, nonceDigest, nonceExpiresAt} = input
+      const grant = document('grant', grantDigest)
+      const nonce = document('nonce', nonceDigest)
+      return firestore.runTransaction(async transaction => {
+        const [grantSnapshot, nonceSnapshot] = await transaction.getAll(grant, nonce)
+        if (!grantSnapshot || !nonceSnapshot || grantSnapshot.exists || nonceSnapshot.exists
+          || !isCurrentExternalWalletReservation(input, Date.now())) return false
+        transaction.create(grant, {deleteAfter: new Date(grantExpiresAt)})
+        transaction.create(nonce, {deleteAfter: new Date(nonceExpiresAt)})
         return true
       })
     },
