@@ -86,6 +86,13 @@ It conveys the approved revision, enrolled wallet-key thumbprint and reviewed
 payload. The same read happens again at redemption. This integration requires
 an independently configured evidence provider that performs those checks.
 
+The credential endpoint forwards the DPoP proof, when supplied, to the wallet
+issuer. The authorization-code replay adapter stores each verified external
+grant and its issuer nonce atomically in the same Firestore scope used by
+pre-authorized offers. Reusing an external grant leaves an unused nonce
+available. Configured authorization-server trust and a current employee
+approval are separate prerequisites for authorization-code issuance.
+
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.
 
