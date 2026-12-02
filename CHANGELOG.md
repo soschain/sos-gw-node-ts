@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Add an employee self-service read and update for the protected presentation
+  alias through Employee batch. Preserve controller-owned identity claims.
+
+
 - Export queue startup selection, fallback outcome, in-memory job counts and
   process memory on an opt-in, authenticated Prometheus listener.
 
