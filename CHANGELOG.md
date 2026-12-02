@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Document how an emergency assistance request, dispatch incident, EIDO
+  reference and authorized emergency summary would fit together.
+
 - Export queue startup selection, fallback outcome, in-memory job counts and
   process memory on an opt-in, authenticated Prometheus listener.
 
