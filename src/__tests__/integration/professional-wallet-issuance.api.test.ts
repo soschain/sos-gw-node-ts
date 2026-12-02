@@ -17,7 +17,7 @@ import { TransactionalMemoryVaultRepository } from 'sos-sdk-node-ts/transactiona
 import { ProfessionalWalletIssuanceManager, WalletAuthorizationError } from '../../managers/ProfessionalWalletIssuanceManager';
 import { ProofOfAgeWalletIssuanceManager } from '../../managers/ProofOfAgeWalletIssuanceManager';
 import { createMemoryWalletOfferStore } from '../../adapters/professional-wallet-offer-store-mem';
-import { createProfessionalWalletRouter } from '../../routes/professional-wallet';
+import { createProfessionalWalletRouter, resolveProfessionalWalletEs256TenantVaultId } from '../../routes/professional-wallet';
 import { ReplayProtectionStoreMem } from '../../adapters/replay-protection-store';
 import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
 import { AdapterCryptoSdkNode } from '../../gdc-backend-utils-node/adapters/node/crypto';
@@ -180,7 +180,7 @@ it('keeps an enabled age offer separate from the employee profile and rejects ca
 
 it('redeems a reviewed employee identity offer through the public credential endpoint', async () => {
   const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
-    configurationId: 'employee', vct: `${e.httpsBaseUrl}/types/employee` };
+    configurationId: 'employee', credentialSigningAlgorithm: 'ML-DSA-65' as const, vct: `${e.httpsBaseUrl}/types/employee` };
   const reviewedIdentity = { configurationId: 'reviewed-employer-identity',
     vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
   const path = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
@@ -188,7 +188,7 @@ it('redeems a reviewed employee identity offer through the public credential end
   const vault = new VaultMemRepository();
   const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
   const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), cache, {
-    es256CredentialTenantVaultId: tenantVaultId,
+    es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(profile, reviewedIdentity),
   });
   const key = await generateKeyPair('ES256');
   const wallet = await exportJWK(key.publicKey);
