@@ -1,3 +1,5 @@
+import { createReviewedWalletAuthority, readReviewedWalletAuthority } from './services/ReviewedWalletAuthority';
+import { signTenantBackendAssertion } from './services/ClearingHouseService';
 import { createHash } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
@@ -219,9 +221,13 @@ async function startServer(options?: StartServerOptions) {
   }
 
   const walletProfile = readProfessionalWalletProfile(process.env);
+  const reviewedWalletAuthority = readReviewedWalletAuthority(process.env);
   if (options?.proofOfAge && !walletProfile) throw new Error('Proof of Age requires a configured tenant wallet issuer.');
-  if ((options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification) && !walletProfile) {
+  if ((reviewedWalletAuthority || options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification) && !walletProfile) {
     throw new Error('Reviewed employer credentials require a configured tenant wallet issuer.');
+  }
+  if (reviewedWalletAuthority && (options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification)) {
+    throw new Error('Reviewed wallet authority must have one trusted configuration source.');
   }
   const localWalletStore = config.networkMode === 'test' || config.networkMode === 'local-network';
   if (walletProfile && !localWalletStore && config.dbProvider !== 'firestore') {
@@ -238,7 +244,9 @@ async function startServer(options?: StartServerOptions) {
   } = await buildInfrastructure({
     config, hostCollectionName, initializeKms: false,
     es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(
-      walletProfile?.profile, options?.reviewedEmployerIdentity, options?.reviewedEmployerQualification,
+      walletProfile?.profile,
+      reviewedWalletAuthority?.reviewedIdentity ?? options?.reviewedEmployerIdentity,
+      reviewedWalletAuthority?.reviewedQualification ?? options?.reviewedEmployerQualification,
     ),
   });
 
@@ -525,17 +533,23 @@ async function startServer(options?: StartServerOptions) {
     verify: input => localClearingHouseVerifier.verifyIndividualWalletEligibility(input),
     readApprovedEvidence: proofOfAge.readApprovedEvidence, sign: proofOfAge.sign,
   });
+  const reviewedWalletProfiles = reviewedWalletAuthority && createReviewedWalletAuthority(reviewedWalletAuthority, {
+    cryptography: cryptographyService,
+    sign: (employee, claims) => signTenantBackendAssertion(tenantManager, kmsService, employee.tenantVaultId, employee.tenantDid, claims),
+  });
+  const reviewedIdentity = reviewedWalletProfiles?.reviewedIdentity ?? options?.reviewedEmployerIdentity;
+  const reviewedQualification = reviewedWalletProfiles?.reviewedQualification ?? options?.reviewedEmployerQualification;
   const professionalWalletRouter = walletProfile ? createProfessionalWalletRouter({
     ...walletProfile, apiBase: config.apiBaseUrl, tenants: tenantManager,
     store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getFirestore(), walletNamespace),
     manager: new ProfessionalWalletIssuanceManager({
       repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
       verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
-      reviewedIdentity: options?.reviewedEmployerIdentity,
-      reviewedQualification: options?.reviewedEmployerQualification,
+      reviewedIdentity,
+      reviewedQualification,
     }),
-    reviewedIdentity: options?.reviewedEmployerIdentity,
-    reviewedQualification: options?.reviewedEmployerQualification,
+    reviewedIdentity,
+    reviewedQualification,
     proofOfAge: proofOfAge && ageWalletManager && {
       configurationId: proofOfAge.configurationId,
       doctype: proofOfAge.doctype,

@@ -52,7 +52,7 @@ import { ResearchStudyConsentManager } from '../managers/ResearchStudyConsentMan
 import { GroupManager } from '../managers/GroupManager';
 import { ConsentManager } from '../managers/ConsentManager';
 import { DiscoveryService } from '../services/DiscoveryService';
-import { ClearingHouseService } from '../services/ClearingHouseService';
+import { ClearingHouseService, signTenantBackendAssertion } from '../services/ClearingHouseService';
 import { buildLocalClearingHouseVerifier } from './build-clearing-house-verifier';
 import { buildActivationClearingHouse } from './build-activation-clearing-house';
 import { resolveProfessionalHomeVault } from './resolve-professional-home-vault';
@@ -179,14 +179,11 @@ export function buildManagers(options: {
     signClientAssertion: async ({ tenantDid, tenantVaultId, audience, requestHash }) => {
       const vaultId = tenantVaultId || (tenantDid === hostRuntime.hostDid ? 'host'
         : await tenantManager.findTenantVaultIdByDid?.(tenantDid) || getTenantVaultIdFromIss(tenantDid));
-      if ((await tenantManager.getDidDocument(vaultId))?.id !== tenantDid || !await tenantManager.isTenantOperational(vaultId)) {
-        throw new Error('Verifier requester does not match an active registered tenant.');
-      }
-      const key = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
-      if (!key?.kid) throw new Error('Verifier client signing key is unavailable.');
       const now = Math.floor(Date.now() / 1000);
-      return kmsService.createCompactJws({ iss: tenantDid, sub: tenantDid, aud: audience, iat: now, exp: now + 60,
-        jti: randomUUID(), request_hash: requestHash }, key.kid, vaultId, 'comm_sig', { typ: 'JWT' });
+      return signTenantBackendAssertion(tenantManager, kmsService, vaultId, tenantDid, {
+        iss: tenantDid, sub: tenantDid, aud: audience, iat: now, exp: now + 60,
+        jti: randomUUID(), request_hash: requestHash,
+      });
     },
   });
   const activationIssuerTrust = (issuer: string) => {

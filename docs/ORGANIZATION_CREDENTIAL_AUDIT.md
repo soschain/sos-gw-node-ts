@@ -69,6 +69,23 @@ the SD-JWT. The original qualification issuer remains the publisher of the
 disclosed qualification. Evidence files, review revisions and internal proof
 references remain in their protected stores.
 
+To connect an approved evidence provider at Gateway startup, set
+`PROFESSIONAL_WALLET_REVIEW_AUTHORITY_JSON` privately with the exact `tenantDid`,
+HTTPS `endpoint`, receipt `issuer`, pinned public `jwks`, and the enabled
+`reviewedIdentity` and/or `reviewedQualification` configuration. Each enabled
+entry supplies its `configurationId`, `vct` and optional signing algorithm.
+The ordinary wallet issuer profile must also be configured.
+
+The Gateway sends a JSON lookup containing the tenant DID, employee ID,
+holder reference, registered client ID, configuration ID and fresh nonce. Its
+tenant communication key signs the request digest and exact endpoint audience.
+The provider verifies the requesting tenant, checks the current evidence and
+enrolled wallet key, and returns a fresh `application/jwt` receipt. The receipt
+binds the holder as subject, the tenant as audience and the exact request digest.
+It conveys the approved revision, enrolled wallet-key thumbprint and reviewed
+payload. The same read happens again at redemption. This integration requires
+an independently configured evidence provider that performs those checks.
+
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.
 

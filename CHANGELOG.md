@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Connect Gateway startup to a configured reviewed wallet authority for
+  employer identity and qualification. Sign requests with the active tenant
+  key and validate fresh, request-bound receipts under the pinned authority.
+
 - Issue reviewed employer qualification credentials to the enrolled wallet through
   the existing professional wallet endpoints. Require current source-issuer
   verification and keep issuer provenance distinct from the employer signature.
