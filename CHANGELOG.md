@@ -4,6 +4,8 @@
   the configured tenant's reviewed employer wallet credentials.
 - Verify authorization-code wallet redemption for reviewed human-care
   identity and veterinary qualification, including configuration isolation.
+- Verify that replayed IPS documents retain their attachments in the dedicated
+  subject section without duplicating the extracted clinical records.
 
 - Prepare an authorization-code offer from the verified employee wallet
   route after the trusted authorization server registers the approval.

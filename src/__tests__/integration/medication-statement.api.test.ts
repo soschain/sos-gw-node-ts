@@ -1,4 +1,4 @@
-// Flow contract: consented MedicationStatement projections preserve canonical codes, resolve Spanish code-text and English code-display through the governed terminology boundary, and expose only claims-first research/search results.
+// Flow contract: consented MedicationStatement projections preserve canonical codes, resolve terminology through the governed boundary, and expose only claims-first research/search results. Replayed documents preserve their attachment history without adding clinical projection records or an IPS index section.
 import { createServer, type Server } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 import { invokeExpress } from './helpers/invokeExpress';
@@ -84,6 +84,7 @@ describe('MedicationStatement API (integration)', () => {
         communications: getSubjectScopedSectionId(subjectDid, 'individual', 'communications'),
         composition: getSubjectScopedSectionId(subjectDid, 'individual', 'composition'),
         documentReferences: getSubjectScopedSectionId(subjectDid, 'individual', 'document-references'),
+        attachments: getSubjectScopedSectionId(subjectDid, 'individual', 'attachments'),
         medications: getSubjectScopedSectionId(subjectDid, 'individual', 'medications'),
         conditions: getSubjectScopedSectionId(subjectDid, 'individual', 'conditions'),
         allergies: getSubjectScopedSectionId(subjectDid, 'individual', 'allergies'),
@@ -387,7 +388,10 @@ describe('MedicationStatement API (integration)', () => {
       expect(countsAfterSecond).toEqual(countsAfterFirst);
       // Two completed imports plus the retained preparation proposal.
       expect((await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.communications)).length).toBe(3);
-      expect((await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.documentReferences)).length).toBe(2);
+      const documents = await vaultRepository.getContainersInSection<{id: string}>(tenantVaultId, canonicalSectionIds.documentReferences);
+      const attachments = await vaultRepository.getContainersInSection<{id: string}>(tenantVaultId, canonicalSectionIds.attachments);
+      expect(documents).toHaveLength(2);
+      expect(attachments.map(({ id }) => id).sort()).toEqual(documents.map(({ id }) => id).sort());
       expect((await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.composition)).length).toBeGreaterThanOrEqual(1);
     } finally {
       queueAdapter.stop();
