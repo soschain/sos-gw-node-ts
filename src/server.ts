@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
-import { getTenantVaultId } from './utils/tenant';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
 import { createMemoryWalletOfferStore } from './adapters/professional-wallet-offer-store-mem';
-import { createProfessionalWalletRouter, readProfessionalWalletProfile, type EmployerWalletProfile } from './routes/professional-wallet';
+import { createProfessionalWalletRouter, readProfessionalWalletProfile, resolveProfessionalWalletEs256TenantVaultId, type EmployerWalletProfile } from './routes/professional-wallet';
 import { ProfessionalWalletIssuanceManager, type EmployerIdentityWalletApproval } from './managers/ProfessionalWalletIssuanceManager';
 import { ProofOfAgeWalletIssuanceManager } from './managers/ProofOfAgeWalletIssuanceManager';
 import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
@@ -234,8 +233,9 @@ async function startServer(options?: StartServerOptions) {
     infrastructureReplayProtectionStore,
   } = await buildInfrastructure({
     config, hostCollectionName, initializeKms: false,
-    es256CredentialTenantVaultId: walletProfile && walletProfile.profile.credentialSigningAlgorithm !== 'ML-DSA-65'
-      ? getTenantVaultId(walletProfile.profile.sector, walletProfile.profile.tenantId) : undefined,
+    es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(
+      walletProfile?.profile, options?.reviewedEmployerIdentity,
+    ),
   });
 
   if (observedLedgerBindings) {

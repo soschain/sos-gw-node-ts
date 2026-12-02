@@ -15,6 +15,17 @@ type WalletProfile = Readonly<{
 
 export type EmployerWalletProfile = Pick<WalletProfile, 'configurationId' | 'vct' | 'credentialSigningAlgorithm'>;
 
+/** Requests the ES256 credential key at tenant provisioning if an enabled SD-JWT profile needs it. */
+export function resolveProfessionalWalletEs256TenantVaultId(
+  occupation?: WalletProfile,
+  reviewedIdentity?: EmployerWalletProfile,
+): string | undefined {
+  if (occupation && [occupation, reviewedIdentity].some(profile => profile && profile.credentialSigningAlgorithm !== 'ML-DSA-65')) {
+    return getTenantVaultId(occupation.sector, occupation.tenantId);
+  }
+  return undefined;
+}
+
 type WalletProfileProof = Readonly<{ clientId: string; presentation: string }>;
 type AgeIssuerContext = Pick<ProfessionalWalletTenant, 'tenantDid' | 'tenantVaultId' | 'authorizationAudience'>;
 type WalletHolderKey = Parameters<Parameters<typeof createOpenId4VciIssuer>[0]['issue']>[1];

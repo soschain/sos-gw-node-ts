@@ -2,7 +2,9 @@
 
 - Let a configured tenant issue a reviewed employer identity SD-JWT through
   the existing professional wallet offer and credential endpoints. Recheck
-  approved names, active employment and the enrolled wallet key at signing.
+  approved names, active employment and the enrolled wallet key at signing. Provision
+  the ES256 credential key when the identity profile requires it alongside
+  an ML-DSA-65 occupation profile.
 
 - Bind each professional wallet offer to the exact employment record, actor,
   device and occupation checked when it was prepared. Recheck that binding
