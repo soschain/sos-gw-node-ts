@@ -2,6 +2,8 @@ import { createHash, createPublicKey, randomBytes, randomUUID } from 'node:crypt
 import { canonicalRequestDigest } from 'antifraud-data-utils-ts/clearing-house';
 import { isJwkThumbprintSha256Urn, toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { IdentityAttestationCapability } from 'antifraud-data-utils-ts';
+import { defineProfessionalQualification, projectProfessionalQualificationToSchemaOrg, QualificationAuthorityKind,
+  QualificationLifecycleStatus, QualificationVerificationStatus, type ProfessionalQualification } from 'antifraud-data-utils-ts/identity-assurance';
 import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { IReplayProtectionStore } from '../adapters/replay-protection-store';
@@ -37,6 +39,23 @@ export type EmployerIdentityWalletApproval = Readonly<{
     walletKeyThumbprint: string;
     claims: Readonly<Record<string, string>>;
   }> | undefined>;
+}>;
+
+export type EmployerQualificationWalletApproval = Readonly<{
+  configurationId: string;
+  /** Reads the mapped employee's evidence, verified source-issuer proof and enrolled key using current authority. */
+  readApproval(employee: RegisteredEmployee): Promise<Readonly<{
+    revision: string;
+    walletKeyThumbprint: string;
+    qualification: ProfessionalQualification;
+  }> | undefined>;
+}>;
+
+type ReviewedApproval = Readonly<{
+  claims: readonly (readonly [string, unknown])[];
+  digest: string;
+  walletKeyThumbprint: string;
+  expiresAt?: number;
 }>;
 
 type WalletAuthorization = Readonly<{
@@ -99,13 +118,14 @@ export class ProfessionalWalletIssuanceManager {
     replay: IReplayProtectionStore;
     verify: LedgerPresentationVerifier['verifyProfessionalWalletEligibility'];
     reviewedIdentity?: EmployerIdentityWalletApproval;
+    reviewedQualification?: EmployerQualificationWalletApproval;
     now?: () => number;
   }) {}
 
   async begin(tenant: ProfessionalWalletTenant, input: { clientId: string; presentation: string }): Promise<string> {
     const { clientId, presentation } = input;
     const { presentationId, expiresAt, employeeId, actorDid, role } = await this.dependencies.verify({ ...tenant, clientId, presentation });
-    const reviewed = await this.readIdentityApproval(tenant, { clientId, employeeId, actorDid });
+    const reviewed = await this.readReviewedApproval(tenant, { clientId, employeeId, actorDid });
     await this.getSigningKeyId(tenant);
     await this.reserveOnce(tenant, 'presentation', `${clientId}:${presentationId}`, expiresAt);
     const reference = randomBytes(32).toString('base64url');
@@ -136,7 +156,7 @@ export class ProfessionalWalletIssuanceManager {
     const { authorization } = await this.read(tenant, reference);
     if (!authorization.offered) throw new WalletAuthorizationError('Wallet authorization has no reserved offer.');
     await this.assertCurrentEmployment(tenant, authorization);
-    const approvedClaims = await this.currentIdentityClaims(tenant, authorization, holderKey);
+    const reviewed = await this.currentReviewedApproval(tenant, authorization, holderKey);
     const signingKeyId = await this.getSigningKeyId(tenant);
     await this.reserveOnce(tenant, 'sign', reference, authorization.expiresAt);
     if (!await this.dependencies.repository.delete(tenant.tenantVaultId, reference, section())) {
@@ -144,42 +164,48 @@ export class ProfessionalWalletIssuanceManager {
     }
     const issuanceId = `urn:uuid:${randomUUID()}`;
     const issuedAt = this.now();
-    const claims = approvedClaims ?? [[roleClaim, authorization.role]];
+    const claims = reviewed?.claims ?? [[roleClaim, authorization.role]];
     const disclosures = claims.map(([name, value]) =>
       Buffer.from(JSON.stringify([randomBytes(16).toString('base64url'), name, value])).toString('base64url'));
     const credential = await this.dependencies.kms.createCompactJws({
       iss: tenant.tenantDid,
       vct: tenant.vct,
       iat: issuedAt,
-      exp: issuedAt + 300,
+      exp: Math.min(issuedAt + 300, reviewed?.expiresAt ?? Number.POSITIVE_INFINITY),
       jti: issuanceId,
       cnf: { jwk: holderKey },
       _sd_alg: 'sha-256',
       _sd: disclosures.map(disclosure => hash(disclosure).digest('base64url')),
     }, signingKeyId, tenant.tenantVaultId, 'vc_sign', { typ: 'dc+sd-jwt' });
     await this.assertCurrentEmployment(tenant, authorization);
-    await this.currentIdentityClaims(tenant, authorization, holderKey);
+    await this.currentReviewedApproval(tenant, authorization, holderKey);
     return { issuanceId, credential: `${credential}~${disclosures.join('~')}~` };
   }
 
-  private async currentIdentityClaims(tenant: ProfessionalWalletTenant, authorization: WalletAuthorization,
+  private async currentReviewedApproval(tenant: ProfessionalWalletTenant, authorization: WalletAuthorization,
     holderKey: ReturnType<typeof validateHolderKey>) {
-    const reviewed = await this.readIdentityApproval(tenant, authorization);
+    const reviewed = await this.readReviewedApproval(tenant, authorization);
     if (reviewed?.digest !== authorization.reviewedApprovalDigest) {
-      throw new WalletAuthorizationError('Approved employer identity evidence has changed.');
+      throw new WalletAuthorizationError('Approved employer evidence has changed.');
     }
     if (reviewed && reviewed.walletKeyThumbprint !== toJwkThumbprintSha256Urn(holderKey)) {
       throw new WalletAuthorizationError('Proof must use the registered wallet key.');
     }
-    return reviewed?.claims;
+    return reviewed;
   }
 
-  private async readIdentityApproval(tenant: ProfessionalWalletTenant, { clientId, actorDid, employeeId }:
-    Pick<RegisteredEmployee, 'clientId' | 'actorDid' | 'employeeId'>) {
-    const policy = this.dependencies.reviewedIdentity;
-    if (policy?.configurationId !== tenant.configurationId) return undefined;
-    const { tenantVaultId, tenantDid } = tenant;
-    const approval = await policy.readApproval({ tenantVaultId, tenantDid, clientId, actorDid, employeeId });
+  private async readReviewedApproval(tenant: ProfessionalWalletTenant, { clientId, actorDid, employeeId }:
+    Pick<RegisteredEmployee, 'clientId' | 'actorDid' | 'employeeId'>): Promise<ReviewedApproval | undefined> {
+    const { tenantVaultId, tenantDid, configurationId } = tenant;
+    const employee = { tenantVaultId, tenantDid, clientId, actorDid, employeeId };
+    const { reviewedIdentity, reviewedQualification } = this.dependencies;
+    if (reviewedIdentity?.configurationId === configurationId) return this.readIdentityApproval(reviewedIdentity, employee);
+    if (reviewedQualification?.configurationId === configurationId) return this.readQualificationApproval(reviewedQualification, employee);
+    return undefined;
+  }
+
+  private async readIdentityApproval(policy: EmployerIdentityWalletApproval, employee: RegisteredEmployee): Promise<ReviewedApproval> {
+    const approval = await policy.readApproval(employee);
     const claims = Object.entries(approval?.claims ?? {});
     if (!approval?.revision || !isJwkThumbprintSha256Urn(approval.walletKeyThumbprint)
       || !claims.length || claims.some(([key, value]) => !reviewedNameClaims.has(key)
@@ -191,6 +217,38 @@ export class ProfessionalWalletIssuanceManager {
       digest: canonicalRequestDigest({ revision: approval.revision, walletKeyThumbprint: approval.walletKeyThumbprint,
         claims: Object.fromEntries(claims) }),
       walletKeyThumbprint: approval.walletKeyThumbprint,
+    };
+  }
+
+  private async readQualificationApproval(policy: EmployerQualificationWalletApproval, employee: RegisteredEmployee): Promise<ReviewedApproval> {
+    const approval = await policy.readApproval(employee);
+    const unavailable = () => new WalletAuthorizationError('Approved employer qualification or registered wallet is unavailable.');
+    if (!approval?.revision || !isJwkThumbprintSha256Urn(approval.walletKeyThumbprint)
+      || approval.qualification?.subjectReference !== employee.actorDid) throw unavailable();
+
+    let qualification: ProfessionalQualification;
+    try {
+      qualification = defineProfessionalQualification(approval.qualification);
+    } catch {
+      throw unavailable();
+    }
+    const now = this.now() * 1000;
+    const validFrom = qualification.period?.start;
+    const validUntil = qualification.period?.end;
+    const expiresAt = validUntil && Math.floor(Date.parse(validUntil) / 1000);
+    const verifiedIssuerProofs = qualification.proofs.filter(proof => proof.authorityKind === QualificationAuthorityKind.QualificationIssuer
+      && proof.verificationStatus === QualificationVerificationStatus.Verified && Date.parse(proof.verifiedAt) <= now);
+    if (qualification.lifecycleStatus !== QualificationLifecycleStatus.Active || !verifiedIssuerProofs.length
+      || (validFrom !== undefined && !(Date.parse(validFrom) <= now))
+      || (validUntil !== undefined && !(typeof expiresAt === 'number' && expiresAt * 1000 > now))) throw unavailable();
+
+    const { hasCredential } = projectProfessionalQualificationToSchemaOrg({ ...qualification, proofs: verifiedIssuerProofs });
+    const { revision, walletKeyThumbprint } = approval;
+    return {
+      claims: Object.entries({ hasCredential }),
+      digest: canonicalRequestDigest({ revision, walletKeyThumbprint, qualification }),
+      walletKeyThumbprint,
+      expiresAt: typeof expiresAt === 'number' ? expiresAt : undefined,
     };
   }
 

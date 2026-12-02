@@ -18,9 +18,9 @@ export type EmployerWalletProfile = Pick<WalletProfile, 'configurationId' | 'vct
 /** Requests the ES256 credential key at tenant provisioning if an enabled SD-JWT profile needs it. */
 export function resolveProfessionalWalletEs256TenantVaultId(
   occupation?: WalletProfile,
-  reviewedIdentity?: EmployerWalletProfile,
+  ...reviewedProfiles: (EmployerWalletProfile | undefined)[]
 ): string | undefined {
-  if (occupation && [occupation, reviewedIdentity].some(profile => profile && profile.credentialSigningAlgorithm !== 'ML-DSA-65')) {
+  if (occupation && [occupation, ...reviewedProfiles].some(profile => profile && profile.credentialSigningAlgorithm !== 'ML-DSA-65')) {
     return getTenantVaultId(occupation.sector, occupation.tenantId);
   }
   return undefined;
@@ -74,19 +74,23 @@ export function createProfessionalWalletRouter(options: {
   manager: Pick<ProfessionalWalletIssuanceManager, 'begin' | 'reserve' | 'issue'>;
   proofOfAge?: AgeCredentialIssuer;
   reviewedIdentity?: EmployerWalletProfile;
+  reviewedQualification?: EmployerWalletProfile;
   tenants: Pick<ITenantsManager, 'isTenantOperational' | 'getTenantDid'>;
 }) {
   const router = Router({ caseSensitive: true, strict: true });
-  const { profile, manager, tenants, proofOfAge, reviewedIdentity } = options;
-  if (reviewedIdentity && (!isProfile({ ...profile, ...reviewedIdentity }) || reviewedIdentity.vct === profile.vct)) {
-    throw new Error('Invalid reviewed employer identity wallet configuration.');
+  const { profile, manager, tenants, proofOfAge, reviewedIdentity, reviewedQualification } = options;
+  const reviewedProfiles = [reviewedIdentity, reviewedQualification].filter((candidate): candidate is EmployerWalletProfile => Boolean(candidate));
+  const profiles = [profile, ...reviewedProfiles];
+  if (reviewedProfiles.some(candidate => !isProfile({ ...profile, ...candidate }))
+      || new Set(profiles.map(candidate => candidate.vct)).size !== profiles.length) {
+    throw new Error('Invalid or overlapping employer wallet credential types.');
   }
-  const configurationIds = [profile.configurationId, proofOfAge?.configurationId, reviewedIdentity?.configurationId].filter(Boolean);
+  const configurationIds = profiles.map(candidate => candidate.configurationId);
+  if (proofOfAge) configurationIds.push(proofOfAge.configurationId);
   if (new Set(configurationIds).size !== configurationIds.length) {
-    throw new Error('Age, occupation and employer identity credentials require distinct wallet configurations.');
+    throw new Error('Wallet credentials require distinct wallet configurations.');
   }
-  const professionalProfiles = new Map<string, EmployerWalletProfile>([[profile.configurationId, profile]]);
-  if (reviewedIdentity) professionalProfiles.set(reviewedIdentity.configurationId, reviewedIdentity);
+  const professionalProfiles = new Map(profiles.map(candidate => [candidate.configurationId, candidate]));
   const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
   const root = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
   const apiOrigin = new URL(options.apiBase);
@@ -180,7 +184,7 @@ export function createProfessionalWalletRouter(options: {
    *   post:
    *     tags: [2. Device and Identity Registration]
    *     summary: Prepare a tenant wallet offer for a registered professional profile
-   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity credential.
+   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential.
    *     requestBody:
    *       required: true
    *       content:

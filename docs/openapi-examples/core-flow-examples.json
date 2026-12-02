@@ -519,6 +519,11 @@
       "vp_token": "<signed registered-profile presentation>",
       "credential_configuration_id": "<reviewed identity configuration ID from issuer discovery>"
     },
+    "authorizeReviewedEmployerQualification": {
+      "client_id": "00000000-0000-4000-8000-000000000001",
+      "vp_token": "<signed registered-profile presentation>",
+      "credential_configuration_id": "<reviewed qualification configuration ID from issuer discovery>"
+    },
     "token": {
       "grant_type": "urn:ietf:params:oauth:grant-type:pre-authorized_code",
       "pre-authorized_code": "<code from the offer>",
