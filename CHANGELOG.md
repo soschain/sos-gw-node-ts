@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Bind each professional wallet offer to the exact employment record, actor,
+  device and occupation checked when it was prepared. Recheck that binding
+  before signing and before returning the employer-signed credential.
+
 - Add an employee self-service read and update for the protected presentation
   alias through Employee batch. Preserve controller-owned identity claims.
 
