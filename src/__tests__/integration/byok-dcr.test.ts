@@ -1,10 +1,16 @@
-// Flow contract: local BYOK onboarding uses real KEM/AES and ML-DSA messages with the explicitly selected local Demo account verifier; DCR binds the controller DID published by the activated tenant, and all Offer, Order, token and identity/key persistence assertions remain required.
+// Flow contract: local BYOK onboarding and employee alternate-name self-service use real KEM/AES and ML-DSA messages with the local Demo account verifier.
+// Journey: (1) verify bootstrap JWS and accept Offer and Order, (2) exchange the controller code and register its device, (3) acquire a seat and invite a licensed employee, (4) exchange the employee code and register a different device, (5) PATCH the employee alternate name, (6) GET it in a fresh encrypted request and verify the employee identity record is untouched.
+// Authorization: a DCR key and verified account bearer must represent the employee. An explicit different employee id and identity claim edits are rejected. Persistence: DCR binds the exact employee, and GET returns the saved alternate name.
 // src/__tests__/integration/end-to-end-flow.test.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { GatewayRequestEntryTypes } from 'sos-data-utils-ts/gateway-response-contract';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 import { HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
+import { buildUnsignedJwt } from 'sos-data-utils-ts/jwt';
+import { buildLicenseIssueEntry, buildLicensePurchaseEntry } from 'sos-data-utils-ts/license-commercial-contract';
+import { EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE } from 'sos-data-utils-ts/gateway-flow-examples';
 
 process.env.DEV_SEED = 'true';
 process.env.NODE_ENV = 'test';
@@ -35,7 +41,7 @@ import { Content } from "antifraud-data-utils-ts/cryptography";
 import { QueueAdapterMem } from '../../adapters/queue-mem';
 import { testPayloadCreateTenant1, testTenant1Data } from '../data/end-to-end.data';
 import { testTenant1AlternateName, testTenant1VaultId } from '../data/organization.data';
-import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim, SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { createHash,randomUUID } from 'crypto';
 import { invokeExpress } from './helpers/invokeExpress';
 import { getEnvSectionId } from '../../utils/section-env';
@@ -43,12 +49,6 @@ import { getEnvSectionId } from '../../utils/section-env';
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('End-to-End API Flow (BYOK Onboarding)', () => {
-  // Journey: 1) verify bootstrap JWS, 2) accept Offer, 3) accept pre-DCR Order,
-  // 4) exchange its controller activation code, 5) complete signed Device DCR,
-  // 6) prove that DCR persisted the registered device profile.
-  // Authorization invariant: embedded keys prove possession only during the
-  // explicit pre-DCR bootstrap. Persistence invariant: DCR stores the keys
-  // that later requests must resolve rather than replace from their envelope.
   let app: express.Express;
   let server: Server | undefined;
   let queueAdapter: QueueAdapter;
@@ -62,8 +62,12 @@ describe('End-to-End API Flow (BYOK Onboarding)', () => {
   let controllerActivationCode: string;
   let vaultRepository: IVaultRepository;
 
-  async function decryptProviderResponse(packed:string,providerVaultId:string):Promise<IDecodedDidcommPayload>{
-    const {decryptedBytes,protectedHeader}=await cryptoService.decryptJwe(packed,externalEncrypter);
+  async function decryptProviderResponse(
+    packed: string,
+    providerVaultId: string,
+    encrypter = externalEncrypter,
+  ): Promise<IDecodedDidcommPayload> {
+    const {decryptedBytes,protectedHeader}=await cryptoService.decryptJwe(packed,encrypter);
     expect(protectedHeader).toMatchObject({cty:'JWS'});
     const compact=Content.bytesToStringUTF8(decryptedBytes);
     const pinned=await kmsService.getPublicVerificationKey(providerVaultId,undefined,'comm_sig');
@@ -134,7 +138,7 @@ describe('End-to-End API Flow (BYOK Onboarding)', () => {
     }
   });
 
-  it('completes encrypted BYOK Order -> Token/_exchange -> Device/_dcr without accepted errors', async () => {
+  it('completes encrypted BYOK onboarding and a registered employee alternate-name round trip', async () => {
     // This part tests the "Bring-Your-Own-Key" (BYOK) scenario.
     // During the very first "organization creation" request, the client's DID (`iss`)
     // is not yet registered in the system. To establish trust, the client MUST
@@ -343,38 +347,47 @@ describe('End-to-End API Flow (BYOK Onboarding)', () => {
     // authorization or incomplete asynchronous result fails this one test.
     expect(controllerActivationCode).toBeTruthy();
 
-    const makeEncryptedRequest = async (payload: Record<string, any>) => {
+    const makeEncryptedRequest = async (
+      payload: Record<string, any>,
+      signer = externalSigner,
+      encrypter = externalEncrypter,
+    ) => {
       const jwsHeader = {
-        alg: externalSigner.alg,
-        kid: externalSigner.kid,
-        skid: externalEncrypter.kid,
+        alg: signer.alg,
+        kid: signer.kid,
+        skid: encrypter.kid,
         jwk: {
-          alg: externalSigner.alg,
-          kid: externalSigner.kid,
-          kty: externalSigner.kty,
-          pub: externalSigner.pub,
+          alg: signer.alg,
+          kid: signer.kid,
+          kty: signer.kty,
+          pub: signer.pub,
         },
       };
-      const signed = await cryptoService.signDataJws(payload, jwsHeader, externalSigner.privBytes);
+      const signed = await cryptoService.signDataJws(payload, jwsHeader, signer.privBytes);
       const compactJws = `${signed.protected}.${signed.payload}.${signed.signature}`;
       return cryptoService.encryptJweToCompact(
         compactJws,
         {
           enc: 'A256GCM',
           cty: 'JWS',
-          skid: externalEncrypter.kid,
+          skid: encrypter.kid,
           jwk: {
-            crv: externalEncrypter.crv,
-            kid: externalEncrypter.kid,
-            kty: externalEncrypter.kty,
-            x: externalEncrypter.x,
+            crv: encrypter.crv,
+            kid: encrypter.kid,
+            kty: encrypter.kty,
+            x: encrypter.x,
           },
         },
-        externalEncrypter,
+        encrypter,
         hostEncryptionKey,
       );
     };
-    const pollEncryptedResponse = async (location: string, thid: string) => {
+    const pollEncryptedResponse = async (
+      location: string,
+      thid: string,
+      encrypter = externalEncrypter,
+      providerVaultId = testTenant1VaultId,
+    ) => {
       let response: { status: number; headers: any; text: string } | undefined;
       for (let attempt = 0; attempt < 30; attempt += 1) {
         await (queueAdapter as InstanceType<typeof QueueAdapterMem>).waitForEmptyQueue();
@@ -391,7 +404,7 @@ describe('End-to-End API Flow (BYOK Onboarding)', () => {
       const compactResponse = response!.text.startsWith('response=')
         ? response!.text.slice('response='.length)
         : response!.text;
-      return decryptProviderResponse(compactResponse,testTenant1VaultId);
+      return decryptProviderResponse(compactResponse, providerVaultId, encrypter);
     };
 
     const accountToken = `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({
@@ -545,5 +558,180 @@ describe('End-to-End API Flow (BYOK Onboarding)', () => {
     expect(employee.didDocument.id).toBe(controllerDid);
     expect(employee.didDocument.verificationMethod.map((method:any)=>method.publicKeyJwk?.kid)).toEqual(expect.arrayContaining([externalSigner.kid,externalEncrypter.kid]));
 
+    const workforcePath = `/${testTenant1AlternateName}/cds-ES/v1/health-care`;
+    const employeePath = `${workforcePath}/entity/org.schema/Employee/_batch`;
+    const identityPath = `${workforcePath}/identity/openid`;
+    const nurse = testTenant1Data.member.nurse1;
+    const nurseDid = buildOrganizationEmployeeDidWeb({
+      organizationDidWeb: tenantDid!,
+      contactKind: 'email',
+      contact: nurse.email,
+      role: nurse.hasOccupation,
+    });
+    const nurseToken = buildUnsignedJwt({ sub: nurse.email, email: nurse.email, email_verified: true });
+    const nurseSignerPair = await cryptoService.generateKeyPairMlDsa();
+    const nurseEncrypterPair = await cryptoService.generateKeyPairMlKem();
+    const nurseSigner = { ...nurseSignerPair.publicJWKey, privBytes: nurseSignerPair.secretKeyBytes };
+    const nurseEncrypter = { ...nurseEncrypterPair.publicJWKey, dBytes: nurseEncrypterPair.secretKeyBytes };
+
+    const message = (actorDid: string, body: unknown, registeredClientId?: string) => ({
+      iss: actorDid,
+      aud: tenantDid,
+      jti: randomUUID(),
+      thid: randomUUID(),
+      type: 'application/api+json',
+      body,
+      ...(registeredClientId ? { client_id: registeredClientId } : {}),
+    });
+    const submitEncrypted = async (
+      url: string,
+      payload: ReturnType<typeof message>,
+      bearer: string,
+      signer?: MldsaPrivateJwk,
+      encrypter?: MlkemPrivateJwk,
+    ) => invokeExpress(app, {
+      method: HttpRequestMethods.Post,
+      url,
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        authorization: `Bearer ${bearer}`,
+      },
+      body: { request: await makeEncryptedRequest(payload, signer, encrypter) },
+    });
+    const roundTrip = async (
+      url: string,
+      payload: ReturnType<typeof message>,
+      bearer: string,
+      signer?: MldsaPrivateJwk,
+      encrypter?: MlkemPrivateJwk,
+      providerVaultId?: string,
+    ) => {
+      const response = await submitEncrypted(url, payload, bearer, signer, encrypter);
+      expect(response.status).toBe(HttpStatusCodes.Accepted);
+      expect(response.headers.location).toBeTruthy();
+      const result = await pollEncryptedResponse(response.headers.location, payload.thid, encrypter, providerVaultId);
+      expect(result.thid).toBe(payload.thid);
+      return result.body;
+    };
+    const employeeEntry = (method: string, claims?: Record<string, string>, id?: string) => ({
+      data: [{
+        type: GatewayRequestEntryTypes.EmployeeForm,
+        request: { method },
+        resource: {
+          resourceType: 'Employee',
+          ...(id ? { id } : {}),
+          ...(claims ? { meta: { claims } } : {}),
+        },
+      }],
+    });
+    const authorizedClaims = {
+      [SchemaOrgPersonClaim.Identifier]: nurseDid,
+      [SchemaOrgPersonClaim.SameAs]: nurseDid,
+      [SchemaOrgPersonClaim.Email]: nurse.email,
+      [SchemaOrgPersonClaim.HasOccupation]: nurse.hasOccupation,
+    };
+    const purchasedDeviceType = 'mobile';
+    const offer = await roundTrip(`${workforcePath}/entity/org.schema/Offer/_create`, message(controllerDid, {
+      data: [buildLicensePurchaseEntry({ quantity: 1, userClass: 'employee', type: purchasedDeviceType })],
+    }, clientId), accountToken);
+    expect(offer.data[0].response.status).toBe(String(HttpStatusCodes.Created));
+    const employeeOfferId = offer.data[0].resource.meta.claims[SchemaOrgOfferClaim.Identifier];
+    expect(employeeOfferId).toBeTruthy();
+    const order = await roundTrip('/host/cds-ES/v1/test/registry/org.schema/Order/_batch', message(controllerDid, {
+      data: [{
+        type: GatewayRequestEntryTypes.OrganizationOrder,
+        resource: { meta: { claims: {
+          [SchemaOrgOrderClaim.AcceptedOfferIdentifier]: employeeOfferId,
+          [SchemaOrgOrderClaim.PaymentMethod]: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE,
+          [SchemaOrgOrderClaim.PartOfInvoice]: 'byok-employee-seat-invoice',
+        } } },
+      }],
+    }, clientId), accountToken, externalSigner, externalEncrypter, 'host');
+    expect(order.data[0].response.status).toBe(String(HttpStatusCodes.Created));
+
+    const create = await roundTrip(employeePath, message(
+      controllerDid, employeeEntry('POST', authorizedClaims), clientId,
+    ), accountToken);
+    expect(create.data[0].response.status).toBe(String(HttpStatusCodes.Created));
+    const nurseId = create.data[0].resource.id;
+    expect(nurseId).toBeTruthy();
+
+    const issue = await roundTrip(`${identityPath}/License/_issue`, message(controllerDid, {
+      data: [buildLicenseIssueEntry({
+        email: nurse.email,
+        role: nurse.hasOccupation,
+        type: purchasedDeviceType,
+        subjectId: nurseId,
+        subjectDid: nurseDid,
+      })],
+    }, clientId), accountToken);
+    expect(issue.data[0].response.status).toBe(String(HttpStatusCodes.Created));
+    const nurseActivationCode = issue.data[0].resource.meta.claims[SchemaOrgIndividualProductClaim.SerialNumber];
+    expect(nurseActivationCode).toBeTruthy();
+    const nurseInstallation = 'byok-employee-browser';
+    const nurseExchange = await roundTrip(`${identityPath}/Token/_exchange`, message(nurseDid, {
+      subject_token: nurseActivationCode,
+      client_instance_id: nurseInstallation,
+    }), nurseToken, nurseSigner, nurseEncrypter);
+    const nurseInitialAccessToken = String(nurseExchange.initial_access_token || '');
+    expect(nurseInitialAccessToken.split('.')).toHaveLength(3);
+
+    const nurseDcr = await roundTrip(`${identityPath}/Device/_dcr`, message(nurseDid, {
+      ...dcrPayload.body,
+      client_name: 'BYOK employee browser',
+      actor_did: nurseDid,
+      profile_did: nurseDid,
+      code: nurseActivationCode,
+      jwks: { keys: [
+        { ...nurseSignerPair.publicJWKey, use: 'sig' },
+        { ...nurseEncrypterPair.publicJWKey, use: 'enc' },
+      ] },
+      ext_device_info: { device_id: nurseInstallation },
+    }), nurseInitialAccessToken, nurseSigner, nurseEncrypter);
+    expect(nurseDcr.data[0].response.status).toBe(String(HttpStatusCodes.Created));
+    const nurseClientId = String(nurseDcr.data[0].resource.id || '');
+    expect(nurseClientId).toBeTruthy();
+    expect(nurseClientId).not.toBe(clientId);
+    const nurseProfile = await vaultRepository.get<ConfidentialStorageDoc>(
+      testTenant1VaultId, nurseClientId, getEnvSectionId('device-profiles'),
+    );
+    expect(nurseProfile?.status).toBe('active');
+    await expect(kmsService.unprotectConfidentialData(nurseProfile!, testTenant1VaultId)).resolves.toMatchObject({
+      subjectId: nurseId,
+      clientId: nurseClientId,
+    });
+
+    const identityRecord = () => vaultRepository.get<ConfidentialStorageDoc>(
+      employeeCollection!, nurseId, getEnvSectionId('employees'),
+    );
+    const savedIdentity = structuredClone(await identityRecord());
+    expect(savedIdentity).toBeDefined();
+    const alternateName = { [SchemaOrgPersonClaim.AlternateName]: 'Nurse North' };
+    const employeeRequest = (method: string, claims?: Record<string, string>, id?: string) => roundTrip(
+      employeePath,
+      message(nurseDid, employeeEntry(method, claims, id), nurseClientId),
+      nurseToken,
+      nurseSigner,
+      nurseEncrypter,
+    );
+    const expectedReceipt = {
+      type: GatewayRequestEntryTypes.EmployeeForm,
+      response: { status: String(HttpStatusCodes.Ok) },
+      resource: { id: nurseId, type: ResourceTypesFhirR4.Person, meta: { claims: alternateName } },
+    };
+    expect((await employeeRequest('PATCH', alternateName)).data).toEqual([expectedReceipt]);
+    const foreignBearer = await submitEncrypted(
+      employeePath,
+      message(nurseDid, employeeEntry('PATCH', alternateName), nurseClientId),
+      accountToken,
+      nurseSigner,
+      nurseEncrypter,
+    );
+    expect(foreignBearer.status).toBe(HttpStatusCodes.Unauthorized);
+    expect((await employeeRequest('PATCH', alternateName, controllerDid)).data[0].response.status).toBe(String(HttpStatusCodes.Forbidden));
+    const identityPatch = await employeeRequest('PATCH', { [SchemaOrgPersonClaim.Email]: testTenant1Data.member.admin1.email });
+    expect(identityPatch.data[0].response.status).toBe(String(HttpStatusCodes.BadRequest));
+    expect((await employeeRequest('GET')).data).toEqual([expectedReceipt]);
+    await expect(identityRecord()).resolves.toEqual(savedIdentity);
   });
 });
