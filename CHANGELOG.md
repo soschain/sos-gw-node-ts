@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Support configured external authorization-code redemption on the reviewed
+  professional wallet endpoint. Require a compatible issuer SDK and resolve
+  the verified authorization-server subject against the current tenant grant.
+
 - Forward DPoP proofs to the professional wallet issuer and atomically reserve
   external authorization grants and their nonces in the issuer's existing
   replay scope.

@@ -1,4 +1,5 @@
 import { createOpenId4VciIssuer, type WalletIssuanceCommand, type WalletOfferStore } from 'antifraud-sdk-node-ts';
+import * as walletSdk from 'antifraud-sdk-node-ts';
 import { Router, type RequestHandler } from 'express';
 import { type ProfessionalCredentialSigningAlgorithm, type ProfessionalWalletIssuanceManager, type ProfessionalWalletTenant, WalletAuthorizationError } from '../managers/ProfessionalWalletIssuanceManager';
 import type { ITenantsManager } from '../managers/ITenantsManager';
@@ -25,6 +26,19 @@ export function resolveProfessionalWalletEs256TenantVaultId(
   }
   return undefined;
 }
+
+/** Separation between a verified external access token and current tenant approval. */
+export type ProfessionalWalletAuthorizationCode = Readonly<{
+  verification: Readonly<{
+    policy: Readonly<{ authorizationServerIssuer: string; resourceAudience: string; credentialScope: string; jwksUri: string }>;
+    accessTokenSigningAlgorithm: 'ES256' | 'RS256';
+    fetch?: typeof fetch;
+    reserveProof(reference: string, ttlSeconds: number): Promise<boolean>;
+  }>;
+  configurationIds: readonly string[];
+  resolveCommand(access: Readonly<{ issuer: string; subject: string; clientId: string; tokenId: string; expiresAt: number }>,
+    tenant: ProfessionalWalletTenant): Promise<WalletIssuanceCommand | undefined>;
+}>;
 
 type WalletProfileProof = Readonly<{ clientId: string; presentation: string }>;
 type AgeIssuerContext = Pick<ProfessionalWalletTenant, 'tenantDid' | 'tenantVaultId' | 'authorizationAudience'>;
@@ -75,10 +89,11 @@ export function createProfessionalWalletRouter(options: {
   proofOfAge?: AgeCredentialIssuer;
   reviewedIdentity?: EmployerWalletProfile;
   reviewedQualification?: EmployerWalletProfile;
+  authorizationCode?: ProfessionalWalletAuthorizationCode;
   tenants: Pick<ITenantsManager, 'isTenantOperational' | 'getTenantDid'>;
 }) {
   const router = Router({ caseSensitive: true, strict: true });
-  const { profile, manager, tenants, proofOfAge, reviewedIdentity, reviewedQualification } = options;
+  const { profile, manager, tenants, proofOfAge, reviewedIdentity, reviewedQualification, authorizationCode } = options;
   const reviewedProfiles = [reviewedIdentity, reviewedQualification].filter((candidate): candidate is EmployerWalletProfile => Boolean(candidate));
   const profiles = [profile, ...reviewedProfiles];
   if (reviewedProfiles.some(candidate => !isProfile({ ...profile, ...candidate }))
@@ -113,10 +128,21 @@ export function createProfessionalWalletRouter(options: {
       credentialSigningAlgorithm: selected.credentialSigningAlgorithm ?? 'ES256' };
   }
 
+  const externalConfigurations = new Set(authorizationCode?.configurationIds);
+  if (authorizationCode && !Object.hasOwn(walletSdk, 'createCredentialAuthorizationCodeVerifier')) {
+    throw new Error('Professional authorization-code issuance requires an Antifraud SDK with authorization-code support.');
+  }
+  if (authorizationCode && (!externalConfigurations.size || [...externalConfigurations].some(id =>
+    !reviewedProfiles.some(reviewed => reviewed.configurationId === id)))) {
+    throw new Error('External authorization requires an enabled reviewed wallet configuration.');
+  }
   const credentialConfigurations = Object.fromEntries([...professionalProfiles.values()].map(selected => [
     selected.configurationId, {
       format: 'dc+sd-jwt' as const,
       vct: selected.vct,
+      ...(authorizationCode && externalConfigurations.has(selected.configurationId) && {
+        scope: authorizationCode.verification.policy.credentialScope,
+      }),
       credential_signing_alg_values_supported: [selected.credentialSigningAlgorithm ?? 'ES256'],
     },
   ]));
@@ -125,8 +151,18 @@ export function createProfessionalWalletRouter(options: {
     doctype: proofOfAge.doctype,
     credential_signing_alg_values_supported: [-7],
   };
+  const externalAuthorization = authorizationCode && {
+    verification: authorizationCode.verification,
+    configurationIds: [...externalConfigurations],
+    async resolveCommand(access: Parameters<ProfessionalWalletAuthorizationCode['resolveCommand']>[0], configurationId: string) {
+      if (!externalConfigurations.has(configurationId)) return undefined;
+      const context = await tenant(configurationId);
+      return context && authorizationCode.resolveCommand(access, context);
+    },
+  };
   const issuer = createOpenId4VciIssuer({
     credentialIssuer, store: options.store, secret: options.secret,
+    ...(externalAuthorization && { authorizationCode: externalAuthorization }),
     credentialConfigurations: {
       ...credentialConfigurations,
       ...(proofOfAge && ageCredentialConfiguration && { [proofOfAge.configurationId]: ageCredentialConfiguration }),
