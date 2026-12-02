@@ -358,7 +358,17 @@ it('routes signed external authorization to the exact reviewed wallet configurat
   const options = { profile, reviewedIdentity, apiBase: e.httpsBaseUrl, secret: randomBytes(32),
     store: createMemoryWalletOfferStore(), manager: { begin: deny, reserve: deny, issue },
     tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb },
-    authorizationCode: { verification, configurationIds: [reviewedIdentity.configurationId], resolveCommand },
+    authorizationCode: {
+      verification, configurationIds: [reviewedIdentity.configurationId], resolveCommand,
+      discovery: {
+        authorizationServer: { issuer, jwks_uri: jwksUri, authorization_endpoint: issuer + '/authorize',
+          token_endpoint: issuer + '/token', pushed_authorization_request_endpoint: issuer + '/par',
+          response_types_supported: ['code'], grant_types_supported: ['authorization_code'],
+          code_challenge_methods_supported: ['S256'], dpop_signing_alg_values_supported: ['ES256'] },
+        protectedResource: { resource: audience, authorization_servers: [issuer], scopes_supported: [scope],
+          dpop_bound_access_tokens_required: true, dpop_signing_alg_values_supported: ['ES256'] },
+      },
+    },
   };
   if (!Object.hasOwn(walletSdk, 'createCredentialAuthorizationCodeVerifier')) {
     expect(() => createProfessionalWalletRouter(options)).toThrow(/requires an antifraud sdk with authorization-code support/i);
@@ -371,6 +381,9 @@ it('routes signed external authorization to the exact reviewed wallet configurat
     const grant = await manager.begin(tenant, { clientId, presentation: e.resourceUuid });
     approvedCommand = (await manager.reserve(tenant, grant)).command;
     const app = express().use(express.json()).use(createProfessionalWalletRouter(options));
+    const metadata = await request(app).get('/.well-known/openid-credential-issuer' + path).expect(200);
+    expect(metadata.body.authorization_servers).toEqual([audience, issuer]);
+    expect(metadata.body.credential_configurations_supported[reviewedIdentity.configurationId].scope).toBe(scope);
     const { body: nonce } = await request(app).post(path + '/nonce').expect(200);
     const token = await new SignJWT({ scope, client_id: clientId, cnf: { jkt: await calculateJwkThumbprint(holderJwk) } })
       .setIssuer(issuer).setSubject(e.resourceUuid).setAudience(audience).setJti(randomUUID()).setIssuedAt().setExpirationTime('5m')

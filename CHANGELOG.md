@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Publish validated external authorization-server metadata through the
+  configured professional wallet issuer discovery endpoint.
+
 - Support configured external authorization-code redemption on the reviewed
   professional wallet endpoint. Require a compatible issuer SDK and resolve
   the verified authorization-server subject against the current tenant grant.
