@@ -13,6 +13,8 @@ type WalletProfile = Readonly<{
   credentialSigningAlgorithm?: ProfessionalCredentialSigningAlgorithm;
 }>;
 
+export type EmployerWalletProfile = Pick<WalletProfile, 'configurationId' | 'vct' | 'credentialSigningAlgorithm'>;
+
 type WalletProfileProof = Readonly<{ clientId: string; presentation: string }>;
 type AgeIssuerContext = Pick<ProfessionalWalletTenant, 'tenantDid' | 'tenantVaultId' | 'authorizationAudience'>;
 type WalletHolderKey = Parameters<Parameters<typeof createOpenId4VciIssuer>[0]['issue']>[1];
@@ -60,14 +62,20 @@ export function createProfessionalWalletRouter(options: {
   store: WalletOfferStore;
   manager: Pick<ProfessionalWalletIssuanceManager, 'begin' | 'reserve' | 'issue'>;
   proofOfAge?: AgeCredentialIssuer;
+  reviewedIdentity?: EmployerWalletProfile;
   tenants: Pick<ITenantsManager, 'isTenantOperational' | 'getTenantDid'>;
 }) {
   const router = Router({ caseSensitive: true, strict: true });
-  const { profile, manager, tenants, proofOfAge } = options;
-  if (proofOfAge?.configurationId === profile.configurationId) {
-    throw new Error('Age and professional credentials require distinct wallet configurations.');
+  const { profile, manager, tenants, proofOfAge, reviewedIdentity } = options;
+  if (reviewedIdentity && (!isProfile({ ...profile, ...reviewedIdentity }) || reviewedIdentity.vct === profile.vct)) {
+    throw new Error('Invalid reviewed employer identity wallet configuration.');
   }
-  const credentialSigningAlgorithm = profile.credentialSigningAlgorithm ?? 'ES256';
+  const configurationIds = [profile.configurationId, proofOfAge?.configurationId, reviewedIdentity?.configurationId].filter(Boolean);
+  if (new Set(configurationIds).size !== configurationIds.length) {
+    throw new Error('Age, occupation and employer identity credentials require distinct wallet configurations.');
+  }
+  const professionalProfiles = new Map<string, EmployerWalletProfile>([[profile.configurationId, profile]]);
+  if (reviewedIdentity) professionalProfiles.set(reviewedIdentity.configurationId, reviewedIdentity);
   const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
   const root = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
   const apiOrigin = new URL(options.apiBase);
@@ -81,17 +89,22 @@ export function createProfessionalWalletRouter(options: {
   const ageAction = root + '/_authorize-proof-of-age';
   const ageAudience = new URL(ageAction, apiOrigin).href;
   const credentialIssuer = new URL(root, publicOrigin).href;
-  async function tenant(): Promise<ProfessionalWalletTenant | undefined> {
+  async function tenant(configurationId: string): Promise<ProfessionalWalletTenant | undefined> {
+    const selected = professionalProfiles.get(configurationId);
+    if (!selected) return undefined;
     const tenantDid = await tenants.getTenantDid(tenantVaultId);
     if (!tenantDid || !await tenants.isTenantOperational(tenantVaultId)) return undefined;
-    return { tenantVaultId, tenantDid, authorizationAudience, configurationId: profile.configurationId, vct: profile.vct, credentialSigningAlgorithm };
+    return { tenantVaultId, tenantDid, authorizationAudience, configurationId, vct: selected.vct,
+      credentialSigningAlgorithm: selected.credentialSigningAlgorithm ?? 'ES256' };
   }
 
-  const credentialConfiguration = {
-    format: 'dc+sd-jwt' as const,
-    vct: profile.vct,
-    credential_signing_alg_values_supported: [credentialSigningAlgorithm],
-  };
+  const credentialConfigurations = Object.fromEntries([...professionalProfiles.values()].map(selected => [
+    selected.configurationId, {
+      format: 'dc+sd-jwt' as const,
+      vct: selected.vct,
+      credential_signing_alg_values_supported: [selected.credentialSigningAlgorithm ?? 'ES256'],
+    },
+  ]));
   const ageCredentialConfiguration = proofOfAge && {
     format: 'mso_mdoc' as const,
     doctype: proofOfAge.doctype,
@@ -100,11 +113,11 @@ export function createProfessionalWalletRouter(options: {
   const issuer = createOpenId4VciIssuer({
     credentialIssuer, store: options.store, secret: options.secret,
     credentialConfigurations: {
-      [profile.configurationId]: credentialConfiguration,
+      ...credentialConfigurations,
       ...(proofOfAge && ageCredentialConfiguration && { [proofOfAge.configurationId]: ageCredentialConfiguration }),
     },
     async issue(command, holderKey, configurationId) {
-      const context = await tenant();
+      const context = await tenant(configurationId === proofOfAge?.configurationId ? profile.configurationId : configurationId);
       if (!context) return undefined;
       try {
         if (proofOfAge && configurationId === proofOfAge.configurationId) {
@@ -122,17 +135,25 @@ export function createProfessionalWalletRouter(options: {
     prepare: (context: ProfessionalWalletTenant, input: WalletProfileProof) => Promise<Readonly<{
       command: WalletIssuanceCommand; configurationId: string;
     }>>,
+    allowConfigurationSelection = false,
   ): RequestHandler {
     return async (request, response) => {
       response.set('Cache-Control', 'no-store');
       if (!request.is('application/json')) return response.status(415).json({ error: 'invalid_request' });
       const body: unknown = request.body;
-      if (!hasOnly(body, ['client_id', 'vp_token']) || typeof body.client_id !== 'string' || !body.client_id || body.client_id.length > 256
+      const fields = hasOnly(body, ['client_id', 'vp_token'])
+        || (allowConfigurationSelection && hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id']));
+      if (!fields || typeof body.client_id !== 'string' || !body.client_id || body.client_id.length > 256
         || typeof body.vp_token !== 'string' || !body.vp_token || body.vp_token.length > 32_768) {
         return response.status(400).json({ error: 'invalid_request' });
       }
+      const requestedConfiguration = body.credential_configuration_id;
+      if (requestedConfiguration !== undefined &&
+        (typeof requestedConfiguration !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(requestedConfiguration))) {
+        return response.status(400).json({ error: 'invalid_request' });
+      }
       try {
-        const context = await tenant();
+        const context = await tenant(requestedConfiguration ?? profile.configurationId);
         if (context) {
           const { command, configurationId } = await prepare(context, { clientId: body.client_id, presentation: body.vp_token });
           return response.status(201).json(await issuer.prepare(command, configurationId));
@@ -148,7 +169,7 @@ export function createProfessionalWalletRouter(options: {
    *   post:
    *     tags: [2. Device and Identity Registration]
    *     summary: Prepare a tenant wallet offer for a registered professional profile
-   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience.
+   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity credential.
    *     requestBody:
    *       required: true
    *       content:
@@ -160,6 +181,7 @@ export function createProfessionalWalletRouter(options: {
    *             properties:
    *               client_id: { type: string }
    *               vp_token: { type: string }
+   *               credential_configuration_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,100}$' }
    *     responses:
    *       '201': { description: Tenant credential offer URL and one-use transaction code }
    *       '400': { description: Invalid request format }
@@ -169,7 +191,7 @@ export function createProfessionalWalletRouter(options: {
   router.post(root + '/_authorize', authorizeOffer(async (context, input) => {
     const reference = await manager.begin(context, input);
     return manager.reserve(context, reference);
-  }));
+  }, true));
 
   /**
    * @openapi

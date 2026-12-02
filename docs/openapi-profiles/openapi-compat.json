@@ -2954,7 +2954,7 @@
           "2. Device and Identity Registration"
         ],
         "summary": "Prepare a tenant wallet offer for a registered professional profile",
-        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience.",
+        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity credential.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2972,6 +2972,10 @@
                   },
                   "vp_token": {
                     "type": "string"
+                  },
+                  "credential_configuration_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,100}$"
                   }
                 }
               }

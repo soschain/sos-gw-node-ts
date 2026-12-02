@@ -3,8 +3,8 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getTenantVaultId } from './utils/tenant';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
 import { createMemoryWalletOfferStore } from './adapters/professional-wallet-offer-store-mem';
-import { createProfessionalWalletRouter, readProfessionalWalletProfile } from './routes/professional-wallet';
-import { ProfessionalWalletIssuanceManager } from './managers/ProfessionalWalletIssuanceManager';
+import { createProfessionalWalletRouter, readProfessionalWalletProfile, type EmployerWalletProfile } from './routes/professional-wallet';
+import { ProfessionalWalletIssuanceManager, type EmployerIdentityWalletApproval } from './managers/ProfessionalWalletIssuanceManager';
 import { ProofOfAgeWalletIssuanceManager } from './managers/ProofOfAgeWalletIssuanceManager';
 import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
 import { GaiaXComplianceService } from './services/GaiaXComplianceService';
@@ -135,6 +135,8 @@ interface StartServerOptions {
     configurationId: string;
     doctype: string;
   } & Pick<ConstructorParameters<typeof ProofOfAgeWalletIssuanceManager>[0], 'readApprovedEvidence' | 'sign'>>;
+  /** Trusted composition supplies the current reviewed identity and exact enrolled wallet. */
+  reviewedEmployerIdentity?: EmployerWalletProfile & EmployerIdentityWalletApproval;
   /** When false, builds the app without binding a TCP port (sandbox-safe for tests). */
   listen?: boolean;
 }
@@ -217,6 +219,7 @@ async function startServer(options?: StartServerOptions) {
 
   const walletProfile = readProfessionalWalletProfile(process.env);
   if (options?.proofOfAge && !walletProfile) throw new Error('Proof of Age requires a configured tenant wallet issuer.');
+  if (options?.reviewedEmployerIdentity && !walletProfile) throw new Error('Reviewed employer identity requires a configured tenant wallet issuer.');
   const localWalletStore = config.networkMode === 'test' || config.networkMode === 'local-network';
   if (walletProfile && !localWalletStore && config.dbProvider !== 'firestore') {
     throw new Error('Professional wallet issuance on a hosted network requires shared Firestore offer storage.');
@@ -524,7 +527,9 @@ async function startServer(options?: StartServerOptions) {
     manager: new ProfessionalWalletIssuanceManager({
       repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
       verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
+      reviewedIdentity: options?.reviewedEmployerIdentity,
     }),
+    reviewedIdentity: options?.reviewedEmployerIdentity,
     proofOfAge: proofOfAge && ageWalletManager && {
       configurationId: proofOfAge.configurationId,
       doctype: proofOfAge.doctype,
