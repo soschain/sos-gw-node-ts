@@ -93,10 +93,19 @@ pre-authorized offers. Reusing an external grant leaves an unused nonce
 available. Configured authorization-server trust and a current employee
 approval are separate prerequisites for authorization-code issuance.
 
-Trusted server composition can supply the authorization server policy and
-approved reviewed credential configuration IDs. It resolves a newly verified
-token subject and registered OAuth client to the current tenant wallet
-approval. The Gateway passes the resulting command through the same
+Set `PROFESSIONAL_WALLET_AUTHORIZATION_PROVIDER_PATH` to the absolute path
+of an approved `.mjs` module mounted read-only by the operator. The module
+exports `createWalletAuthorizationCodeProvider()` and supplies
+the verification policy, trusted discovery metadata, and the reviewed
+credential configuration IDs enabled at this tenant. The policy pins the
+authorization-server issuer, key URL, resource audience, credential scope
+and access-token signing algorithm. It implements `prepareLaunch(tenant, command)` and
+`resolveCommand(verifiedAccess, tenant)`. The first registers the issuance
+command with the authorization server. The second resolves a verified token
+subject and registered OAuth client to the current tenant wallet approval.
+The shared Antifraud Node SDK loads the provider and validates its discovery.
+The gateway startup requires the configured tenant wallet issuer and review
+authority. The module and its credentials remain in deployment custody. The Gateway passes the resulting command through the same
 employment, reviewed-evidence and wallet key checks used at signing.
 Supply the host's trusted authorization-server and protected-resource
 metadata snapshots with the authorization-code configuration. The issuer

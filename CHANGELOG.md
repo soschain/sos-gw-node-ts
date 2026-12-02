@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Load the operator's authorization-code provider at Gateway startup for
+  the configured tenant's reviewed employer wallet credentials.
+
 - Prepare an authorization-code offer from the verified employee wallet
   route after the trusted authorization server registers the approval.
 
