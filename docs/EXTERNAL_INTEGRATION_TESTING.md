@@ -61,3 +61,26 @@ and transport the pilot should use.
 [Provet OAuth](https://developers.provetcloud.com/restapi/authentication_oauth2.html) ·
 [ezyVet sandbox](https://developers.ezyvet.com/apply/commercial.html) ·
 [Inferno test kits](https://dcdt30.healthit.gov/test-kits/onc-certification-g10/).
+
+## Combined SOSChain Demo acceptance
+
+Develop the incident fixture, workforce evidence, employee self-service and
+portal features against their shared contracts. Assemble the shared
+libraries, Gateways and portals in dependency order. Use the existing
+cross-portal Demo runner once for the Personal and Professional journey.
+Extend the existing Antifraud Controller journey to include document
+attachment and authoritative employee binding. Run the separate bus
+workspace browser suite only for the field-response views it covers.
+
+| Journey | What the combined run must prove |
+| --- | --- |
+| Workforce evidence | A scoped controller links the synthetic identity document to the intended active employee. Verify authorized storage and readback and cross-organization denial. Signed wallet credential issuance requires its own trusted issuer and signature proof. |
+| Employee self-service | An active employee opens Professional, changes the alias and reads it back through the SDK and Gateway. Reject edits to verified identity fields, an unrelated employee and a revoked device. |
+| Incident views and communications | Open an assigned incident, confirm an occupant and exercise the recorded triage, care status, authorized data and message history. A local fixture supplies the external incident context. Read authorization and data come from the normal SOSChain components. |
+| External protocols | Exercise each registered external interface with synthetic input and the same authorized SOSChain boundary. Record B.C., Epic, Oracle and veterinary sandbox readback separately as each partner becomes available. |
+
+Keep changelogs with the functional branches and close the merge commits in
+the owning repositories. Verify the integrated local candidate once. Publish
+changed shared packages in dependency order, pin the exact versions, and
+validate the hosted Demo rollout. Run the real Test Network journeys after
+the online Demo, including the permitted partner sandboxes.
