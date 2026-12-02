@@ -2,11 +2,14 @@
 // 1. Submit the signed registered-profile proof to its pinned tenant. 2. Read the tenant wallet offer
 // and metadata. 3. Redeem the age offer with the wallet's key. Authorization is tenant-scoped.
 // The manager uses encrypted test storage and never accepts browser-supplied evidence. Employer identity
-// uses the same exchange and only returns approved names to the enrolled wallet key.
+// uses the same exchange and only returns approved names to the enrolled wallet key. A qualification uses the
+// same protocol, must carry verified source issuer provenance and fails after a proof revision.
 import { randomBytes } from 'node:crypto';
 import { exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from 'jose';
 import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { QualificationAuthorityKind, QualificationLifecycleStatus, QualificationType, QualificationVerificationStatus,
+  type ProfessionalQualification } from 'antifraud-data-utils-ts/identity-assurance';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import express from 'express';
@@ -178,23 +181,38 @@ it('keeps an enabled age offer separate from the employee profile and rejects ca
   } finally { kms.destroy(); vault.clear(); }
 });
 
-it('redeems a reviewed employee identity offer through the public credential endpoint', async () => {
+it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s through the public credential endpoint', async kind => {
   const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
     configurationId: 'employee', credentialSigningAlgorithm: 'ML-DSA-65' as const, vct: `${e.httpsBaseUrl}/types/employee` };
   const reviewedIdentity = { configurationId: 'reviewed-employer-identity',
     vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
+  const reviewedQualification = { configurationId: 'reviewed-employer-qualification',
+    vct: `${e.httpsBaseUrl}/types/reviewed-employer-qualification` };
+  const expectedProfile = kind === 'qualification' ? reviewedQualification : reviewedIdentity;
   const path = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
   const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
   const vault = new VaultMemRepository();
   const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
   const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), cache, {
-    es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(profile, reviewedIdentity),
+    es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(profile, reviewedIdentity, reviewedQualification),
   });
   const key = await generateKeyPair('ES256');
   const wallet = await exportJWK(key.publicKey);
   const now = Math.floor(Date.now() / 1000);
   const actorDid = `${e.didWeb}:employee`;
   const givenName = 'Review';
+  const sourceIssuer = { organizationReference: e.httpsBaseUrl + '/issuer', legalIdentifier: e.resourceUuid, jurisdiction: profile.jurisdiction };
+  const proofReference = e.httpsBaseUrl + '/protected-qualification-proof';
+  const proof = { ...sourceIssuer, id: e.resourceUuid, authorityKind: QualificationAuthorityKind.QualificationIssuer,
+    verificationStatus: QualificationVerificationStatus.Verified, verifiedAt: new Date(now * 1000).toISOString(), proofReference };
+  const qualificationExpiry = now + 90;
+  const qualification: ProfessionalQualification = {
+    id: e.resourceUuid, subjectReference: actorDid, type: QualificationType.Certificate,
+    identifier: { value: e.resourceUuid }, code: { system: e.httpsBaseUrl + '/example-codes', code: 'example-certificate' },
+    issuer: sourceIssuer, lifecycleStatus: QualificationLifecycleStatus.Active, proofs: [proof],
+    period: { end: new Date(qualificationExpiry * 1000).toISOString() },
+  };
+  let currentQualification: ProfessionalQualification = qualification;
   try {
     await kms.init();
     await kms.provisionKeys(tenantVaultId);
@@ -211,41 +229,75 @@ it('redeems a reviewed employee identity offer through the public credential end
           claims: { [SchemaOrgPersonClaim.GivenName]: givenName },
         } : undefined,
       },
+      reviewedQualification: { configurationId: reviewedQualification.configurationId,
+        readApproval: async () => ({ revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(wallet),
+          qualification: currentQualification }),
+      },
     });
     const options = { profile, apiBase: e.httpsBaseUrl, secret: randomBytes(32), store: createMemoryWalletOfferStore(),
-      tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb }, manager, reviewedIdentity };
+      tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb }, manager, reviewedIdentity, reviewedQualification };
     const app = express().use(express.json()).use(express.urlencoded({ extended: false }))
       .use(createProfessionalWalletRouter(options));
     const input = { client_id: e.resourceUuid, vp_token: 'registered-employee-proof',
-      credential_configuration_id: reviewedIdentity.configurationId };
+      credential_configuration_id: expectedProfile.configurationId };
     expect((await request(app).post(path + '/_authorize').send({ ...input, givenName: 'Caller-supplied' })).status).toBe(400);
     expect((await request(app).post(path + '/_authorize').send({
       ...input, credential_configuration_id: 'unconfigured',
     })).status).toBe(403);
     const metadata = await request(app).get('/.well-known/openid-credential-issuer' + path);
-    expect(metadata.body.credential_configurations_supported[reviewedIdentity.configurationId]).toMatchObject({
-      format: 'dc+sd-jwt', vct: reviewedIdentity.vct,
+    expect(metadata.body.credential_configurations_supported[expectedProfile.configurationId]).toMatchObject({
+      format: 'dc+sd-jwt', vct: expectedProfile.vct,
     });
-    const prepared = await request(app).post(path + '/_authorize').send(input);
-    expect(prepared.status).toBe(201);
-    const { body: offer } = await request(app).get(new URL(prepared.body.offerUri).pathname);
-    expect(offer.credential_configuration_ids).toEqual([reviewedIdentity.configurationId]);
-    const [grantType] = Object.keys(offer.grants);
-    const { body: token } = await request(app).post(path + '/token').type('form').send({
-      grant_type: grantType, 'pre-authorized_code': offer.grants[grantType]['pre-authorized_code'],
-      tx_code: prepared.body.transactionCode,
-    }).expect(200);
-    const { body: nonce } = await request(app).post(path + '/nonce').expect(200);
-    const proof = await new SignJWT({ nonce: nonce.c_nonce }).setAudience(offer.credential_issuer).setIssuedAt(now)
-      .setProtectedHeader({ alg: 'ES256', typ: 'openid4vci-proof+jwt', jwk: wallet }).sign(key.privateKey);
-    const { body: issued } = await request(app).post(path + '/credential').set('Authorization', `Bearer ${token.access_token}`)
-      .send({ credential_configuration_id: reviewedIdentity.configurationId, proofs: { jwt: [proof] } }).expect(200);
+    if (kind === 'qualification') {
+      currentQualification = { ...qualification, subjectReference: e.didWeb };
+      await request(app).post(path + '/_authorize').send(input).expect(403);
+      currentQualification = { ...qualification, proofs: [{ ...proof, verificationStatus: QualificationVerificationStatus.Attested }] };
+      await request(app).post(path + '/_authorize').send(input).expect(403);
+      currentQualification = { ...qualification, lifecycleStatus: QualificationLifecycleStatus.Revoked };
+      await request(app).post(path + '/_authorize').send(input).expect(403);
+      currentQualification = qualification;
+    }
+    const prepareRedemption = async (presentation: string) => {
+      const prepared = await request(app).post(path + '/_authorize').send({ ...input, vp_token: presentation }).expect(201);
+      const { body: offer } = await request(app).get(new URL(prepared.body.offerUri).pathname).expect(200);
+      expect(offer.credential_configuration_ids).toEqual([expectedProfile.configurationId]);
+      const [grantType] = Object.keys(offer.grants);
+      const { body: token } = await request(app).post(path + '/token').type('form').send({
+        grant_type: grantType, 'pre-authorized_code': offer.grants[grantType]['pre-authorized_code'],
+        tx_code: prepared.body.transactionCode,
+      }).expect(200);
+      const { body: nonce } = await request(app).post(path + '/nonce').expect(200);
+      const walletProof = await new SignJWT({ nonce: nonce.c_nonce }).setAudience(offer.credential_issuer).setIssuedAt(now)
+        .setProtectedHeader({ alg: 'ES256', typ: 'openid4vci-proof+jwt', jwk: wallet }).sign(key.privateKey);
+      return () => request(app).post(path + '/credential').set('Authorization', `Bearer ${token.access_token}`)
+        .send({ credential_configuration_id: expectedProfile.configurationId, proofs: { jwt: [walletProof] } });
+    };
+    if (kind === 'qualification') {
+      const redeemStale = await prepareRedemption(input.vp_token + '-stale');
+      currentQualification = { ...qualification, proofs: [{ ...proof, proofReference: proofReference + '/replacement' }] };
+      await redeemStale().expect(400, { error: 'credential_request_denied' });
+      currentQualification = qualification;
+    }
+    const redeem = await prepareRedemption(input.vp_token);
+    const { body: issued } = await redeem().expect(200);
     const [credential, disclosure] = issued.credentials[0].credential.split('~');
     const signingKey = await kms.getPublicVerificationKey(tenantVaultId, 'ES256', 'vc_sign');
     const { payload } = await jwtVerify(credential, await importJWK(signingKey as Parameters<typeof importJWK>[0]), {
       issuer: e.didWeb, algorithms: ['ES256'], typ: 'dc+sd-jwt',
     });
-    expect(payload).toMatchObject({ vct: reviewedIdentity.vct, cnf: { jwk: wallet } });
-    expect(JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1)).toEqual(['givenName', givenName]);
+    expect(payload).toMatchObject({ vct: expectedProfile.vct, cnf: { jwk: wallet } });
+    const disclosed = JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1);
+    if (kind === 'qualification') {
+      expect(payload.exp).toBe(qualificationExpiry);
+      expect(disclosed[0]).toBe('hasCredential');
+      expect(disclosed[1]).toMatchObject({
+        '@type': 'EducationalOccupationalCredential', credentialCategory: QualificationType.Certificate,
+        publisher: { '@id': sourceIssuer.organizationReference },
+      });
+      expect(JSON.stringify(disclosed)).not.toContain(proofReference);
+      expect(payload).not.toHaveProperty('hasCredential');
+    } else {
+      expect(disclosed).toEqual(['givenName', givenName]);
+    }
   } finally { kms.destroy(); vault.clear(); }
 });

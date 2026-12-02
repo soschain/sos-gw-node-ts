@@ -3,7 +3,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
 import { createMemoryWalletOfferStore } from './adapters/professional-wallet-offer-store-mem';
 import { createProfessionalWalletRouter, readProfessionalWalletProfile, resolveProfessionalWalletEs256TenantVaultId, type EmployerWalletProfile } from './routes/professional-wallet';
-import { ProfessionalWalletIssuanceManager, type EmployerIdentityWalletApproval } from './managers/ProfessionalWalletIssuanceManager';
+import { ProfessionalWalletIssuanceManager, type EmployerIdentityWalletApproval, type EmployerQualificationWalletApproval } from './managers/ProfessionalWalletIssuanceManager';
 import { ProofOfAgeWalletIssuanceManager } from './managers/ProofOfAgeWalletIssuanceManager';
 import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
 import { GaiaXComplianceService } from './services/GaiaXComplianceService';
@@ -136,6 +136,8 @@ interface StartServerOptions {
   } & Pick<ConstructorParameters<typeof ProofOfAgeWalletIssuanceManager>[0], 'readApprovedEvidence' | 'sign'>>;
   /** Trusted composition supplies the current reviewed identity and exact enrolled wallet. */
   reviewedEmployerIdentity?: EmployerWalletProfile & EmployerIdentityWalletApproval;
+  /** Trusted composition supplies the qualification evidence, issuer proof and exact enrolled wallet. */
+  reviewedEmployerQualification?: EmployerWalletProfile & EmployerQualificationWalletApproval;
   /** When false, builds the app without binding a TCP port (sandbox-safe for tests). */
   listen?: boolean;
 }
@@ -218,7 +220,9 @@ async function startServer(options?: StartServerOptions) {
 
   const walletProfile = readProfessionalWalletProfile(process.env);
   if (options?.proofOfAge && !walletProfile) throw new Error('Proof of Age requires a configured tenant wallet issuer.');
-  if (options?.reviewedEmployerIdentity && !walletProfile) throw new Error('Reviewed employer identity requires a configured tenant wallet issuer.');
+  if ((options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification) && !walletProfile) {
+    throw new Error('Reviewed employer credentials require a configured tenant wallet issuer.');
+  }
   const localWalletStore = config.networkMode === 'test' || config.networkMode === 'local-network';
   if (walletProfile && !localWalletStore && config.dbProvider !== 'firestore') {
     throw new Error('Professional wallet issuance on a hosted network requires shared Firestore offer storage.');
@@ -234,7 +238,7 @@ async function startServer(options?: StartServerOptions) {
   } = await buildInfrastructure({
     config, hostCollectionName, initializeKms: false,
     es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(
-      walletProfile?.profile, options?.reviewedEmployerIdentity,
+      walletProfile?.profile, options?.reviewedEmployerIdentity, options?.reviewedEmployerQualification,
     ),
   });
 
@@ -528,8 +532,10 @@ async function startServer(options?: StartServerOptions) {
       repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
       verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
       reviewedIdentity: options?.reviewedEmployerIdentity,
+      reviewedQualification: options?.reviewedEmployerQualification,
     }),
     reviewedIdentity: options?.reviewedEmployerIdentity,
+    reviewedQualification: options?.reviewedEmployerQualification,
     proofOfAge: proofOfAge && ageWalletManager && {
       configurationId: proofOfAge.configurationId,
       doctype: proofOfAge.doctype,

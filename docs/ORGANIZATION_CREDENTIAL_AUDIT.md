@@ -59,6 +59,16 @@ digest. The credential endpoint verifies the wallet's possession proof.
 Enabling this configuration requires the host's authoritative employee-to-review
 and wallet-enrollment mapping.
 
+A separate employer qualification configuration uses the same endpoint. Its
+host authority must link the exact registered employee to current protected
+qualification evidence and verify the source issuer's proof. The Gateway checks
+the qualification is active, assigned to the verified employee and valid at
+issuance. It projects the approved Schema.org `EducationalOccupationalCredential`
+as a selective `hasCredential` disclosure. The employer's signing key signs
+the SD-JWT. The original qualification issuer remains the publisher of the
+disclosed qualification. Evidence files, review revisions and internal proof
+references remain in their protected stores.
+
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.
 

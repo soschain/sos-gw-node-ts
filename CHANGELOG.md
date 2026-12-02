@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Issue reviewed employer qualification credentials to the enrolled wallet through
+  the existing professional wallet endpoints. Require current source-issuer
+  verification and keep issuer provenance distinct from the employer signature.
+
 - Let a configured tenant issue a reviewed employer identity SD-JWT through
   the existing professional wallet offer and credential endpoints. Recheck
   approved names, active employment and the enrolled wallet key at signing. Provision

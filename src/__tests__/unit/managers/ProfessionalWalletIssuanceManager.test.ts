@@ -149,7 +149,7 @@ it('signs reviewed employer names only for the registered wallet key and exact e
 
     const stale = await offer('stale');
     approval = { ...approval, claims: { ...claims, [SchemaOrgPersonClaim.GivenName]: 'Changed' } };
-    await expect(manager.issue(tenant, stale.command, walletKey)).rejects.toThrow(/approved employer identity/i);
+    await expect(manager.issue(tenant, stale.command, walletKey)).rejects.toThrow(/approved employer evidence/i);
     approval = { ...approval, claims: { ...claims, [SchemaOrgPersonClaim.AlternateName]: 'Editable' } };
     await expect(offer('alternate-name')).rejects.toThrow(/approved employer identity/i);
   } finally {
