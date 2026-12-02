@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Prepare an authorization-code offer from the verified employee wallet
+  route after the trusted authorization server registers the approval.
+
 - Publish validated external authorization-server metadata through the
   configured professional wallet issuer discovery endpoint.
 

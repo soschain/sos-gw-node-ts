@@ -101,9 +101,12 @@ employment, reviewed-evidence and wallet key checks used at signing.
 Supply the host's trusted authorization-server and protected-resource
 metadata snapshots with the authorization-code configuration. The issuer
 validates them before advertising the external server through discovery.
-Credential redemption and discovery are covered locally. Wallet initiation
-requires the hosted authorization server and a launch integration for its
-configured credential offer.
+A wallet launch integration can request `grant_type: authorization_code`
+with an enabled reviewed configuration on the existing `_authorize` route.
+The Gateway verifies the registered profile, prepares the tenant command,
+and returns a standard by-value credential offer after the configured
+authorization-server binding supplies opaque issuer state. Portal launch
+and hosted authorization exchange require a deployed authority integration.
 
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.

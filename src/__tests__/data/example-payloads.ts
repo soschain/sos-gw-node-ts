@@ -1592,6 +1592,12 @@ export const PROFESSIONAL_WALLET_REQUESTS = {
     vp_token: '<signed registered-profile presentation>',
     credential_configuration_id: '<reviewed identity configuration ID from issuer discovery>',
   },
+  authorizeReviewedEmployerIdentityByCode: {
+    client_id: SAFE.resourceUuid,
+    vp_token: '<signed registered-profile presentation>',
+    credential_configuration_id: '<reviewed identity configuration ID from issuer discovery>',
+    grant_type: 'authorization_code',
+  },
   authorizeReviewedEmployerQualification: {
     client_id: SAFE.resourceUuid,
     vp_token: '<signed registered-profile presentation>',
