@@ -218,3 +218,5 @@ See [CHANGELOG.md](CHANGELOG.md) for gateway changes and
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
+
+[External integration testing](docs/EXTERNAL_INTEGRATION_TESTING.md) covers the local NENA fixture, SMART launches and vendor sandboxes.

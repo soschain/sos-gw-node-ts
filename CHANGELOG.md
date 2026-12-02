@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Add a loopback NENA incident retrieval fixture and document external integration test boundaries.
+
+
 - Export queue startup selection, fallback outcome, in-memory job counts and
   process memory on an opt-in, authenticated Prometheus listener.
 
