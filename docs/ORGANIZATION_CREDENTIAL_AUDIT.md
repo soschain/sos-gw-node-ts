@@ -93,6 +93,15 @@ pre-authorized offers. Reusing an external grant leaves an unused nonce
 available. Configured authorization-server trust and a current employee
 approval are separate prerequisites for authorization-code issuance.
 
+Trusted server composition can supply the authorization server policy and
+approved reviewed credential configuration IDs. It resolves a newly verified
+token subject and registered OAuth client to the current tenant wallet
+approval. The Gateway passes the resulting command through the same
+employment, reviewed-evidence and wallet key checks used at signing.
+The current integration verifies redemption at the credential endpoint.
+Wallet discovery and initiation through an external authorization server need
+their own configured metadata and acceptance test.
+
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.
 

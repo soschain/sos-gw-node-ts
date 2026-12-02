@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
 import { createMemoryWalletOfferStore } from './adapters/professional-wallet-offer-store-mem';
-import { createProfessionalWalletRouter, readProfessionalWalletProfile, resolveProfessionalWalletEs256TenantVaultId, type EmployerWalletProfile } from './routes/professional-wallet';
+import { createProfessionalWalletRouter, readProfessionalWalletProfile, resolveProfessionalWalletEs256TenantVaultId, type EmployerWalletProfile, type ProfessionalWalletAuthorizationCode } from './routes/professional-wallet';
 import { ProfessionalWalletIssuanceManager, type EmployerIdentityWalletApproval, type EmployerQualificationWalletApproval } from './managers/ProfessionalWalletIssuanceManager';
 import { ProofOfAgeWalletIssuanceManager } from './managers/ProofOfAgeWalletIssuanceManager';
 import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
@@ -140,6 +140,10 @@ interface StartServerOptions {
   reviewedEmployerIdentity?: EmployerWalletProfile & EmployerIdentityWalletApproval;
   /** Trusted composition supplies the qualification evidence, issuer proof and exact enrolled wallet. */
   reviewedEmployerQualification?: EmployerWalletProfile & EmployerQualificationWalletApproval;
+  /** A trusted composition maps authorized server subjects to the current employee's wallet grant. */
+  professionalWalletAuthorizationCode?: Omit<ProfessionalWalletAuthorizationCode, 'verification'> & {
+    verification: Omit<ProfessionalWalletAuthorizationCode['verification'], 'reserveProof'>;
+  };
   /** When false, builds the app without binding a TCP port (sandbox-safe for tests). */
   listen?: boolean;
 }
@@ -228,6 +232,9 @@ async function startServer(options?: StartServerOptions) {
   }
   if (reviewedWalletAuthority && (options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification)) {
     throw new Error('Reviewed wallet authority must have one trusted configuration source.');
+  }
+  if (options?.professionalWalletAuthorizationCode && !walletProfile) {
+    throw new Error('Professional authorization-code issuance requires a configured tenant wallet issuer.');
   }
   const localWalletStore = config.networkMode === 'test' || config.networkMode === 'local-network';
   if (walletProfile && !localWalletStore && config.dbProvider !== 'firestore') {
@@ -539,6 +546,15 @@ async function startServer(options?: StartServerOptions) {
   });
   const reviewedIdentity = reviewedWalletProfiles?.reviewedIdentity ?? options?.reviewedEmployerIdentity;
   const reviewedQualification = reviewedWalletProfiles?.reviewedQualification ?? options?.reviewedEmployerQualification;
+  const externalWalletCode = options?.professionalWalletAuthorizationCode;
+  const authorizationCode = externalWalletCode && {
+    ...externalWalletCode,
+    verification: {
+      ...externalWalletCode.verification,
+      reserveProof: (reference: string, ttlSeconds: number) =>
+        replayProtectionStore.reserveIfNotExists(`professional-wallet:${walletNamespace}:dpop:${reference}`, ttlSeconds),
+    },
+  };
   const professionalWalletRouter = walletProfile ? createProfessionalWalletRouter({
     ...walletProfile, apiBase: config.apiBaseUrl, tenants: tenantManager,
     store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getFirestore(), walletNamespace),
@@ -550,6 +566,7 @@ async function startServer(options?: StartServerOptions) {
     }),
     reviewedIdentity,
     reviewedQualification,
+    authorizationCode,
     proofOfAge: proofOfAge && ageWalletManager && {
       configurationId: proofOfAge.configurationId,
       doctype: proofOfAge.doctype,
