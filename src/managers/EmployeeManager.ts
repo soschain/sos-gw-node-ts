@@ -33,7 +33,7 @@ import { PublicJwk } from 'antifraud-data-utils-ts/cryptography';
 import { DidDocument, VerificationMethod } from '../gdc-backend-utils-node/models/did';
 import { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { EntityLifecycleStatus, EntityType } from '../gdc-backend-utils-node/models/enums';
-import { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
+import { DeviceBindingStatuses, DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
 import { generateLicenseOffer } from '../utils/offer';
 import { getEnvSectionId } from '../utils/section-env';
 import { getPersonOccupationClaim } from '../utils/occupation';
@@ -51,6 +51,8 @@ import type { ClinicalCreatorBinding } from 'sos-data-utils-ts/clinical-creator-
 import { getClinicalCreatorBindingsSectionId } from '../utils/clinical-creator-binding';
 import { canonicalizeBundleEntryMetadata } from '../utils/canonical-entry-metadata';
 import { requireExplicitLifecycleResourceId } from '../utils/lifecycle-resource-id';
+import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
 import { isVerifiedBearerBoundToActorDid } from '../utils/authenticated-job-actor';
 import {
   ACTION_PURGE,
@@ -59,6 +61,7 @@ import {
 } from '../constants/domain';
 
 const EMPLOYEE_SECTION = getEnvSectionId('employees');
+const EMPLOYEE_DISPLAY_NAME_SECTION = getEnvSectionId('employee-display-names');
 const DEVICE_LICENSE_SECTION = getEnvSectionId('device-licenses');
 type EmployeeContact = Parameters<typeof buildStableActorIdentifier>[0];
 
@@ -139,6 +142,10 @@ export class EmployeeManager {
 
     for (const entry of entries) {
       try {
+        if (job.action === '_batch' && (entry.request?.method === 'PATCH' || entry.request?.method === 'GET')) {
+          responseEntries.push(await this.processOwnAlternateName(job, entry, employeeCollectionName, vaultId));
+          continue;
+        }
         await this.requireController(job, vaultId);
         // Pass the fetched URN and the job metadata down to the entry processor.
         const resultEntry = await this.processEntry(
@@ -178,6 +185,99 @@ export class EmployeeManager {
       body: responseBundle,
     };
     return result;
+  }
+
+  private async processOwnAlternateName(
+    job: JobRequest,
+    entry: BundleEntryRequest,
+    collection: string,
+    vaultId: string,
+  ): Promise<BundleEntry> {
+    const issuer = String(job.content?.iss ?? '').trim();
+    const clientId = job.content && 'client_id' in job.content ? job.content.client_id : undefined;
+    const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+    if (job.contentType?.split(';')[0] !== 'application/x-www-form-urlencoded'
+      || typeof clientId !== 'string' || !clientId.trim()
+      || transport?.kind !== 'registered-didcomm' || transport.signedClientId !== clientId
+      || transport.actorDid !== issuer || !transport.signingKeyId || !transport.signingKeyThumbprint
+      || !issuer || !isVerifiedBearerBoundToActorDid(job.content?.meta?.bearer?.jwt?.payload, issuer)) {
+      throw new ManagerError('Employee alternate name requires a registered employee session.', IssueType.Forbidden);
+    }
+
+    const resource = entry.resource;
+    if (!resource || Object.keys(resource).some(key => !['id', 'type', 'resourceType', 'meta'].includes(key))
+      || (resource.type && resource.type !== 'Employee')
+      || (resource.resourceType && resource.resourceType !== 'Employee')
+      || (resource.meta && Object.keys(resource.meta).some(key => key !== 'claims'))) {
+      throw new ManagerError('Employee alternate name uses flat claims only.', IssueType.Invalid);
+    }
+    const proposed = resource.meta?.claims ?? {};
+    const write = entry.request.method === 'PATCH';
+    const keys = Object.keys(proposed);
+    const suppliedValue = proposed[SchemaOrgPersonClaim.AlternateName];
+    if (write ? keys.length !== 1 || typeof suppliedValue !== 'string' : keys.length !== 0) {
+      throw new ManagerError('Only Person.alternateName can be edited in this operation.', IssueType.Invalid);
+    }
+
+    const registration = await this.vaultRepository.get<ConfidentialStorageDoc>(
+      vaultId, clientId, getEnvSectionId('device-profiles'),
+    );
+    if (!registration || registration.status !== DeviceBindingStatuses.Active) {
+      throw new ManagerError('Employee alternate name requires an active enrolled device.', IssueType.Forbidden);
+    }
+    const device = await this.kmsService.unprotectConfidentialData<{
+      clientId: string;
+      subjectId: string;
+      jwks?: { keys?: readonly PublicJwk[] };
+    }>(registration, vaultId);
+    const deviceKey = device?.jwks?.keys?.find((key, index) =>
+      String(key?.kid || `device-key-${index + 1}`).trim() === transport.signingKeyId);
+    if (!device?.subjectId || device.clientId !== clientId || !deviceKey
+      || await computeJwkThumbprint(toBaseJwk(deviceKey)) !== transport.signingKeyThumbprint
+      || (resource.id !== undefined && resource.id !== device.subjectId)) {
+      throw new ManagerError('Employee alternate name does not match the enrolled device.', IssueType.Forbidden);
+    }
+    const employeeId = requireExplicitLifecycleResourceId(device.subjectId, 'Employee alternate name');
+    const employeeDocument = await this.vaultRepository.get<ConfidentialStorageDoc>(collection, employeeId, EMPLOYEE_SECTION);
+    const employee = employeeDocument
+      ? await this.kmsService.unprotectConfidentialData<EntityConfig>(employeeDocument, vaultId)
+      : undefined;
+    if (employee?.id !== employeeId || employee.type !== EntityType.Person
+      || employee.status !== EntityLifecycleStatus.Active || !employee.claims
+      || ![employee.claims[SchemaOrgPersonClaim.Identifier], employee.didDocument?.id,
+        ...normalizePublicAliasList(employee.claims[SchemaOrgPersonClaim.SameAs])].includes(issuer)) {
+      throw new ManagerError('Only the active employee can access this alternate name.', IssueType.Forbidden);
+    }
+
+    // Presentation has its own protected record so a self-edit cannot overwrite
+    // identity evidence or race with a controller's employee lifecycle update.
+    const id = 'employee-display-name:' + employeeId;
+    const existing = await this.vaultRepository.get<ConfidentialStorageDoc>(collection, id, EMPLOYEE_DISPLAY_NAME_SECTION);
+    const current = existing
+      ? await this.kmsService.unprotectConfidentialData<{ claims: ClaimsRecord }>(existing, vaultId)
+      : undefined;
+    const currentValue = current?.claims?.[SchemaOrgPersonClaim.AlternateName];
+    const value = write ? String(suppliedValue).normalize('NFC').trim() : typeof currentValue === 'string' ? currentValue : '';
+    if (value.length > 80 || /[\p{Cc}\p{Bidi_Control}]/u.test(value)) {
+      throw new ManagerError('Employee alternate name contains invalid text.', IssueType.Invalid);
+    }
+    const claims = { [SchemaOrgPersonClaim.AlternateName]: value };
+    if (write && value !== currentValue) {
+      const sealed = await this.kmsService.protectConfidentialData({
+        id,
+        status: EntityLifecycleStatus.Active,
+        sequence: (existing?.sequence || 0) + 1,
+        content: { claims },
+      }, vaultId);
+      if (!await this.vaultRepository.put(collection, [sealed], EMPLOYEE_DISPLAY_NAME_SECTION)) {
+        throw new ManagerError('Employee alternate name could not be saved.', IssueType.Exception);
+      }
+    }
+    return {
+      type: entry.type,
+      resource: { id: employeeId, type: ResourceTypesFhirR4.Person, meta: { claims } },
+      response: { status: String(HttpStatusCodes.Ok) },
+    };
   }
 
   private async requireController(job: JobRequest, vaultId: string): Promise<void> {
