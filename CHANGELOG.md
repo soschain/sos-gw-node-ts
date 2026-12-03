@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 2.2.1 - 2026-12-03
+
 - Pass the optional incident device authority namespace to the GKE Gateway
   ConfigMap and reject an invalid namespace before applying manifests.
 
