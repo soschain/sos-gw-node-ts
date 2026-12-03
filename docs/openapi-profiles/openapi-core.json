@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-02T11:02:01.714Z",
+    "x-profile-generated-at": "2026-12-03T21:01:23.061Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2120,6 +2120,57 @@
               }
             ]
           }
+        }
+      },
+      "IncidentDeviceCapture": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "resource": {
+            "resourceType": "Observation",
+            "id": "synthetic-heart-rate",
+            "meta": {
+              "claims": {
+                "Observation.identifier": "synthetic-heart-rate",
+                "Observation.subject": "Patient/00000000-0000-4000-8000-000000000001",
+                "Observation.status": "preliminary",
+                "Observation.category": "http://terminology.hl7.org/CodeSystem/observation-category|vital-signs",
+                "Observation.effective-datetime": "2026-12-03T12:00:04.000Z",
+                "Observation.device": "Device/00000000-0000-4000-8000-000000000014",
+                "Observation.code": "http://loinc.org|8867-4",
+                "Observation.code-display": "Heart rate",
+                "Observation.value-quantity-number": "76",
+                "Observation.value-quantity-unit": "http://unitsofmeasure.org|/min"
+              }
+            }
+          }
+        }
+      },
+      "IncidentDeviceWithdraw": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014"
+        }
+      },
+      "IncidentWearableLink": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "label": "Example Bluetooth heart-rate sensor"
+        }
+      },
+      "IncidentWearableShare": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "incidentId": "synthetic-incident",
+          "requestId": "00000000-0000-4000-8000-000000000001"
+        }
+      },
+      "IncidentDeviceRead": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "incidentId": "synthetic-incident"
         }
       }
     },

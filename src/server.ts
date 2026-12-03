@@ -32,6 +32,8 @@ if (!isTestEnv && (
 
 import { Worker } from './worker';
 import { createApiRouter } from './routes/api';
+import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
+import { getTenantVaultId } from './utils/tenant';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
 import { IKmsService } from './gdc-backend-utils-node/models/IKmsService';
@@ -98,6 +100,11 @@ import { bootstrapHost } from './bootstrap/host-bootstrap';
 import { registerCoreRouters } from './bootstrap/register-core-routers';
 import { registerAddonRouters } from './bootstrap/register-addon-routers';
 import { buildInfrastructure } from './bootstrap/build-infrastructure';
+import {
+  bindIncidentDeviceTenantCollections, configureRegionalIncidentDeviceAuthority,
+  createRegionalIncidentDeviceRuntime, type RegionalIncidentDeviceAuthorization,
+} from './bootstrap/incident-device-runtime';
+import { createRegionalWearableSharingTrust } from './bootstrap/incident-wearable-trust';
 import { buildManagers } from './bootstrap/build-managers';
 import { buildAsyncJobInfrastructure } from './bootstrap/build-async-job-infrastructure';
 import { startQueueMetricsServer } from './services/queue-operational-metrics';
@@ -131,6 +138,9 @@ const OPENAPI_PROFILE_DOCS = [
 interface StartServerOptions {
   testMiddlewares?: express.RequestHandler[];
   authManager?: IAuthorizationManager;
+  /** A trusted composition supplies the selected provider and current publication and incident grants. */
+  incidentDevices?: (storage: Pick<Awaited<ReturnType<typeof buildInfrastructure>>, 'vaultRepository' | 'kmsService'>) =>
+    RegionalIncidentDeviceAuthorization;
   /** Trusted composition supplies approved evidence and the managed document signer. */
   proofOfAge?: Readonly<{
     configurationId: string;
@@ -510,6 +520,44 @@ async function startServer(options?: StartServerOptions) {
       return kmsService.createCompactJws(payload, key.kid, vaultId, 'comm_sig', { typ: 'JWT' });
     },
   });
+  const incidentDeviceNamespace = process.env.INCIDENT_DEVICE_AUTHORITY_NAMESPACE;
+  if (incidentDeviceNamespace?.trim() && options?.incidentDevices) {
+    throw new Error('Incident device authorization has more than one source.');
+  }
+  const configuredIncidentAuthority = configureRegionalIncidentDeviceAuthority({
+    namespace: incidentDeviceNamespace, repository: vaultRepository, kms: kmsService,
+    getFirestore, networkMode: config.networkMode, dbProvider: config.dbProvider,
+  });
+  const incidentDeviceAuthorization = options?.incidentDevices?.({ vaultRepository, kmsService })
+    ?? (configuredIncidentAuthority && { authority: configuredIncidentAuthority });
+  const incidentDevices = incidentDeviceAuthorization && {
+    ...createRegionalIncidentDeviceRuntime({
+      ...incidentDeviceAuthorization,
+      repository: bindIncidentDeviceTenantCollections(vaultRepository, vaultId => tenantManager.getCollectionName(vaultId)),
+      kms: kmsService,
+      sharing: createRegionalWearableSharingTrust({
+        repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
+        tenantCollection: vaultId => tenantManager.getCollectionName(vaultId),
+        tenantProviderDid: vaultId => tenantManager.getTenantDid(vaultId),
+      }),
+    }),
+    authenticate: createIncidentDeviceSmartAuthentication({
+      requireLedgerVerification: config.networkMode === 'test-network' || config.networkMode === 'network',
+      resolveTenant: async ({ tenantId, sector, jurisdiction }) => {
+        const vaultId = getTenantVaultId(sector, tenantId);
+        if (!await tenantManager.isTenantOperational(vaultId)) return undefined;
+        const registeredJurisdiction = await tenantManager.getTenantJurisdiction(vaultId);
+        if (registeredJurisdiction?.toLowerCase() !== jurisdiction.toLowerCase()) return undefined;
+        const issuer = (await tenantManager.getDidDocument(vaultId))?.id;
+        return issuer ? { vaultId, issuer } : undefined;
+      },
+      verify: async (bearer, vaultId) => (await appAuthManager.verifySmartAccessToken(bearer, { vaultId })).payload ?? {},
+      verifyCurrentReadConsent: async request => {
+        await openIdAuthManager.verifyCurrentConsentContext(request);
+        return true;
+      },
+    }),
+  };
   const apiRouter = createApiRouter(
     queueAdapter,
     tenantManager,
@@ -526,6 +574,7 @@ async function startServer(options?: StartServerOptions) {
     gaiaXComplianceManager,
     tenantPresentationVerificationManager,
     config.hostLegacyPublicUrls,
+    incidentDevices,
   );
   const networkRouter = createNetworkRouter(queueAdapter, kmsService);
   const fhirRouter = createFhirRouter(queueAdapter, authManager);

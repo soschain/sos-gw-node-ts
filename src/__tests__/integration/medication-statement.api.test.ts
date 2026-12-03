@@ -81,6 +81,7 @@ describe('MedicationStatement API (integration)', () => {
 
       const subjectDid = 'did:web:api.acme.org:individual:replay-clinical-001';
       const canonicalSectionIds = {
+        attachments: getSubjectScopedSectionId(subjectDid, 'individual', 'attachments'),
         communications: getSubjectScopedSectionId(subjectDid, 'individual', 'communications'),
         composition: getSubjectScopedSectionId(subjectDid, 'individual', 'composition'),
         documentReferences: getSubjectScopedSectionId(subjectDid, 'individual', 'document-references'),
@@ -370,6 +371,7 @@ describe('MedicationStatement API (integration)', () => {
       ]));
 
       const allSectionsAfterFirst = await vaultRepository.getAllSections(tenantVaultId);
+      expect(await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.attachments)).toHaveLength(1);
       const knownSubjectScopedSections = new Set(Object.values(canonicalSectionIds));
       const unexpectedSubjectSections = allSectionsAfterFirst.filter((sectionId) =>
         sectionId.includes('individual_') && !knownSubjectScopedSections.has(sectionId),
@@ -387,6 +389,7 @@ describe('MedicationStatement API (integration)', () => {
       expect(countsAfterSecond).toEqual(countsAfterFirst);
       // Two completed imports plus the retained preparation proposal.
       expect((await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.communications)).length).toBe(3);
+      expect(await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.attachments)).toHaveLength(2);
       expect((await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.documentReferences)).length).toBe(2);
       expect((await vaultRepository.getContainersInSection(tenantVaultId, canonicalSectionIds.composition)).length).toBeGreaterThanOrEqual(1);
     } finally {

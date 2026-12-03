@@ -10,6 +10,9 @@ import { getEnvSectionId } from '../utils/section-env';
 import { openDeviceLicenseDocument } from '../utils/device-license-storage';
 import { normalizeConsentActorRole } from '../utils/consent';
 
+export const registeredIndividualControllerMethods = Object.freeze(['dcr', 'private_key_jwt', 'individual_controller']);
+export const individualMemberAssurance = 'urn:antifraud:acr:openid4vp:individual';
+
 type IndividualMemberAuthorityInput = {
   holder: string; vaultId: string;
   kmsService: IKmsService; vaultRepository: IVaultRepository; now?: number;
@@ -69,6 +72,6 @@ export async function verifyRegisteredIndividualMemberIdentity(input: Individual
   if (identity.sameAs.some(alias => !aliases.has(alias))) throw new Error('Member contact alias does not match its current licence.');
   if (identity.email && identity.email !== String(licence.issuedToEmail || '').trim().toLowerCase()) throw new Error('Member email does not match its current licence.');
   if (identity.telephone && identity.telephone !== getIndividualMemberIdentityTelephone({ telephone: licence.issuedToPhone })) throw new Error('Member telephone does not match its current licence.');
-  return { actorDid: identity.actorDid, subjectDid: identity.subjectDid, role: identity.relationship, acr: 'urn:antifraud:acr:openid4vp:individual',
+  return { actorDid: identity.actorDid, subjectDid: identity.subjectDid, role: identity.relationship, acr: individualMemberAssurance,
     email: licence.issuedToEmail, phone: licence.issuedToPhone, sameAs: identity.sameAs };
 }

@@ -1,7 +1,6 @@
-import { ObservationStatuses, IssueType } from 'fhir-data-utils-ts';
-import {
-  buildVitalSignObservation, ObservationClaim, VitalSignCode, VitalSignUnit, type VitalSignObservationGraph,
-} from 'fhir-data-utils-ts/vital-sign-observations';
+import { IssueType } from 'fhir-data-utils-ts';
+import type { VitalSignObservationGraph } from 'fhir-data-utils-ts/vital-sign-observations';
+import { checkedIncidentHeartRate, type IncidentDeviceBinding } from './incident-device-heart-rate';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 
 export type IncidentDeviceReadScope = Readonly<{
@@ -13,10 +12,8 @@ export type IncidentDeviceReadScope = Readonly<{
   subjectDid: string;
 }>;
 
-type CustodianReadAccess = Readonly<{
-  accessToken: string;
-  patientId: string;
-  deviceId: string;
+type CustodianReadAccess = IncidentDeviceBinding & Readonly<{
+  accessToken?: string;
   measuredSince: string;
 }>;
 
@@ -58,35 +55,6 @@ function denied(): ManagerError {
   return new ManagerError('Incident device read is not authorized.', IssueType.Forbidden);
 }
 
-function safeHeartRate(
-  graph: VitalSignObservationGraph,
-  access: CustodianReadAccess,
-  now: number,
-): VitalSignObservationGraph {
-  const entry = graph.primary;
-  const claims = entry.claims;
-  const subject = `Patient/${access.patientId}`;
-  const device = `Device/${access.deviceId}`;
-  const measuredAt = claims[ObservationClaim.EffectiveDateTime];
-  const measuredAtMs = Date.parse(measuredAt);
-  const status = claims[ObservationClaim.Status];
-  const pulse = Number(claims[ObservationClaim.ValueQuantityNumber]);
-  if (entry.resourceType !== 'Observation' || !entry.entryId
-    || claims[ObservationClaim.Identifier] !== entry.entryId
-    || claims[ObservationClaim.Subject] !== subject || claims[ObservationClaim.Device] !== device
-    || claims[ObservationClaim.Code] !== VitalSignCode.heartRate
-    || claims[ObservationClaim.ValueQuantityUnit] !== VitalSignUnit.heartRate
-    || (status !== ObservationStatuses.Final && status !== ObservationStatuses.Preliminary)
-    || !Number.isFinite(measuredAtMs) || measuredAtMs < Date.parse(access.measuredSince) || measuredAtMs > now
-    || !Number.isFinite(pulse) || pulse <= 0) {
-    throw new ManagerError('Invalid incident device observation.', IssueType.Invalid);
-  }
-  return buildVitalSignObservation({
-    kind: 'heart-rate', entryId: entry.entryId, subjectReference: subject,
-    deviceReference: device, measuredAt, status, value: pulse,
-  });
-}
-
 /** Server-side read service. The caller supplies the responder from verified authentication. */
 export class IncidentDeviceReadService {
   private readonly clock: () => Date;
@@ -117,7 +85,7 @@ export class IncidentDeviceReadService {
     const supplied = await source.readLatest(access);
     const observedAt = this.clock().getTime();
     if (!this.isCurrent(expiry, observedAt)) throw denied();
-    const observation = supplied && safeHeartRate(supplied, access, observedAt);
+    const observation = supplied && checkedIncidentHeartRate(supplied, access, Date.parse(access.measuredSince), observedAt);
     const committed = await this.dependencies.authorizeAndRecordDisclosure({
       request, grantId, revision, sourceId,
       ...(observation && { observationId: observation.primary.entryId }),

@@ -4321,7 +4321,7 @@ describe('CommunicationManager Unit Tests', () => {
   });
 
   describe('process (embedded Subject/_search request)', () => {
-    it('forwards Subject/_search referenced in Communication payload with attached Parameters', async () => {
+    it.each([false, true])('forwards Subject/_search with attached Parameters and preserves empty=%s', async empty => {
       mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
       mockVaultRepository.vaultExists.mockResolvedValue(true as any);
       (mockIndividualManager.process as any).mockResolvedValue({
@@ -4334,7 +4334,7 @@ describe('CommunicationManager Unit Tests', () => {
         body: {
           resourceType: 'Bundle',
           type: 'batch-response',
-          data: [
+          data: empty ? [] : [
             {
               type: 'Subject-search-response-v1.0',
               response: { status: '200' },
@@ -4409,7 +4409,8 @@ describe('CommunicationManager Unit Tests', () => {
       const response = await communicationManager.process(job);
       const data = (response.body as any)?.data;
       expect(Array.isArray(data)).toBe(true);
-      expect(data[0]?.type).toBe('Subject-search-response-v1.0');
+      if (empty) expect(data).toEqual([]);
+      else expect(data[0]?.type).toBe('Subject-search-response-v1.0');
       expect(mockIndividualManager.process).toHaveBeenCalledTimes(1);
       const forwardedJob = mockIndividualManager.process.mock.calls[0][0] as JobRequest;
       expect(forwardedJob.resourceType).toBe('Subject');

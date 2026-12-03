@@ -9,6 +9,13 @@ const { options, swaggerDefinition } = require('../swagger.config.cjs');
 // Dynamic examples from the same TS source of truth used in tests and docs.
 const examples = await import('../src/__tests__/data/example-payloads.ts');
 const apiExamples = await import('../src/api-examples/index.ts');
+const incidentDeviceExamples = await import('sos-data-utils-ts/gateway-resource-flow-examples');
+swaggerDefinition.components.examples.IncidentDeviceCapture = { value: incidentDeviceExamples.INCIDENT_DEVICE_CAPTURE_EXAMPLE };
+swaggerDefinition.components.examples.IncidentDeviceWithdraw = { value: incidentDeviceExamples.INCIDENT_DEVICE_WITHDRAW_EXAMPLE };
+swaggerDefinition.components.examples.IncidentWearableLink = { value: incidentDeviceExamples.INCIDENT_WEARABLE_LINK_EXAMPLE };
+swaggerDefinition.components.examples.IncidentWearableShare = { value: incidentDeviceExamples.INCIDENT_WEARABLE_SHARE_EXAMPLE };
+swaggerDefinition.components.examples.IncidentDeviceRead = { value: incidentDeviceExamples.INCIDENT_DEVICE_READ_EXAMPLE };
+
 
 swaggerDefinition.components.schemas.OrganizationRegistrationLegacy.example =
   examples.ORGANIZATION_REGISTRATION_REQUEST;
