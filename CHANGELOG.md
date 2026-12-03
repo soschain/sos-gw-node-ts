@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Pass the optional incident device authority namespace to the GKE Gateway
+  ConfigMap and reject an invalid namespace before applying manifests.
+
 - Resolve the authorized card alias to the same identifier used by the
   incident wearable grant before disclosing the reading to Professional.
 - Return a confirmed empty embedded subject Consent search as an empty result
