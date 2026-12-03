@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Add a server-side incident device read service that requires an active
+  patient- and responder-bound grant before querying a configured source.
+  Disclose a bounded heart-rate observation only after the same grant revision
+  passes its atomic authorization and audit check.
+
 - Prepare an authorization-code offer from the verified employee wallet
   route after the trusted authorization server registers the approval.
 
