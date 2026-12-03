@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Store adjudicated incident device grants and disclosure audits with tenant
+  encryption in the Firestore authority adapter. Require a current revision
+  to replace or withdraw a grant and atomically check it before auditing a read.
+
 - Add a server-side incident device read service that requires an active
   patient- and responder-bound grant before querying a configured source.
   Disclose a bounded heart-rate observation only after the same grant revision

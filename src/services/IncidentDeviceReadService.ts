@@ -20,7 +20,7 @@ type CustodianReadAccess = Readonly<{
   measuredSince: string;
 }>;
 
-type IncidentDeviceReadGrant = Readonly<{
+export type IncidentDeviceReadGrant = Readonly<{
   request: IncidentDeviceReadScope;
   grantId: string;
   revision: string;
@@ -29,7 +29,7 @@ type IncidentDeviceReadGrant = Readonly<{
   access: CustodianReadAccess;
 }>;
 
-type IncidentDeviceReadAudit = Readonly<{
+export type IncidentDeviceReadAudit = Readonly<{
   request: IncidentDeviceReadScope;
   grantId: string;
   revision: string;
