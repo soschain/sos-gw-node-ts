@@ -1,5 +1,44 @@
 ## Unreleased
 
+- Pass the optional incident device authority namespace to the GKE Gateway
+  ConfigMap and reject an invalid namespace before applying manifests.
+
+- Resolve the authorized card alias to the same identifier used by the
+  incident wearable grant before disclosing the reading to Professional.
+- Return a confirmed empty embedded subject Consent search as an empty result
+  in the primary-resource profile.
+- Route regional device capture and disclosure through the initialized tenant
+  vault and its encryption keys. Accept the registered Personal controller
+  proof for capture while retaining ledger verification for incident reads.
+  Resolve the publisher from an encrypted device registration bound to the
+  exact sharing revision so withdrawing access blocks subsequent capture.
+  Accept an idempotent withdrawal from the exact authorizing publisher.
+  Require the current private card-to-wearable link for regional capture and
+  disclosure, and store it in the tenant's registered physical collection.
+  Open bounded sharing only for the controller's linked wearable and an active
+  triage Task assigned to a registered responder for that exact patient.
+
+- Run incident device grant and audit decisions through the same authority in
+  the all-local vault and the Firestore deployment adapter. In-process
+  device sources use the active grant without a fabricated bearer.
+
+- Validate linked-device heart-rate uploads against an exact authenticated
+  actor, client, subject, device, and measurement window. The upload input
+  uses flat Observation claims and the authorization selects the writer.
+
+- Add a tenant-vault source for linked-device heart-rate observations. Store
+  encrypted flat claims and resolve recent observations by protected patient,
+  device, and measurement window. Replay does not displace a newer reading.
+
+- Store adjudicated incident device grants and disclosure audits with tenant
+  encryption in the Firestore authority adapter. Require a current revision
+  to replace or withdraw a grant and atomically check it before auditing a read.
+
+- Add a server-side incident device read service that requires an active
+  patient- and responder-bound grant before querying a configured source.
+  Disclose a bounded heart-rate observation only after the same grant revision
+  passes its atomic authorization and audit check.
+
 - Prepare an authorization-code offer from the verified employee wallet
   route after the trusted authorization server registers the approval.
 

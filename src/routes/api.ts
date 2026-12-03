@@ -58,6 +58,7 @@ import type { FederatedSmartVerificationManager } from '../managers/FederatedSma
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
 import { DemoWorkspaceCardDirectory } from '../services/demo/DemoWorkspaceCardDirectory';
+import { createIncidentDeviceRouter, type IncidentDeviceHttpRuntime } from './incident-device';
 
 const FORWARDED_HEADER_SEPARATOR = ',';
 type SecurityMode = 'strict' | 'compat' | 'demo';
@@ -640,8 +641,10 @@ export function createApiRouter(
   gaiaXComplianceManager?: GaiaXComplianceManager,
   tenantPresentationVerificationManager?: TenantPresentationVerificationManager,
   legacyPublicUrls: readonly string[] = [],
+  incidentDevices?: IncidentDeviceHttpRuntime,
 ): express.Router {
   const router = express.Router();
+  if (incidentDevices) router.use(createIncidentDeviceRouter(incidentDevices));
   const demoDirectory = new DemoWorkspaceCardDirectory(vaultRepository);
 
   router.post('/api/internal/demo/cards', async (req, res) => {
