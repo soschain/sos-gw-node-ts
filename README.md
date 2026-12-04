@@ -169,6 +169,7 @@ Start with [the documentation index](docs/README.md):
 - [Architecture](docs/architecture.md)
 - [Getting started](docs/getting-started.md)
 - [API and interoperability](docs/api-and-interoperability.md)
+- [NG9-1-1 and EIDO interoperability](docs/NG911_EIDO_INTEROPERABILITY.md)
 - [Organization sectors and admission](https://github.com/soschain/sos-data-utils-ts/blob/main/docs/ORGANIZATION_SECTORS.md)
 - [Identifier-free public-health statistics](docs/PUBLIC_HEALTH_STATISTICS.md)
 - [Uso secundario de códigos clínicos para vigilancia epidemiológica](docs/PUBLIC_HEALTH_STATISTICS_SECONDARY_USE.md)

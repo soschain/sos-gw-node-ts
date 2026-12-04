@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Document how an emergency assistance request, dispatch incident, EIDO
+  reference and authorized emergency summary would fit together.
+
 - Require a configured admission decision authority before startup when
   governed admission is mandatory. The Test Network Helm admission option
   sets the requirement explicitly.

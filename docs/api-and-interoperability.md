@@ -1,5 +1,8 @@
 # API and interoperability
 
+For the proposed emergency dispatch integration, see
+[NG9-1-1 and EIDO interoperability](NG911_EIDO_INTEROPERABILITY.md).
+
 The generated OpenAPI contract is the endpoint-level source of truth. Build it
 with:
 
