@@ -2,6 +2,9 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 
+import { randomUUID } from 'node:crypto';
+import { ConsoleLogger } from '../loggers/ConsoleLogger';
+import type { AuthRejectionReason } from './auth-rejection';
 import type { Request, Response } from 'express';
 import { IssueLevel, IssueTypeCode } from 'fhir-data-utils-ts/operation-outcome';
 import { createOperationOutcome } from './outcome';
@@ -77,14 +80,29 @@ export function createDidcommEarlyErrorEnvelope(params: {
       };
 }
 
+const logger = new ConsoleLogger();
+
 export function sendDidcommEarlyError(
-  req: Pick<Request, 'params' | 'headers'>,
+  req: Pick<Request, 'params' | 'headers'> & Partial<Pick<Request, 'method' | 'route'>>,
   res: Response,
   status: number,
   issueType: IssueTypeCode,
   diagnostics?: string,
   issueLevel: IssueLevel = IssueLevel.Error,
+  reason?: AuthRejectionReason,
 ): Response {
+  if (status === 401 || status === 403) {
+    const requestId = randomUUID();
+    res.setHeader?.('X-Request-Id', requestId);
+    logger.warn('HTTP authentication or authorization rejected', {
+      event: 'http_auth_rejected',
+      requestId,
+      method: req.method,
+      route: typeof req.route?.path === 'string' ? req.route.path : undefined,
+      status,
+      reason: reason ?? (status === 401 ? 'authentication_rejected' : 'authorization_denied'),
+    });
+  }
   const outcome = createOperationOutcome(issueLevel, issueType, diagnostics);
 
   // LEGACY_FHIR mode: no DIDComm envelope, return raw FHIR JSON body.

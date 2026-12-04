@@ -31,6 +31,7 @@ import { buildGaiaXLegalParticipantOptionsFromClaims, createGaiaXLegalParticipan
 import { AppAuthorizationManager } from '../managers/AppAuthorizationManager';
 import { getEnvSectionId } from '../utils/section-env';
 import { IReplayProtectionStore, createLocalRouteReplayProtectionStore } from '../adapters/replay-protection-store';
+import { authRejectionReason } from '../utils/auth-rejection';
 import { sendDidcommEarlyError } from '../utils/didcomm-error-response';
 import { ACTION_DISABLE, ACTION_ENABLE, ACTION_PURGE, ACTION_STATUS } from '../constants/domain';
 import { getTenantAuthorizationStatus as readTenantAuthorizationStatusFromConfig } from '../utils/tenant-lifecycle';
@@ -1103,7 +1104,7 @@ export function createApiRouter(
   router.post('/:tenantId/cds-:jurisdiction/v1/:sector/identity/oidc/credential', async (req, res) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.');
+      return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.', undefined, 'bearer_required');
     }
     const accessToken = authHeader.split(' ')[1];
     if (!allowsInsecureBearerBySecurityMode()) {
@@ -1125,6 +1126,8 @@ export function createApiRouter(
           401,
           IssueType.Security,
           `Invalid Bearer token: ${error?.message || 'verification failed'}`,
+          undefined,
+          authRejectionReason(error),
         );
       }
     }
@@ -4764,7 +4767,7 @@ export function createApiRouter(
       const requireBearerHeader = !allowsInsecureBearerBySecurityMode();
       let verifiedBearerPayload: Record<string, any> = {};
       if (requireBearerHeader && (!authToken || !authToken.startsWith('Bearer '))) {
-        return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.');
+        return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.', undefined, 'bearer_required');
       }
       if (enforceBearerValidation) {
         if (!appAuthManager) {
@@ -4791,6 +4794,8 @@ export function createApiRouter(
             401,
             IssueType.Security,
             `Invalid Bearer token: ${error?.message || 'verification failed'}`,
+            undefined,
+            authRejectionReason(error),
           );
         }
       }
@@ -4969,7 +4974,7 @@ export function createApiRouter(
           && action === '_exchange';
         const requireBearerHeader = section !== 'ping' && !allowNoBearerForActivate;
         if (requireBearerHeader && (!authToken || !authToken.startsWith('Bearer '))) {
-          return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.');
+          return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.', undefined, 'bearer_required');
         }
         if (requireBearerHeader && !isIdentityDcrRoute) {
           if (!appAuthManager) {
@@ -4996,6 +5001,8 @@ export function createApiRouter(
               401,
               IssueType.Security,
               `Invalid Bearer token: ${error?.message || 'verification failed'}`,
+              undefined,
+              authRejectionReason(error),
             );
           }
         }
@@ -5297,7 +5304,7 @@ export function createApiRouter(
           && !allowNoBearerForActivate
           && !allowsInsecureBearerBySecurityMode();
         if (requireBearerHeader && (!authToken || !authToken.startsWith('Bearer '))) {
-          return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.');
+          return sendDidcommEarlyError(req, res, 401, IssueType.Security, 'Missing or invalid Bearer token.', undefined, 'bearer_required');
         }
 
         if (section !== 'ping' && !allowNoBearerForActivate && enforceBearerValidation && !isIdentityDcrRoute) {
@@ -5326,6 +5333,8 @@ export function createApiRouter(
               401,
               IssueType.Security,
               `Invalid Bearer token: ${error?.message || 'verification failed'}`,
+              undefined,
+              authRejectionReason(error),
             );
           }
         }

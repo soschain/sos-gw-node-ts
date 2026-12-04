@@ -11,6 +11,7 @@ const fixtureReplyKey=DCR_REPLAY_PUBLIC_KEYS.find(key=>key.kty==='OKP')!;
 import request from 'supertest';
 import { createApiRouter } from '../../routes/api';
 import { AppAuthorizationManager } from '../../managers/AppAuthorizationManager';
+import { AuthRejection } from '../../utils/auth-rejection';
 import {
   buildDeterministicIdTokenFixture,
   buildDeterministicVpTokenFixture,
@@ -764,19 +765,33 @@ describe('SECURITY_MODE content-type gates', () => {
 
     const appAuthManager = {
       verifyBearerToken: jest.fn(async () => {
-        throw new Error('bad token');
+        throw new AuthRejection('bad token', 'controller_key_not_registered');
       }),
     };
     const { app } = buildTestApp({ appAuthManager });
-    const response = await request(app)
-      .post(credentialPath)
-      .set('Content-Type', 'application/json')
-      .set('Authorization', 'Bearer invalid-token')
-      .send({});
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await request(app)
+        .post(credentialPath)
+        .set('Content-Type', 'application/json')
+        .set('Authorization', 'Bearer invalid-token')
+        .send({});
 
-    expect(appAuthManager.verifyBearerToken).toHaveBeenCalledWith('invalid-token');
-    expect(response.status).toBe(401);
-    expect(response.text || '').toContain('Invalid Bearer token');
+      expect(appAuthManager.verifyBearerToken).toHaveBeenCalledWith('invalid-token');
+      expect(response.status).toBe(401);
+      expect(response.text || '').toContain('Invalid Bearer token: bad token');
+      const events = log.mock.calls.map(([line]) => String(line)).filter(line => line.includes('"event":"http_auth_rejected"'));
+      expect(events).toHaveLength(1);
+      expect(JSON.parse(events[0])).toMatchObject({
+        status: 401,
+        requestId: response.headers['x-request-id'],
+        reason: 'controller_key_not_registered',
+      });
+      expect(events[0]).not.toContain('bad token');
+      expect(events[0]).not.toContain('invalid-token');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('calls verifyIdToken for valid bearer in strict mode and continues request flow', async () => {

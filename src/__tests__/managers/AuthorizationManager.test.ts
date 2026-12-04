@@ -341,7 +341,10 @@ describe('AppAuthorizationManager', () => {
         fixture.compactToken,
         fixture.publicJwk,
         { vaultId: 'onehealth-research_registered', collectionName: 'registered_collection' },
-      )).rejects.toThrow('kid is not registered for this tenant');
+      )).rejects.toMatchObject({
+        message: expect.stringContaining('kid is not registered for this tenant'),
+        reason: 'controller_key_not_registered',
+      });
     });
   });
   
