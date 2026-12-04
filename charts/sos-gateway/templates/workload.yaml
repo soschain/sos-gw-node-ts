@@ -87,6 +87,8 @@ spec:
             - name: KMS_PROVIDER
               value: {{ .Values.kmsProvider | quote }}
             {{- if .Values.testNetworkAdmissionEnabled }}
+            - name: HOST_ADMISSION_DECISION_REQUIRED
+              value: "true"
             {{- range $key := list "HOST_ADMISSION_ICA_URL" "HOST_ADMISSION_DECISION_URL" }}
             - name: {{ $key }}
               valueFrom:
