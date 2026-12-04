@@ -1,6 +1,7 @@
 # SOS Gateway GKE templates
 
-For a strict production workload, use the [SOS Gateway Helm operator guide](../../charts/sos-gateway/README.md). This page describes the existing GKE demo templates and deployer.
+This page describes the existing GKE demo templates and deployer. Production
+participation follows the [data space admission and audit requirements](../../docs/OPERATOR_DEPLOYMENT_AND_IMPORT.md).
 
 This directory contains a minimal GKE deployment skeleton for the GW host/connector.
 

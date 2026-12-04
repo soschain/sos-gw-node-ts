@@ -37,7 +37,7 @@ persistence against the actual deployment. Validate authenticated delivery
 through the production-facing portals and confirm restart and recovery.
 Review every persistence destination, including auxiliary storage,
 diagnostics and ledger metadata. See the
-[operator guide](../charts/sos-gateway/README.md) and
+[production admission requirements](../docs/OPERATOR_DEPLOYMENT_AND_IMPORT.md) and
 [persistence release criteria](../docs/PERSISTENCE_RELEASE_RED_LINES.md).
 
 Verify the runtime's plaintext boundary before claiming that infrastructure

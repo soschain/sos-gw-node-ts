@@ -41,8 +41,9 @@ They do not belong in this public repository.
 Follow [SECURITY.md](../SECURITY.md) to report vulnerabilities. Do not open a
 public issue containing a credential, exploit payload or tenant information.
 
-The [operator Helm guide](../charts/sos-gateway/README.md) describes the
-portable workload and Google Cloud profile. See the
+The [Helm integration checks](../charts/sos-gateway/README.md) validate the
+public chart. Production requires the
+[data space admission and audit process](OPERATOR_DEPLOYMENT_AND_IMPORT.md). See the
 [public security assessment](../deliverables/SECURITY-ASSESSMENT.md) for the
 controls assessed and evidence required for release.
 
