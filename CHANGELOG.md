@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Require a configured admission decision authority before startup when
+  governed admission is mandatory. The Test Network Helm admission option
+  sets the requirement explicitly.
 - Document the scope of public integration guidance and the membership and
   audit requirements for production Gateway admission.
 

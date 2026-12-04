@@ -161,4 +161,15 @@ describe('new Offer admission authorization', () => {
     expect(() => createNewOfferAdmissionAuthorizer({ ...config, HOST_ADMISSION_DECISION_URL: 'http://decision.example.test/check' }))
       .toThrow('Host admission decision configuration is invalid');
   });
+
+  it('rejects startup without a decision authority when governed admission is required', () => {
+    const required = { HOST_ADMISSION_DECISION_REQUIRED: 'true' };
+    expect(() => createNewOfferAdmissionAuthorizer(required)).toThrow('Host admission decision configuration is invalid');
+    expect(() => createNewOfferAdmissionAuthorizer({ ...required, HOST_ADMISSION_DECISION_URL: config.HOST_ADMISSION_DECISION_URL }))
+      .toThrow('Host admission decision configuration is invalid');
+    expect(createNewOfferAdmissionAuthorizer({ ...required, ...config })).toBeDefined();
+    expect(createNewOfferAdmissionAuthorizer({ HOST_ADMISSION_DECISION_REQUIRED: 'false' })).toBeUndefined();
+    expect(() => createNewOfferAdmissionAuthorizer({ HOST_ADMISSION_DECISION_REQUIRED: 'tru' }))
+      .toThrow('HOST_ADMISSION_DECISION_REQUIRED must be true or false');
+  });
 });

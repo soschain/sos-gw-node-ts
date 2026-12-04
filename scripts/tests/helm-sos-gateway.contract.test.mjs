@@ -58,6 +58,7 @@ test('renders a strict Test Network profile for validation on a shared cluster',
 test('requires references to ICA and host decision configuration when Test Network admission is enabled', () => {
   const result = render('--set-string', 'networkMode=test-network', '--set', 'testNetworkAdmissionEnabled=true');
   assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /name: HOST_ADMISSION_DECISION_REQUIRED\s+value: "true"/);
   for (const key of ['HOST_ADMISSION_ICA_URL', 'HOST_ADMISSION_DECISION_URL']) {
     assert.match(result.stdout, new RegExp(
       `name: ${key}\\s+valueFrom:\\s+configMapKeyRef:\\s+name: "gateway-config"\\s+key: ${key}\\s+optional: false`,
