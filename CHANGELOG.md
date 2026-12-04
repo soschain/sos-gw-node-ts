@@ -5199,6 +5199,9 @@
 
 ## [Unreleased]
 
+- Accept the RFC 7638 SHA-256 thumbprint in controller Bearer JWTs when the
+  same key is registered under its RFC 9278 URI for that issuer and tenant.
+
 - Replace selected FHIR resource/Group and route-sector catalogs plus persisted device/licence contracts with their independent FHIR/SOS owners; preserve wire values and authorization behavior. Align the six public utility/SDK pins while keeping the tested root Express version.
 
 ### Added

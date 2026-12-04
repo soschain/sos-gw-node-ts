@@ -1,5 +1,12 @@
 # GDC Core to SOSChain GW synchronization
 
+## Controller Bearer thumbprint compatibility
+
+Adopted the controller key lookup invariant reviewed in Gateway Core at
+`ded01ce`. An RFC 7638 SHA-256 thumbprint resolves to its RFC 9278 URI only
+when the registered public key matches the digest, issuer and tenant. SOS
+uses its own registered-key resolver and Antifraud thumbprint utility.
+
 ## Historical local PostgreSQL and IPFS profile
 
 Read-only comparison at GW CORE `be2541f`. The IPFS example selects

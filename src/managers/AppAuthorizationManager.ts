@@ -1,6 +1,7 @@
 // src/managers/AppAuthorizationManager.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
+import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { AuthRejection, authRejectionReason } from '../utils/auth-rejection';
 import { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { ITokenVerifier, VerificationResult } from '../auth/ITokenVerifier';
@@ -640,6 +641,29 @@ export class AppAuthorizationManager {
   }
 
   private async resolveRegisteredControllerProofJwk(
+    issuerDid: string,
+    kid: string,
+    context: ControllerProofRegistrationContext,
+  ): Promise<JWK | undefined> {
+    const exact = await this.findRegisteredControllerProofJwk(issuerDid, kid, context);
+    if (exact || kid.length !== 43 || Buffer.from(kid, 'base64url').toString('base64url') !== kid) {
+      return exact;
+    }
+
+    const canonicalKid = `urn:ietf:params:oauth:jwk-thumbprint:sha-256:${kid}`;
+    const key = await this.findRegisteredControllerProofJwk(issuerDid, canonicalKid, context);
+    if (!key) return undefined;
+    try {
+      if (toJwkThumbprintSha256Urn(key) !== canonicalKid) return undefined;
+    } catch {
+      return undefined;
+    }
+    // The registry matches the canonical key. The JWS verifier must still
+    // select it using the identifier in the original signed header.
+    return { ...key, kid };
+  }
+
+  private async findRegisteredControllerProofJwk(
     issuerDid: string,
     kid: string,
     context: ControllerProofRegistrationContext,

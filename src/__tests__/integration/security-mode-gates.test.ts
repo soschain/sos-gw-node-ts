@@ -9,6 +9,8 @@ import express from 'express';
 import {DCR_REPLAY_PUBLIC_KEYS} from '../data/dcr-replay-public-keys';
 const fixtureReplyKey=DCR_REPLAY_PUBLIC_KEYS.find(key=>key.kty==='OKP')!;
 import request from 'supertest';
+import { importJWK, SignJWT } from 'jose';
+import { computeRfc7638JwkThumbprint, toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { createApiRouter } from '../../routes/api';
 import { AppAuthorizationManager } from '../../managers/AppAuthorizationManager';
 import { AuthRejection } from '../../utils/auth-rejection';
@@ -1121,6 +1123,65 @@ describe('SECURITY_MODE content-type gates', () => {
     const queuedJob = queueAdapter.addJob.mock.calls[0][1];
     expect(queuedJob.content.meta.bearer.jwt.payload.iss).toBe('did:web:controller.demo.example');
     expect(queuedJob.content.meta.bearer.jwt.payload.vp).toBeDefined();
+  });
+
+  it('queues Employee search signed with the short thumbprint of the registered key', async () => {
+    process.env = {
+      ...previousEnv,
+      SECURITY_MODE: 'compat',
+      DEMO_ALLOW_INSECURE_BEARER: 'false',
+      JSON_LEGACY: 'true',
+    };
+    const issuer = fixtureControllerDid;
+    const fixture = await buildDeterministicVpTokenFixture({
+      seed: 'registered-employee-search-controller',
+      issuerDid: issuer,
+      alg: 'ES256K',
+      credentials: [],
+      extraPayload: { iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 },
+    });
+    const kid = computeRfc7638JwkThumbprint(fixture.publicJwk);
+    const registeredKid = toJwkThumbprintSha256Urn(fixture.publicJwk);
+    const token = await new SignJWT(fixture.payload).setProtectedHeader({ alg: 'ES256K', kid })
+      .sign(await importJWK(fixture.privateJwk, 'ES256K'));
+    const collectionName = 'employee-search-test-collection';
+    const appAuthManager = new AppAuthorizationManager({
+      query: jest.fn(async (scope: string, query: { where: Array<{ value: string }> }) =>
+        scope === collectionName && query.where.some(({value}) => value === registeredKid) ? [{}] : []),
+      getContainersInSection: jest.fn(async () => []),
+    } as any, {
+      verify: jest.fn(async () => ({ valid: false, error: 'not an id token' })),
+    } as any, {
+      getHmacBase64Url: jest.fn(async (value: string) => value),
+      unprotectConfidentialData: jest.fn(async () => ({
+        didDocument: {
+          id: issuer,
+          verificationMethod: [{
+            id: `${issuer}#${registeredKid}`,
+            publicKeyJwk: { ...fixture.publicJwk, kid: registeredKid },
+          }],
+        },
+      })),
+    } as any, {} as any);
+    const tenantsCacheManager = {
+      tenantExists: jest.fn(async () => true),
+      findTenantVaultIdByIdentifierValue: jest.fn(),
+      getTenant: jest.fn(async () => ({ status: 'active' })),
+      getCollectionName: jest.fn(async () => collectionName),
+      getDidServiceConfig: jest.fn(async () => [{
+        id: '#entity:org.schema:employee:_search',
+        selector: { section: 'entity', format: 'org.schema' },
+        serviceEndpoint: 'employee',
+        actions: ['_search'],
+      }]),
+    };
+    const { app, queueAdapter } = buildTestApp({ appAuthManager, tenantsCacheManager });
+    const response = await request(app).post(`/${SAFE.tenantId}/cds-es/v1/${DataspaceSectors.HealthCare}/entity/org.schema/Employee/_search`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ thid: 'registered-employee-search', data: [] });
+
+    expect(response.status).toBe(202);
+    expect(queueAdapter.addJob).toHaveBeenCalledTimes(1);
   });
 
   it('passes the plain-DIDComm meta JWK into controller bearer verification', async () => {
