@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Use one signature policy for organization activation presentations, including
+  ES256K. Preserve the ICA issuer signature policy and require the ICA-bound
+  representative key in the explicitly enabled legacy profile.
+
 - Start and check a reviewed professional wallet presentation with the
   authenticated tenant profile. Verify the enrolled wallet and current review,
   and return a terminal verifier outcome at most once.

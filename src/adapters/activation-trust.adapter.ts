@@ -1,3 +1,4 @@
+import { ACTIVATION_PRESENTATION_ALGORITHMS } from '../security/activation-presentation-policy';
 import {isLocalDemoSecurityMode} from '../security/runtime-security-policy';
 import canonicalize from 'canonicalize';
 import {createHash} from 'node:crypto';
@@ -69,8 +70,7 @@ async function verifyVpTokenProof(vpToken: string): Promise<void> {
   if (!alg || alg.toLowerCase() === 'none') {
     throw new ManagerError('vp_token must be signed with a supported algorithm.', IssueType.Security);
   }
-  const allowed = new Set(['ES256K', 'ES384', 'ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']);
-  if (!allowed.has(alg)) {
+  if (!ACTIVATION_PRESENTATION_ALGORITHMS.has(alg)) {
     throw new ManagerError(`Unsupported vp_token algorithm '${alg}'.`, IssueType.Security);
   }
 

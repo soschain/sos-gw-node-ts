@@ -1,3 +1,5 @@
+import { ACTIVATION_PRESENTATION_ALGORITHMS } from '../security/activation-presentation-policy';
+import { allowsLegacyRepresentativeBootstrap } from '../managers/hosting/legacy-representative-bootstrap-policy';
 import canonicalize from 'canonicalize';
 import { createHash } from 'node:crypto';
 import { decodeJwt, decodeProtectedHeader, type JSONWebKeySet, type JWK } from 'jose';
@@ -29,7 +31,11 @@ export class IcaActivationVerifier implements IClearingHouseService {
     const issuer = decodeJwt(request.vpToken).iss;
     if (!issuer) throw new Error('Activation presentation issuer is missing.');
     const payload = await verifyPinnedJwt(request.vpToken, { keys: [actorKey] }, issuer, now,
-      { audience: this.options.hostDid, cryptography: this.options.cryptography });
+      {
+        audience: this.options.hostDid,
+        cryptography: this.options.cryptography,
+        allowedAlgorithms: ACTIVATION_PRESENTATION_ALGORITHMS,
+      });
     if (payload.exp! - payload.iat! > 300) throw new Error('Activation presentation validity exceeds five minutes.');
     const inputs = (payload.vp as any)?.verifiableCredential;
     if (!Array.isArray(inputs) || inputs.length < 2 || inputs.length > 8) throw new Error('Activation requires its ICA credential set.');
@@ -76,8 +82,18 @@ export class IcaActivationVerifier implements IClearingHouseService {
     const organization = select(ORGANIZATION_ACTIVATION_VC_TYPES);
     const representative = select(REPRESENTATIVE_ACTIVATION_VC_TYPES);
     const controller = select(SERVICE_CONTROLLER_ACTIVATION_VC_TYPES);
-    if (!organization || !representative || (!controller && !this.options.allowLegacyRepresentativeBootstrap)) throw new Error('ICA activation credential set is incomplete.');
-    const errors = validateActivationRepresentativePolicy({ organizationCredential: organization, representativeCredential: representative, controllerCredential: controller });
+    const legacyRepresentative = !controller && allowsLegacyRepresentativeBootstrap({
+      enabled: this.options.allowLegacyRepresentativeBootstrap,
+      representativeCredential: representative,
+    });
+    if (!organization || !representative || (!controller && !legacyRepresentative)) throw new Error('ICA activation credential set is incomplete.');
+    // The legacy role comes from the ICA-signed representative credential.
+    // Its bound key still has to match the presentation signer below.
+    const errors = validateActivationRepresentativePolicy({
+      organizationCredential: organization,
+      representativeCredential: representative,
+      controllerCredential: controller,
+    }).filter(error => !legacyRepresentative || error.code !== 'MISSING_REPRESENTATIVE_ROLE_RESPRSN');
     if (errors.length) throw new Error(errors[0].message);
     const binding = controller ? extractRepresentativeCredentialBinding({ credentialSubject: controller.credentialSubject?.owner }) : extractRepresentativeCredentialBinding(representative);
     if (!binding || binding !== toJwkThumbprintSha256Urn(actorKey as any)) throw new Error('ICA-authorized controller key does not match the presentation signer.');
