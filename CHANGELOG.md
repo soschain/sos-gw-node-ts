@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add a loopback NENA incident retrieval fixture and document external integration test boundaries.
+
 - Document how an emergency assistance request, dispatch incident, EIDO
   reference and authorized emergency summary would fit together.
 
