@@ -1,5 +1,24 @@
 ## Unreleased
 
+- Use one signature policy for organization activation presentations, including
+  ES256K. Preserve the ICA issuer signature policy and require the ICA-bound
+  representative key in the explicitly enabled legacy profile.
+
+- Start and check a reviewed professional wallet presentation with the
+  authenticated tenant profile. Verify the enrolled wallet and current review,
+  and return a terminal verifier outcome at most once.
+
+- Sign configured ES256 wallet credentials with the tenant key and its
+  validated issuer certificate chain. Bind the offer to the HTTPS issuer
+  and keep the trust anchor out of the issued credential.
+
+- Load the operator's authorization-code provider at Gateway startup for
+  the configured tenant's reviewed employer wallet credentials.
+- Verify authorization-code wallet redemption for reviewed human-care
+  identity and veterinary qualification, including configuration isolation.
+- Verify that replayed IPS documents retain their attachments in the dedicated
+  subject section without duplicating the extracted clinical records.
+
 - Add a loopback NENA incident retrieval fixture and document external integration test boundaries.
 
 - Document how an emergency assistance request, dispatch incident, EIDO
