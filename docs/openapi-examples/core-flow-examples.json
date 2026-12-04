@@ -530,6 +530,17 @@
       "vp_token": "<signed registered-profile presentation>",
       "credential_configuration_id": "<reviewed qualification configuration ID from issuer discovery>"
     },
+    "startReviewedEmployerPresentation": {
+      "client_id": "00000000-0000-4000-8000-000000000001",
+      "vp_token": "<fresh registered-profile presentation signed for the wallet _present route>",
+      "credential_configuration_id": "<reviewed identity configuration ID from issuer discovery>"
+    },
+    "checkReviewedEmployerPresentation": {
+      "client_id": "00000000-0000-4000-8000-000000000001",
+      "vp_token": "<new registered-profile presentation signed for the wallet _present route>",
+      "credential_configuration_id": "<reviewed identity configuration ID from issuer discovery>",
+      "reference": "<opaque Gateway reference returned by the start request>"
+    },
     "token": {
       "grant_type": "urn:ietf:params:oauth:grant-type:pre-authorized_code",
       "pre-authorized_code": "<code from the offer>",

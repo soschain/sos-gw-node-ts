@@ -1603,6 +1603,17 @@ export const PROFESSIONAL_WALLET_REQUESTS = {
     vp_token: '<signed registered-profile presentation>',
     credential_configuration_id: '<reviewed qualification configuration ID from issuer discovery>',
   },
+  startReviewedEmployerPresentation: {
+    client_id: SAFE.resourceUuid,
+    vp_token: '<fresh registered-profile presentation signed for the wallet _present route>',
+    credential_configuration_id: '<reviewed identity configuration ID from issuer discovery>',
+  },
+  checkReviewedEmployerPresentation: {
+    client_id: SAFE.resourceUuid,
+    vp_token: '<new registered-profile presentation signed for the wallet _present route>',
+    credential_configuration_id: '<reviewed identity configuration ID from issuer discovery>',
+    reference: '<opaque Gateway reference returned by the start request>',
+  },
   token: {
     grant_type: 'urn:ietf:params:oauth:grant-type:pre-authorized_code',
     'pre-authorized_code': '<code from the offer>',

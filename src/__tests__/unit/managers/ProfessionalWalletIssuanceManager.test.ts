@@ -1,6 +1,7 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // A scoped professional proof creates one encrypted grant. Only the bound tenant signs after a
 // fresh eligibility read, and the resulting credential binds the wallet key. Replays fail closed.
+// External presentations also require current review authority and remain bound to the starting actor.
 import { exportJWK, generateKeyPair, importJWK, jwtVerify } from 'jose';
 import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
@@ -13,6 +14,84 @@ import { VaultMemRepository } from '../../../database/repositories/vault/vault.m
 import { AdapterCryptoSdkNode } from '../../../gdc-backend-utils-node/adapters/node/crypto';
 import { KmsService } from '../../../services/KmsService';
 import { TenantsCacheManager } from '../../../managers/TenantsCacheManager';
+
+it('checks a reviewed wallet presentation only for the enrolled employee and consumes the result once', async () => {
+  const vault = new VaultMemRepository();
+  const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
+  const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), cache, {
+    es256CredentialTenantVaultId: e.tenantId,
+  });
+  await kms.init();
+  try {
+    await kms.provisionKeys(e.tenantId);
+    const now = Math.floor(Date.now() / 1000);
+    const { publicKey } = await generateKeyPair('ES256');
+    const holderThumbprint = toJwkThumbprintSha256Urn(await exportJWK(publicKey));
+    const tenant = {
+      tenantVaultId: e.tenantId, tenantDid: e.didWeb, configurationId: 'reviewed-employer-identity',
+      authorizationAudience: e.httpsBaseUrl + '/identity/wallet-presentation', vct: e.httpsBaseUrl + '/types/employer-identity',
+    };
+    const registeredClient = e.resourceUuid;
+    const clientId = 'x509_hash:reference-verifier';
+    const verifierTransaction = 'private-verifier-transaction';
+    const requestUri = e.httpsBaseUrl + '/wallet/request.jwt/reference';
+    let outcome: 'pending' | 'verified' = 'pending';
+    let revision = 'current';
+    let nonce = '';
+    const presentationVerifier = {
+      initialize: jest.fn(async (input: { nonce: string; dcqlQuery: unknown }) => {
+        nonce = input.nonce;
+        expect(input.dcqlQuery).toEqual({ credentials: [{
+          id: tenant.configurationId, format: 'dc+sd-jwt',
+          meta: { vct_values: [tenant.vct] }, require_cryptographic_holder_binding: true,
+        }] });
+        return { transaction_id: verifierTransaction, client_id: clientId, request_uri: requestUri, request_uri_method: 'get' as const };
+      }),
+      getBoundSdJwtResult: jest.fn(async (reference: string, expected: unknown) => {
+        expect(reference).toBe(verifierTransaction);
+        expect(expected).toEqual({ queryId: tenant.configurationId, issuer: e.didWeb, vct: tenant.vct,
+          holderThumbprint, clientId, nonce });
+        return { outcome };
+      }),
+    };
+    const dependencies = {
+      repository: vault, kms, replay: new ReplayProtectionStoreMem(), now: () => now, presentationVerifier,
+      verify: async ({ clientId, presentation }: { clientId: string; presentation: string }) => ({
+        clientId, actorDid: e.didWeb + ':employee:' + clientId, employeeId: clientId,
+        role: HealthcareActorRoles.Paramedic, presentationId: presentation, expiresAt: now + 120,
+      }),
+      reviewedIdentity: {
+        configurationId: tenant.configurationId,
+        readApproval: async () => ({ revision, walletKeyThumbprint: holderThumbprint,
+          claims: { [SchemaOrgPersonClaim.GivenName]: 'Reviewed' } }),
+      },
+    };
+    const manager = new ProfessionalWalletIssuanceManager(dependencies);
+    const started = await manager.startPresentation(tenant, { clientId: registeredClient, presentation: 'fresh-start' });
+    expect(started).toEqual({
+      reference: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
+      clientId, requestUri, requestUriMethod: 'get',
+    });
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    const check = (proof: string, actor: string = registeredClient) =>
+      manager.checkPresentation(tenant, { clientId: actor, presentation: proof, reference: started.reference });
+    await expect(check('other-profile', 'not-the-starting-client')).rejects.toThrow(/unavailable/i);
+    expect(presentationVerifier.getBoundSdJwtResult).not.toHaveBeenCalled();
+    await expect(check('fresh-poll')).resolves.toEqual({ outcome: 'pending' });
+    await expect(check('fresh-poll')).rejects.toThrow(/already used/i);
+    revision = 'superseded';
+    await expect(check('changed-review')).rejects.toThrow(/unavailable/i);
+    expect(presentationVerifier.getBoundSdJwtResult).toHaveBeenCalledTimes(1);
+    revision = 'current';
+    outcome = 'verified';
+    const checks = await Promise.allSettled([check('completion'), check('concurrent-completion')]);
+    expect(checks.filter(result => result.status === 'fulfilled')).toEqual([{ status: 'fulfilled', value: { outcome: 'verified' } }]);
+    await expect(check('after-completion')).rejects.toThrow(/unavailable/i);
+  } finally {
+    kms.destroy();
+    vault.clear();
+  }
+});
 
 it('rechecks active eligibility and signs one SD-JWT VC with the existing tenant signing key', async () => {
   const previous = process.env.LEGACY_SIGN_ALG;

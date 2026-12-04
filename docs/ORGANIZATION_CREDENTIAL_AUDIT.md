@@ -46,6 +46,39 @@ credential continues to use the tenant algorithm advertised by its profile.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
 
+For OpenID4VP, configure `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL` with
+the protected HTTPS verifier API. If the wallet fetches request objects from
+a separate origin, set `PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN` to
+that HTTPS origin. Enable an ES256 reviewed credential with an issuer
+certificate chain. The verifier must have the authorized relying-party
+certificate and the tenant issuer's trust chain.
+
+The application's backend posts a fresh registered-profile proof to the
+tenant wallet `_present` route with the reviewed credential configuration
+ID. A successful start returns a wallet request and an opaque Gateway
+reference. The next call includes this reference and a fresh proof from the
+same profile. The Gateway checks current employment and review, uses the
+enrolled wallet key and the server-owned challenge to check the verifier
+result, and consumes the transaction before returning a terminal status. The
+transaction requests holder binding and the credential type and expires
+within five minutes.
+The application receives the status and does not receive the external
+presentation or its disclosures. See the shared wallet examples in
+`docs/openapi-examples/core-flow-examples.json`.
+
+For certificate-backed ES256 SD-JWT issuance, set
+`PROFESSIONAL_WALLET_ISSUER_CERTIFICATES_JSON` with a leaf-first
+`certificateChain` array and a separate `trustAnchor`. Supply each certificate
+as standard base64 DER. Have the approved issuer authority certify the public
+half of the tenant's `vc_sign` key for the advertised HTTPS hostname. The
+Gateway checks the chain to the configured anchor and confirms the leaf still
+matches the tenant signing key at authorization and redemption. The SD-JWT
+uses the advertised HTTPS issuer URL and carries the leaf and intermediate
+certificates in `x5c`. Its expiry cannot outlast the chain. Keep the tenant
+private signing key in the existing Gateway key custody and configure verifier
+trust independently. When the HTTPS issuer identity changes, obtain a new
+offer. [OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0-final.html#name-issuer-identification-and-k)
+
 When the host supplies reviewed employer identity, issuer discovery advertises
 a separate configuration. The backend selects its exact
 `credential_configuration_id` on the same `_authorize` route. The host resolves
@@ -93,10 +126,19 @@ pre-authorized offers. Reusing an external grant leaves an unused nonce
 available. Configured authorization-server trust and a current employee
 approval are separate prerequisites for authorization-code issuance.
 
-Trusted server composition can supply the authorization server policy and
-approved reviewed credential configuration IDs. It resolves a newly verified
-token subject and registered OAuth client to the current tenant wallet
-approval. The Gateway passes the resulting command through the same
+Set `PROFESSIONAL_WALLET_AUTHORIZATION_PROVIDER_PATH` to the absolute path
+of an approved `.mjs` module mounted read-only by the operator. The module
+exports `createWalletAuthorizationCodeProvider()` and supplies
+the verification policy, trusted discovery metadata, and the reviewed
+credential configuration IDs enabled at this tenant. The policy pins the
+authorization-server issuer, key URL, resource audience, credential scope
+and access-token signing algorithm. It implements `prepareLaunch(tenant, command)` and
+`resolveCommand(verifiedAccess, tenant)`. The first registers the issuance
+command with the authorization server. The second resolves a verified token
+subject and registered OAuth client to the current tenant wallet approval.
+The shared Antifraud Node SDK loads the provider and validates its discovery.
+The gateway startup requires the configured tenant wallet issuer and review
+authority. The module and its credentials remain in deployment custody. The Gateway passes the resulting command through the same
 employment, reviewed-evidence and wallet key checks used at signing.
 Supply the host's trusted authorization-server and protected-resource
 metadata snapshots with the authorization-code configuration. The issuer
