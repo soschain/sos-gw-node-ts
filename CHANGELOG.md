@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Correlate HTTP authentication and authorization rejections with a request ID
+  and an explicit cause in logs, keeping credentials and diagnostic text out.
+
 - Use one signature policy for organization activation presentations, including
   ES256K. Preserve the ICA issuer signature policy and require the ICA-bound
   representative key in the explicitly enabled legacy profile.
