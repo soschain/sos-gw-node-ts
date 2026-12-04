@@ -85,7 +85,6 @@ describe('MedicationStatement API (integration)', () => {
         communications: getSubjectScopedSectionId(subjectDid, 'individual', 'communications'),
         composition: getSubjectScopedSectionId(subjectDid, 'individual', 'composition'),
         documentReferences: getSubjectScopedSectionId(subjectDid, 'individual', 'document-references'),
-        attachments: getSubjectScopedSectionId(subjectDid, 'individual', 'attachments'),
         medications: getSubjectScopedSectionId(subjectDid, 'individual', 'medications'),
         conditions: getSubjectScopedSectionId(subjectDid, 'individual', 'conditions'),
         allergies: getSubjectScopedSectionId(subjectDid, 'individual', 'allergies'),
