@@ -1,6 +1,8 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // src/__tests__/managers/AuthorizationManager.test.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
+import { computeRfc7638JwkThumbprint, toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
+import { importJWK, SignJWT } from 'jose';
 import { AppAuthorizationManager } from '../../managers/AppAuthorizationManager';
 import { IVaultRepository } from '../../database/repositories/vault/vault.repository';
 import { ITokenVerifier } from '../../auth/ITokenVerifier';
@@ -316,6 +318,56 @@ describe('AppAuthorizationManager', () => {
       } finally {
         delete process.env.HOST_LEGACY_REPRESENTATIVE_CONTROLLER;
       }
+    });
+
+    it.each(['ES256K', 'ES384'] as const)('accepts both SHA-256 identifiers for the same registered controller key (%s)', async (alg) => {
+      const issuerDid = 'did:web:controller.registered.example';
+      const fixture = await buildDeterministicVpTokenFixture({
+        seed: 'gw-controller-proof-registered-seed-001',
+        alg,
+        issuerDid,
+        credentials: [],
+        extraPayload: { iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 },
+      });
+      const thumbprint = computeRfc7638JwkThumbprint(fixture.publicJwk);
+      const registeredKid = toJwkThumbprintSha256Urn(fixture.publicJwk);
+      const context = { vaultId: 'onehealth-research_registered', collectionName: 'registered_collection' };
+      mockTokenVerifier.verify.mockResolvedValue({ valid: false, error: 'not an id token' });
+      mockKmsService.getHmacBase64Url.mockImplementation(async (value, scope) => `${scope}:${value}`);
+      mockVaultRepository.query.mockImplementation(async (scope, query) =>
+        scope === context.collectionName && query.where?.some(({ value }: { value: unknown }) => value === `${context.vaultId}:${registeredKid}`)
+          ? [{ id: 'controller-record' }] as any
+          : []);
+      mockVaultRepository.getContainersInSection.mockResolvedValue([]);
+      mockKmsService.unprotectConfidentialData.mockResolvedValue({
+        didDocument: {
+          id: issuerDid,
+          verificationMethod: [{
+            id: `${issuerDid}#${registeredKid}`,
+            publicKeyJwk: { ...fixture.publicJwk, kid: registeredKid },
+          }],
+        },
+      } as any);
+      const signer = await importJWK(fixture.privateJwk, alg);
+      const sign = (kid: string, iss = issuerDid) => new SignJWT({ ...fixture.payload, iss })
+        .setProtectedHeader({ alg, kid }).sign(signer);
+
+      for (const kid of [registeredKid, thumbprint]) {
+        await expect(manager.verifyBearerToken(await sign(kid), undefined, context))
+          .resolves.toMatchObject({ valid: true });
+      }
+      await expect(manager.verifyBearerToken(await sign(thumbprint, 'did:web:unregistered.example'), undefined, context))
+        .rejects.toThrow('kid is not registered for this tenant');
+      await expect(manager.verifyBearerToken(await sign(thumbprint), undefined, { ...context, vaultId: 'different-vault' }))
+        .rejects.toThrow('kid is not registered for this tenant');
+
+      const otherSigner = await importJWK((await buildDeterministicVpTokenFixture({
+        seed: 'gw-controller-proof-different-signing-key', alg, issuerDid, credentials: [],
+      })).privateJwk, alg);
+      const invalidProof = await new SignJWT(fixture.payload)
+        .setProtectedHeader({ alg, kid: thumbprint }).sign(otherSigner);
+      await expect(manager.verifyBearerToken(invalidProof, undefined, context))
+        .rejects.toThrow('Invalid controller proof bearer signature');
     });
 
     it('rejects a tenant-scoped proof when its kid is not registered by DCR', async () => {
