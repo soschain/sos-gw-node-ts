@@ -5,8 +5,9 @@
 - [Host bootstrap and controller security](HOST-BOOTSTRAP-AND-CONTROLLER-SECURITY.md)
   traces portal sign-in, wallet custody, ICA verification, admission and device
   registration, with links to the implementation.
-- [Reproducible Kubernetes deployment](../charts/sos-gateway/README.md) covers
-  the operator-managed Helm workload and the Google Cloud profile.
+- [Kubernetes integration validation](../charts/sos-gateway/README.md) covers
+  public Helm validation for integration testing. See the
+  [production admission requirements](../docs/OPERATOR_DEPLOYMENT_AND_IMPORT.md).
 - [Release contract](../docs/LOCAL_FIRST_RELEASE_CONTRACT.md) and
   [persistence evidence](../docs/PERSISTENCE_RELEASE_RED_LINES.md) specify how
   to validate the image and deployment.

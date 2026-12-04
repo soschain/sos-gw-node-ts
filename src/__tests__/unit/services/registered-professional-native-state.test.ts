@@ -1,5 +1,6 @@
-// Flow contract: persist real encrypted device, licence and employee records through the memory vault/KMS port; verify the registered professional projection; persist revocation or expiry and reject the same assertion; destroy owned keys. No mocked cryptography or Fabric claim replaces this local state proof.
-import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+// Flow contract: verify the signed professional projection against protected employment, licence and device records. Issue a holder-bound credential through the tenant signing key, then reject a pending offer when the exact underlying employment changes.
+import { createHash, randomUUID } from 'node:crypto';
+import { decodeJwt, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { REPOSITORY_SAFE_EXAMPLES as e } from 'sos-data-utils-ts/repository-privacy';
@@ -7,6 +8,8 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { buildProfessionalEmployeeCredential } from 'sos-data-utils-ts/professional-smart';
 import { verifyRegisteredProfessionalIdentity } from '../../../bootstrap/verify-registered-presentation-identity';
 import { CredentialLedgerAdapterMem } from '../../../adapters/CredentialLedgerAdapterMem';
+import { ReplayProtectionStoreMem } from '../../../adapters/replay-protection-store';
+import { ProfessionalWalletIssuanceManager, WalletAuthorizationError } from '../../../managers/ProfessionalWalletIssuanceManager';
 import { LedgerPresentationVerifier } from '../../../services/LedgerPresentationVerifier';
 import { KmsService } from '../../../services/KmsService';
 import { AdapterCryptoSdkNode } from '../../../gdc-backend-utils-node/adapters/node/crypto';
@@ -14,10 +17,11 @@ import { VaultMemRepository } from '../../../database/repositories/vault/vault.m
 import { TenantsCacheManager } from '../../../managers/TenantsCacheManager';
 import { getEnvSectionId } from '../../../utils/section-env';
 
-it('rechecks encrypted current professional state after device, licence and occupation changes', async () => {
+it('binds a signed wallet offer to exact current professional state and signs immutable claims', async () => {
   const vault = new VaultMemRepository(); let kms: KmsService;
   const tenants = new TenantsCacheManager(vault, () => kms, e.tenantId);
-  kms = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), tenants);
+  const cryptography = new CryptographyService(new AdapterCryptoSdkNode());
+  kms = new KmsService(cryptography, tenants);
   const vaultId = e.tenantId; const employeeCollection = `${e.tenantId}-employees`;
   try {
     await kms.init(); await kms.provisionKeys(vaultId);
@@ -40,9 +44,10 @@ it('rechecks encrypted current professional state after device, licence and occu
     const verify = () => verifyRegisteredProfessionalIdentity({ credential, holder: profile.clientId, vaultId, employeeCollection, kmsService: kms, vaultRepository: vault, now });
     await expect(verify()).resolves.toMatchObject({ actorDid, role: licence.issuedToRole });
     const authorizationAudience = `${e.httpsBaseUrl}/identity/wallet-authorization`;
-    const presentation = await new SignJWT({ iss: profile.clientId, aud: authorizationAudience, iat: now, exp: now + 120,
-      jti: e.resourceUuid, vp: { holder: profile.clientId, verifiableCredential: [credential] } })
+    const signPresentation = () => new SignJWT({ iss: profile.clientId, aud: authorizationAudience, iat: now, exp: now + 120,
+      jti: randomUUID(), vp: { holder: profile.clientId, verifiableCredential: [credential] } })
       .setProtectedHeader({ alg: 'ES384', kid: publicKey.kid }).sign(keys.privateKey);
+    const presentation = await signPresentation();
     const verifier = new LedgerPresentationVerifier({
       network: 'test', ledgerKind: 'memory', ledger: new CredentialLedgerAdapterMem(), now: () => now,
       resolveHolderKeys: async holder => {
@@ -60,7 +65,51 @@ it('rechecks encrypted current professional state after device, licence and occu
     });
     const verifyWallet = () => verifier.verifyProfessionalWalletEligibility({ tenantDid: e.didWeb,
       tenantVaultId: vaultId, clientId: profile.clientId, authorizationAudience, presentation });
-    await expect(verifyWallet()).resolves.toMatchObject({ actorDid, role: licence.issuedToRole });
+    await expect(verifyWallet()).resolves.toMatchObject({ actorDid, role: licence.issuedToRole, employeeId: profile.subjectId });
+
+    const manager = new ProfessionalWalletIssuanceManager({
+      repository: vault, kms, replay: new ReplayProtectionStoreMem(),
+      verify: input => verifier.verifyProfessionalWalletEligibility(input),
+      now: () => now,
+    });
+    const walletTenant = {
+      tenantVaultId: vaultId, tenantDid: e.didWeb, authorizationAudience,
+      configurationId: 'employment', vct: `${e.httpsBaseUrl}/types/employment`,
+      credentialSigningAlgorithm: 'ML-DSA-65' as const,
+    };
+    const holder = await exportJWK((await generateKeyPair('ES256')).publicKey);
+    const authorize = async (proof: string) => {
+      const reference = await manager.begin(walletTenant, { clientId: profile.clientId, presentation: proof });
+      return (await manager.reserve(walletTenant, reference)).command;
+    };
+    const command = await authorize(presentation);
+    const signed = await manager.issue(walletTenant, command, holder);
+    const [compact, disclosure] = signed.credential.split('~');
+    const assertionKey = await kms.getPublicVerificationKey(vaultId, undefined, 'vc_sign');
+    expect(await cryptography.verifyJws(compact, assertionKey!)).toBe(true);
+    expect(decodeJwt(compact)).toMatchObject({
+      iss: walletTenant.tenantDid,
+      vct: walletTenant.vct,
+      cnf: { jwk: holder },
+      _sd: [createHash('sha256').update(disclosure).digest('base64url')],
+    });
+    expect(JSON.parse(Buffer.from(disclosure, 'base64url').toString('utf8')).slice(1)).toEqual([
+      SchemaOrgPersonClaim.HasOccupation.split('.').at(-1), licence.issuedToRole,
+    ]);
+
+    // The tenant can re-enrol the same legal actor and role under another employee record.
+    // Old wallet offers must stay bound to the exact employment which authorized them.
+    const stale = await authorize(await signPresentation());
+    const replacementId = randomUUID();
+    await store(replacementId, 'employees', employee);
+    await store(profile.clientId, 'device-profiles', { ...profile, subjectId: replacementId });
+    await store(licence.id, 'device-licenses', { ...licence, subjectId: replacementId });
+    await expect(verifyWallet()).resolves.toMatchObject({ actorDid, role: licence.issuedToRole, employeeId: replacementId });
+    const redeem = async () => { await manager.issue(walletTenant, stale, holder); };
+    await expect(redeem()).rejects.toBeInstanceOf(WalletAuthorizationError);
+    await store(profile.clientId, 'device-profiles', profile);
+    await store(licence.id, 'device-licenses', licence);
+
     const licenceDocument = await vault.get<any>(vaultId, licence.id, getEnvSectionId('device-licenses'));
     await vault.put(vaultId, [{ ...licenceDocument, status: 'revoked' }], getEnvSectionId('device-licenses'));
     await expect(verify()).rejects.toThrow(/licence|inactive|revok/i);

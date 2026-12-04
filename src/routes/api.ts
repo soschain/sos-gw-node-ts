@@ -58,6 +58,7 @@ import type { FederatedSmartVerificationManager } from '../managers/FederatedSma
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
 import { DemoWorkspaceCardDirectory } from '../services/demo/DemoWorkspaceCardDirectory';
+import { createIncidentDeviceRouter, type IncidentDeviceHttpRuntime } from './incident-device';
 
 const FORWARDED_HEADER_SEPARATOR = ',';
 type SecurityMode = 'strict' | 'compat' | 'demo';
@@ -640,8 +641,10 @@ export function createApiRouter(
   gaiaXComplianceManager?: GaiaXComplianceManager,
   tenantPresentationVerificationManager?: TenantPresentationVerificationManager,
   legacyPublicUrls: readonly string[] = [],
+  incidentDevices?: IncidentDeviceHttpRuntime,
 ): express.Router {
   const router = express.Router();
+  if (incidentDevices) router.use(createIncidentDeviceRouter(incidentDevices));
   const demoDirectory = new DemoWorkspaceCardDirectory(vaultRepository);
 
   router.post('/api/internal/demo/cards', async (req, res) => {
@@ -1755,6 +1758,11 @@ export function createApiRouter(
    *       - if the same `email + role` already exists and is active, the gateway returns the existing employee instead of creating a duplicate
    *       - if the same `email + role` exists and is inactive, the gateway enables that employee record again
    *       - employee suspension does not implicitly release the reserved license seat
+   *       - An authenticated active employee with an enrolled device may use GET
+   *         or PATCH Bundle entries over the registered encrypted transport.
+   *         Omit resource.id to resolve the employee from the verified device registration. GET takes no claims. PATCH
+   *         accepts exactly org.schema.Person.alternateName in resource.meta.claims.
+   *         An empty string clears the alias. The response exposes only the alias.
    *       - a bounded Bundle may carry multiple entries, but every entry must
    *         identify one concrete `resource.id`; wildcard ids are rejected
    *       - `entry.request.method = DELETE` is the current GW v1 soft-disable

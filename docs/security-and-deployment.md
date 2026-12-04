@@ -41,8 +41,9 @@ They do not belong in this public repository.
 Follow [SECURITY.md](../SECURITY.md) to report vulnerabilities. Do not open a
 public issue containing a credential, exploit payload or tenant information.
 
-The [operator Helm guide](../charts/sos-gateway/README.md) describes the
-portable workload and Google Cloud profile. See the
+The [Helm integration checks](../charts/sos-gateway/README.md) validate the
+public chart. Production requires the
+[data space admission and audit process](OPERATOR_DEPLOYMENT_AND_IMPORT.md). See the
 [public security assessment](../deliverables/SECURITY-ASSESSMENT.md) for the
 controls assessed and evidence required for release.
 
@@ -200,6 +201,26 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --runTestsByPath \
 It rejects absent or non-loopback emulator settings, creates its own random
 replay collection and cleans only that collection. It proves concurrent atomic
 reservation, client recreation and persisted expiry without a live database.
+
+## Regional incident wearable extension
+
+`INCIDENT_DEVICE_AUTHORITY_NAMESPACE` enables incident capture, withdrawal and
+latest-Observation operations on the existing Gateway process. Select a
+namespace for each approved deployment. The all-local runtime uses the existing
+memory vault. Test Network and Network use transactions in the existing
+Firestore database. Measurements and publisher links stay encrypted in the
+tenant vault. The authority collections store encrypted sharing grants and
+audit events.
+
+The registered Personal controller starts sharing for a linked wearable and a
+specific triage Task. The Gateway checks the patient's current license,
+the Task's patient and assignment, and the responder's registered profile
+before opening a 15-minute grant. The next capture or read checks that
+grant and current case assignment. Ordinary SMART reads also recheck current
+Consent. A signed withdrawal closes the grant while retaining the device link.
+
+The two-minute measurement window determines whether a reading can be disclosed.
+The selected environment's approved custody rules govern storage retention.
 
 ## Tenant verifier and GXDCH
 

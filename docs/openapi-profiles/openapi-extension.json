@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-11-22T16:43:19.787Z",
+    "x-profile-generated-at": "2026-12-03T21:01:23.083Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2310,6 +2310,57 @@
             ]
           }
         }
+      },
+      "IncidentDeviceCapture": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "resource": {
+            "resourceType": "Observation",
+            "id": "synthetic-heart-rate",
+            "meta": {
+              "claims": {
+                "Observation.identifier": "synthetic-heart-rate",
+                "Observation.subject": "Patient/00000000-0000-4000-8000-000000000001",
+                "Observation.status": "preliminary",
+                "Observation.category": "http://terminology.hl7.org/CodeSystem/observation-category|vital-signs",
+                "Observation.effective-datetime": "2026-12-03T12:00:04.000Z",
+                "Observation.device": "Device/00000000-0000-4000-8000-000000000014",
+                "Observation.code": "http://loinc.org|8867-4",
+                "Observation.code-display": "Heart rate",
+                "Observation.value-quantity-number": "76",
+                "Observation.value-quantity-unit": "http://unitsofmeasure.org|/min"
+              }
+            }
+          }
+        }
+      },
+      "IncidentDeviceWithdraw": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014"
+        }
+      },
+      "IncidentWearableLink": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "label": "Example Bluetooth heart-rate sensor"
+        }
+      },
+      "IncidentWearableShare": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "incidentId": "synthetic-incident",
+          "requestId": "00000000-0000-4000-8000-000000000001"
+        }
+      },
+      "IncidentDeviceRead": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "incidentId": "synthetic-incident"
+        }
       }
     },
     "schemas": {
@@ -3055,7 +3106,7 @@
           "2. Device and Identity Registration"
         ],
         "summary": "Prepare a tenant wallet offer for a registered professional profile",
-        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience.",
+        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential. A supported authorization_code request returns an offer containing server-issued state.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3073,6 +3124,16 @@
                   },
                   "vp_token": {
                     "type": "string"
+                  },
+                  "credential_configuration_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "grant_type": {
+                    "type": "string",
+                    "enum": [
+                      "authorization_code"
+                    ]
                   }
                 }
               }
@@ -3081,7 +3142,7 @@
         },
         "responses": {
           "201": {
-            "description": "Tenant credential offer URL and one-use transaction code"
+            "description": "Tenant credential offer URL and one-use transaction code or an authorization-code credential offer object"
           },
           "400": {
             "description": "Invalid request format"
@@ -3245,6 +3306,452 @@
           }
         },
         "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-capture": {
+      "post": {
+        "summary": "Submit a linked-device heart-rate sample",
+        "description": "The authenticated Personal client must hold a current publication grant for the exact subject and device.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "subjectDid",
+                  "deviceId",
+                  "resource"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "subjectDid": {
+                    "type": "string"
+                  },
+                  "deviceId": {
+                    "type": "string"
+                  },
+                  "resource": {
+                    "type": "object",
+                    "description": "Claims-first Observation."
+                  }
+                }
+              },
+              "examples": {
+                "capture": {
+                  "$ref": "#/components/examples/IncidentDeviceCapture"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Reading recorded"
+          },
+          "400": {
+            "description": "Invalid Observation or request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Publication denied"
+          },
+          "415": {
+            "description": "Content type unsupported"
+          },
+          "503": {
+            "description": "Device service unavailable"
+          }
+        },
+        "x-profile": "extension"
+      },
+      "put": {
+        "summary": "Register a private wearable link for this card",
+        "description": "Registers one UUID-scoped Bluetooth wearable for the authenticated Personal controller's subject. Incident sharing requires its own grant.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "subjectDid",
+                  "deviceId",
+                  "label"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "subjectDid": {
+                    "type": "string"
+                  },
+                  "deviceId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                }
+              },
+              "examples": {
+                "link": {
+                  "$ref": "#/components/examples/IncidentWearableLink"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Wearable linked"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Linking denied for this profile"
+          },
+          "415": {
+            "description": "Content type unsupported"
+          },
+          "503": {
+            "description": "Device service unavailable"
+          }
+        },
+        "x-profile": "extension"
+      },
+      "patch": {
+        "summary": "Start wearable sharing for an assigned incident",
+        "description": "Opens bounded sharing for the authenticated Personal controller, the linked device and the active triage assignment of the same patient.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "subjectDid",
+                  "deviceId",
+                  "incidentId",
+                  "requestId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "subjectDid": {
+                    "type": "string"
+                  },
+                  "deviceId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "incidentId": {
+                    "type": "string"
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "examples": {
+                "share": {
+                  "$ref": "#/components/examples/IncidentWearableShare"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Sharing is authorized"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Sharing denied"
+          },
+          "409": {
+            "description": "Sharing request already used"
+          },
+          "415": {
+            "description": "Content type unsupported"
+          },
+          "503": {
+            "description": "Device service unavailable"
+          }
+        },
+        "x-profile": "extension"
+      },
+      "delete": {
+        "summary": "Withdraw incident wearable sharing",
+        "description": "Withdraws the sharing revisions associated with this authenticated publisher, subject and device. This operation is idempotent.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "subjectDid",
+                  "deviceId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "subjectDid": {
+                    "type": "string"
+                  },
+                  "deviceId": {
+                    "type": "string"
+                  }
+                }
+              },
+              "examples": {
+                "withdraw": {
+                  "$ref": "#/components/examples/IncidentDeviceWithdraw"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Sharing withdrawn"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Withdrawal denied for this profile"
+          },
+          "415": {
+            "description": "Content type unsupported"
+          },
+          "503": {
+            "description": "Device service unavailable"
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-latest": {
+      "post": {
+        "summary": "Read the latest authorized incident heart rate",
+        "description": "Resolves the incident grant from the verified responder, selected subject, and incident. A current grant revision and audit precede disclosure.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "subjectDid",
+                  "incidentId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "subjectDid": {
+                    "type": "string"
+                  },
+                  "incidentId": {
+                    "type": "string"
+                  }
+                }
+              },
+              "examples": {
+                "latest": {
+                  "$ref": "#/components/examples/IncidentDeviceRead"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized source and recent Observation claims",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "sourceId",
+                    "resource"
+                  ],
+                  "properties": {
+                    "sourceId": {
+                      "type": "string"
+                    },
+                    "resource": {
+                      "type": "object",
+                      "description": "Claims-first Observation."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No recent authorized reading available"
+          },
+          "400": {
+            "description": "Invalid incident or subject request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Incident device disclosure denied"
+          },
+          "415": {
+            "description": "Content type unsupported"
+          },
+          "503": {
+            "description": "Device service unavailable"
+          }
+        },
+        "x-profile": "extension"
       }
     },
     "/host/ping": {
@@ -5603,7 +6110,7 @@
           "3.1 Employee Role"
         ],
         "summary": "Create a new Professional (Employee)",
-        "description": "Submits an asynchronous job to create or enable again a professional (employee) within an existing tenant.\nThe `tenantId` in the path specifies the organization under which the employee is being created.\nPrerequisite: controller device/client must already be active (`Token/_exchange` + `Device/_dcr`).\nCreating an employee profile does not automatically activate employee devices.\nAdditional employees require `License/_issue`. A second device for the\nsame employee reuses that seat and activation code, sending a distinct\n`client_instance_id` through `_exchange` and `_dcr` (default allowance: 5).\nAn explicit allowance stored on the licence takes precedence.\n\nV1 lifecycle semantics:\n- business identity is the combination `email + role`\n- if the same `email + role` already exists and is active, the gateway returns the existing employee instead of creating a duplicate\n- if the same `email + role` exists and is inactive, the gateway enables that employee record again\n- employee suspension does not implicitly release the reserved license seat\n- a bounded Bundle may carry multiple entries, but every entry must\n  identify one concrete `resource.id`; wildcard ids are rejected\n- `entry.request.method = DELETE` is the current GW v1 soft-disable\n  compatibility profile, not native FHIR delete semantics\n",
+        "description": "Submits an asynchronous job to create or enable again a professional (employee) within an existing tenant.\nThe `tenantId` in the path specifies the organization under which the employee is being created.\nPrerequisite: controller device/client must already be active (`Token/_exchange` + `Device/_dcr`).\nCreating an employee profile does not automatically activate employee devices.\nAdditional employees require `License/_issue`. A second device for the\nsame employee reuses that seat and activation code, sending a distinct\n`client_instance_id` through `_exchange` and `_dcr` (default allowance: 5).\nAn explicit allowance stored on the licence takes precedence.\n\nV1 lifecycle semantics:\n- business identity is the combination `email + role`\n- if the same `email + role` already exists and is active, the gateway returns the existing employee instead of creating a duplicate\n- if the same `email + role` exists and is inactive, the gateway enables that employee record again\n- employee suspension does not implicitly release the reserved license seat\n- An authenticated active employee with an enrolled device may use GET\n  or PATCH Bundle entries over the registered encrypted transport.\n  Omit resource.id to resolve the employee from the verified device registration. GET takes no claims. PATCH\n  accepts exactly org.schema.Person.alternateName in resource.meta.claims.\n  An empty string clears the alias. The response exposes only the alias.\n- a bounded Bundle may carry multiple entries, but every entry must\n  identify one concrete `resource.id`; wildcard ids are rejected\n- `entry.request.method = DELETE` is the current GW v1 soft-disable\n  compatibility profile, not native FHIR delete semantics\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"

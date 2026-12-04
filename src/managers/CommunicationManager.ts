@@ -396,7 +396,7 @@ export class CommunicationManager implements IJobProcessor {
         const embeddedSearchResponseEntries = projectsAttachedClinicalState
           ? await this.executeEmbeddedSearchRequest(job, entry, fhirResource)
           : undefined;
-        if (embeddedSearchResponseEntries && embeddedSearchResponseEntries.length > 0) {
+        if (embeddedSearchResponseEntries !== undefined) {
           bundleEntries.push(...embeddedSearchResponseEntries);
           continue;
         }
@@ -534,6 +534,7 @@ export class CommunicationManager implements IJobProcessor {
     if (references.length === 0) return undefined;
 
     const responseEntries: Array<BundleEntryResponse | ErrorEntry> = [];
+    let subjectSearchCompleted = false;
     for (const reference of references) {
       const parsed = this.parseEmbeddedSearchReference(reference, job, entry, fhirResource);
       if (!parsed) continue;
@@ -555,13 +556,13 @@ export class CommunicationManager implements IJobProcessor {
       };
 
       const searchResponse = await targetManager.process(syntheticJob);
-      const searchEntries = Array.isArray((searchResponse.body as any)?.data)
-        ? ((searchResponse.body as any).data as Array<BundleEntryResponse | ErrorEntry>)
-        : [];
+      const searchEntries = (searchResponse.body as BundleJsonApi<BundleEntryResponse | ErrorEntry> | undefined)?.data;
+      if (!Array.isArray(searchEntries)) continue;
+      if (parsed.resourceType === 'Subject' && parsed.action === '_search') subjectSearchCompleted = true;
       responseEntries.push(...searchEntries);
     }
 
-    return responseEntries.length > 0 ? responseEntries : undefined;
+    return subjectSearchCompleted || responseEntries.length > 0 ? responseEntries : undefined;
   }
 
   private isEmbeddedSearchReference(reference: string): boolean {

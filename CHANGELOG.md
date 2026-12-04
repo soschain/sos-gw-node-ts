@@ -3,6 +3,89 @@
 - Document how an emergency assistance request, dispatch incident, EIDO
   reference and authorized emergency summary would fit together.
 
+- Require a configured admission decision authority before startup when
+  governed admission is mandatory. The Test Network Helm admission option
+  sets the requirement explicitly.
+- Document the scope of public integration guidance and the membership and
+  audit requirements for production Gateway admission.
+
+## 2.2.1 - 2026-12-03
+
+- Pass the optional incident device authority namespace to the GKE Gateway
+  ConfigMap and reject an invalid namespace before applying manifests.
+
+- Resolve the authorized card alias to the same identifier used by the
+  incident wearable grant before disclosing the reading to Professional.
+- Return a confirmed empty embedded subject Consent search as an empty result
+  in the primary-resource profile.
+- Route regional device capture and disclosure through the initialized tenant
+  vault and its encryption keys. Accept the registered Personal controller
+  proof for capture while retaining ledger verification for incident reads.
+  Resolve the publisher from an encrypted device registration bound to the
+  exact sharing revision so withdrawing access blocks subsequent capture.
+  Accept an idempotent withdrawal from the exact authorizing publisher.
+  Require the current private card-to-wearable link for regional capture and
+  disclosure, and store it in the tenant's registered physical collection.
+  Open bounded sharing only for the controller's linked wearable and an active
+  triage Task assigned to a registered responder for that exact patient.
+
+- Run incident device grant and audit decisions through the same authority in
+  the all-local vault and the Firestore deployment adapter. In-process
+  device sources use the active grant without a fabricated bearer.
+
+- Validate linked-device heart-rate uploads against an exact authenticated
+  actor, client, subject, device, and measurement window. The upload input
+  uses flat Observation claims and the authorization selects the writer.
+
+- Add a tenant-vault source for linked-device heart-rate observations. Store
+  encrypted flat claims and resolve recent observations by protected patient,
+  device, and measurement window. Replay does not displace a newer reading.
+
+- Store adjudicated incident device grants and disclosure audits with tenant
+  encryption in the Firestore authority adapter. Require a current revision
+  to replace or withdraw a grant and atomically check it before auditing a read.
+
+- Add a server-side incident device read service that requires an active
+  patient- and responder-bound grant before querying a configured source.
+  Disclose a bounded heart-rate observation only after the same grant revision
+  passes its atomic authorization and audit check.
+
+- Prepare an authorization-code offer from the verified employee wallet
+  route after the trusted authorization server registers the approval.
+
+- Publish validated external authorization-server metadata through the
+  configured professional wallet issuer discovery endpoint.
+
+- Support configured external authorization-code redemption on the reviewed
+  professional wallet endpoint. Require a compatible issuer SDK and resolve
+  the verified authorization-server subject against the current tenant grant.
+
+- Forward DPoP proofs to the professional wallet issuer and atomically reserve
+  external authorization grants and their nonces in the issuer's existing
+  replay scope.
+
+- Connect Gateway startup to a configured reviewed wallet authority for
+  employer identity and qualification. Sign requests with the active tenant
+  key and validate fresh, request-bound receipts under the pinned authority.
+
+- Issue reviewed employer qualification credentials to the enrolled wallet through
+  the existing professional wallet endpoints. Require current source-issuer
+  verification and keep issuer provenance distinct from the employer signature.
+
+- Let a configured tenant issue a reviewed employer identity SD-JWT through
+  the existing professional wallet offer and credential endpoints. Recheck
+  approved names, active employment and the enrolled wallet key at signing. Provision
+  the ES256 credential key when the identity profile requires it alongside
+  an ML-DSA-65 occupation profile.
+
+- Bind each professional wallet offer to the exact employment record, actor,
+  device and occupation checked when it was prepared. Recheck that binding
+  before signing and before returning the employer-signed credential.
+
+- Add an employee self-service read and update for the protected presentation
+  alias through Employee batch. Preserve controller-owned identity claims.
+
+
 - Export queue startup selection, fallback outcome, in-memory job counts and
   process memory on an opt-in, authenticated Prometheus listener.
 

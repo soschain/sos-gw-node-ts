@@ -1,4 +1,5 @@
 import { createOpenId4VciIssuer, type WalletIssuanceCommand, type WalletOfferStore } from 'antifraud-sdk-node-ts';
+import * as walletSdk from 'antifraud-sdk-node-ts';
 import { Router, type RequestHandler } from 'express';
 import { type ProfessionalCredentialSigningAlgorithm, type ProfessionalWalletIssuanceManager, type ProfessionalWalletTenant, WalletAuthorizationError } from '../managers/ProfessionalWalletIssuanceManager';
 import type { ITenantsManager } from '../managers/ITenantsManager';
@@ -11,6 +12,36 @@ type WalletProfile = Readonly<{
   configurationId: string;
   vct: string;
   credentialSigningAlgorithm?: ProfessionalCredentialSigningAlgorithm;
+}>;
+
+export type EmployerWalletProfile = Pick<WalletProfile, 'configurationId' | 'vct' | 'credentialSigningAlgorithm'>;
+
+/** Requests the ES256 credential key at tenant provisioning if an enabled SD-JWT profile needs it. */
+export function resolveProfessionalWalletEs256TenantVaultId(
+  occupation?: WalletProfile,
+  ...reviewedProfiles: (EmployerWalletProfile | undefined)[]
+): string | undefined {
+  if (occupation && [occupation, ...reviewedProfiles].some(profile => profile && profile.credentialSigningAlgorithm !== 'ML-DSA-65')) {
+    return getTenantVaultId(occupation.sector, occupation.tenantId);
+  }
+  return undefined;
+}
+
+/** Separation between a verified external access token and current tenant approval. */
+export type ProfessionalWalletAuthorizationCode = Readonly<{
+  verification: Readonly<{
+    policy: Readonly<{ authorizationServerIssuer: string; resourceAudience: string; credentialScope: string; jwksUri: string }>;
+    accessTokenSigningAlgorithm: 'ES256' | 'RS256';
+    fetch?: typeof fetch;
+    reserveProof(reference: string, ttlSeconds: number): Promise<boolean>;
+  }>;
+  configurationIds: readonly string[];
+  /** Register the approved command with the external authorization server and return opaque issuer state. */
+  prepareLaunch?(tenant: ProfessionalWalletTenant, command: WalletIssuanceCommand): Promise<string | undefined>;
+  /** Trusted authorization-server and protected-resource metadata selected by the host. */
+  discovery?: Readonly<{ authorizationServer: unknown; protectedResource: unknown }>;
+  resolveCommand(access: Readonly<{ issuer: string; subject: string; clientId: string; tokenId: string; expiresAt: number }>,
+    tenant: ProfessionalWalletTenant): Promise<WalletIssuanceCommand | undefined>;
 }>;
 
 type WalletProfileProof = Readonly<{ clientId: string; presentation: string }>;
@@ -60,14 +91,25 @@ export function createProfessionalWalletRouter(options: {
   store: WalletOfferStore;
   manager: Pick<ProfessionalWalletIssuanceManager, 'begin' | 'reserve' | 'issue'>;
   proofOfAge?: AgeCredentialIssuer;
+  reviewedIdentity?: EmployerWalletProfile;
+  reviewedQualification?: EmployerWalletProfile;
+  authorizationCode?: ProfessionalWalletAuthorizationCode;
   tenants: Pick<ITenantsManager, 'isTenantOperational' | 'getTenantDid'>;
 }) {
   const router = Router({ caseSensitive: true, strict: true });
-  const { profile, manager, tenants, proofOfAge } = options;
-  if (proofOfAge?.configurationId === profile.configurationId) {
-    throw new Error('Age and professional credentials require distinct wallet configurations.');
+  const { profile, manager, tenants, proofOfAge, reviewedIdentity, reviewedQualification, authorizationCode } = options;
+  const reviewedProfiles = [reviewedIdentity, reviewedQualification].filter((candidate): candidate is EmployerWalletProfile => Boolean(candidate));
+  const profiles = [profile, ...reviewedProfiles];
+  if (reviewedProfiles.some(candidate => !isProfile({ ...profile, ...candidate }))
+      || new Set(profiles.map(candidate => candidate.vct)).size !== profiles.length) {
+    throw new Error('Invalid or overlapping employer wallet credential types.');
   }
-  const credentialSigningAlgorithm = profile.credentialSigningAlgorithm ?? 'ES256';
+  const configurationIds = profiles.map(candidate => candidate.configurationId);
+  if (proofOfAge) configurationIds.push(proofOfAge.configurationId);
+  if (new Set(configurationIds).size !== configurationIds.length) {
+    throw new Error('Wallet credentials require distinct wallet configurations.');
+  }
+  const professionalProfiles = new Map(profiles.map(candidate => [candidate.configurationId, candidate]));
   const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
   const root = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
   const apiOrigin = new URL(options.apiBase);
@@ -81,30 +123,57 @@ export function createProfessionalWalletRouter(options: {
   const ageAction = root + '/_authorize-proof-of-age';
   const ageAudience = new URL(ageAction, apiOrigin).href;
   const credentialIssuer = new URL(root, publicOrigin).href;
-  async function tenant(): Promise<ProfessionalWalletTenant | undefined> {
+  async function tenant(configurationId: string): Promise<ProfessionalWalletTenant | undefined> {
+    const selected = professionalProfiles.get(configurationId);
+    if (!selected) return undefined;
     const tenantDid = await tenants.getTenantDid(tenantVaultId);
     if (!tenantDid || !await tenants.isTenantOperational(tenantVaultId)) return undefined;
-    return { tenantVaultId, tenantDid, authorizationAudience, configurationId: profile.configurationId, vct: profile.vct, credentialSigningAlgorithm };
+    return { tenantVaultId, tenantDid, authorizationAudience, configurationId, vct: selected.vct,
+      credentialSigningAlgorithm: selected.credentialSigningAlgorithm ?? 'ES256' };
   }
 
-  const credentialConfiguration = {
-    format: 'dc+sd-jwt' as const,
-    vct: profile.vct,
-    credential_signing_alg_values_supported: [credentialSigningAlgorithm],
-  };
+  const externalConfigurations = new Set(authorizationCode?.configurationIds);
+  if (authorizationCode && !Object.hasOwn(walletSdk, 'createCredentialAuthorizationCodeVerifier')) {
+    throw new Error('Professional authorization-code issuance requires an Antifraud SDK with authorization-code support.');
+  }
+  if (authorizationCode && (!externalConfigurations.size || [...externalConfigurations].some(id =>
+    !reviewedProfiles.some(reviewed => reviewed.configurationId === id)))) {
+    throw new Error('External authorization requires an enabled reviewed wallet configuration.');
+  }
+  const credentialConfigurations = Object.fromEntries([...professionalProfiles.values()].map(selected => [
+    selected.configurationId, {
+      format: 'dc+sd-jwt' as const,
+      vct: selected.vct,
+      ...(authorizationCode && externalConfigurations.has(selected.configurationId) && {
+        scope: authorizationCode.verification.policy.credentialScope,
+      }),
+      credential_signing_alg_values_supported: [selected.credentialSigningAlgorithm ?? 'ES256'],
+    },
+  ]));
   const ageCredentialConfiguration = proofOfAge && {
     format: 'mso_mdoc' as const,
     doctype: proofOfAge.doctype,
     credential_signing_alg_values_supported: [-7],
   };
+  const externalAuthorization = authorizationCode && {
+    verification: authorizationCode.verification,
+    ...(authorizationCode.discovery && { discovery: authorizationCode.discovery }),
+    configurationIds: [...externalConfigurations],
+    async resolveCommand(access: Parameters<ProfessionalWalletAuthorizationCode['resolveCommand']>[0], configurationId: string) {
+      if (!externalConfigurations.has(configurationId)) return undefined;
+      const context = await tenant(configurationId);
+      return context && authorizationCode.resolveCommand(access, context);
+    },
+  };
   const issuer = createOpenId4VciIssuer({
     credentialIssuer, store: options.store, secret: options.secret,
+    ...(externalAuthorization && { authorizationCode: externalAuthorization }),
     credentialConfigurations: {
-      [profile.configurationId]: credentialConfiguration,
+      ...credentialConfigurations,
       ...(proofOfAge && ageCredentialConfiguration && { [proofOfAge.configurationId]: ageCredentialConfiguration }),
     },
     async issue(command, holderKey, configurationId) {
-      const context = await tenant();
+      const context = await tenant(configurationId === proofOfAge?.configurationId ? profile.configurationId : configurationId);
       if (!context) return undefined;
       try {
         if (proofOfAge && configurationId === proofOfAge.configurationId) {
@@ -118,24 +187,56 @@ export function createProfessionalWalletRouter(options: {
     },
   });
 
+  const createAuthorizationCodeOffer = 'createAuthorizationCodeOffer' in issuer
+    && typeof issuer.createAuthorizationCodeOffer === 'function' ? issuer.createAuthorizationCodeOffer : undefined;
+  if (authorizationCode?.discovery && !createAuthorizationCodeOffer) {
+    throw new Error('Configured wallet discovery requires an Antifraud SDK with external issuer metadata support.');
+  }
+  if (authorizationCode?.prepareLaunch && !authorizationCode.discovery) {
+    throw new Error('Wallet launch requires validated authorization-server discovery.');
+  }
+
   function authorizeOffer(
     prepare: (context: ProfessionalWalletTenant, input: WalletProfileProof) => Promise<Readonly<{
       command: WalletIssuanceCommand; configurationId: string;
     }>>,
+    allowConfigurationSelection = false,
   ): RequestHandler {
     return async (request, response) => {
       response.set('Cache-Control', 'no-store');
       if (!request.is('application/json')) return response.status(415).json({ error: 'invalid_request' });
       const body: unknown = request.body;
-      if (!hasOnly(body, ['client_id', 'vp_token']) || typeof body.client_id !== 'string' || !body.client_id || body.client_id.length > 256
+      const external = allowConfigurationSelection
+        && hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id', 'grant_type']);
+      const fields = hasOnly(body, ['client_id', 'vp_token'])
+        || (allowConfigurationSelection && hasOnly(body, ['client_id', 'vp_token', 'credential_configuration_id']))
+        || (external && body.grant_type === 'authorization_code');
+      if (!fields || typeof body.client_id !== 'string' || !body.client_id || body.client_id.length > 256
         || typeof body.vp_token !== 'string' || !body.vp_token || body.vp_token.length > 32_768) {
         return response.status(400).json({ error: 'invalid_request' });
       }
+      const requestedConfiguration = body.credential_configuration_id;
+      if (requestedConfiguration !== undefined &&
+        (typeof requestedConfiguration !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(requestedConfiguration))) {
+        return response.status(400).json({ error: 'invalid_request' });
+      }
+      const prepareLaunch = authorizationCode?.prepareLaunch;
+      if (external && (!requestedConfiguration || !externalConfigurations.has(requestedConfiguration)
+        || !prepareLaunch || !createAuthorizationCodeOffer)) {
+        return response.status(403).json({ error: 'access_denied' });
+      }
       try {
-        const context = await tenant();
+        const context = await tenant(requestedConfiguration ?? profile.configurationId);
         if (context) {
           const { command, configurationId } = await prepare(context, { clientId: body.client_id, presentation: body.vp_token });
-          return response.status(201).json(await issuer.prepare(command, configurationId));
+          if (external && prepareLaunch && createAuthorizationCodeOffer && configurationId === requestedConfiguration) {
+            const issuerState = await prepareLaunch(context, command);
+            if (issuerState) {
+              return response.status(201).json({ credentialOffer: createAuthorizationCodeOffer(configurationId, issuerState) });
+            }
+          } else if (!external) {
+            return response.status(201).json(await issuer.prepare(command, configurationId));
+          }
         }
       } catch { /* Never disclose device, evidence or ledger details. */ }
       return response.status(403).json({ error: 'access_denied' });
@@ -148,7 +249,7 @@ export function createProfessionalWalletRouter(options: {
    *   post:
    *     tags: [2. Device and Identity Registration]
    *     summary: Prepare a tenant wallet offer for a registered professional profile
-   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience.
+   *     description: Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential. A supported authorization_code request returns an offer containing server-issued state.
    *     requestBody:
    *       required: true
    *       content:
@@ -160,8 +261,10 @@ export function createProfessionalWalletRouter(options: {
    *             properties:
    *               client_id: { type: string }
    *               vp_token: { type: string }
+   *               credential_configuration_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,100}$' }
+   *               grant_type: { type: string, enum: [authorization_code] }
    *     responses:
-   *       '201': { description: Tenant credential offer URL and one-use transaction code }
+   *       '201': { description: Tenant credential offer URL and one-use transaction code or an authorization-code credential offer object }
    *       '400': { description: Invalid request format }
    *       '403': { description: Professional authorization unavailable }
    *       '415': { description: Expected JSON }
@@ -169,7 +272,7 @@ export function createProfessionalWalletRouter(options: {
   router.post(root + '/_authorize', authorizeOffer(async (context, input) => {
     const reference = await manager.begin(context, input);
     return manager.reserve(context, reference);
-  }));
+  }, true));
 
   /**
    * @openapi
@@ -208,8 +311,10 @@ export function createProfessionalWalletRouter(options: {
       const headers = new Headers();
       const contentType = request.get('content-type');
       const authorization = request.get('authorization');
+      const dpop = request.get('dpop');
       if (contentType) headers.set('content-type', contentType);
       if (authorization) headers.set('authorization', authorization);
+      if (dpop) headers.set('dpop', dpop);
       let body: string | undefined;
       if (request.method === 'POST' && request.is('application/x-www-form-urlencoded')) {
         const form = new URLSearchParams();

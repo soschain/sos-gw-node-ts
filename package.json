@@ -1,6 +1,6 @@
 {
   "name": "sos-gw-node-ts",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "private": true,
   "description": "SOSChain Gateway for secure emergency data interoperability",
   "repository": {
@@ -144,7 +144,7 @@
     "pg": "^8.16.3",
     "pkijs": "^3.2.5",
     "redis": "^5.10.0",
-    "sos-data-utils-ts": "0.8.8",
+    "sos-data-utils-ts": "0.8.9",
     "sos-sdk-core-ts": "0.8.0",
     "stripe": "^20.4.1",
     "swagger-jsdoc": "^6.2.8",

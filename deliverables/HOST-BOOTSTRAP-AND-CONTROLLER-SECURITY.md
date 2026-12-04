@@ -8,7 +8,7 @@ At startup, the Gateway uses operator-supplied configuration to establish its ho
 
 The managed deployment profile uses the configured Key Management Service (KMS) to unwrap the Gateway's runtime key during process bootstrap. That key protects Gateway service data. The controller's wallet is held under a separate portal custody boundary. For a Fabric-backed deployment, record the host peer and the network enrollment separately from the human controller's account and signing keys.
 
-[Gateway host bootstrap](../src/bootstrap/host-bootstrap.ts) · [Operator deployment guide](../charts/sos-gateway/README.md)
+[Gateway host bootstrap](../src/bootstrap/host-bootstrap.ts) · [Production admission requirements](../docs/OPERATOR_DEPLOYMENT_AND_IMPORT.md)
 
 ## 2. Authenticate the user and open the controller wallet
 

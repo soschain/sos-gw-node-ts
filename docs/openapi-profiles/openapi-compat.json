@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-11-22T16:43:19.774Z",
+    "x-profile-generated-at": "2026-12-03T21:01:23.073Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2209,6 +2209,57 @@
             ]
           }
         }
+      },
+      "IncidentDeviceCapture": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "resource": {
+            "resourceType": "Observation",
+            "id": "synthetic-heart-rate",
+            "meta": {
+              "claims": {
+                "Observation.identifier": "synthetic-heart-rate",
+                "Observation.subject": "Patient/00000000-0000-4000-8000-000000000001",
+                "Observation.status": "preliminary",
+                "Observation.category": "http://terminology.hl7.org/CodeSystem/observation-category|vital-signs",
+                "Observation.effective-datetime": "2026-12-03T12:00:04.000Z",
+                "Observation.device": "Device/00000000-0000-4000-8000-000000000014",
+                "Observation.code": "http://loinc.org|8867-4",
+                "Observation.code-display": "Heart rate",
+                "Observation.value-quantity-number": "76",
+                "Observation.value-quantity-unit": "http://unitsofmeasure.org|/min"
+              }
+            }
+          }
+        }
+      },
+      "IncidentDeviceWithdraw": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014"
+        }
+      },
+      "IncidentWearableLink": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "label": "Example Bluetooth heart-rate sensor"
+        }
+      },
+      "IncidentWearableShare": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "deviceId": "00000000-0000-4000-8000-000000000014",
+          "incidentId": "synthetic-incident",
+          "requestId": "00000000-0000-4000-8000-000000000001"
+        }
+      },
+      "IncidentDeviceRead": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
+          "incidentId": "synthetic-incident"
+        }
       }
     },
     "schemas": {
@@ -2954,7 +3005,7 @@
           "2. Device and Identity Registration"
         ],
         "summary": "Prepare a tenant wallet offer for a registered professional profile",
-        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience.",
+        "description": "Accepts a short-lived signed registered-profile presentation for the configured tenant and exact authorization audience. A configuration ID may select an enabled reviewed employer identity or qualification credential. A supported authorization_code request returns an offer containing server-issued state.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2972,6 +3023,16 @@
                   },
                   "vp_token": {
                     "type": "string"
+                  },
+                  "credential_configuration_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "grant_type": {
+                    "type": "string",
+                    "enum": [
+                      "authorization_code"
+                    ]
                   }
                 }
               }
@@ -2980,7 +3041,7 @@
         },
         "responses": {
           "201": {
-            "description": "Tenant credential offer URL and one-use transaction code"
+            "description": "Tenant credential offer URL and one-use transaction code or an authorization-code credential offer object"
           },
           "400": {
             "description": "Invalid request format"
@@ -5450,7 +5511,7 @@
           "3.1 Employee Role"
         ],
         "summary": "Create a new Professional (Employee)",
-        "description": "Submits an asynchronous job to create or enable again a professional (employee) within an existing tenant.\nThe `tenantId` in the path specifies the organization under which the employee is being created.\nPrerequisite: controller device/client must already be active (`Token/_exchange` + `Device/_dcr`).\nCreating an employee profile does not automatically activate employee devices.\nAdditional employees require `License/_issue`. A second device for the\nsame employee reuses that seat and activation code, sending a distinct\n`client_instance_id` through `_exchange` and `_dcr` (default allowance: 5).\nAn explicit allowance stored on the licence takes precedence.\n\nV1 lifecycle semantics:\n- business identity is the combination `email + role`\n- if the same `email + role` already exists and is active, the gateway returns the existing employee instead of creating a duplicate\n- if the same `email + role` exists and is inactive, the gateway enables that employee record again\n- employee suspension does not implicitly release the reserved license seat\n- a bounded Bundle may carry multiple entries, but every entry must\n  identify one concrete `resource.id`; wildcard ids are rejected\n- `entry.request.method = DELETE` is the current GW v1 soft-disable\n  compatibility profile, not native FHIR delete semantics\n",
+        "description": "Submits an asynchronous job to create or enable again a professional (employee) within an existing tenant.\nThe `tenantId` in the path specifies the organization under which the employee is being created.\nPrerequisite: controller device/client must already be active (`Token/_exchange` + `Device/_dcr`).\nCreating an employee profile does not automatically activate employee devices.\nAdditional employees require `License/_issue`. A second device for the\nsame employee reuses that seat and activation code, sending a distinct\n`client_instance_id` through `_exchange` and `_dcr` (default allowance: 5).\nAn explicit allowance stored on the licence takes precedence.\n\nV1 lifecycle semantics:\n- business identity is the combination `email + role`\n- if the same `email + role` already exists and is active, the gateway returns the existing employee instead of creating a duplicate\n- if the same `email + role` exists and is inactive, the gateway enables that employee record again\n- employee suspension does not implicitly release the reserved license seat\n- An authenticated active employee with an enrolled device may use GET\n  or PATCH Bundle entries over the registered encrypted transport.\n  Omit resource.id to resolve the employee from the verified device registration. GET takes no claims. PATCH\n  accepts exactly org.schema.Person.alternateName in resource.meta.claims.\n  An empty string clears the alias. The response exposes only the alias.\n- a bounded Bundle may carry multiple entries, but every entry must\n  identify one concrete `resource.id`; wildcard ids are rejected\n- `entry.request.method = DELETE` is the current GW v1 soft-disable\n  compatibility profile, not native FHIR delete semantics\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"

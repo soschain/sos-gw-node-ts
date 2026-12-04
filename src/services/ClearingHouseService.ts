@@ -2,6 +2,8 @@ import { HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import type { ICryptography } from 'antifraud-data-utils-ts/cryptography';
 import { verifyPinnedJwt, canonicalRequestDigest, assertSignedReceiptBinding } from 'antifraud-data-utils-ts/clearing-house';
 export { verifyPinnedJwt, verifyPinnedDetachedJws } from 'antifraud-data-utils-ts/clearing-house';
+import type { ITenantsManager } from '../managers/ITenantsManager';
+import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { createHash, randomUUID } from 'node:crypto';
 import { isLocalDemoSecurityMode } from '../security/runtime-security-policy';
 import type { TrustRegistryVerificationResult } from '../adapters/trust-registry.adapter';
@@ -30,6 +32,22 @@ export type ClearingHouseVerificationResult = {
   acr: string; amr?: string[]; vpHash?: string; ledgerVerified: boolean; trustChecks?: TrustRegistryVerificationResult };
 export interface IClearingHouseService {
   verifyVpToken(request: ClearingHouseVerificationRequest): Promise<ClearingHouseVerificationResult>;
+}
+
+/** Signs internal HTTP assertions with the currently registered tenant communication key. */
+export async function signTenantBackendAssertion(
+  tenants: Pick<ITenantsManager, 'getDidDocument' | 'isTenantOperational'>,
+  kms: Pick<IKmsService, 'getPublicVerificationKey' | 'createCompactJws'>,
+  vaultId: string,
+  tenantDid: string,
+  payload: Record<string, unknown>,
+): Promise<string> {
+  if ((await tenants.getDidDocument(vaultId))?.id !== tenantDid || !await tenants.isTenantOperational(vaultId)) {
+    throw new Error('Backend requester does not match an active registered tenant.');
+  }
+  const key = await kms.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
+  if (!key?.kid) throw new Error('Backend requester signing key is unavailable.');
+  return kms.createCompactJws(payload, key.kid, vaultId, 'comm_sig', { typ: 'JWT' });
 }
 
 export class ClearingHouseService implements IClearingHouseService {

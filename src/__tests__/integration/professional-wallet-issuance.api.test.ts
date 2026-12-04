@@ -1,19 +1,27 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // 1. Submit the signed registered-profile proof to its pinned tenant. 2. Read the tenant wallet offer
 // and metadata. 3. Redeem the age offer with the wallet's key. Authorization is tenant-scoped.
-// The manager uses encrypted test storage and never accepts browser-supplied evidence.
-import { randomBytes } from 'node:crypto';
-import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+// The manager uses encrypted test storage and never accepts browser-supplied evidence. Employer identity
+// uses the same exchange and only returns approved names to the enrolled wallet key. A qualification uses the
+// same protocol, must carry verified source issuer provenance and fails after a proof revision.
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from 'jose';
+import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
+import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { QualificationAuthorityKind, QualificationLifecycleStatus, QualificationType, QualificationVerificationStatus,
+  type ProfessionalQualification } from 'antifraud-data-utils-ts/identity-assurance';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
+import * as walletSdk from 'antifraud-sdk-node-ts';
 import express from 'express';
 import request from 'supertest';
 import { REPOSITORY_SAFE_EXAMPLES as e } from 'sos-data-utils-ts/repository-privacy';
 import { ApprovedProofOfAgeVault } from 'sos-sdk-node-ts/approved-proof-of-age-vault';
 import { TransactionalMemoryVaultRepository } from 'sos-sdk-node-ts/transactional-vault';
-import { WalletAuthorizationError } from '../../managers/ProfessionalWalletIssuanceManager';
+import { ProfessionalWalletIssuanceManager, WalletAuthorizationError } from '../../managers/ProfessionalWalletIssuanceManager';
 import { ProofOfAgeWalletIssuanceManager } from '../../managers/ProofOfAgeWalletIssuanceManager';
 import { createMemoryWalletOfferStore } from '../../adapters/professional-wallet-offer-store-mem';
-import { createProfessionalWalletRouter } from '../../routes/professional-wallet';
+import { createProfessionalWalletRouter, resolveProfessionalWalletEs256TenantVaultId } from '../../routes/professional-wallet';
 import { ReplayProtectionStoreMem } from '../../adapters/replay-protection-store';
 import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
 import { AdapterCryptoSdkNode } from '../../gdc-backend-utils-node/adapters/node/crypto';
@@ -171,5 +179,257 @@ it('keeps an enabled age offer separate from the employee profile and rejects ca
     expect(issued.body).toEqual({ credentials: [{ credential: signerFixture }] });
     expect((await redeem(age.configurationId)).status).toBe(401);
     expect(signerCalls).toBe(1);
+  } finally { kms.destroy(); vault.clear(); }
+});
+
+it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s through the public credential endpoint', async kind => {
+  const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
+    configurationId: 'employee', credentialSigningAlgorithm: 'ML-DSA-65' as const, vct: `${e.httpsBaseUrl}/types/employee` };
+  const reviewedIdentity = { configurationId: 'reviewed-employer-identity',
+    vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
+  const reviewedQualification = { configurationId: 'reviewed-employer-qualification',
+    vct: `${e.httpsBaseUrl}/types/reviewed-employer-qualification` };
+  const expectedProfile = kind === 'qualification' ? reviewedQualification : reviewedIdentity;
+  const path = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
+  const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
+  const vault = new VaultMemRepository();
+  const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
+  const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), cache, {
+    es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(profile, reviewedIdentity, reviewedQualification),
+  });
+  const key = await generateKeyPair('ES256');
+  const wallet = await exportJWK(key.publicKey);
+  const now = Math.floor(Date.now() / 1000);
+  const actorDid = `${e.didWeb}:employee`;
+  const givenName = 'Review';
+  const sourceIssuer = { organizationReference: e.httpsBaseUrl + '/issuer', legalIdentifier: e.resourceUuid, jurisdiction: profile.jurisdiction };
+  const proofReference = e.httpsBaseUrl + '/protected-qualification-proof';
+  const proof = { ...sourceIssuer, id: e.resourceUuid, authorityKind: QualificationAuthorityKind.QualificationIssuer,
+    verificationStatus: QualificationVerificationStatus.Verified, verifiedAt: new Date(now * 1000).toISOString(), proofReference };
+  const qualificationExpiry = now + 90;
+  const qualification: ProfessionalQualification = {
+    id: e.resourceUuid, subjectReference: actorDid, type: QualificationType.Certificate,
+    identifier: { value: e.resourceUuid }, code: { system: e.httpsBaseUrl + '/example-codes', code: 'example-certificate' },
+    issuer: sourceIssuer, lifecycleStatus: QualificationLifecycleStatus.Active, proofs: [proof],
+    period: { end: new Date(qualificationExpiry * 1000).toISOString() },
+  };
+  let currentQualification: ProfessionalQualification = qualification;
+  try {
+    await kms.init();
+    await kms.provisionKeys(tenantVaultId);
+    const manager = new ProfessionalWalletIssuanceManager({
+      repository: vault, kms, replay: new ReplayProtectionStoreMem(),
+      verify: async input => {
+        expect(input).toMatchObject({ tenantVaultId, tenantDid: e.didWeb, authorizationAudience: e.httpsBaseUrl + path + '/_authorize' });
+        return { actorDid, employeeId: e.resourceUuid, role: HealthcareActorRoles.GeneralistMedicalPractitioner,
+          clientId: input.clientId, expiresAt: now + 60, presentationId: input.presentation };
+      },
+      reviewedIdentity: { configurationId: reviewedIdentity.configurationId,
+        readApproval: async employee => employee.employeeId === e.resourceUuid && employee.actorDid === actorDid ? {
+          revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(wallet),
+          claims: { [SchemaOrgPersonClaim.GivenName]: givenName },
+        } : undefined,
+      },
+      reviewedQualification: { configurationId: reviewedQualification.configurationId,
+        readApproval: async () => ({ revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(wallet),
+          qualification: currentQualification }),
+      },
+    });
+    const options = { profile, apiBase: e.httpsBaseUrl, secret: randomBytes(32), store: createMemoryWalletOfferStore(),
+      tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb }, manager, reviewedIdentity, reviewedQualification };
+    const app = express().use(express.json()).use(express.urlencoded({ extended: false }))
+      .use(createProfessionalWalletRouter(options));
+    const input = { client_id: e.resourceUuid, vp_token: 'registered-employee-proof',
+      credential_configuration_id: expectedProfile.configurationId };
+    expect((await request(app).post(path + '/_authorize').send({ ...input, givenName: 'Caller-supplied' })).status).toBe(400);
+    expect((await request(app).post(path + '/_authorize').send({
+      ...input, credential_configuration_id: 'unconfigured',
+    })).status).toBe(403);
+    const metadata = await request(app).get('/.well-known/openid-credential-issuer' + path);
+    expect(metadata.body.credential_configurations_supported[expectedProfile.configurationId]).toMatchObject({
+      format: 'dc+sd-jwt', vct: expectedProfile.vct,
+    });
+    if (kind === 'qualification') {
+      currentQualification = { ...qualification, subjectReference: e.didWeb };
+      await request(app).post(path + '/_authorize').send(input).expect(403);
+      currentQualification = { ...qualification, proofs: [{ ...proof, verificationStatus: QualificationVerificationStatus.Attested }] };
+      await request(app).post(path + '/_authorize').send(input).expect(403);
+      currentQualification = { ...qualification, lifecycleStatus: QualificationLifecycleStatus.Revoked };
+      await request(app).post(path + '/_authorize').send(input).expect(403);
+      currentQualification = qualification;
+    }
+    const prepareRedemption = async (presentation: string) => {
+      const prepared = await request(app).post(path + '/_authorize').send({ ...input, vp_token: presentation }).expect(201);
+      const { body: offer } = await request(app).get(new URL(prepared.body.offerUri).pathname).expect(200);
+      expect(offer.credential_configuration_ids).toEqual([expectedProfile.configurationId]);
+      const [grantType] = Object.keys(offer.grants);
+      const { body: token } = await request(app).post(path + '/token').type('form').send({
+        grant_type: grantType, 'pre-authorized_code': offer.grants[grantType]['pre-authorized_code'],
+        tx_code: prepared.body.transactionCode,
+      }).expect(200);
+      const { body: nonce } = await request(app).post(path + '/nonce').expect(200);
+      const walletProof = await new SignJWT({ nonce: nonce.c_nonce }).setAudience(offer.credential_issuer).setIssuedAt(now)
+        .setProtectedHeader({ alg: 'ES256', typ: 'openid4vci-proof+jwt', jwk: wallet }).sign(key.privateKey);
+      return () => request(app).post(path + '/credential').set('Authorization', `Bearer ${token.access_token}`)
+        .send({ credential_configuration_id: expectedProfile.configurationId, proofs: { jwt: [walletProof] } });
+    };
+    if (kind === 'qualification') {
+      const redeemStale = await prepareRedemption(input.vp_token + '-stale');
+      currentQualification = { ...qualification, proofs: [{ ...proof, proofReference: proofReference + '/replacement' }] };
+      await redeemStale().expect(400, { error: 'credential_request_denied' });
+      currentQualification = qualification;
+    }
+    const redeem = await prepareRedemption(input.vp_token);
+    const { body: issued } = await redeem().expect(200);
+    const [credential, disclosure] = issued.credentials[0].credential.split('~');
+    const signingKey = await kms.getPublicVerificationKey(tenantVaultId, 'ES256', 'vc_sign');
+    const { payload } = await jwtVerify(credential, await importJWK(signingKey as Parameters<typeof importJWK>[0]), {
+      issuer: e.didWeb, algorithms: ['ES256'], typ: 'dc+sd-jwt',
+    });
+    expect(payload).toMatchObject({ vct: expectedProfile.vct, cnf: { jwk: wallet } });
+    const disclosed = JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1);
+    if (kind === 'qualification') {
+      expect(payload.exp).toBe(qualificationExpiry);
+      expect(disclosed[0]).toBe('hasCredential');
+      expect(disclosed[1]).toMatchObject({
+        '@type': 'EducationalOccupationalCredential', credentialCategory: QualificationType.Certificate,
+        publisher: { '@id': sourceIssuer.organizationReference },
+      });
+      expect(JSON.stringify(disclosed)).not.toContain(proofReference);
+      expect(payload).not.toHaveProperty('hasCredential');
+    } else {
+      expect(disclosed).toEqual(['givenName', givenName]);
+    }
+  } finally { kms.destroy(); vault.clear(); }
+});
+
+
+it('routes signed external authorization to the exact reviewed wallet configuration', async () => {
+  const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
+    configurationId: 'occupation', vct: `${e.httpsBaseUrl}/types/occupation` };
+  const reviewedIdentity = { configurationId: 'reviewed-employer-identity', vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
+  const path = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
+  const issuer = e.httpsBaseUrl + '/authorization/realm';
+  const jwksUri = e.httpsBaseUrl + '/authorization/jwks';
+  const audience = e.httpsBaseUrl + path;
+  const endpoint = audience + '/credential';
+  const scope = 'reviewed-employee';
+  const tokenKey = await generateKeyPair('ES256');
+  const holder = await generateKeyPair('ES256');
+  const holderJwk = await exportJWK(holder.publicKey);
+  const issuerJwk = { ...await exportJWK(tokenKey.publicKey), alg: 'ES256', kid: e.resourceUuid };
+  const proofIds = new Set<string>();
+  const verification = {
+    policy: { authorizationServerIssuer: issuer, jwksUri, resourceAudience: audience, credentialScope: scope },
+    accessTokenSigningAlgorithm: 'ES256' as const,
+    fetch: async (target: URL | RequestInfo) => {
+      expect(String(target)).toBe(jwksUri);
+      return Response.json({ keys: [issuerJwk] });
+    },
+    reserveProof: async (reference: string) => {
+      if (proofIds.has(reference)) return false;
+      proofIds.add(reference);
+      return true;
+    },
+  };
+  let approvedCommand: walletSdk.WalletIssuanceCommand | undefined;
+  const clientId = randomUUID();
+  const resolveCommand = jest.fn(async (access: { issuer: string; subject: string; clientId: string }, _tenant: unknown) =>
+    access.issuer === issuer && access.subject === e.resourceUuid && access.clientId === clientId ? approvedCommand : undefined);
+  const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
+  const vault = new VaultMemRepository();
+  const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
+  const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), cache, {
+    es256CredentialTenantVaultId: tenantVaultId,
+  });
+  const employeeDid = e.didWeb + ':employee';
+  const review = { revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(holderJwk),
+    claims: { [SchemaOrgPersonClaim.GivenName]: 'Review' } };
+  const manager = new ProfessionalWalletIssuanceManager({
+    repository: vault, kms, replay: new ReplayProtectionStoreMem(),
+    verify: async input => ({ actorDid: employeeDid, employeeId: e.resourceUuid,
+      role: HealthcareActorRoles.GeneralistMedicalPractitioner, clientId: input.clientId,
+      expiresAt: Math.floor(Date.now() / 1000) + 60, presentationId: input.presentation }),
+    reviewedIdentity: { configurationId: reviewedIdentity.configurationId,
+      readApproval: async employee => employee.actorDid === employeeDid ? review : undefined },
+  });
+  const issue = jest.fn(manager.issue.bind(manager));
+  const issuerState = randomUUID();
+  const prepareLaunch = jest.fn(async (_tenant: unknown, command: walletSdk.WalletIssuanceCommand) => {
+    approvedCommand = command;
+    return issuerState;
+  });
+  const options = { profile, reviewedIdentity, apiBase: e.httpsBaseUrl, secret: randomBytes(32),
+    store: createMemoryWalletOfferStore(), manager: { begin: manager.begin.bind(manager), reserve: manager.reserve.bind(manager), issue },
+    tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb },
+    authorizationCode: {
+      verification, configurationIds: [reviewedIdentity.configurationId], resolveCommand, prepareLaunch,
+      discovery: {
+        authorizationServer: { issuer, jwks_uri: jwksUri, authorization_endpoint: issuer + '/authorize',
+          token_endpoint: issuer + '/token', pushed_authorization_request_endpoint: issuer + '/par',
+          response_types_supported: ['code'], grant_types_supported: ['authorization_code'],
+          code_challenge_methods_supported: ['S256'], dpop_signing_alg_values_supported: ['ES256'] },
+        protectedResource: { resource: audience, authorization_servers: [issuer], scopes_supported: [scope],
+          dpop_bound_access_tokens_required: true, dpop_signing_alg_values_supported: ['ES256'] },
+      },
+    },
+  };
+  if (!Object.hasOwn(walletSdk, 'createCredentialAuthorizationCodeVerifier')) {
+    expect(() => createProfessionalWalletRouter(options)).toThrow(/requires an antifraud sdk with authorization-code support/i);
+    return;
+  }
+  try {
+    await kms.init();
+    await kms.provisionKeys(tenantVaultId);
+    const app = express().use(express.json()).use(createProfessionalWalletRouter(options));
+    const launchRequest = {client_id: clientId, vp_token: e.resourceUuid, credential_configuration_id: reviewedIdentity.configurationId,
+      grant_type: 'authorization_code'};
+    await request(app).post(path + '/_authorize').send({...launchRequest, issuer_state: 'caller-state'}).expect(400);
+    await request(app).post(path + '/_authorize').send({...launchRequest, credential_configuration_id: profile.configurationId}).expect(403);
+    expect(prepareLaunch).not.toHaveBeenCalled();
+    const launch = await request(app).post(path + '/_authorize').send(launchRequest).expect(201);
+    expect(launch.headers['cache-control']).toBe('no-store');
+    expect(launch.body).toEqual({ credentialOffer: {
+      credential_issuer: audience, credential_configuration_ids: [reviewedIdentity.configurationId],
+      grants: {authorization_code: {authorization_server: issuer, issuer_state: issuerState}},
+    } });
+    expect(prepareLaunch).toHaveBeenCalledWith(
+      expect.objectContaining({tenantDid: e.didWeb, configurationId: reviewedIdentity.configurationId}),
+      approvedCommand,
+    );
+    await request(app).post(path + '/_authorize').send(launchRequest).expect(403);
+    const metadata = await request(app).get('/.well-known/openid-credential-issuer' + path).expect(200);
+    expect(metadata.body.authorization_servers).toEqual([audience, issuer]);
+    expect(metadata.body.credential_configurations_supported[reviewedIdentity.configurationId].scope).toBe(scope);
+    const { body: nonce } = await request(app).post(path + '/nonce').expect(200);
+    const token = await new SignJWT({ scope, client_id: clientId, cnf: { jkt: await calculateJwkThumbprint(holderJwk) } })
+      .setIssuer(issuer).setSubject(e.resourceUuid).setAudience(audience).setJti(randomUUID()).setIssuedAt().setExpirationTime('5m')
+      .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: issuerJwk.kid }).sign(tokenKey.privateKey);
+    const proof = await new SignJWT({ nonce: nonce.c_nonce }).setAudience(audience).setIssuedAt()
+      .setProtectedHeader({ alg: 'ES256', typ: 'openid4vci-proof+jwt', jwk: holderJwk }).sign(holder.privateKey);
+    const redeem = async (target = endpoint, configurationId = reviewedIdentity.configurationId) => {
+      const dpop = await new SignJWT({ htu: target, htm: 'POST', ath: createHash('sha256').update(token).digest('base64url') })
+        .setIssuedAt().setJti(randomUUID()).setProtectedHeader({ alg: 'ES256', typ: 'dpop+jwt', jwk: holderJwk }).sign(holder.privateKey);
+      return request(app).post(path + '/credential').set('Authorization', `DPoP ${token}`).set('DPoP', dpop)
+        .send({ credential_configuration_id: configurationId, proofs: { jwt: [proof] } });
+    };
+    expect((await redeem(endpoint + '-wrong')).status).toBe(401);
+    expect((await redeem(endpoint, profile.configurationId)).status).toBe(400);
+    expect(resolveCommand).not.toHaveBeenCalled();
+    const accepted = await redeem();
+    expect(accepted.status).toBe(200);
+    const [credential, disclosure] = accepted.body.credentials[0].credential.split('~');
+    const key = await kms.getPublicVerificationKey(tenantVaultId, 'ES256', 'vc_sign');
+    const { payload } = await jwtVerify(credential, await importJWK(key as Parameters<typeof importJWK>[0]), {
+      issuer: e.didWeb, algorithms: ['ES256'], typ: 'dc+sd-jwt',
+    });
+    expect(payload).toMatchObject({ vct: reviewedIdentity.vct, cnf: { jwk: holderJwk },
+      _sd: [createHash('sha256').update(disclosure).digest('base64url')] });
+    expect(JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1)).toEqual(['givenName', 'Review']);
+    expect(resolveCommand).toHaveBeenCalledWith(expect.objectContaining({ issuer, subject: e.resourceUuid, clientId }),
+      expect.objectContaining({ tenantDid: e.didWeb, configurationId: reviewedIdentity.configurationId }));
+    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ tenantDid: e.didWeb }), approvedCommand, holderJwk);
+    expect((await redeem()).status).toBe(400);
+    expect(issue).toHaveBeenCalledTimes(1);
   } finally { kms.destroy(); vault.clear(); }
 });

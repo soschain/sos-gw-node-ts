@@ -15,7 +15,7 @@ import { buildIssuedRoleLicenseLedgerIdentityFromSeat, type IssuedRoleLicenseLed
 export async function verifyRegisteredProfessionalIdentity(input: {
   credential: Record<string, any>; holder: string; vaultId: string; employeeCollection: string;
   kmsService: IKmsService; vaultRepository: IVaultRepository; now?: number;
-}): Promise<{ actorDid: string; acr: string; employeeUrn?: string; role: string; stableActorIdentifier?: string; roleLicenseIdentity?: IssuedRoleLicenseLedgerIdentity }> {
+}): Promise<{ actorDid: string; acr: string; employeeId: string; employeeUrn?: string; role: string; stableActorIdentifier?: string; roleLicenseIdentity?: IssuedRoleLicenseLedgerIdentity }> {
   const identity = summarizeProfessionalIdentityCredential(input.credential);
   if (!identity || input.credential.issuer || input.credential.iss || input.credential.proof) throw new Error('Unsupported registered professional identity projection.');
   const profileDocument = await input.vaultRepository.get<any>(input.vaultId, input.holder, getEnvSectionId('device-profiles'));
@@ -56,6 +56,6 @@ export async function verifyRegisteredProfessionalIdentity(input: {
       stableContactIdentifier: profile.stableActorIdentifier, licensedRole: licence.issuedToRole,
     });
   }
-  return { actorDid: identity.actorDid, acr: 'urn:antifraud:acr:openid4vp:employee', employeeUrn, role: identity.role, stableActorIdentifier: profile.stableActorIdentifier,
+  return { actorDid: identity.actorDid, acr: 'urn:antifraud:acr:openid4vp:employee', employeeId: profile.subjectId, employeeUrn, role: identity.role, stableActorIdentifier: profile.stableActorIdentifier,
     ...(roleLicenseIdentity ? { roleLicenseIdentity } : {}) };
 }

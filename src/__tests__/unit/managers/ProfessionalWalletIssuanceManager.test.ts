@@ -2,6 +2,8 @@
 // A scoped professional proof creates one encrypted grant. Only the bound tenant signs after a
 // fresh eligibility read, and the resulting credential binds the wallet key. Replays fail closed.
 import { exportJWK, generateKeyPair, importJWK, jwtVerify } from 'jose';
+import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
+import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import { REPOSITORY_SAFE_EXAMPLES as e } from 'sos-data-utils-ts/repository-privacy';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
@@ -37,7 +39,7 @@ it('rechecks active eligibility and signs one SD-JWT VC with the existing tenant
         expect(input.tenantDid).toBe(tenant.tenantDid);
         expect(input.authorizationAudience).toBe(tenant.authorizationAudience);
         if (!current) throw new Error('Professional licence inactive');
-        return { actorDid, role, clientId: e.resourceUuid, presentationId: input.presentation, expiresAt: now + 300 };
+        return { actorDid, role, employeeId: e.resourceUuid, clientId: e.resourceUuid, presentationId: input.presentation, expiresAt: now + 300 };
       },
       now: () => now,
     });
@@ -56,7 +58,7 @@ it('rechecks active eligibility and signs one SD-JWT VC with the existing tenant
     const otherTenant = { ...tenant, tenantVaultId: `${e.tenantId}-other` };
     await expect(manager.reserve(otherTenant, first)).rejects.toThrow(/unavailable/i);
     current = false;
-    await expect(manager.issue(tenant, firstOffer.command, holderKey)).rejects.toThrow(/inactive/i);
+    await expect(manager.issue(tenant, firstOffer.command, holderKey)).rejects.toThrow(/no longer authorized/i);
     current = true;
     const second = await begin(`${e.resourceUuid}-second`);
     const { command } = await manager.reserve(tenant, second);
@@ -95,6 +97,62 @@ it('rechecks active eligibility and signs one SD-JWT VC with the existing tenant
   } finally {
     if (previous === undefined) delete process.env.LEGACY_SIGN_ALG;
     else process.env.LEGACY_SIGN_ALG = previous;
+    kms.destroy();
+    vault.clear();
+  }
+});
+
+it('signs reviewed employer names only for the registered wallet key and exact evidence revision', async () => {
+  const vault = new VaultMemRepository();
+  const cache = new TenantsCacheManager(vault, () => kms, e.tenantId);
+  const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), cache, {
+    es256CredentialTenantVaultId: e.tenantId,
+  });
+  const actorDid = `${e.didWeb}:employee`;
+  const expiresAt = Math.floor(Date.now() / 1000) + 60;
+  const tenant = { tenantVaultId: e.tenantId, tenantDid: e.didWeb,
+    authorizationAudience: `${e.httpsBaseUrl}/identity/wallet-authorization`,
+    configurationId: 'reviewed-employer-identity', vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
+  try {
+    await kms.init();
+    await kms.provisionKeys(e.tenantId);
+    const walletKey = await exportJWK((await generateKeyPair('ES256')).publicKey);
+    const unregisteredKey = await exportJWK((await generateKeyPair('ES256')).publicKey);
+    const claims: Record<string, string> = { [SchemaOrgPersonClaim.GivenName]: 'Review', [SchemaOrgPersonClaim.FamilyName]: 'Example' };
+    let approval = { revision: e.resourceUuid, walletKeyThumbprint: toJwkThumbprintSha256Urn(walletKey), claims };
+    const manager = new ProfessionalWalletIssuanceManager({
+      repository: vault, kms, replay: new ReplayProtectionStoreMem(),
+      verify: async input => ({ actorDid, employeeId: e.resourceUuid, role: HealthcareActorRoles.GeneralistMedicalPractitioner,
+        clientId: input.clientId, presentationId: input.presentation, expiresAt }),
+      reviewedIdentity: { configurationId: tenant.configurationId, readApproval: async employee => {
+        expect(employee).toEqual({ tenantDid: tenant.tenantDid, tenantVaultId: tenant.tenantVaultId,
+          employeeId: e.resourceUuid, actorDid, clientId: e.resourceUuid });
+        return approval;
+      } },
+    });
+    const offer = async (label: string) => await manager.reserve(tenant,
+      await manager.begin(tenant, { clientId: e.resourceUuid, presentation: `${e.resourceUuid}-${label}` }));
+    const first = await offer('registered');
+    await expect(manager.issue(tenant, first.command, unregisteredKey)).rejects.toThrow(/registered wallet/i);
+    const issued = await manager.issue(tenant, first.command, walletKey);
+    const [credential, ...encodedDisclosures] = issued.credential.split('~');
+    const signingKey = await kms.getPublicVerificationKey(e.tenantId, 'ES256', 'vc_sign');
+    const { payload } = await jwtVerify(credential, await importJWK(signingKey as Parameters<typeof importJWK>[0]), {
+      algorithms: ['ES256'], issuer: tenant.tenantDid, typ: 'dc+sd-jwt',
+    });
+    expect(payload).toMatchObject({ vct: tenant.vct, cnf: { jwk: walletKey } });
+    expect(payload).not.toHaveProperty('givenName');
+    const disclosures = encodedDisclosures.filter(Boolean).map(value => JSON.parse(Buffer.from(value, 'base64url').toString()));
+    expect(Object.fromEntries(disclosures.map(([, key, value]) => [key, value]))).toEqual({
+      givenName: claims[SchemaOrgPersonClaim.GivenName], familyName: claims[SchemaOrgPersonClaim.FamilyName],
+    });
+
+    const stale = await offer('stale');
+    approval = { ...approval, claims: { ...claims, [SchemaOrgPersonClaim.GivenName]: 'Changed' } };
+    await expect(manager.issue(tenant, stale.command, walletKey)).rejects.toThrow(/approved employer evidence/i);
+    approval = { ...approval, claims: { ...claims, [SchemaOrgPersonClaim.AlternateName]: 'Editable' } };
+    await expect(offer('alternate-name')).rejects.toThrow(/approved employer identity/i);
+  } finally {
     kms.destroy();
     vault.clear();
   }

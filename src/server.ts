@@ -1,10 +1,11 @@
+import { createReviewedWalletAuthority, readReviewedWalletAuthority } from './services/ReviewedWalletAuthority';
+import { signTenantBackendAssertion } from './services/ClearingHouseService';
 import { createHash } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
-import { getTenantVaultId } from './utils/tenant';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
 import { createMemoryWalletOfferStore } from './adapters/professional-wallet-offer-store-mem';
-import { createProfessionalWalletRouter, readProfessionalWalletProfile } from './routes/professional-wallet';
-import { ProfessionalWalletIssuanceManager } from './managers/ProfessionalWalletIssuanceManager';
+import { createProfessionalWalletRouter, readProfessionalWalletProfile, resolveProfessionalWalletEs256TenantVaultId, type EmployerWalletProfile, type ProfessionalWalletAuthorizationCode } from './routes/professional-wallet';
+import { ProfessionalWalletIssuanceManager, type EmployerIdentityWalletApproval, type EmployerQualificationWalletApproval } from './managers/ProfessionalWalletIssuanceManager';
 import { ProofOfAgeWalletIssuanceManager } from './managers/ProofOfAgeWalletIssuanceManager';
 import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
 import { GaiaXComplianceService } from './services/GaiaXComplianceService';
@@ -31,6 +32,8 @@ if (!isTestEnv && (
 
 import { Worker } from './worker';
 import { createApiRouter } from './routes/api';
+import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
+import { getTenantVaultId } from './utils/tenant';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
 import { IKmsService } from './gdc-backend-utils-node/models/IKmsService';
@@ -97,6 +100,11 @@ import { bootstrapHost } from './bootstrap/host-bootstrap';
 import { registerCoreRouters } from './bootstrap/register-core-routers';
 import { registerAddonRouters } from './bootstrap/register-addon-routers';
 import { buildInfrastructure } from './bootstrap/build-infrastructure';
+import {
+  bindIncidentDeviceTenantCollections, configureRegionalIncidentDeviceAuthority,
+  createRegionalIncidentDeviceRuntime, type RegionalIncidentDeviceAuthorization,
+} from './bootstrap/incident-device-runtime';
+import { createRegionalWearableSharingTrust } from './bootstrap/incident-wearable-trust';
 import { buildManagers } from './bootstrap/build-managers';
 import { buildAsyncJobInfrastructure } from './bootstrap/build-async-job-infrastructure';
 import { startQueueMetricsServer } from './services/queue-operational-metrics';
@@ -130,11 +138,22 @@ const OPENAPI_PROFILE_DOCS = [
 interface StartServerOptions {
   testMiddlewares?: express.RequestHandler[];
   authManager?: IAuthorizationManager;
+  /** A trusted composition supplies the selected provider and current publication and incident grants. */
+  incidentDevices?: (storage: Pick<Awaited<ReturnType<typeof buildInfrastructure>>, 'vaultRepository' | 'kmsService'>) =>
+    RegionalIncidentDeviceAuthorization;
   /** Trusted composition supplies approved evidence and the managed document signer. */
   proofOfAge?: Readonly<{
     configurationId: string;
     doctype: string;
   } & Pick<ConstructorParameters<typeof ProofOfAgeWalletIssuanceManager>[0], 'readApprovedEvidence' | 'sign'>>;
+  /** Trusted composition supplies the current reviewed identity and exact enrolled wallet. */
+  reviewedEmployerIdentity?: EmployerWalletProfile & EmployerIdentityWalletApproval;
+  /** Trusted composition supplies the qualification evidence, issuer proof and exact enrolled wallet. */
+  reviewedEmployerQualification?: EmployerWalletProfile & EmployerQualificationWalletApproval;
+  /** A trusted composition maps authorized server subjects to the current employee's wallet grant. */
+  professionalWalletAuthorizationCode?: Omit<ProfessionalWalletAuthorizationCode, 'verification'> & {
+    verification: Omit<ProfessionalWalletAuthorizationCode['verification'], 'reserveProof'>;
+  };
   /** When false, builds the app without binding a TCP port (sandbox-safe for tests). */
   listen?: boolean;
 }
@@ -216,7 +235,17 @@ async function startServer(options?: StartServerOptions) {
   }
 
   const walletProfile = readProfessionalWalletProfile(process.env);
+  const reviewedWalletAuthority = readReviewedWalletAuthority(process.env);
   if (options?.proofOfAge && !walletProfile) throw new Error('Proof of Age requires a configured tenant wallet issuer.');
+  if ((reviewedWalletAuthority || options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification) && !walletProfile) {
+    throw new Error('Reviewed employer credentials require a configured tenant wallet issuer.');
+  }
+  if (reviewedWalletAuthority && (options?.reviewedEmployerIdentity || options?.reviewedEmployerQualification)) {
+    throw new Error('Reviewed wallet authority must have one trusted configuration source.');
+  }
+  if (options?.professionalWalletAuthorizationCode && !walletProfile) {
+    throw new Error('Professional authorization-code issuance requires a configured tenant wallet issuer.');
+  }
   const localWalletStore = config.networkMode === 'test' || config.networkMode === 'local-network';
   if (walletProfile && !localWalletStore && config.dbProvider !== 'firestore') {
     throw new Error('Professional wallet issuance on a hosted network requires shared Firestore offer storage.');
@@ -231,8 +260,11 @@ async function startServer(options?: StartServerOptions) {
     infrastructureReplayProtectionStore,
   } = await buildInfrastructure({
     config, hostCollectionName, initializeKms: false,
-    es256CredentialTenantVaultId: walletProfile && walletProfile.profile.credentialSigningAlgorithm !== 'ML-DSA-65'
-      ? getTenantVaultId(walletProfile.profile.sector, walletProfile.profile.tenantId) : undefined,
+    es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(
+      walletProfile?.profile,
+      reviewedWalletAuthority?.reviewedIdentity ?? options?.reviewedEmployerIdentity,
+      reviewedWalletAuthority?.reviewedQualification ?? options?.reviewedEmployerQualification,
+    ),
   });
 
   if (observedLedgerBindings) {
@@ -488,6 +520,44 @@ async function startServer(options?: StartServerOptions) {
       return kmsService.createCompactJws(payload, key.kid, vaultId, 'comm_sig', { typ: 'JWT' });
     },
   });
+  const incidentDeviceNamespace = process.env.INCIDENT_DEVICE_AUTHORITY_NAMESPACE;
+  if (incidentDeviceNamespace?.trim() && options?.incidentDevices) {
+    throw new Error('Incident device authorization has more than one source.');
+  }
+  const configuredIncidentAuthority = configureRegionalIncidentDeviceAuthority({
+    namespace: incidentDeviceNamespace, repository: vaultRepository, kms: kmsService,
+    getFirestore, networkMode: config.networkMode, dbProvider: config.dbProvider,
+  });
+  const incidentDeviceAuthorization = options?.incidentDevices?.({ vaultRepository, kmsService })
+    ?? (configuredIncidentAuthority && { authority: configuredIncidentAuthority });
+  const incidentDevices = incidentDeviceAuthorization && {
+    ...createRegionalIncidentDeviceRuntime({
+      ...incidentDeviceAuthorization,
+      repository: bindIncidentDeviceTenantCollections(vaultRepository, vaultId => tenantManager.getCollectionName(vaultId)),
+      kms: kmsService,
+      sharing: createRegionalWearableSharingTrust({
+        repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
+        tenantCollection: vaultId => tenantManager.getCollectionName(vaultId),
+        tenantProviderDid: vaultId => tenantManager.getTenantDid(vaultId),
+      }),
+    }),
+    authenticate: createIncidentDeviceSmartAuthentication({
+      requireLedgerVerification: config.networkMode === 'test-network' || config.networkMode === 'network',
+      resolveTenant: async ({ tenantId, sector, jurisdiction }) => {
+        const vaultId = getTenantVaultId(sector, tenantId);
+        if (!await tenantManager.isTenantOperational(vaultId)) return undefined;
+        const registeredJurisdiction = await tenantManager.getTenantJurisdiction(vaultId);
+        if (registeredJurisdiction?.toLowerCase() !== jurisdiction.toLowerCase()) return undefined;
+        const issuer = (await tenantManager.getDidDocument(vaultId))?.id;
+        return issuer ? { vaultId, issuer } : undefined;
+      },
+      verify: async (bearer, vaultId) => (await appAuthManager.verifySmartAccessToken(bearer, { vaultId })).payload ?? {},
+      verifyCurrentReadConsent: async request => {
+        await openIdAuthManager.verifyCurrentConsentContext(request);
+        return true;
+      },
+    }),
+  };
   const apiRouter = createApiRouter(
     queueAdapter,
     tenantManager,
@@ -504,6 +574,7 @@ async function startServer(options?: StartServerOptions) {
     gaiaXComplianceManager,
     tenantPresentationVerificationManager,
     config.hostLegacyPublicUrls,
+    incidentDevices,
   );
   const networkRouter = createNetworkRouter(queueAdapter, kmsService);
   const fhirRouter = createFhirRouter(queueAdapter, authManager);
@@ -518,13 +589,33 @@ async function startServer(options?: StartServerOptions) {
     verify: input => localClearingHouseVerifier.verifyIndividualWalletEligibility(input),
     readApprovedEvidence: proofOfAge.readApprovedEvidence, sign: proofOfAge.sign,
   });
+  const reviewedWalletProfiles = reviewedWalletAuthority && createReviewedWalletAuthority(reviewedWalletAuthority, {
+    cryptography: cryptographyService,
+    sign: (employee, claims) => signTenantBackendAssertion(tenantManager, kmsService, employee.tenantVaultId, employee.tenantDid, claims),
+  });
+  const reviewedIdentity = reviewedWalletProfiles?.reviewedIdentity ?? options?.reviewedEmployerIdentity;
+  const reviewedQualification = reviewedWalletProfiles?.reviewedQualification ?? options?.reviewedEmployerQualification;
+  const externalWalletCode = options?.professionalWalletAuthorizationCode;
+  const authorizationCode = externalWalletCode && {
+    ...externalWalletCode,
+    verification: {
+      ...externalWalletCode.verification,
+      reserveProof: (reference: string, ttlSeconds: number) =>
+        replayProtectionStore.reserveIfNotExists(`professional-wallet:${walletNamespace}:dpop:${reference}`, ttlSeconds),
+    },
+  };
   const professionalWalletRouter = walletProfile ? createProfessionalWalletRouter({
     ...walletProfile, apiBase: config.apiBaseUrl, tenants: tenantManager,
     store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getFirestore(), walletNamespace),
     manager: new ProfessionalWalletIssuanceManager({
       repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
       verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
+      reviewedIdentity,
+      reviewedQualification,
     }),
+    reviewedIdentity,
+    reviewedQualification,
+    authorizationCode,
     proofOfAge: proofOfAge && ageWalletManager && {
       configurationId: proofOfAge.configurationId,
       doctype: proofOfAge.doctype,

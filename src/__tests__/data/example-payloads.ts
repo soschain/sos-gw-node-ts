@@ -1587,6 +1587,22 @@ export const FAMILY_MEMBER_RELATIONSHIP_MESSAGE = {
 /** Placeholders identify values returned or produced at the preceding wallet step. */
 export const PROFESSIONAL_WALLET_REQUESTS = {
   authorize: { client_id: SAFE.resourceUuid, vp_token: '<signed registered-profile presentation>' },
+  authorizeReviewedEmployerIdentity: {
+    client_id: SAFE.resourceUuid,
+    vp_token: '<signed registered-profile presentation>',
+    credential_configuration_id: '<reviewed identity configuration ID from issuer discovery>',
+  },
+  authorizeReviewedEmployerIdentityByCode: {
+    client_id: SAFE.resourceUuid,
+    vp_token: '<signed registered-profile presentation>',
+    credential_configuration_id: '<reviewed identity configuration ID from issuer discovery>',
+    grant_type: 'authorization_code',
+  },
+  authorizeReviewedEmployerQualification: {
+    client_id: SAFE.resourceUuid,
+    vp_token: '<signed registered-profile presentation>',
+    credential_configuration_id: '<reviewed qualification configuration ID from issuer discovery>',
+  },
   token: {
     grant_type: 'urn:ietf:params:oauth:grant-type:pre-authorized_code',
     'pre-authorized_code': '<code from the offer>',

@@ -217,7 +217,7 @@ export class AppAuthorizationManager {
     }
   }
 
-  private async verifySmartAccessToken(
+  public async verifySmartAccessToken(
     token: string,
     registrationContext?: ControllerProofRegistrationContext,
   ): Promise<VerificationResult> {

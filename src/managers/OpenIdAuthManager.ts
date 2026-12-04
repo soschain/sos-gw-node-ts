@@ -1,7 +1,7 @@
 import { getPublicApiBaseUrls } from '../utils/host-public-origin';
 import { createHash, randomUUID } from 'node:crypto';
 import type { VerifiedPresentationIdentity } from '../services/LedgerPresentationVerifier';
-import { loadRegisteredIndividualMemberAuthority } from '../services/registered-individual-member-authority';
+import { loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { openDeviceLicenseDocument } from '../utils/device-license-storage';
 import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
 // src/managers/OpenIdAuthManager.ts
@@ -703,7 +703,7 @@ export class OpenIdAuthManager implements IJobProcessor {
         return {
           mode: 'registered_individual_controller',
           acr: individualAcr,
-          amr: ['dcr', 'private_key_jwt', 'individual_controller'],
+          amr: [...registeredIndividualControllerMethods],
           ledgerVerified: false,
         };
       }

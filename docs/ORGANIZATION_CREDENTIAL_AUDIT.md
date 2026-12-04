@@ -23,9 +23,10 @@ The portal prepares the offer through the professional's unlocked profile at
 `/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/wallet/_authorize`.
 The employing tenant serves the offer, issuer metadata, code exchange, nonce
 and credential endpoint. The wallet supplies a signature over the tenant's
-issuer URL and nonce to prove that it controls the key. The tenant rechecks
-the professional's registered device, employment and licence, then signs the
-credential with its own key. The SD-JWT binds to the wallet key and carries
+issuer URL and nonce to prove that it controls the key. The tenant pins the
+employee record, actor, registered device and occupation to the offer. It
+rechecks the binding and active licence before signing and again before
+returning the credential. The SD-JWT binds to the wallet key and carries
 the professional occupation as a selective disclosure. The ICA issues
 organization credentials for admission to the data space.
 
@@ -44,6 +45,68 @@ provision that key. The holder's proof uses its own ES256 key. The issued
 credential continues to use the tenant algorithm advertised by its profile.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
+
+When the host supplies reviewed employer identity, issuer discovery advertises
+a separate configuration. The backend selects its exact
+`credential_configuration_id` on the same `_authorize` route. The host resolves
+the verified employment and registered wallet to a current authorized identity
+review. Only approved `givenName`, `familyName` and `name` can appear as
+selective disclosures. The employee-managed `alternateName` stays in the
+profile. The protected offer pins a digest of the evidence revision, reviewed
+values and RFC 7638 thumbprint of the enrolled wallet key. Before and after
+signing, the gateway checks current employment and approval against that
+digest. The credential endpoint verifies the wallet's possession proof.
+Enabling this configuration requires the host's authoritative employee-to-review
+and wallet-enrollment mapping.
+
+A separate employer qualification configuration uses the same endpoint. Its
+host authority must link the exact registered employee to current protected
+qualification evidence and verify the source issuer's proof. The Gateway checks
+the qualification is active, assigned to the verified employee and valid at
+issuance. It projects the approved Schema.org `EducationalOccupationalCredential`
+as a selective `hasCredential` disclosure. The employer's signing key signs
+the SD-JWT. The original qualification issuer remains the publisher of the
+disclosed qualification. Evidence files, review revisions and internal proof
+references remain in their protected stores.
+
+To connect an approved evidence provider at Gateway startup, set
+`PROFESSIONAL_WALLET_REVIEW_AUTHORITY_JSON` privately with the exact `tenantDid`,
+HTTPS `endpoint`, receipt `issuer`, pinned public `jwks`, and the enabled
+`reviewedIdentity` and/or `reviewedQualification` configuration. Each enabled
+entry supplies its `configurationId`, `vct` and optional signing algorithm.
+The ordinary wallet issuer profile must also be configured.
+
+The Gateway sends a JSON lookup containing the tenant DID, employee ID,
+holder reference, registered client ID, configuration ID and fresh nonce. Its
+tenant communication key signs the request digest and exact endpoint audience.
+The provider verifies the requesting tenant, checks the current evidence and
+enrolled wallet key, and returns a fresh `application/jwt` receipt. The receipt
+binds the holder as subject, the tenant as audience and the exact request digest.
+It conveys the approved revision, enrolled wallet-key thumbprint and reviewed
+payload. The same read happens again at redemption. This integration requires
+an independently configured evidence provider that performs those checks.
+
+The credential endpoint forwards the DPoP proof, when supplied, to the wallet
+issuer. The authorization-code replay adapter stores each verified external
+grant and its issuer nonce atomically in the same Firestore scope used by
+pre-authorized offers. Reusing an external grant leaves an unused nonce
+available. Configured authorization-server trust and a current employee
+approval are separate prerequisites for authorization-code issuance.
+
+Trusted server composition can supply the authorization server policy and
+approved reviewed credential configuration IDs. It resolves a newly verified
+token subject and registered OAuth client to the current tenant wallet
+approval. The Gateway passes the resulting command through the same
+employment, reviewed-evidence and wallet key checks used at signing.
+Supply the host's trusted authorization-server and protected-resource
+metadata snapshots with the authorization-code configuration. The issuer
+validates them before advertising the external server through discovery.
+A wallet launch integration can request `grant_type: authorization_code`
+with an enabled reviewed configuration on the existing `_authorize` route.
+The Gateway verifies the registered profile, prepares the tenant command,
+and returns a standard by-value credential offer after the configured
+authorization-server binding supplies opaque issuer state. Portal launch
+and hosted authorization exchange require a deployed authority integration.
 
 See the [request examples](./openapi-examples/core-flow-examples.json) under
 `PROFESSIONAL_WALLET_REQUESTS`.

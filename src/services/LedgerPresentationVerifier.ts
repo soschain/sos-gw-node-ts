@@ -14,7 +14,7 @@ import type { IClearingHouseService, ClearingHouseVerificationRequest, ClearingH
 
 /** In-process facts established by signature and current-state checks; never accepted from a request body. */
 export type VerifiedPresentationIdentity = {
-  actorDid: string; acr: string; subjectDid?: string; role?: string;
+  actorDid: string; acr: string; subjectDid?: string; role?: string; employeeId?: string;
   email?: string; phone?: string; sameAs?: readonly string[];
 };
 
@@ -36,7 +36,7 @@ type WalletEligibility = Readonly<{
   expiresAt: number;
 }>;
 
-export type ProfessionalWalletEligibility = WalletEligibility & Readonly<{ actorDid: string; role: string }>;
+export type ProfessionalWalletEligibility = WalletEligibility & Readonly<{ actorDid: string; role: string; employeeId: string }>;
 export type IndividualWalletEligibility = WalletEligibility & Readonly<{ actorDid: string; subjectDid: string }>;
 
 /** Verifies signatures, current key/credential state and authorization through the configured provider. */
@@ -62,8 +62,8 @@ export class LedgerPresentationVerifier implements IClearingHouseService {
   /** Reads current tenant employment without granting any index or data access. */
   async verifyProfessionalWalletEligibility(input: WalletEligibilityRequest): Promise<ProfessionalWalletEligibility> {
     const { identity, eligibility } = await this.verifyWalletEligibility(input, 'professional');
-    if (!identity.role) throw new Error('Professional wallet eligibility is incomplete.');
-    return { ...eligibility, actorDid: identity.actorDid, role: identity.role };
+    if (!identity.role || !identity.employeeId) throw new Error('Professional wallet eligibility is incomplete.');
+    return { ...eligibility, actorDid: identity.actorDid, role: identity.role, employeeId: identity.employeeId };
   }
 
   /** Resolves the current member and the subject its registered device may represent. */

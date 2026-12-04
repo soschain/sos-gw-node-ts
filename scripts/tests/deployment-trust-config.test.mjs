@@ -85,3 +85,21 @@ test('optional legacy public origins render unchanged with an empty compatibilit
     assert.equal(JSON.parse(scalar), origins);
   }
 });
+
+test('passes the selected incident-device authority namespace to the staging ConfigMap', () => {
+  const key = 'INCIDENT_DEVICE_AUTHORITY_NAMESPACE';
+  for (const namespace of ['', 'example-incident-devices']) {
+    const { result, map } = runDeployment({ [key]: namespace });
+    assert.equal(result.status, 0, result.stderr);
+    const line = map.split('\n').find(value => value.startsWith(`  ${key}: `));
+    assert.ok(line, 'the regional incident authority must receive its namespace');
+    assert.equal(JSON.parse(line.slice(`  ${key}: `.length)), namespace);
+  }
+});
+
+test('rejects an invalid incident-device authority namespace before Kubernetes', () => {
+  const { result, calls } = runDeployment({ INCIDENT_DEVICE_AUTHORITY_NAMESPACE: 'example/invalid' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /INCIDENT_DEVICE_AUTHORITY_NAMESPACE/u);
+  assert.equal(calls, '');
+});

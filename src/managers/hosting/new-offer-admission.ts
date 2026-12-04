@@ -37,9 +37,13 @@ export function createNewOfferAdmissionAuthorizer(
   environment: Readonly<Record<string, string | undefined>>,
   transport: typeof fetch = fetch,
 ): ((input: NewOfferAdmission) => Promise<void>) | undefined {
+  const required = environment.HOST_ADMISSION_DECISION_REQUIRED?.trim().toLowerCase() || 'false';
+  if (required !== 'true' && required !== 'false') {
+    throw new Error('HOST_ADMISSION_DECISION_REQUIRED must be true or false');
+  }
   const endpoint = environment.HOST_ADMISSION_DECISION_URL?.trim();
   const token = environment.HOST_ADMISSION_DECISION_TOKEN?.trim();
-  if (!endpoint && !token) return undefined;
+  if (required === 'false' && !endpoint && !token) return undefined;
   const url = URL.parse(endpoint || '');
   if (!token || /\s/.test(token) || !url || url.protocol !== 'https:' || url.username || url.password || url.hash || url.search) {
     throw new Error('Host admission decision configuration is invalid');

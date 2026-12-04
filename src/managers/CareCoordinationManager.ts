@@ -49,6 +49,7 @@ export type CareCoordinationManagerDependencies = Readonly<{
 
 const format = 'org.hl7.fhir.r5';
 const routeSection = 'organization';
+export const careCoordinationTriageStorageSection = 'care-triage-tasks';
 const config = Object.freeze({
   Encounter: {
     section: 'care-encounters', claims: new Set(Object.values(EncounterClaim)),
@@ -61,7 +62,7 @@ const config = Object.freeze({
     identifier: ServiceRequestClaim.Identifier,
   },
   Task: {
-    section: 'care-triage-tasks', claims: new Set(Object.values(TaskClaim)),
+    section: careCoordinationTriageStorageSection, claims: new Set(Object.values(TaskClaim)),
     required: [TaskClaim.Identifier, TaskClaim.Status, TaskClaim.Intent, TaskClaim.Code, TaskClaim.For, TaskClaim.Requester, TaskClaim.Owner, TaskClaim.Focus, TaskClaim.AuthoredOn],
     identifier: TaskClaim.Identifier,
   },
