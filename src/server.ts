@@ -850,7 +850,7 @@ async function startServer(options?: StartServerOptions) {
 
   return {
     app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter,
-    credentialLedgerAdapter, kmsService, projectPatientDeviceReading: patientDeviceAssociations?.projectDeviceReading, shutdown,
+    credentialLedgerAdapter, kmsService, recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
   };
 }
 

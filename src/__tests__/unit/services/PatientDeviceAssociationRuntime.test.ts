@@ -1,5 +1,5 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
-// The provider vault shares assignments across presenters and runtime instances, admits one concurrent assignment, and attributes late device readings to the patient at capture time.
+// The provider vault shares assignments across presenters, admits one concurrent assignment, and retains one protected copy of a late reading attributed to the patient at capture time.
 import { createHmac } from 'node:crypto';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
@@ -9,6 +9,7 @@ import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patien
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
+import { getEnvSectionId } from '../../../utils/section-env';
 
 it.each([
   { kind: 'animal', reference: example.subjectCardProviders.animalIndexDid },
@@ -80,17 +81,29 @@ it.each([
   now = unlinkedAt;
   await commands.disassociate(professional, intent);
   await expect(start().list(personal)).resolves.toEqual([]);
-  const { observation } = await start().projectDeviceReading(source, reading);
+  const [{ observation }] = await Promise.all([
+    start().recordDeviceReading(source, reading), start().recordDeviceReading(source, reading),
+  ]);
   expect(observation.primary.claims).toMatchObject({
     [ObservationClaim.Subject]: patientReference,
     [ObservationClaim.Device]: `Device/${example.wearableUuid}`,
     [ObservationClaim.EffectiveDateTime]: new Date(measuredAt).toISOString(),
   });
-  await expect(start().projectDeviceReading(source, { ...reading, measuredAt: unlinkedAt })).rejects.toThrow(/no active patient association/i);
-  await expect(start().projectDeviceReading({ ...source, tenantId: example.wearableUuid }, reading)).rejects.toThrow(/provider/i);
-  await expect(start().projectDeviceReading({ ...source, issuer: target.reference }, reading)).rejects.toThrow(/provider/i);
+  await expect(start().recordDeviceReading(source, { ...reading, value: 39 })).rejects.toMatchObject({ status: '409' });
+  const stored = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(
+    physicalCollection, getEnvSectionId('patient-device-observations'),
+  );
+  expect(stored).toHaveLength(1);
+  expect(stored[0].content).toBeUndefined();
+  expect(stored[0].indexed?.attributes).toContainEqual({
+    name: hash(ObservationClaim.Subject, logicalVaultId), value: hash(patientReference, logicalVaultId),
+  });
+  expect(encrypted.get(String(stored[0].jwe?.ciphertext))).toEqual({ claims: observation.primary.claims });
+  await expect(start().recordDeviceReading(source, { ...reading, measuredAt: unlinkedAt })).rejects.toThrow(/no active patient association/i);
+  await expect(start().recordDeviceReading({ ...source, tenantId: example.wearableUuid }, reading)).rejects.toThrow(/provider/i);
+  await expect(start().recordDeviceReading({ ...source, issuer: target.reference }, reading)).rejects.toThrow(/provider/i);
   registered = false;
-  await expect(start().projectDeviceReading(source, reading)).rejects.toThrow(/unavailable/i);
+  await expect(start().recordDeviceReading(source, reading)).rejects.toThrow(/unavailable/i);
   registered = true;
 
   const firstAttempt = { ...intent, id: example.organizationScopedResources.serviceUuid };

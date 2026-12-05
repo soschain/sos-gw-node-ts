@@ -1,17 +1,20 @@
 // Flow contract: (1) connect two clients to a loopback-only Firestore emulator with a synthetic project;
 // (2) race two already-authorized patients for one provider's device; (3) retrieve the winner through
-// the protected patient index using a fresh adapter; (4) disassociate and check the closed window survives.
+// the protected patient index using a fresh adapter; (4) disassociate and verify the closed window;
+// (5) race retries of a composite reading and recover one encrypted Observation from a fresh adapter.
 // The test uses only its own collection and exercises storage after authorization.
 import { createHmac, randomUUID } from 'node:crypto';
 import { jest } from '@jest/globals';
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { IssueType } from 'fhir-data-utils-ts';
+import { IssueType, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts';
+import { normalizeVitalSignDeviceBatch, ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { createPatientDeviceAssociationFirestoreRecords } from '../../../../adapters/patient-device-association-records';
 import { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceAssociationVault } from '../../../../services/PatientDeviceAssociationVault';
+import { patientDeviceObservationSection, recordPatientDeviceObservation } from '../../../../services/PatientDeviceObservationVault';
 
 jest.setTimeout(30_000);
 const host = process.env.FIRESTORE_EMULATOR_HOST ?? '';
@@ -29,30 +32,31 @@ function connect(): Firestore {
   return getFirestore(app);
 }
 
-it('atomically hands over a device and retains the measurement window across Firestore clients', async () => {
+it('shares a device handover and an encrypted composite reading across Firestore clients', async () => {
   const first = connect();
   const sealed = new Map<string, unknown>();
   const hash = (value: string, scope: string) => createHmac('sha256', scope).update(value).digest('base64url');
   const start = Date.parse(example.organizationScopedResources.slotStart);
   let now = start;
-  const directory = (db: Firestore) => new PatientDeviceAssociationDirectory(createPatientDeviceAssociationVault(
-    createPatientDeviceAssociationFirestoreRecords(db, collection), {
-      vaultId: example.tenantId,
-      kms: {
-        getHmacBase64Url: async (value, scope) => hash(value, scope),
-        protectAttributesNameAndValue: async (values, scope) => values.map(({ name, value }) => ({
-          name: hash(name, scope), value: hash(String(value), scope),
-        })),
-        async protectConfidentialData({ content, ...record }, scope) {
-          const ciphertext = hash(JSON.stringify(content), scope);
-          sealed.set(ciphertext, content);
-          return { ...record, jwe: { ciphertext } };
-        },
-        async unprotectConfidentialData<T>(record: ConfidentialStorageDoc): Promise<T> {
-          return sealed.get(String(record.jwe?.ciphertext)) as T;
-        },
+  const protection: Parameters<typeof createPatientDeviceAssociationVault>[1] = {
+    vaultId: example.tenantId,
+    kms: {
+      getHmacBase64Url: async (value, scope) => hash(value, scope),
+      protectAttributesNameAndValue: async (values, scope) => values.map(({ name, value }) => ({
+        name: hash(name, scope), value: hash(String(value), scope),
+      })),
+      async protectConfidentialData({ content, ...record }, scope) {
+        const ciphertext = hash(JSON.stringify(content), scope);
+        sealed.set(ciphertext, content);
+        return { ...record, jwe: { ciphertext } };
       },
-    }), () => new Date(now));
+      async unprotectConfidentialData<T>(record: ConfidentialStorageDoc): Promise<T> {
+        return sealed.get(String(record.jwe?.ciphertext)) as T;
+      },
+    },
+  };
+  const directory = (db: Firestore) => new PatientDeviceAssociationDirectory(createPatientDeviceAssociationVault(
+    createPatientDeviceAssociationFirestoreRecords(db, collection), protection), () => new Date(now));
 
   try {
     const deviceReference = `urn:uuid:${example.wearableUuid}`;
@@ -77,6 +81,27 @@ it('atomically hands over a device and retains the measurement window across Fir
     await expect(next.listActive(winner.target)).resolves.toEqual([]);
     await expect(next.associationAt(deviceReference, new Date(now).toISOString())).resolves.toBeUndefined();
     await expect(next.associationAt(deviceReference, new Date(start).toISOString())).resolves.toEqual(closed);
+
+    const subjectReference = `Patient/${example.resourceUuid}`;
+    const [observation] = normalizeVitalSignDeviceBatch({
+      subjectReference, deviceReference: `Device/${example.wearableUuid}`,
+      readings: [{ kind: 'blood-pressure', entryId: example.resourceUuid, measuredAt: new Date(start).toISOString(), systolic: 120, diastolic: 80 }],
+    });
+    const observations = (db: Firestore) => createPatientDeviceAssociationFirestoreRecords(db, collection, patientDeviceObservationSection);
+    await Promise.all([
+      recordPatientDeviceObservation(observations(first), protection, observation),
+      recordPatientDeviceObservation(observations(connect()), protection, observation),
+    ]);
+    const [index] = await protection.kms.protectAttributesNameAndValue([
+      { name: ObservationClaim.Subject, value: subjectReference, type: 'string' },
+    ], protection.vaultId);
+    const matches = await observations(connect()).find(index);
+    expect(matches).toHaveLength(1);
+    expect(matches[0].content).toBeUndefined();
+    const { claims } = await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(matches[0], protection.vaultId);
+    expect(projectVitalSignObservationR4(buildFlatClaimResourceEntry({
+      entryId: observation.primary.entryId, resourceType: observation.primary.resourceType, claims,
+    }))).toEqual(projectVitalSignObservationR4(observation));
   } finally {
     await first.recursiveDelete(first.collection(collection));
     await Promise.all(applications.map(app => deleteApp(app)));

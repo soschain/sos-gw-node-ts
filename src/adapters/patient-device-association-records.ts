@@ -8,8 +8,9 @@ import { getEnvSectionId } from '../utils/section-env';
 export function createPatientDeviceAssociationMemoryRecords(
   repository: VaultMemRepository,
   collection: string,
+  sectionName = patientDeviceAssociationSection,
 ): PatientDeviceAssociationRecords {
-  const section = getEnvSectionId(patientDeviceAssociationSection);
+  const section = getEnvSectionId(sectionName);
   const read = (id: string) => repository.get<ConfidentialStorageDoc>(collection, id, section);
   return {
     read,
@@ -21,7 +22,7 @@ export function createPatientDeviceAssociationMemoryRecords(
     transact(id, operation) {
       return repository.runExclusiveDocumentUpdate(collection, section, id, async () => operation(await read(id), async record => {
         if (!await repository.put(collection, [record], section)) {
-          throw new Error('The device association could not be saved.');
+          throw new Error('The patient device record could not be saved.');
         }
       }));
     },
@@ -32,8 +33,9 @@ export function createPatientDeviceAssociationMemoryRecords(
 export function createPatientDeviceAssociationFirestoreRecords(
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>,
   collection: string,
+  sectionName = patientDeviceAssociationSection,
 ): PatientDeviceAssociationRecords {
-  const sectionId = getEnvSectionId(patientDeviceAssociationSection);
+  const sectionId = getEnvSectionId(sectionName);
   const section = firestore.collection(collection).doc(sectionId);
   const records = section.collection('documents');
   return {
