@@ -1,9 +1,10 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
-// Local Gateway composition resolves the physical vault, shares assignments across presenters, and admits one concurrent assignment across runtimes.
+// The provider vault shares assignments across presenters and runtime instances, admits one concurrent assignment, and attributes late device readings to the patient at capture time.
 import { createHmac } from 'node:crypto';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patient-device-association-runtime';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
@@ -20,10 +21,20 @@ it.each([
   const physicalCollection = example.demoOrganizationUuids.animalCare;
   const reference = `urn:uuid:${example.wearableUuid}`;
   const presenter = { tenantId: example.tenantId, jurisdiction: 'CA-BC', sector: example.sector, subjectDid: target.reference };
+  const measuredAt = example.organizationScopedResources.slotStart;
+  const unlinkedAt = example.organizationScopedResources.slotEnd;
+  let now: string = measuredAt;
+  let registered = true;
+  const patientReference = `Patient/${example.resourceUuid}`;
+  const { subjectDid: _subjectDid, ...provider } = presenter;
+  const source = { ...provider, issuer: example.didWeb, reference, permittedKinds: ['temperature'] as const };
+  const reading = { kind: 'temperature' as const, entryId: example.resourceUuid, measuredAt, value: 38 };
   const start = () => createPatientDeviceAssociationRuntime({
     storage: { kind: 'memory', repository: vaultRepository },
     resolveCollection: async vaultId => vaultId === logicalVaultId ? physicalCollection : undefined,
-    clock: () => new Date(example.organizationScopedResources.slotStart),
+    clock: () => new Date(now),
+    resolvePatientReference: async ({ vaultId, subjectDid, kind }) =>
+      vaultId === logicalVaultId && subjectDid === target.reference && kind === target.kind ? patientReference : undefined,
     kms: {
       getHmacBase64Url: async (value, scope) => hash(value, scope),
       protectAttributesNameAndValue: async (values, scope) => values.map(({ name, value }) => ({
@@ -39,7 +50,8 @@ it.each([
       },
     },
     authorization: {
-      resolveTenant: async () => ({ issuer: example.didWeb, vaultId: logicalVaultId }),
+      resolveTenant: async route => route.tenantId === provider.tenantId && route.sector === provider.sector
+        && route.jurisdiction === provider.jurisdiction ? { issuer: example.didWeb, vaultId: logicalVaultId } : undefined,
       async verify(bearer) {
         return {
           iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:${bearer}`, client_id: example.resourceUuid,
@@ -52,7 +64,7 @@ it.each([
       verifyController: async () => target,
       verifyProfessional: async () => target,
     },
-    listDevices: async () => [{ reference }],
+    listDevices: async () => registered ? [{ reference }] : [],
   });
   const personal = { ...presenter, bearer: 'personal' };
   const professional = { ...presenter, bearer: 'professional' };
@@ -65,8 +77,21 @@ it.each([
   await expect(start().listAvailable(professional)).resolves.toEqual([]);
   await expect(vaultRepository.getAllSections(logicalVaultId)).resolves.toEqual([]);
   await expect(vaultRepository.getAllSections(physicalCollection)).resolves.toHaveLength(1);
+  now = unlinkedAt;
   await commands.disassociate(professional, intent);
   await expect(start().list(personal)).resolves.toEqual([]);
+  const { observation } = await start().projectDeviceReading(source, reading);
+  expect(observation.primary.claims).toMatchObject({
+    [ObservationClaim.Subject]: patientReference,
+    [ObservationClaim.Device]: `Device/${example.wearableUuid}`,
+    [ObservationClaim.EffectiveDateTime]: new Date(measuredAt).toISOString(),
+  });
+  await expect(start().projectDeviceReading(source, { ...reading, measuredAt: unlinkedAt })).rejects.toThrow(/no active patient association/i);
+  await expect(start().projectDeviceReading({ ...source, tenantId: example.wearableUuid }, reading)).rejects.toThrow(/provider/i);
+  await expect(start().projectDeviceReading({ ...source, issuer: target.reference }, reading)).rejects.toThrow(/provider/i);
+  registered = false;
+  await expect(start().projectDeviceReading(source, reading)).rejects.toThrow(/unavailable/i);
+  registered = true;
 
   const firstAttempt = { ...intent, id: example.organizationScopedResources.serviceUuid };
   const secondAttempt = { ...intent, id: example.wearableUuid };

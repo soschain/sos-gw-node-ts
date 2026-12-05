@@ -615,6 +615,10 @@ async function startServer(options?: StartServerOptions) {
     storage: patientDeviceStorage,
     kms: kmsService,
     resolveCollection: vaultId => tenantManager.getCollectionName(vaultId),
+    async resolvePatientReference({ vaultId, subjectDid, kind }) {
+      const patient = await resolvePatient({ vaultId, subjectDid });
+      return patient?.target.kind === kind ? patient.patientReference : undefined;
+    },
     listDevices: deviceCatalog,
     authorization: {
       resolveTenant: resolveSmartTenant,
@@ -844,7 +848,10 @@ async function startServer(options?: StartServerOptions) {
     return shutdownPromise;
   };
 
-  return { app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter, credentialLedgerAdapter, kmsService, shutdown };
+  return {
+    app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter,
+    credentialLedgerAdapter, kmsService, projectPatientDeviceReading: patientDeviceAssociations?.projectDeviceReading, shutdown,
+  };
 }
 
 export { startServer, resetServerConfig };

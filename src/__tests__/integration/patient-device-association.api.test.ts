@@ -3,7 +3,7 @@
 // 2. Associate a registered device to the authorized patient.
 // 3. Read the same persisted association as Professional and close it.
 // 4. Read the updated list as Personal. A foreign or anonymous presenter cannot read or mutate the patient record.
-// 5. Boot the ordinary Gateway with an operator inventory and require authentication on the mounted route.
+// 5. Boot the ordinary Gateway with an operator inventory, require authentication on the mounted route, and reject projection for an unregistered provider.
 // 6. Show available units only to a presenter with association permission for the patient.
 //    Once a unit is associated, its previous availability reveals no other patient.
 import express from 'express';
@@ -115,6 +115,13 @@ it('mounts the authenticated device routes during ordinary Gateway startup with 
     await api.get(path).query({ subjectDid: body.subjectDid, available: 'true' }).expect(401);
     await api.put(path).send(body).expect(401);
     await api.delete(path).send(body).expect(401);
+    expect(runtime.projectPatientDeviceReading).toBeDefined();
+    await expect(runtime.projectPatientDeviceReading!({
+      issuer: example.didWeb, tenantId: example.tenantId, jurisdiction: 'CA-BC', sector: 'health-care',
+      reference: body.deviceReference, permittedKinds: ['temperature'],
+    }, {
+      entryId: example.resourceUuid, kind: 'temperature', measuredAt: example.organizationScopedResources.slotStart, value: 38,
+    })).rejects.toThrow(/not authorized for this provider/i);
   } finally {
     await runtime?.shutdown();
     if (previous === undefined) delete process.env.PATIENT_DEVICE_CATALOG_JSON;

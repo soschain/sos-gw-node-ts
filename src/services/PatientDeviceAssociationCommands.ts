@@ -12,7 +12,7 @@ export type PatientDeviceChoice = Readonly<{ reference: string; name?: string; t
 type Options = Readonly<{
   authorize: Authorize;
   selectDirectory(vaultId: string): Promise<PatientDeviceAssociationDirectory>;
-  listDevices(presenter: Presenter): Promise<readonly PatientDeviceChoice[]>;
+  listDevices(provider: Pick<Presenter, 'issuer' | 'target'>): Promise<readonly PatientDeviceChoice[]>;
 }>;
 
 /** The controller and workforce adapters share these commands and the patient provider's directory. */
