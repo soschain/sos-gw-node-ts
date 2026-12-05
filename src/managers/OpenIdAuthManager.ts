@@ -617,10 +617,12 @@ export class OpenIdAuthManager implements IJobProcessor {
     const rules = await this.vaultRepository.getContainersInSection<any>(vaultId, getIndividualSectionId(subject, 'rules'));
     const activeRules = rules.filter(rule => getClaimValue(rule, ClaimConsent.status) === ConsentStatuses.Active && this.isRuleTimeActive(rule));
     const requestedPermissions = this.parseRequestedScopePermissions(request.tokenScope);
-    const professionalWrite = identity?.acr === professionalAssurance
-      && requestedPermissions.some(permission => permission.operations.some(operation => ['c', 'u', 'd'].includes(operation)));
+    const professionalActionScope = identity?.acr === professionalAssurance
+      && requestedPermissions.some(permission =>
+        (permission.resourceType === ResourceTypesFhirR4.Observation && permission.filters.device?.length)
+        || permission.operations.some(operation => ['c', 'u', 'd'].includes(operation)));
     const jurisdiction = request.tokenIssuer.split(':').find(value => value.startsWith('cds-'))?.slice(4) || '';
-    if (identity && !professionalWrite) {
+    if (identity && !professionalActionScope) {
       const projection = deriveGrantedSmartScopes(activeRules as ConsentRule[], { requestedScopes: request.tokenScope,
         actor: { actorKind: identity.acr === 'urn:antifraud:acr:openid4vp:individual' ? 'related-person' : 'professional',
           did: identity.actorDid, aliases: Array.from(identity.sameAs || []), email: identity.email, phone: identity.phone,
@@ -632,7 +634,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       if (projection.decision !== 'granted' || !request.consentIdentifiers.every(id => ids.has(id))) throw new ManagerError('Current consent does not authorize the complete token scope.', IssueType.Forbidden);
       return;
     }
-    // Recheck professional writes using the same action-aware evaluator used when issuing the token.
+    // Recheck device observations and writes using the same action-aware evaluator used when issuing the token.
     const evaluation = this.evaluateRequestedConsent({
       rules: activeRules,
       subject,

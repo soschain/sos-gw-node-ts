@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Revalidate professional device-reading SMART grants against the current observation consent for the selected patient and device.
+
 - Run the local image proof against the explicitly selected Fabric tools container for an isolated ledger.
 - Reject concurrent duplicate patient device assignments across Gateway adapters sharing the same in-memory vault.
 - Resolve Observation patient and device claims from the provider's saved assignment history for trusted in-process reading sources.
