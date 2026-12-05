@@ -34,7 +34,13 @@ if (!isTestEnv && (
 import { Worker } from './worker';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
-import type { createPatientDeviceAssociationCommands } from './services/PatientDeviceAssociationCommands';
+import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-device-association-runtime';
+import { createPatientDeviceAssociationSubjectResolver } from './bootstrap/patient-device-association-subject';
+import { professionalAssurance } from './services/LedgerPresentationVerifier';
+import { loadRegisteredIndividualMemberAuthority } from './services/registered-individual-member-authority';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { normalizeConsentActorRole } from './utils/consent';
+import { VaultMemRepository } from './database/repositories/vault/vault.mem.repository';
 import { getTenantVaultId } from './utils/tenant';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
@@ -143,9 +149,8 @@ interface StartServerOptions {
   /** A trusted composition supplies the selected provider and current publication and incident grants. */
   incidentDevices?: (storage: Pick<Awaited<ReturnType<typeof buildInfrastructure>>, 'vaultRepository' | 'kmsService'>) =>
     RegionalIncidentDeviceAuthorization;
-  /** Trusted composition selects the provider inventory and current patient authority. */
-  patientDeviceAssociations?: (storage: Pick<Awaited<ReturnType<typeof buildInfrastructure>>, 'vaultRepository' | 'kmsService'>) =>
-    ReturnType<typeof createPatientDeviceAssociationCommands>;
+  /** The host supplies its trusted inventory of devices available for patient association. */
+  patientDeviceCatalog?: Parameters<typeof createPatientDeviceAssociationRuntime>[0]['deviceIsAvailable'];
   /** Trusted composition supplies approved evidence and the managed document signer. */
   proofOfAge?: Readonly<{
     configurationId: string;
@@ -553,6 +558,16 @@ async function startServer(options?: StartServerOptions) {
   });
   const incidentDeviceAuthorization = options?.incidentDevices?.({ vaultRepository, kmsService })
     ?? (configuredIncidentAuthority && { authority: configuredIncidentAuthority });
+  const resolveSmartTenant = async ({ tenantId, sector, jurisdiction }: { tenantId: string; sector: string; jurisdiction: string }) => {
+    const vaultId = getTenantVaultId(sector, tenantId);
+    if (!await tenantManager.isTenantOperational(vaultId)) return undefined;
+    const registeredJurisdiction = await tenantManager.getTenantJurisdiction(vaultId);
+    if (registeredJurisdiction?.toLowerCase() !== jurisdiction.toLowerCase()) return undefined;
+    const issuer = (await tenantManager.getDidDocument(vaultId))?.id;
+    return issuer ? { vaultId, issuer } : undefined;
+  };
+  const verifySmartAccess = async (bearer: string, vaultId: string) =>
+    (await appAuthManager.verifySmartAccessToken(bearer, { vaultId })).payload ?? {};
   const incidentDevices = incidentDeviceAuthorization && {
     ...createRegionalIncidentDeviceRuntime({
       ...incidentDeviceAuthorization,
@@ -566,21 +581,62 @@ async function startServer(options?: StartServerOptions) {
     }),
     authenticate: createIncidentDeviceSmartAuthentication({
       requireLedgerVerification: config.networkMode === 'test-network' || config.networkMode === 'network',
-      resolveTenant: async ({ tenantId, sector, jurisdiction }) => {
-        const vaultId = getTenantVaultId(sector, tenantId);
-        if (!await tenantManager.isTenantOperational(vaultId)) return undefined;
-        const registeredJurisdiction = await tenantManager.getTenantJurisdiction(vaultId);
-        if (registeredJurisdiction?.toLowerCase() !== jurisdiction.toLowerCase()) return undefined;
-        const issuer = (await tenantManager.getDidDocument(vaultId))?.id;
-        return issuer ? { vaultId, issuer } : undefined;
-      },
-      verify: async (bearer, vaultId) => (await appAuthManager.verifySmartAccessToken(bearer, { vaultId })).payload ?? {},
+      resolveTenant: resolveSmartTenant,
+      verify: verifySmartAccess,
       verifyCurrentReadConsent: async request => {
         await openIdAuthManager.verifyCurrentConsentContext(request);
         return true;
       },
     }),
   };
+  const deviceCatalog = options?.patientDeviceCatalog;
+  const patientDeviceStorage = deviceCatalog
+    ? config.dbProvider === 'firestore' ? { kind: 'firestore' as const, firestore: getFirestore() }
+      : vaultRepository instanceof VaultMemRepository ? { kind: 'memory' as const, repository: vaultRepository } : undefined
+    : undefined;
+  const resolvePatient = createPatientDeviceAssociationSubjectResolver({
+    repository: vaultRepository,
+    kms: kmsService,
+    async resolveProvider(vaultId) {
+      const collection = await tenantManager.getCollectionName(vaultId);
+      const issuer = (await tenantManager.getDidDocument(vaultId))?.id;
+      return collection && issuer ? { collection, issuer } : undefined;
+    },
+  });
+  const patientDeviceAssociations = deviceCatalog && patientDeviceStorage && createPatientDeviceAssociationRuntime({
+    storage: patientDeviceStorage,
+    kms: kmsService,
+    resolveCollection: vaultId => tenantManager.getCollectionName(vaultId),
+    deviceIsAvailable: deviceCatalog,
+    authorization: {
+      resolveTenant: resolveSmartTenant,
+      verify: verifySmartAccess,
+      async verifyController({ actorDid, clientId, vaultId, subjectDid }) {
+        const { profile, licence, role } = await loadRegisteredIndividualMemberAuthority({
+          holder: clientId, vaultId, kmsService, vaultRepository,
+        });
+        if (profile.actorDid !== actorDid || licence.authorizedSubjectDid !== subjectDid
+          || role !== normalizeConsentActorRole(HealthcareActorRoles.Controller, 'family')) return undefined;
+        return (await resolvePatient({ vaultId, subjectDid, licensedId: licence.subjectId }))?.target;
+      },
+      async verifyProfessional({ actorDid, clientId, vaultId, subjectDid, issuer, presentation, scope, purpose, consentIdentifiers }) {
+        const proof = await clearingHouseService.verifyVpToken({
+          tenantDid: issuer,
+          tenantVaultId: vaultId,
+          authenticatedClientId: clientId,
+          vpToken: presentation,
+          acrValues: [professionalAssurance],
+          tokenIssuer: issuer,
+          tokenSubject: actorDid,
+          tokenScope: scope,
+          tokenPurpose: purpose,
+          consentIdentifiers: [...consentIdentifiers],
+        });
+        if (proof.acr !== professionalAssurance || !proof.ledgerVerified) return undefined;
+        return (await resolvePatient({ vaultId, subjectDid }))?.target;
+      },
+    },
+  });
   const apiRouter = createApiRouter(
     queueAdapter,
     tenantManager,
@@ -598,7 +654,7 @@ async function startServer(options?: StartServerOptions) {
     tenantPresentationVerificationManager,
     config.hostLegacyPublicUrls,
     incidentDevices,
-    options?.patientDeviceAssociations?.({ vaultRepository, kmsService }),
+    patientDeviceAssociations,
   );
   const networkRouter = createNetworkRouter(queueAdapter, kmsService);
   const fhirRouter = createFhirRouter(queueAdapter, authManager);

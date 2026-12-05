@@ -3,6 +3,7 @@
 import { jest } from '@jest/globals';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import {
   individualMemberAssurance, registeredIndividualControllerMethods,
 } from '../../../services/registered-individual-member-authority';
@@ -20,6 +21,8 @@ const request = {
 const verified = {
   iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:professional`,
   client_id: example.resourceUuid, scope: scopeFor('cru'), ledger_verified: true,
+  acr: professionalAssurance,
+  vp_token: 'synthetic-professional-presentation',
   consent_ids: [example.organizationScopedResources.serviceUuid],
 };
 
@@ -39,6 +42,7 @@ it('requires a currently authorized professional for the precise patient, sectio
   await expect(authorize(request)).resolves.toMatchObject({ target, actorDid: verified.sub });
   expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({
     subjectDid, clientId: verified.client_id, consentIdentifiers: verified.consent_ids,
+    presentation: verified.vp_token,
   }));
   expect(verifyController).not.toHaveBeenCalled();
   verifyProfessional.mockResolvedValueOnce(undefined);
@@ -48,6 +52,9 @@ it('requires a currently authorized professional for the precise patient, sectio
     { scope: scopeFor('c', example.subjectCardProviders.animalIndexDid) },
     { emergency: true },
     { ledger_verified: false },
+    { acr: individualMemberAssurance },
+    { acr: undefined },
+    { vp_token: undefined },
     { consent_ids: [] },
   ]) {
     verify.mockResolvedValueOnce({ ...verified, ...denial });

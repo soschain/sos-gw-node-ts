@@ -1,4 +1,5 @@
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
+import { professionalAssurance } from './LedgerPresentationVerifier';
 import type { PatientDeviceAssociation } from './PatientDeviceAssociationDirectory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
 
@@ -14,6 +15,7 @@ type ActorEvidence = TenantRoute & Readonly<{
 }>;
 type ProfessionalEvidence = ActorEvidence & Readonly<{
   issuer: string;
+  presentation: string;
   scope: string;
   purpose?: string;
   consentIdentifiers: readonly string[];
@@ -65,11 +67,13 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
       const target = await options.verifyController(evidence);
       return target?.reference === subjectDid ? { ...evidence, target } : undefined;
     }
-    if (claims.ledger_verified !== true || !Array.isArray(consentIdentifiers) || !consentIdentifiers.length
+    const presentation = claims.vp_token;
+    if (acr !== professionalAssurance || claims.ledger_verified !== true || typeof presentation !== 'string'
+      || !presentation || !Array.isArray(consentIdentifiers) || !consentIdentifiers.length
       || !consentIdentifiers.every(id => typeof id === 'string' && id.trim())) return undefined;
     const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
     const target = await options.verifyProfessional({
-      ...evidence, issuer: tenant.issuer, scope, purpose, consentIdentifiers,
+      ...evidence, issuer: tenant.issuer, presentation, scope, purpose, consentIdentifiers,
     });
     return target?.reference === subjectDid ? { ...evidence, target } : undefined;
   };

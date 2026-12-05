@@ -18,7 +18,7 @@ export type VerifiedPresentationIdentity = {
   email?: string; phone?: string; sameAs?: readonly string[];
 };
 
-const professionalAssurance = 'urn:antifraud:acr:openid4vp:employee';
+export const professionalAssurance = 'urn:antifraud:acr:openid4vp:employee';
 const individualAssurance = 'urn:antifraud:acr:openid4vp:individual';
 const walletAuthorizationLifetime = 600;
 
