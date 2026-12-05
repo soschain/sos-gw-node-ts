@@ -162,6 +162,23 @@ the responsibilities of each layer and the
 for the difference between a readiness check and an accepted portal
 journey with ledger readback.
 
+### Patient device assignments
+
+The patient's provider stores the assignment history for human and veterinary
+care. A registered controller or a professional with current patient consent
+can list, associate or disassociate a device. The professional's Medical
+Devices scope must include the action and the exact patient. A device can
+have one active patient assignment within its provider. Disassociation
+closes the assignment and preserves its history.
+
+The Gateway loads its available inventory from `PATIENT_DEVICE_CATALOG_JSON`.
+Each registration supplies the provider DID as `issuer`, the device as a
+`urn:uuid` `reference`, and `patientKinds` containing `person`, `animal`,
+or both. It can also supply a `name` and a coded `type` as a
+`system|code` value. The deployed OpenAPI describes the list, catalogue,
+association and disassociation requests under
+`DeviceUseStatement/_association`.
+
 ## Documentation
 
 Start with [the documentation index](docs/README.md):
