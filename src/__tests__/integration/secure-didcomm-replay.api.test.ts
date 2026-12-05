@@ -6,6 +6,7 @@ import request from 'supertest';
 import {decodeJwt,importJWK,jwtVerify} from 'jose';
 import {randomUUID} from 'node:crypto';
 import {CryptographyService,Content,type MlkemPrivateJwk} from 'antifraud-data-utils-ts/cryptography';
+import {SchemaOrgOrganizationClaim} from 'antifraud-data-utils-ts/schema-org-claims';
 import {REPOSITORY_SAFE_EXAMPLES as e} from 'sos-data-utils-ts/repository-privacy';
 import {DataspaceSectors} from 'sos-data-utils-ts/dataspace-sectors';
 import {BundleTypes} from 'sos-data-utils-ts/bundle-contract';
@@ -37,7 +38,7 @@ import {createPatientDeviceAssociationVault} from '../../services/PatientDeviceA
 import {patientDeviceObservationSection,readPatientDeviceObservations} from '../../services/PatientDeviceObservationVault';
 import {getIndividualSectionId} from '../../utils/individual-sections';
 import {Worker} from '../../worker';
-import {GatewayClaim} from '../../shared/gateway-claim-contract';
+import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
 const original=process.env;
 const vaultId=getTenantVaultId(DataspaceSectors.HealthCare,e.tenantId);
 const route=`/${e.tenantId}/cds-es/v1/health-care/digitaltwin/org.hl7.fhir.api/Composition/_search`;
@@ -65,13 +66,26 @@ beforeEach(async()=>{
  app=express();app.use(express.json());app.use(express.urlencoded({extended:true}));app.use(createApiRouter(queue,tenants as any,kms,store,vault,crypto,e.httpsBaseUrl,auth as any,new ReplayProtectionStoreMem()));
 });
 
-it('reads back one encrypted observation after processing a registered signed device collection', async () => {
+it.each([
+  { sector: DataspaceSectors.HealthCare, jurisdiction: 'es', kind: 'person' },
+  { sector: DataspaceSectors.AnimalCare, jurisdiction: 'ca-bc', kind: AnimalIndividualRegistration.SubjectKind },
+] as const)('reads back one encrypted observation from a signed $sector device collection', async ({ sector, jurisdiction, kind }) => {
   const format = 'org.hl7.fhir.api';
   const section = 'individual';
-  const sector = DataspaceSectors.HealthCare;
-  const jurisdiction = 'es';
+  const vaultId = getTenantVaultId(sector, e.tenantId);
+  const providerDid = `${e.didWeb}:${sector}`;
+  if (sector === DataspaceSectors.AnimalCare) await kms.provisionKeys(vaultId);
+  const communicationKey = await kms.getPublicVerificationKey(vaultId, 'ML-DSA-44', 'comm_sig');
+  const encryptionKey = await kms.getPublicEncryptionKey(vaultId);
+  const communicationKid = communicationKey?.kid;
+  if (!communicationKey || !communicationKid || !encryptionKey) throw new Error('Missing fixture Gateway keys');
+  const publisher = await kms.protectConfidentialData({
+    id: clientId, status: 'active', sequence: 0,
+    content: { clientId, actorDid: e.didWeb, jwks: { keys: [communicationKey, senderEncryptionKeyPublic()] } },
+  }, vaultId);
+  await vault.put(vaultId, [publisher], getEnvSectionId('device-profiles'));
   const secureIdTypeIndividual = SecureIdTypesIndividual.Uuid;
-  const subjectDid = buildIndividualDidWeb({ providerDidWeb: e.didWeb, secureIdTypeIndividual,
+  const subjectDid = buildIndividualDidWeb({ providerDidWeb: providerDid, secureIdTypeIndividual,
     secureIdValueIndividual: buildSecureIdValueIndividual({ secureIdTypeIndividual, privateIdValueIndividual: e.resourceUuid }),
   });
   const patientReference = `Patient/${e.resourceUuid}`;
@@ -81,26 +95,32 @@ it('reads back one encrypted observation after processing a registered signed de
   const storage = { kind: 'memory' as const, repository: vault };
   const protection = { kms, vaultId };
   const registeredPatient = await kms.protectConfidentialData({
-    id: e.resourceUuid, status: 'active', sequence: 0, content: { claims: { [GatewayClaim.OrganizationDid]: subjectDid } },
+    id: e.resourceUuid, status: 'active', sequence: 0, content: { claims: {
+      [GatewayClaim.OrganizationDid]: subjectDid,
+      ...(kind === AnimalIndividualRegistration.SubjectKind && { [SchemaOrgOrganizationClaim.AdditionalType]: kind }),
+    } },
   }, vaultId);
   await vault.put(vaultId, [registeredPatient], getEnvSectionId(section));
   const resolvePatient = createPatientDeviceAssociationSubjectResolver({ repository: vault, kms,
-    resolveProvider: async id => id === vaultId ? { collection: vaultId, issuer: e.didWeb } : undefined,
+    resolveProvider: async id => id === vaultId ? { collection: vaultId, issuer: providerDid } : undefined,
   });
   const directory = new PatientDeviceAssociationDirectory(createPatientDeviceAssociationVault(
     createPatientDeviceAssociationMemoryRecords(vault, vaultId), protection,
   ), () => time);
-  await directory.associate({ id: e.resourceUuid, deviceReference: reference, target: { kind: 'person', reference: subjectDid } });
+  await directory.associate({ id: e.resourceUuid, deviceReference: reference, target: { kind, reference: subjectDid } });
 
   const runtime = createPatientDeviceAssociationRuntime({
     storage, kms, clock: () => time,
     resolveCollection: async id => id === vaultId ? vaultId : undefined,
-    resolvePatientReference: async input => (await resolvePatient(input))?.patientReference,
+    async resolvePatientReference(input) {
+      const patient = await resolvePatient(input);
+      return patient?.target.kind === input.kind ? patient.patientReference : undefined;
+    },
     listDevices: async () => [{ reference }],
-    isObservationSender: input => input.issuer === e.didWeb && input.reference === reference && input.senderDid === e.didWeb,
+    isObservationSender: input => input.issuer === providerDid && input.reference === reference && input.senderDid === e.didWeb,
     authorization: {
       resolveTenant: async input => input.tenantId === e.tenantId && input.sector === sector && input.jurisdiction === jurisdiction
-        ? { issuer: e.didWeb, vaultId } : undefined,
+        ? { issuer: providerDid, vaultId } : undefined,
       verify: async () => ({}), verifyController: async () => undefined, verifyProfessional: async () => undefined,
     },
   });
@@ -109,7 +129,7 @@ it('reads back one encrypted observation after processing a registered signed de
     actions: ['_batch', '_batch-response'], selector: { sector, section, format },
   }];
   const tenants = {
-    tenantExists: async () => true, getTenantDid: async () => e.didWeb,
+    tenantExists: async () => true, getTenantDid: async () => providerDid,
     getCollectionName: async () => vaultId, getDidServiceConfig: async () => services,
     getTenant: async () => ({ status: 'active', authorizationStatus: 'active', didConfig: { service: services } }),
   };
@@ -149,17 +169,17 @@ it('reads back one encrypted observation after processing a registered signed de
       const signed = await kms.createCompactJws({
         iss: e.didWeb, aud: e.httpsBaseUrl, thid, jti: randomUUID(), client_id: clientId,
         type: 'application/didcomm-plain+json', body: communicationBody(attachment),
-      }, signingKey.kid, vaultId, 'comm_sig');
+      }, communicationKid, vaultId, 'comm_sig');
       const encrypted = await crypto.encryptJweToCompact(signed, {
         cty: 'JWS', skid: senderEncryptionKey.kid, jwk: senderEncryptionKeyPublic(),
-      }, senderEncryptionKey, await kms.getPublicEncryptionKey(vaultId) as any);
+      }, senderEncryptionKey, encryptionKey);
       await request(server).post(endpoint).set('Authorization', `Bearer ${bearer}`).type('form').send({ request: encrypted }).expect(202);
       await transportQueue.waitForEmptyQueue();
       const receipt = responseStore.get(thid);
       expect(receipt).toMatchObject({ status: 'COMPLETED', vaultId });
       const { decryptedBytes } = await crypto.decryptJwe(receipt!.result, senderEncryptionKey);
       const signedReply = Buffer.from(decryptedBytes).toString('utf8');
-      await expect(crypto.verifyJws(signedReply, signingKey)).resolves.toBe(true);
+      await expect(crypto.verifyJws(signedReply, communicationKey)).resolves.toBe(true);
       expect(decodeJwt(signedReply).body).toMatchObject({ data: [{ response: { status } }] });
     };
     await deliver({ ...collection, entry: [{ resource: {
