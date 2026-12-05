@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Build and run the Gateway image on Node.js 26.14.0. Run the local UI
+  verification on the current Node.js 26.x LTS release.
+
 - Clarify which local checks qualify a candidate for Staging and which
   authenticated Test Network results qualify it for Production promotion.
 

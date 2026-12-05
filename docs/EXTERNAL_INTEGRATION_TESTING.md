@@ -6,7 +6,7 @@ recorded. The local fixture runs outside the Gateway and uses synthetic data.
 
 ## Emergency dispatch fixture
 
-Run with Node.js 26.13.0. Provide an arbitrary local-only token.
+Run with Node.js 26.14.0. Provide an arbitrary local-only token.
 
 ```bash
 NENA_FIXTURE_TOKEN=local-testing-only node scripts/testing/nena-incident-fixture.mjs

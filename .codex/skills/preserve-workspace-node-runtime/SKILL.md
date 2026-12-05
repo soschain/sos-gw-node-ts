@@ -6,16 +6,15 @@ description: Preserve the approved Node.js 26 workspace runtime and SOS-GW isola
 # Preserve Workspace Node Runtime
 
 This repository extends the canonical workspace
-`preserve-workspace-node-runtime` contract. The approved global runtime is
-Node.js `26.13.0`; the sections below retain SOS-GW-specific isolation,
-dependency and release constraints.
+`preserve-workspace-node-runtime` contract. Use the latest Node.js 26.x LTS release.
+The sections below retain SOS-GW-specific isolation, dependency and release
+constraints.
 
 ## Keep Node 26 active
 
 1. Run `node --version` before the first install, build, test, service, E2E,
    Playwright, release or deployment command and record it with the evidence.
-2. Use the workspace's active Node 26 runtime. The current approved runtime is
-   Node `26.13.0`.
+2. Use the workspace's active Node 26 runtime. Update to the latest 26.x LTS patch before release.
 3. Keep the same Node executable and version for every retry and every process
    spawned by that gate.
 

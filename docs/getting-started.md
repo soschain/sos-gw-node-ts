@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 24
+- Latest Node.js 26.x LTS release
 - npm
 - Docker only for container or optional local infrastructure workflows
 

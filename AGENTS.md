@@ -84,7 +84,7 @@ Primary references:
 
 All Node/npm gates follow the repository
 [`preserve-workspace-node-runtime` skill](.codex/skills/preserve-workspace-node-runtime/SKILL.md),
-which is compatible with the canonical workspace Node.js 26.13.0 contract.
+which is compatible with the workspace policy of using the latest Node.js 26.x LTS release.
 
 ## Scope Governance
 1. Keep core GW scope explicit and testable.

@@ -184,7 +184,7 @@ its interactive API documentation under `/api-docs`.
 
 Requirements:
 
-- Node.js 24 or 26
+- Latest Node.js 26.x LTS release
 - npm with lockfile support
 
 ```bash
