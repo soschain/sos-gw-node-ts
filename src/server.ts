@@ -34,6 +34,7 @@ if (!isTestEnv && (
 import { Worker } from './worker';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
+import type { createPatientDeviceAssociationCommands } from './services/PatientDeviceAssociationCommands';
 import { getTenantVaultId } from './utils/tenant';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
@@ -142,6 +143,9 @@ interface StartServerOptions {
   /** A trusted composition supplies the selected provider and current publication and incident grants. */
   incidentDevices?: (storage: Pick<Awaited<ReturnType<typeof buildInfrastructure>>, 'vaultRepository' | 'kmsService'>) =>
     RegionalIncidentDeviceAuthorization;
+  /** Trusted composition selects the provider inventory and current patient authority. */
+  patientDeviceAssociations?: (storage: Pick<Awaited<ReturnType<typeof buildInfrastructure>>, 'vaultRepository' | 'kmsService'>) =>
+    ReturnType<typeof createPatientDeviceAssociationCommands>;
   /** Trusted composition supplies approved evidence and the managed document signer. */
   proofOfAge?: Readonly<{
     configurationId: string;
@@ -594,6 +598,7 @@ async function startServer(options?: StartServerOptions) {
     tenantPresentationVerificationManager,
     config.hostLegacyPublicUrls,
     incidentDevices,
+    options?.patientDeviceAssociations?.({ vaultRepository, kmsService }),
   );
   const networkRouter = createNetworkRouter(queueAdapter, kmsService);
   const fhirRouter = createFhirRouter(queueAdapter, authManager);

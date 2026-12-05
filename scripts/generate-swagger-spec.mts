@@ -111,6 +111,8 @@ if (swaggerDefinition.components.examples.TokenExchangePollRequest) {
 swaggerDefinition.components.examples.AsyncPollPending.value = examples.ASYNC_POLL_PENDING_RESPONSE;
 swaggerDefinition.components.examples.AsyncPollSecureResponse.value = examples.ASYNC_POLL_SECURE_RESPONSE_FORM;
 
+swaggerDefinition.components.examples.PatientDeviceAssociation = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE };
+
 const swaggerSpec = swaggerJSDoc({
   swaggerDefinition,
   apis: options.apis,

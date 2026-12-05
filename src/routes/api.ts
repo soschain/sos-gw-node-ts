@@ -60,6 +60,8 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
 import { DemoWorkspaceCardDirectory } from '../services/demo/DemoWorkspaceCardDirectory';
 import { createIncidentDeviceRouter, type IncidentDeviceHttpRuntime } from './incident-device';
+import { createPatientDeviceAssociationRouter } from './patient-device-association';
+import type { createPatientDeviceAssociationCommands } from '../services/PatientDeviceAssociationCommands';
 
 const FORWARDED_HEADER_SEPARATOR = ',';
 type SecurityMode = 'strict' | 'compat' | 'demo';
@@ -643,9 +645,11 @@ export function createApiRouter(
   tenantPresentationVerificationManager?: TenantPresentationVerificationManager,
   legacyPublicUrls: readonly string[] = [],
   incidentDevices?: IncidentDeviceHttpRuntime,
+  patientDeviceAssociations?: ReturnType<typeof createPatientDeviceAssociationCommands>,
 ): express.Router {
   const router = express.Router();
   if (incidentDevices) router.use(createIncidentDeviceRouter(incidentDevices));
+  if (patientDeviceAssociations) router.use(createPatientDeviceAssociationRouter(patientDeviceAssociations));
   const demoDirectory = new DemoWorkspaceCardDirectory(vaultRepository);
 
   router.post('/api/internal/demo/cards', async (req, res) => {

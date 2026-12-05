@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-05T10:15:41.160Z",
+    "x-profile-generated-at": "2026-12-05T19:23:18.388Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2361,6 +2361,13 @@
           "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
           "incidentId": "synthetic-incident"
         }
+      },
+      "PatientDeviceAssociation": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:example-tenant:human-index",
+          "associationId": "00000000-0000-4000-8000-000000000001",
+          "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
+        }
       }
     },
     "schemas": {
@@ -3097,6 +3104,42 @@
           }
         }
       }
+    },
+    "requestBodies": {
+      "PatientDeviceAssociationCommand": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "subjectDid",
+                "associationId",
+                "deviceReference"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "subjectDid": {
+                  "type": "string"
+                },
+                "associationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "deviceReference": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            },
+            "examples": {
+              "association": {
+                "$ref": "#/components/examples/PatientDeviceAssociation"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "paths": {
@@ -3369,6 +3412,128 @@
           }
         },
         "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/DeviceUseStatement/_association": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read the active clinical devices for the authorized patient",
+        "parameters": [
+          {
+            "name": "subjectDid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Claims-first DeviceUseStatement collection"
+          },
+          "400": {
+            "description": "Invalid query"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Patient access denied"
+          },
+          "503": {
+            "description": "Association service unavailable"
+          }
+        },
+        "x-profile": "core"
+      },
+      "put": {
+        "summary": "Associate a registered clinical device with the authorized patient",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/PatientDeviceAssociationCommand"
+        },
+        "responses": {
+          "200": {
+            "description": "Authoritative DeviceUseStatement"
+          },
+          "400": {
+            "description": "Invalid command"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Patient or device access denied"
+          },
+          "409": {
+            "description": "Device association conflict"
+          },
+          "415": {
+            "description": "Content type unsupported"
+          },
+          "503": {
+            "description": "Association service unavailable"
+          }
+        },
+        "x-profile": "core"
+      },
+      "delete": {
+        "summary": "End this patient device association and preserve its history",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/PatientDeviceAssociationCommand"
+        },
+        "responses": {
+          "200": {
+            "description": "Closed DeviceUseStatement"
+          },
+          "400": {
+            "description": "Invalid command"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Patient access denied"
+          },
+          "404": {
+            "description": "Association missing for the authorized patient"
+          },
+          "409": {
+            "description": "Device association conflict"
+          },
+          "415": {
+            "description": "Content type unsupported"
+          },
+          "503": {
+            "description": "Association service unavailable"
+          }
+        },
+        "x-profile": "core"
       }
     },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-capture": {

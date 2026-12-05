@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-03T21:01:23.061Z",
+    "x-profile-generated-at": "2026-12-05T19:23:18.362Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2172,6 +2172,13 @@
           "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
           "incidentId": "synthetic-incident"
         }
+      },
+      "PatientDeviceAssociation": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:example-tenant:human-index",
+          "associationId": "00000000-0000-4000-8000-000000000001",
+          "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
+        }
       }
     },
     "schemas": {
@@ -2905,6 +2912,42 @@
                 }
               }
             ]
+          }
+        }
+      }
+    },
+    "requestBodies": {
+      "PatientDeviceAssociationCommand": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "subjectDid",
+                "associationId",
+                "deviceReference"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "subjectDid": {
+                  "type": "string"
+                },
+                "associationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "deviceReference": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            },
+            "examples": {
+              "association": {
+                "$ref": "#/components/examples/PatientDeviceAssociation"
+              }
+            }
           }
         }
       }

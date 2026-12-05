@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Add the Gateway's provider-scoped patient device association service,
+  encrypted transactional storage and SMART authorization checks. Preserve
+  measurement attribution across a device handover. The service is internal
+  pending integration with the Personal and Professional endpoints.
+
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 
 - Encrypt queued jobs and polling responses in memory, and encrypt new polling

@@ -1,0 +1,71 @@
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// A signed controller and a consented professional can act on the same patient through their respective current authority.
+import { jest } from '@jest/globals';
+import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
+import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import {
+  individualMemberAssurance, registeredIndividualControllerMethods,
+} from '../../../services/registered-individual-member-authority';
+import { createPatientDeviceAssociationAuthorization } from '../../../services/PatientDeviceAssociationAuthorization';
+
+const subjectDid = example.subjectCardProviders.humanIndexDid;
+const target = { kind: 'person', reference: subjectDid } as const;
+const section = HealthcareCoreSections.MedicalDevices.attributeValue;
+const scopeFor = (actions: string, subject: string = subjectDid) =>
+  `organization/Composition.${actions}?${new URLSearchParams({ subject, section })}`;
+const request = {
+  tenantId: example.tenantId, jurisdiction: 'CA-BC', sector: 'health-care',
+  subjectDid, bearer: 'synthetic-signed-smart-token', operation: 'associate' as const,
+};
+const verified = {
+  iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:professional`,
+  client_id: example.resourceUuid, scope: scopeFor('cru'), ledger_verified: true,
+  consent_ids: [example.organizationScopedResources.serviceUuid],
+};
+
+function fixture() {
+  const verify = jest.fn<() => Promise<Record<string, unknown>>>().mockResolvedValue(verified);
+  const verifyProfessional = jest.fn<() => Promise<typeof target | undefined>>().mockResolvedValue(target);
+  const verifyController = jest.fn(async () => target);
+  const authorize = createPatientDeviceAssociationAuthorization({
+    resolveTenant: async () => ({ issuer: example.didWeb, vaultId: example.tenantId }),
+    verify, verifyProfessional, verifyController,
+  });
+  return { authorize, verify, verifyProfessional, verifyController };
+}
+
+it('requires a currently authorized professional for the precise patient, section and action', async () => {
+  const { authorize, verify, verifyProfessional, verifyController } = fixture();
+  await expect(authorize(request)).resolves.toMatchObject({ target, actorDid: verified.sub });
+  expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({
+    subjectDid, clientId: verified.client_id, consentIdentifiers: verified.consent_ids,
+  }));
+  expect(verifyController).not.toHaveBeenCalled();
+  verifyProfessional.mockResolvedValueOnce(undefined);
+  await expect(authorize(request)).resolves.toBeUndefined();
+  for (const denial of [
+    { scope: scopeFor('r') },
+    { scope: scopeFor('c', example.subjectCardProviders.animalIndexDid) },
+    { emergency: true },
+    { ledger_verified: false },
+    { consent_ids: [] },
+  ]) {
+    verify.mockResolvedValueOnce({ ...verified, ...denial });
+    await expect(authorize(request)).resolves.toBeUndefined();
+  }
+  expect(verifyProfessional).toHaveBeenCalledTimes(2);
+});
+
+it('uses registered controller authority for a Personal session and keeps it separate from professional Consent', async () => {
+  const { authorize, verify, verifyProfessional, verifyController } = fixture();
+  const controller = {
+    ...verified, sub: `${example.didWeb}:controller`, acr: individualMemberAssurance,
+    amr: [...registeredIndividualControllerMethods], ledger_verified: false, consent_ids: [],
+  };
+  verify.mockResolvedValue(controller);
+  await expect(authorize({ ...request, operation: 'disassociate' })).resolves.toMatchObject({ target, actorDid: controller.sub });
+  expect(verifyController).toHaveBeenCalledWith(expect.objectContaining({ subjectDid, actorDid: controller.sub }));
+  expect(verifyProfessional).not.toHaveBeenCalled();
+  verify.mockResolvedValue({ ...controller, amr: [] });
+  await expect(authorize(request)).resolves.toBeUndefined();
+});
