@@ -84,12 +84,11 @@ export async function readPatientDeviceObservations(
   device: string,
   after?: string,
 ) {
-  const [patientIndex, deviceIndex] = await observationIndexes(protection, subject, device);
-  const rows = await records.find(patientIndex, { limit: observationPageSize + 1, after });
+  // The caller already selected the authorized patient's own section.
+  const [, deviceIndex] = await observationIndexes(protection, subject, device);
+  const rows = await records.find(deviceIndex, { limit: observationPageSize + 1, after });
   const page = rows.slice(0, observationPageSize);
-  const forDevice = page.filter(record => record.indexed?.attributes.some(({ name, value }) =>
-    name === deviceIndex.name && value === deviceIndex.value));
-  const observations = await Promise.all(forDevice.map(async record => {
+  const observations = await Promise.all(page.map(async record => {
     if (!record.jwe || record.content !== undefined || record.status !== EntityLifecycleStatus.Active) {
       throw new Error('Invalid protected patient device observation.');
     }

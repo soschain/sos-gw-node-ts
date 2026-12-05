@@ -6,6 +6,7 @@
 - Persist these readings as encrypted Observation claims. Retrying an identical reading commits one record, while changing a reading under the same device identifier is rejected.
 - Add a paged read of device observations for the exact patient and device in the current SMART grant, including readings retained after disassociation.
 - Store imported device observations in the assigned patient's individual index section.
+- Filter device history by the selected device before paging so other devices cannot consume its page or create an extra continuation.
 
 - Add the Gateway's provider-scoped patient device association service,
   encrypted transactional storage and SMART authorization checks. Keep dated

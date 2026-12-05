@@ -1,6 +1,6 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // The provider vault shares assignments across presenters, retains one protected copy in the assigned patient's own index, and discloses it only through the exact device read grant.
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -22,11 +22,13 @@ it.each([
   const logicalVaultId = example.tenantId;
   const physicalCollection = example.demoOrganizationUuids.animalCare;
   const reference = `urn:uuid:${example.wearableUuid}`;
+  const otherDevice = `urn:uuid:${example.organizationScopedResources.serviceUuid}`;
   const presenter = { tenantId: example.tenantId, jurisdiction: 'CA-BC', sector: example.sector, subjectDid: target.reference };
   const measuredAt = example.organizationScopedResources.slotStart;
   const unlinkedAt = example.organizationScopedResources.slotEnd;
   let now: string = measuredAt;
   let registered = true;
+  let otherRegistered = false;
   const patientReference = `Patient/${example.resourceUuid}`;
   const { subjectDid: _subjectDid, ...provider } = presenter;
   const source = { ...provider, issuer: example.didWeb, reference, permittedKinds: ['temperature'] as const };
@@ -68,7 +70,10 @@ it.each([
       verifyController: async () => target,
       verifyProfessional: async () => target,
     },
-    listDevices: async () => registered ? [{ reference }] : [],
+    listDevices: async () => [
+      ...(registered ? [{ reference }] : []),
+      ...(otherRegistered ? [{ reference: otherDevice }] : []),
+    ],
   });
   const personal = { ...presenter, bearer: 'personal' };
   const professional = { ...presenter, bearer: 'professional' };
@@ -121,6 +126,15 @@ it.each([
   registered = false;
   await expect(start().recordDeviceReading(source, reading)).rejects.toThrow(/unavailable/i);
   registered = true;
+
+  otherRegistered = true;
+  const otherIntent = { id: example.organizationScopedResources.serviceUuid, deviceReference: otherDevice };
+  await commands.associate(personal, otherIntent);
+  await Promise.all(Array.from({ length: 100 }, () => commands.recordDeviceReading(
+    { ...source, reference: otherDevice }, { ...reading, entryId: randomUUID(), measuredAt: unlinkedAt },
+  )));
+  await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings' })).resolves.toEqual(page);
+  await commands.disassociate(personal, otherIntent);
 
   const firstAttempt = { ...intent, id: example.organizationScopedResources.serviceUuid };
   const secondAttempt = { ...intent, id: example.wearableUuid };
