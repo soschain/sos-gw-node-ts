@@ -1,5 +1,5 @@
 // Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence.
-// Device delivery: 1) register an assigned device; 2) sign and encrypt a collection to the Gateway; 3) process the genuine queued job and verify its encrypted receipt; 4) read the encrypted Observation from the assigned patient's index and confirm identical re-delivery is idempotent. Only the registered sender and the patient's assignment authorize the write.
+// Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify the genuine queued job's encrypted receipt and idempotent delivery; 4) close the assignment through HTTP; 5) reject a new reading at the closure time and read the retained encrypted history. A read grant must explicitly cover the selected patient and device.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
@@ -16,7 +16,6 @@ import {SecureIdTypesIndividual} from 'sos-data-utils-ts/identity-identifiers';
 import {ResourceTypesFhirR4} from 'fhir-data-utils-ts';
 import {CommunicationClaim} from 'fhir-data-utils-ts/claims';
 import {buildVitalSignObservation,ObservationClaim,projectVitalSignObservationR4} from 'fhir-data-utils-ts/vital-sign-observations';
-import {PatientDeviceAssociationDirectory} from 'sos-sdk-core-ts/patient-device-association-directory';
 import {AdapterCryptoSdkNode} from '../../gdc-backend-utils-node/adapters/node/crypto';
 import {KmsService} from '../../services/KmsService';
 import {TenantsCacheManager} from '../../managers/TenantsCacheManager';
@@ -24,6 +23,7 @@ import {VaultMemRepository} from '../../database/repositories/vault/vault.mem.re
 import {AsyncResponseStoreMem} from '../../adapters/async-response-store.mem';
 import {ReplayProtectionStoreMem} from '../../adapters/replay-protection-store';
 import {createApiRouter} from '../../routes/api';
+import {createPatientDeviceAssociationRouter} from '../../routes/patient-device-association';
 import {getTenantVaultId} from '../../utils/tenant';
 import {getEnvSectionId} from '../../utils/section-env';
 import {buildDeterministicSignedJwt,deriveDeterministicEcJwkPair} from '../utils/deterministic-jwt-fixtures';
@@ -34,8 +34,8 @@ import {createPatientDeviceAssociationRuntime} from '../../bootstrap/patient-dev
 import {createPatientDeviceAssociationSubjectResolver} from '../../bootstrap/patient-device-association-subject';
 import {createPatientDeviceCommunicationImport} from '../../bootstrap/patient-device-communication-import';
 import {CommunicationManager} from '../../managers/CommunicationManager';
-import {createPatientDeviceAssociationVault} from '../../services/PatientDeviceAssociationVault';
 import {patientDeviceObservationSection,readPatientDeviceObservations} from '../../services/PatientDeviceObservationVault';
+import {individualMemberAssurance,registeredIndividualControllerMethods} from '../../services/registered-individual-member-authority';
 import {getIndividualSectionId} from '../../utils/individual-sections';
 import {Worker} from '../../worker';
 import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
@@ -92,6 +92,7 @@ it.each([
   const deviceReference = `Device/${e.wearableUuid}`;
   const reference = `urn:uuid:${e.wearableUuid}`;
   const time = new Date(e.organizationScopedResources.slotStart);
+  let clock = time;
   const storage = { kind: 'memory' as const, repository: vault };
   const protection = { kms, vaultId };
   const registeredPatient = await kms.protectConfidentialData({
@@ -104,13 +105,25 @@ it.each([
   const resolvePatient = createPatientDeviceAssociationSubjectResolver({ repository: vault, kms,
     resolveProvider: async id => id === vaultId ? { collection: vaultId, issuer: providerDid } : undefined,
   });
-  const directory = new PatientDeviceAssociationDirectory(createPatientDeviceAssociationVault(
-    createPatientDeviceAssociationMemoryRecords(vault, vaultId), protection,
-  ), () => time);
-  await directory.associate({ id: e.resourceUuid, deviceReference: reference, target: { kind, reference: subjectDid } });
+  const controllerDid = `${providerDid}:controller`;
+  const grantKey = await importJWK(wallet.publicJwk as any, 'ES384');
+  const associationScope = `organization/Composition.cru?${new URLSearchParams({
+    subject: subjectDid, section: HealthcareCoreSections.MedicalDevices.attributeValue,
+  })}`;
+  const observationScope = `organization/Observation.r?${new URLSearchParams({ subject: subjectDid, device: deviceReference })}`;
+  const issueGrant = async (scope: string) => (await buildDeterministicSignedJwt({
+    seed: e.resourceUuid, purpose: e.tenantId,
+    payload: {
+      iss: providerDid, aud: providerDid, sub: controllerDid, client_id: clientId,
+      scope, acr: individualMemberAssurance, amr: [...registeredIndividualControllerMethods],
+      exp: Math.floor(Date.now() / 1000) + 300,
+    },
+  })).compactToken;
+  const controllerGrant = await issueGrant(`${associationScope} ${observationScope}`);
+  const associationGrant = await issueGrant(associationScope);
 
   const runtime = createPatientDeviceAssociationRuntime({
-    storage, kms, clock: () => time,
+    storage, kms, clock: () => clock,
     resolveCollection: async id => id === vaultId ? vaultId : undefined,
     async resolvePatientReference(input) {
       const patient = await resolvePatient(input);
@@ -121,7 +134,12 @@ it.each([
     authorization: {
       resolveTenant: async input => input.tenantId === e.tenantId && input.sector === sector && input.jurisdiction === jurisdiction
         ? { issuer: providerDid, vaultId } : undefined,
-      verify: async () => ({}), verifyController: async () => undefined, verifyProfessional: async () => undefined,
+      verify: async token => (await jwtVerify(token, grantKey, { issuer: providerDid, audience: providerDid, algorithms: ['ES384'] })).payload,
+      async verifyController(input) {
+        if (input.actorDid !== controllerDid || input.clientId !== clientId) return undefined;
+        return (await resolvePatient(input))?.target;
+      },
+      verifyProfessional: async () => undefined,
     },
   });
   const services = [{
@@ -145,9 +163,14 @@ it.each([
   const transportQueue = new QueueAdapterMem(responseStore, worker);
   const server = express();
   server.use(express.urlencoded({ extended: true }));
+  server.use(express.json());
+  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations));
   server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
     e.httpsBaseUrl, auth as any, new ReplayProtectionStoreMem()));
-  const endpoint = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}/Communication/_batch`;
+  const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
+  const endpoint = `${base}/Communication/_batch`;
+  const associationEndpoint = `${base}/DeviceUseStatement/_association`;
+  const observationEndpoint = `${base}/Observation/_patient-device`;
   const observation = projectVitalSignObservationR4(buildVitalSignObservation({
     entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
     subjectReference: patientReference, deviceReference, value: 38,
@@ -164,6 +187,8 @@ it.each([
   } }] });
 
   try {
+    const association = { subjectDid, associationId: e.resourceUuid, deviceReference: reference };
+    await request(server).put(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
     const deliver = async (attachment: typeof collection, status: string) => {
       const thid = randomUUID();
       const signed = await kms.createCompactJws({
@@ -189,6 +214,23 @@ it.each([
     await expect(vault.listContainersInSection(vaultId, privateSection)).resolves.toEqual([]);
     await deliver(collection, '200');
     await deliver(collection, '200');
+    clock = new Date(e.organizationScopedResources.slotEnd);
+    await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
+    const activeDevices = await request(server).get(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`)
+      .query({ subjectDid }).expect(200);
+    expect(activeDevices.body.entry).toEqual([]);
+    await deliver({ ...collection, entry: [{ resource: {
+      ...observation, id: e.wearableUuid, effectiveDateTime: clock.toISOString(),
+    } }] }, '403');
+    const observationQuery = { subjectDid, deviceReference: reference };
+    await request(server).get(observationEndpoint).set('Authorization', `Bearer ${associationGrant}`)
+      .query(observationQuery).expect(403);
+    const history = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query(observationQuery).expect(200);
+    expect(history.body).toMatchObject({ type: 'searchset', entry: [{ resource: {
+      meta: { claims: { [ObservationClaim.Identifier]: e.resourceUuid } },
+    } }] });
+    expect(history.body.entry).toHaveLength(1);
     const records = createPatientDeviceAssociationMemoryRecords(vault, vaultId, getIndividualSectionId(subjectDid, patientDeviceObservationSection));
     const page = await readPatientDeviceObservations(records, protection, patientReference, deviceReference);
     expect(page.observations).toHaveLength(1);
