@@ -35,6 +35,7 @@ import { Worker } from './worker';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
 import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-device-association-runtime';
+import { configurePatientDeviceAssociationCatalog } from './bootstrap/patient-device-association-catalog';
 import { createPatientDeviceAssociationSubjectResolver } from './bootstrap/patient-device-association-subject';
 import { professionalAssurance } from './services/LedgerPresentationVerifier';
 import { loadRegisteredIndividualMemberAuthority } from './services/registered-individual-member-authority';
@@ -589,11 +590,18 @@ async function startServer(options?: StartServerOptions) {
       },
     }),
   };
-  const deviceCatalog = options?.patientDeviceCatalog;
-  const patientDeviceStorage = deviceCatalog
-    ? config.dbProvider === 'firestore' ? { kind: 'firestore' as const, firestore: getFirestore() }
-      : vaultRepository instanceof VaultMemRepository ? { kind: 'memory' as const, repository: vaultRepository } : undefined
-    : undefined;
+  const deviceCatalog = options?.patientDeviceCatalog
+    ?? configurePatientDeviceAssociationCatalog(process.env.PATIENT_DEVICE_CATALOG_JSON);
+  let patientDeviceStorage: Parameters<typeof createPatientDeviceAssociationRuntime>[0]['storage'] | undefined;
+  if (deviceCatalog) {
+    if (config.dbProvider === 'firestore') {
+      patientDeviceStorage = { kind: 'firestore', firestore: getFirestore() };
+    } else if (vaultRepository instanceof VaultMemRepository && ['test', 'local-network'].includes(config.networkMode)) {
+      patientDeviceStorage = { kind: 'memory', repository: vaultRepository };
+    } else {
+      throw new Error('Patient device associations require Firestore outside local tests and local network operation.');
+    }
+  }
   const resolvePatient = createPatientDeviceAssociationSubjectResolver({
     repository: vaultRepository,
     kms: kmsService,

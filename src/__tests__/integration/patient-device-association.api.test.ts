@@ -3,6 +3,7 @@
 // 2. Associate a registered device to the authorized patient.
 // 3. Read the same persisted association as Professional and close it.
 // 4. Read the updated list as Personal. A foreign or anonymous presenter cannot read or mutate the patient record.
+// 5. Boot the ordinary Gateway with an operator inventory and require authentication on the mounted route.
 import express from 'express';
 import request from 'supertest';
 import { SignJWT, jwtVerify } from 'jose';
@@ -11,6 +12,7 @@ import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repositor
 import { PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE } from '../../api-examples/patient-device-association.examples';
 import { createPatientDeviceAssociationRouter } from '../../routes/patient-device-association';
 import { createPatientDeviceAssociationCommands } from '../../services/PatientDeviceAssociationCommands';
+import { startServer } from '../../server';
 import {
   PatientDeviceAssociationDirectory, type PatientDeviceAssociation,
 } from '../../services/PatientDeviceAssociationDirectory';
@@ -42,7 +44,7 @@ it('shares one authorized device association across the two presenters at the HT
       if (!actorDid || ![controller, clinician].includes(actorDid) || input.tenantId !== example.tenantId || input.subjectDid !== subjectDid) {
         return undefined;
       }
-      return { ...input, actorDid, vaultId: example.tenantId, clientId: example.resourceUuid, target: { kind: 'person', reference: subjectDid } };
+      return { ...input, actorDid, issuer: example.didWeb, vaultId: example.tenantId, clientId: example.resourceUuid, target: { kind: 'person', reference: subjectDid } };
     },
     async selectDirectory() { return directory; },
     async deviceIsAvailable(_presenter, candidate) { return candidate === deviceReference; },
@@ -78,4 +80,25 @@ it('shares one authorized device association across the two presenters at the HT
   expect(associatedByProfessional.body.entry[0].resource.id).toBe(replacement.associationId);
   await api.delete(path).set('Authorization', `Bearer ${personalToken}`).send(replacement).expect(200);
 
+});
+
+it('mounts the authenticated device routes during ordinary Gateway startup with configured inventory', async () => {
+  const previous = process.env.PATIENT_DEVICE_CATALOG_JSON;
+  const body = PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE;
+  const path = `/${example.tenantId}/cds-CA-BC/v1/health-care/individual/org.hl7.fhir.api/DeviceUseStatement/_association`;
+  process.env.PATIENT_DEVICE_CATALOG_JSON = JSON.stringify([{
+    issuer: example.didWeb, reference: body.deviceReference, patientKinds: ['person'],
+  }]);
+  let runtime: Awaited<ReturnType<typeof startServer>> | undefined;
+  try {
+    runtime = await startServer({ listen: false });
+    const api = request(runtime.app);
+    await api.get(path).query({ subjectDid: body.subjectDid }).expect(401).expect('Cache-Control', 'no-store');
+    await api.put(path).send(body).expect(401);
+    await api.delete(path).send(body).expect(401);
+  } finally {
+    await runtime?.shutdown();
+    if (previous === undefined) delete process.env.PATIENT_DEVICE_CATALOG_JSON;
+    else process.env.PATIENT_DEVICE_CATALOG_JSON = previous;
+  }
 });

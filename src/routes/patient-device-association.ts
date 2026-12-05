@@ -6,7 +6,7 @@ import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gat
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { validate as isUuid } from 'uuid';
 import type { createPatientDeviceAssociationCommands } from '../services/PatientDeviceAssociationCommands';
-import type { PatientDeviceAssociation } from '../services/PatientDeviceAssociationDirectory';
+import { isPatientDeviceReference, type PatientDeviceAssociation } from '../services/PatientDeviceAssociationDirectory';
 import { createOperationOutcome } from '../utils/outcome';
 
 const path = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.DeviceUseStatement}/_association`;
@@ -22,8 +22,7 @@ function mutationFrom(body: unknown): { subjectDid: string; associationId: strin
   const { subjectDid, associationId, deviceReference } = body as Record<string, unknown>;
   if (typeof subjectDid !== 'string' || !subjectPattern.test(subjectDid)
     || typeof associationId !== 'string' || !isUuid(associationId) || associationId !== associationId.toLowerCase()
-    || typeof deviceReference !== 'string' || !deviceReference.startsWith('urn:uuid:')
-    || !isUuid(deviceReference.slice('urn:uuid:'.length)) || deviceReference !== deviceReference.toLowerCase()) return undefined;
+    || !isPatientDeviceReference(deviceReference)) return undefined;
   return { subjectDid, associationId, deviceReference };
 }
 

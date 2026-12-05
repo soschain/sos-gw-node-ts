@@ -65,7 +65,7 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     if (acr === individualMemberAssurance) {
       if (!Array.isArray(amr) || !registeredIndividualControllerMethods.every(method => amr.includes(method))) return undefined;
       const target = await options.verifyController(evidence);
-      return target?.reference === subjectDid ? { ...evidence, target } : undefined;
+      return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target } : undefined;
     }
     const presentation = claims.vp_token;
     if (acr !== professionalAssurance || claims.ledger_verified !== true || typeof presentation !== 'string'
@@ -75,6 +75,6 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     const target = await options.verifyProfessional({
       ...evidence, issuer: tenant.issuer, presentation, scope, purpose, consentIdentifiers,
     });
-    return target?.reference === subjectDid ? { ...evidence, target } : undefined;
+    return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target } : undefined;
   };
 }

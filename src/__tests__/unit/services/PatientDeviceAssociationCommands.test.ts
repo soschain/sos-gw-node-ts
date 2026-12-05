@@ -32,7 +32,7 @@ it('shows a Personal association to Professional, and a Professional disassociat
   const commands = createPatientDeviceAssociationCommands({
     async authorize(request) {
       if (![personal.bearer, professional.bearer].includes(request.bearer) || request.subjectDid !== subjectDid) return undefined;
-      return { ...route, target, operation: request.operation, vaultId: example.tenantId,
+      return { ...route, target, operation: request.operation, issuer: example.didWeb, vaultId: example.tenantId,
         actorDid: `${example.didWeb}:${request.bearer}`, clientId: example.organizationScopedResources.serviceUuid };
     },
     selectDirectory,

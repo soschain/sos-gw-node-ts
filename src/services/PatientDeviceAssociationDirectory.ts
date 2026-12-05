@@ -21,8 +21,13 @@ function sameTarget(left: PatientTarget, right: PatientTarget): boolean {
   return left.kind === right.kind && left.reference === right.reference;
 }
 
+export function isPatientDeviceReference(reference: unknown): reference is string {
+  return typeof reference === 'string' && reference.startsWith('urn:uuid:')
+    && reference === reference.toLowerCase() && isUuid(reference.slice('urn:uuid:'.length));
+}
+
 function validateDevice(reference: string): void {
-  if (!reference.startsWith('urn:uuid:') || reference !== reference.toLowerCase() || !isUuid(reference.slice('urn:uuid:'.length))) {
+  if (!isPatientDeviceReference(reference)) {
     throw new TypeError('A canonical device reference is required.');
   }
 }
