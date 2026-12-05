@@ -40,16 +40,22 @@ with at least 32 random bytes and the same Firestore database. Enable TTL on
 group. Set `credentialSigningAlgorithm` to `ML-DSA-65` for the data-space
 wallet profile. `ES256` is the default compatibility profile for existing
 wallet integrations. The tenant publishes the configured assertion key in
-its DID document. Configure an ES256 pilot before enrolling its tenant to
-provision that key. The holder's proof uses its own ES256 key. The issued
-credential continues to use the tenant algorithm advertised by its profile.
+its DID document. The additional `ES384` issuer option uses the tenant's
+P-384 credential key. Provision the chosen ECDSA key before enrolling the
+tenant. Current tenant storage supports one ECDSA credential key. On
+existing tenants, verify the configured algorithm against that key before
+changing the profile. Set `holderProofAlgorithms` to explicitly allow
+`ES256`, `ES384`, `Ed25519`, `ML-DSA-44`, or `ML-DSA-65` for SD-JWT VC wallet proofs
+with a compatible issuer SDK. The default remains `ES256`. Startup refuses
+opt-in algorithms the installed SDK does not support. The issued credential
+uses the independently configured tenant algorithm.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
 
 For OpenID4VP, configure `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL` with
 the protected HTTPS verifier API. If the wallet fetches request objects from
 a separate origin, set `PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN` to
-that HTTPS origin. Enable an ES256 reviewed credential with an issuer
+that HTTPS origin. Enable an ES256 or ES384 reviewed credential with a matching issuer
 certificate chain. The verifier must have the authorized relying-party
 certificate and the tenant issuer's trust chain.
 
@@ -199,6 +205,7 @@ node scripts/verify-organization-publications.mjs --organization <credential-url
 
 ## Standards and scope
 
+- The [portable credential signature migration](./PORTABLE_CREDENTIAL_SIGNATURE_MIGRATION.md) records the proposed shared card formats, QR sizing and March 2027 verification milestones.
 - The ICA evidence for PDF enrollment uses the **OpenID Identity Assurance** evidence model to describe the checks behind the verified claims. The ICA proof authenticates those claims and their evidence. [OpenID Identity Assurance Schema Definition](https://openid.net/specs/openid-ida-verified-claims-1_0.html)
 - The signed `relatedResource` binds the Legal Person declaration to the actual ICA credential through its URL and content digest. [W3C Verifiable Credentials Data Model 2.0](https://www.w3.org/TR/vc-data-model-2.0/#integrity-of-related-resources)
 - **Gaia-X Loire** describes how a participant signs a Legal Person declaration and obtains a separate Legal Registration Number credential from a Gaia-X Digital Clearing House notary. The data space's ICA credential supports its own legal identity and registration checks. A formal Loire conformity claim requires the separate notary credential and the Gaia-X compliance process. [Gaia-X Loire participant process](https://docs.gaia-x.eu/policy-rules-committee/compliance-document/3.0.0/Process/#1312-process-description)

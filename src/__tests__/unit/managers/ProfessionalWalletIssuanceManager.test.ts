@@ -127,6 +127,16 @@ it('rechecks active eligibility and signs one SD-JWT VC with the existing tenant
     await kms.provisionKeys(unavailableTenant.tenantVaultId);
     await expect(manager.begin(unavailableTenant, { clientId: e.resourceUuid, presentation: e.resourceUuid }))
       .rejects.toThrow(/signing key is unavailable/i);
+    const p384Tenant = { ...unavailableTenant, configurationId: 'employee-p384', credentialSigningAlgorithm: 'ES384' as const };
+    const p384Proof = await manager.begin(p384Tenant, { clientId: e.resourceUuid, presentation: e.resourceUuid + '-p384' });
+    const p384Offer = await manager.reserve(p384Tenant, p384Proof);
+    const p384Holder = await exportJWK((await generateKeyPair('ES384')).publicKey);
+    const { credential: p384Credential } = await manager.issue(p384Tenant, p384Offer.command, p384Holder);
+    const p384Key = await kms.getPublicVerificationKey(p384Tenant.tenantVaultId, 'ES384', 'vc_sign');
+    const p384Result = await jwtVerify(p384Credential.split('~')[0], await importJWK(p384Key as Parameters<typeof importJWK>[0]), {
+      algorithms: ['ES384'], issuer: tenant.tenantDid, typ: 'dc+sd-jwt', currentDate: new Date(now * 1000),
+    });
+    expect(p384Result.payload.cnf).toEqual({ jwk: p384Holder });
     const hostKey = await kms.getPublicVerificationKey('host', 'ES384', 'vc_sign');
     expect(hostKey).toMatchObject({ alg: 'ES384' });
     const first = await begin(e.resourceUuid);

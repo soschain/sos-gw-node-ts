@@ -14,7 +14,7 @@ import type { LedgerPresentationVerifier } from '../services/LedgerPresentationV
 import { getEnvSectionId } from '../utils/section-env';
 import type { ProfessionalWalletIssuerCertificate } from '../utils/professional-wallet-certificate';
 
-export type ProfessionalCredentialSigningAlgorithm = 'ES256' | 'ML-DSA-65';
+export type ProfessionalCredentialSigningAlgorithm = 'ES256' | 'ES384' | 'ML-DSA-65';
 
 export type ProfessionalWalletTenant = Readonly<{
   tenantVaultId: string;
@@ -112,15 +112,30 @@ function commandFor(reference: string): WalletCommand {
 }
 
 function validateHolderKey(input: unknown) {
-  const key = input as Record<string, unknown> | null;
-  if (!key || key.kty !== 'EC' || key.crv !== 'P-256' || Object.keys(key).length !== 4
-    || typeof key.x !== 'string' || !opaqueReference.test(key.x)
-    || typeof key.y !== 'string' || !opaqueReference.test(key.y)) {
-    throw new TypeError('Wallet credential requires a public P-256 holder key.');
+  const key = input as (JsonWebKey & { pub?: string }) | null;
+  const invalid = () => new TypeError('Wallet credential requires a supported public holder JWK.');
+  if (!key || typeof key !== 'object' || Array.isArray(key)) throw invalid();
+  if (key.kty === 'EC' && (key.crv === 'P-256' || key.crv === 'P-384') && Object.keys(key).length === 4
+    && typeof key.x === 'string' && typeof key.y === 'string') {
+    const jwk = { kty: key.kty, crv: key.crv, x: key.x, y: key.y };
+    const actual = createPublicKey({ key: jwk, format: 'jwk' }).export({ format: 'jwk' });
+    if (actual.x !== jwk.x || actual.y !== jwk.y) throw invalid();
+    return jwk;
   }
-  const jwk = { kty: 'EC', crv: 'P-256', x: key.x, y: key.y };
-  createPublicKey({ key: jwk, format: 'jwk' });
-  return jwk;
+  if (key.kty === 'OKP' && key.crv === 'Ed25519' && Object.keys(key).length === 3 && typeof key.x === 'string') {
+    const jwk = { kty: key.kty, crv: key.crv, x: key.x };
+    const actual = createPublicKey({ key: jwk, format: 'jwk' }).export({ format: 'jwk' });
+    if (actual.x !== jwk.x) throw invalid();
+    return jwk;
+  }
+  if (key.kty === 'AKP' && (key.alg === 'ML-DSA-44' || key.alg === 'ML-DSA-65') && Object.keys(key).length === 3
+    && typeof key.pub === 'string') {
+    const jwk = { kty: key.kty, alg: key.alg, pub: key.pub };
+    const actual = createPublicKey({ key: jwk, format: 'jwk' }).export({ format: 'jwk' }) as typeof jwk;
+    if (actual.pub !== jwk.pub) throw invalid();
+    return jwk;
+  }
+  throw invalid();
 }
 
 export class WalletAuthorizationError extends Error {}
@@ -361,13 +376,13 @@ export class ProfessionalWalletIssuanceManager {
     const algorithm = tenant.credentialSigningAlgorithm ?? 'ES256';
     // The default credential slot excludes communication keys even on a historical tenant.
     const key = await this.dependencies.kms.getPublicVerificationKey(
-      tenant.tenantVaultId, algorithm === 'ES256' ? algorithm : undefined, 'vc_sign',
+      tenant.tenantVaultId, algorithm === 'ML-DSA-65' ? undefined : algorithm, 'vc_sign',
     );
     if (!key?.kid || !('alg' in key) || key.alg !== algorithm) throw new Error('Tenant wallet credential signing key is unavailable.');
     const certificate = tenant.issuerCertificate;
     if (certificate) {
       const now = this.now();
-      if (algorithm !== 'ES256' || !this.dependencies.kms.createCompactJwsFromEncodedPayload
+      if (algorithm !== certificate.algorithm || !this.dependencies.kms.createCompactJwsFromEncodedPayload
         || now < certificate.validFrom || now >= certificate.validUntil
         || !certificate.publicKey.equals(createPublicKey({ key, format: 'jwk' }))) {
         throw new WalletAuthorizationError('The issuer certificate does not match the current tenant wallet key or validity period.');
