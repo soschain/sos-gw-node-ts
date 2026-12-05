@@ -3,6 +3,7 @@
 import { jest } from '@jest/globals';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import {
   individualMemberAssurance, registeredIndividualControllerMethods,
@@ -74,5 +75,23 @@ it('uses registered controller authority for a Personal session and keeps it sep
   expect(verifyController).toHaveBeenCalledWith(expect.objectContaining({ subjectDid, actorDid: controller.sub }));
   expect(verifyProfessional).not.toHaveBeenCalled();
   verify.mockResolvedValue({ ...controller, amr: [] });
+  await expect(authorize(request)).resolves.toBeUndefined();
+});
+
+it('accepts the explicit medical-device section in a grouped Personal clinical scope and rejects a wildcard', async () => {
+  const { authorize, verify } = fixture();
+  const controller = {
+    ...verified, acr: individualMemberAssurance, amr: [...registeredIndividualControllerMethods],
+    ledger_verified: false, consent_ids: [],
+  };
+  const grouped = buildScopeSmartCompositionAccess({ subjectDid, accessVerb: 'cruds',
+    sections: [HealthcareCoreSections.PatientSummaryDocument.attributeValue, section] });
+  verify.mockResolvedValue({ ...controller, scope: grouped });
+  for (const operation of ['list', 'associate', 'disassociate'] as const) {
+    await expect(authorize({ ...request, operation })).resolves.toMatchObject({ target, operation });
+  }
+  verify.mockResolvedValue({ ...controller, scope: buildScopeSmartCompositionAccess({
+    subjectDid, accessVerb: 'cruds', sections: ['*', section],
+  }) });
   await expect(authorize(request)).resolves.toBeUndefined();
 });

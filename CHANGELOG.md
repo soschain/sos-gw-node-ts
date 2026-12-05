@@ -8,6 +8,8 @@
   before listing or changing an association. Configure devices by provider
   and patient type with `PATIENT_DEVICE_CATALOG_JSON`. Authorized presenters
   can request available devices without receiving details of other patients.
+  Recognize an explicit device permission in a grouped Personal scope and
+  recheck active professional Consent for both association and disassociation.
 
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 

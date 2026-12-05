@@ -1,5 +1,6 @@
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { professionalAssurance } from './LedgerPresentationVerifier';
+import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
 import type { PatientDeviceAssociation } from './PatientDeviceAssociationDirectory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
 
@@ -29,7 +30,7 @@ type Options = Readonly<{
 }>;
 
 const permissions = { list: 'r', associate: 'c', disassociate: 'u' } as const;
-const devices = HealthcareCoreSections.MedicalDevices;
+const deviceSection = normalizeCodeSystemAndValue(HealthcareCoreSections.MedicalDevices.attributeValue);
 
 function exactDeviceScope(scope: unknown, subjectDid: string, operation: AssociationOperation): string | undefined {
   if (typeof scope !== 'string') return undefined;
@@ -40,10 +41,11 @@ function exactDeviceScope(scope: unknown, subjectDid: string, operation: Associa
     const filters = new URLSearchParams(query);
     const subjects = filters.getAll('subject');
     const sections = filters.getAll('section');
+    const sectionCodes = sections[0]?.split(',').map(value => value.trim()) ?? [];
     return Array.from(filters.keys()).length === 2
       && subjects.length === 1 && subjects[0] === subjectDid
-      && sections.length === 1 && [devices.attributeValue, `LOINC|${devices.code}`]
-        .some(code => code.toLowerCase() === sections[0].toLowerCase());
+      && sections.length === 1 && sectionCodes.every(code => code && !code.includes('*'))
+      && sectionCodes.some(code => normalizeCodeSystemAndValue(code) === deviceSection);
   });
 }
 

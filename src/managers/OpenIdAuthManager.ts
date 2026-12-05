@@ -1,6 +1,6 @@
 import { getPublicApiBaseUrls } from '../utils/host-public-origin';
 import { createHash, randomUUID } from 'node:crypto';
-import type { VerifiedPresentationIdentity } from '../services/LedgerPresentationVerifier';
+import { professionalAssurance, type VerifiedPresentationIdentity } from '../services/LedgerPresentationVerifier';
 import { loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { openDeviceLicenseDocument } from '../utils/device-license-storage';
 import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
@@ -616,21 +616,33 @@ export class OpenIdAuthManager implements IJobProcessor {
     const actor = parseActorFromSub(request.tokenSubject);
     const rules = await this.vaultRepository.getContainersInSection<any>(vaultId, getIndividualSectionId(subject, 'rules'));
     const activeRules = rules.filter(rule => getClaimValue(rule, ClaimConsent.status) === ConsentStatuses.Active && this.isRuleTimeActive(rule));
-    if (identity) {
+    const requestedPermissions = this.parseRequestedScopePermissions(request.tokenScope);
+    const professionalWrite = identity?.acr === professionalAssurance
+      && requestedPermissions.some(permission => permission.operations.some(operation => ['c', 'u', 'd'].includes(operation)));
+    const jurisdiction = request.tokenIssuer.split(':').find(value => value.startsWith('cds-'))?.slice(4) || '';
+    if (identity && !professionalWrite) {
       const projection = deriveGrantedSmartScopes(activeRules as ConsentRule[], { requestedScopes: request.tokenScope,
         actor: { actorKind: identity.acr === 'urn:antifraud:acr:openid4vp:individual' ? 'related-person' : 'professional',
           did: identity.actorDid, aliases: Array.from(identity.sameAs || []), email: identity.email, phone: identity.phone,
           organizationDid: getOrganizationDidFromIndividualDid(identity.actorDid),
-          jurisdiction: request.tokenIssuer.split(':').find(value => value.startsWith('cds-'))?.slice(4) || '' },
+          jurisdiction },
         actorRole: identity.role || actor.role, purpose: request.tokenPurpose });
       const ids = new Set(projection.evaluations.flatMap(evaluation => evaluation.winningRules
         .filter(match => match.decision === 'permit').map(match => String(getClaimValue(match.rule, ClaimConsent.identifier) || ''))).filter(Boolean));
       if (projection.decision !== 'granted' || !request.consentIdentifiers.every(id => ids.has(id))) throw new ManagerError('Current consent does not authorize the complete token scope.', IssueType.Forbidden);
       return;
     }
-    const evaluation = this.evaluateRequestedConsent({ rules: activeRules, subject, actor: { ...actor, organization: getOrganizationDidFromIndividualDid(actor.sub) },
-      purpose: request.tokenPurpose, requestedPermissions: this.parseRequestedScopePermissions(request.tokenScope),
-      jurisdiction: request.tokenIssuer.split(':').find(value => value.startsWith('cds-'))?.slice(4) || '', actorSubjectAliases: new Set([actor.sub]) });
+    // Recheck professional writes using the same action-aware evaluator used when issuing the token.
+    const evaluation = this.evaluateRequestedConsent({
+      rules: activeRules,
+      subject,
+      actor: { ...actor, organization: getOrganizationDidFromIndividualDid(actor.sub),
+        role: identity?.role || actor.role, identifier: identity?.email || actor.identifier },
+      purpose: request.tokenPurpose,
+      requestedPermissions,
+      jurisdiction,
+      actorSubjectAliases: new Set([actor.sub, ...(identity?.sameAs ?? [])]),
+    });
     const ids = new Set(evaluation.applicableRules.map(rule => String(getClaimValue(rule, ClaimConsent.identifier) || '')).filter(Boolean));
     if (!evaluation.allowed || !request.consentIdentifiers.every(id => ids.has(id))) throw new ManagerError('Current consent does not authorize this request.', IssueType.Forbidden);
   }
