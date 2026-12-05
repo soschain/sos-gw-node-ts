@@ -1340,15 +1340,17 @@ describe('CommunicationManager Unit Tests', () => {
 
     it.each([
       ['application/fhir+json', Buffer.from(JSON.stringify({ resourceType: 'Observation', status: 'final' }), 'utf8').toString('base64')],
+      ['application/fhir+json', undefined],
       ['application/pdf', Buffer.from('%PDF-1.7 fake', 'utf8').toString('base64')],
       ['application/pdf', undefined],
       ['image/png', Buffer.from('png-binary', 'utf8').toString('base64')],
       ['image/jpeg', Buffer.from('jpg-binary', 'utf8').toString('base64')],
-    ])('persists DocumentReference projection for %s', async (contentType, dataBase64) => {
+    ])('persists DocumentReference projection for %s (%#)', async (contentType, dataBase64) => {
       mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
       mockVaultRepository.vaultExists.mockResolvedValue(true as any);
 
-      const url = dataBase64 ? undefined : REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl + '/policy.pdf';
+      const location = contentType === 'application/fhir+json' ? '/measurements/Bundle' : '/policy.pdf';
+      const url = dataBase64 ? undefined : REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl + location;
       const decoded: IDecodedDidcommPayload = {
         jti: randomUUID(),
         thid: `thid-${contentType}`,
@@ -1418,6 +1420,11 @@ describe('CommunicationManager Unit Tests', () => {
       if (url) {
         expect(readCanonicalClaim(DocumentReferenceClaim.Location)).toBe(url);
         expect(readCanonicalClaim(DocumentReferenceClaim.ContentHash)).toBeUndefined();
+        const attachmentSection = getSubjectScopedSectionId(subjectDid, 'individual', 'attachments');
+        expect(await mockVaultRepository.get(tenantVaultId, record.id, attachmentSection)).toBeFalsy();
+        expect(mockVaultRepository.put.mock.calls.flatMap(([, records]) => records)).not.toContainEqual(
+          expect.objectContaining({ contentType: ResourceTypesFhirR4.Observation }),
+        );
       } else {
         expect(String(readCanonicalClaim(DocumentReferenceClaim.ContentHash)).startsWith('z')).toBe(true);
         expect(readCanonicalClaim(DocumentReferenceClaim.ContentData)).toBeUndefined();
