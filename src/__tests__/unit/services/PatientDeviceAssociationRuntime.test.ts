@@ -151,4 +151,23 @@ it.each([
   await expect(start().list(personal)).resolves.toEqual([next]);
   await commands.disassociate(personal, { ...intent, id: next.id });
   await expect(start().list(professional)).resolves.toEqual([]);
+
+  const readings = [example.organizationScopedResources.serviceUuid, example.wearableUuid].map(entryId => ({
+    ...reading, entryId,
+  }));
+  const otherSubject = target.kind === 'person' ? example.subjectCardProviders.animalIndexDid : example.subjectCardProviders.humanIndexDid;
+  await expect(start().recordDeviceReadingCollection(source, otherSubject, readings)).rejects.toMatchObject({ status: '403' });
+  await expect(start().recordDeviceReadingCollection(source, target.reference, [readings[0], readings[0]]))
+    .rejects.toMatchObject({ status: '400' });
+  await expect(start().recordDeviceReadingCollection(source, target.reference, [
+    readings[0], { ...readings[1], measuredAt: unlinkedAt },
+  ])).rejects.toThrow(/no active patient association/i);
+  await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings' })).resolves.toEqual(page);
+
+  for (const runtime of [commands, start()]) {
+    await expect(runtime.recordDeviceReadingCollection(source, target.reference, readings)).resolves.toHaveLength(2);
+  }
+  const imported = await start().listDeviceObservations({ ...query, bearer: 'personal-readings' });
+  expect(imported.observations).toHaveLength(3);
+  expect(imported.observations.every(({ meta }) => meta.claims[ObservationClaim.Subject] === patientReference)).toBe(true);
 });

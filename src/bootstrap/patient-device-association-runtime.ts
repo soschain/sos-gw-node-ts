@@ -60,6 +60,40 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
     return vault;
   }
 
+  async function recordReadings(
+    source: RegisteredReadingSource,
+    readings: readonly VitalSignDeviceReading[],
+    expectedSubjectDid?: string,
+  ) {
+    const { tenantId, sector, jurisdiction, reference, permittedKinds } = source;
+    const provider = await authorization.resolveTenant({ tenantId, sector, jurisdiction });
+    if (!provider || provider.issuer !== source.issuer) {
+      throw new ManagerError('The reading source is not authorized for this provider.', IssueType.Forbidden);
+    }
+    const { collection, directory } = await selectVault(provider.vaultId);
+    const projector = createPatientDeviceVitalSigns({
+      directory,
+      now: clock,
+      async resolvePatientReference(target) {
+        if (expectedSubjectDid !== undefined && target.reference !== expectedSubjectDid) {
+          throw new ManagerError('The device assignment does not match the collection subject.', IssueType.Forbidden);
+        }
+        const devices = await listDevices({ issuer: provider.issuer, target });
+        if (!devices.some(device => device.reference === reference)) return undefined;
+        return resolvePatientReference({ vaultId: provider.vaultId, subjectDid: target.reference, kind: target.kind });
+      },
+    });
+    const projections: Awaited<ReturnType<typeof projector.project>>[] = [];
+    for (const reading of readings) {
+      projections.push(await projector.project({ reference, permittedKinds }, reading));
+    }
+    for (const { association, observation } of projections) {
+      const section = getIndividualSectionId(association.target.reference, patientDeviceObservationSection);
+      await recordPatientDeviceObservation(recordsIn(collection, section), { vaultId: provider.vaultId, kms }, observation);
+    }
+    return projections;
+  }
+
   const authorize = createPatientDeviceAssociationAuthorization(authorization);
   return {
     ...createPatientDeviceAssociationCommands({
@@ -80,27 +114,15 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
     },
     /** Internal boundary. The producer supplies a source established by provider-side authentication. */
     async recordDeviceReading(source: RegisteredReadingSource, reading: VitalSignDeviceReading) {
-      const { tenantId, sector, jurisdiction, reference, permittedKinds } = source;
-      const provider = await authorization.resolveTenant({ tenantId, sector, jurisdiction });
-      if (!provider || provider.issuer !== source.issuer) {
-        throw new ManagerError('The reading source is not authorized for this provider.', IssueType.Forbidden);
+      const [projection] = await recordReadings(source, [reading]);
+      return projection;
+    },
+    /** Import one authenticated device's readings for the declared patient. Validate every assignment before any write. */
+    async recordDeviceReadingCollection(source: RegisteredReadingSource, subjectDid: string, readings: readonly VitalSignDeviceReading[]) {
+      if (!subjectDid || !readings.length || new Set(readings.map(reading => reading.entryId)).size !== readings.length) {
+        throw new ManagerError('A device reading collection requires one patient and distinct reading identifiers.', IssueType.Invalid);
       }
-      const { collection, directory } = await selectVault(provider.vaultId);
-      const projector = createPatientDeviceVitalSigns({
-        directory,
-        now: clock,
-        async resolvePatientReference(target) {
-          const devices = await listDevices({ issuer: provider.issuer, target });
-          if (!devices.some(device => device.reference === reference)) return undefined;
-          return resolvePatientReference({ vaultId: provider.vaultId, subjectDid: target.reference, kind: target.kind });
-        },
-      });
-      const result = await projector.project({ reference, permittedKinds }, reading);
-      const section = getIndividualSectionId(result.association.target.reference, patientDeviceObservationSection);
-      await recordPatientDeviceObservation(recordsIn(collection, section), {
-        vaultId: provider.vaultId, kms,
-      }, result.observation);
-      return result;
+      return recordReadings(source, readings, subjectDid);
     },
   };
 }
