@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Clarify which local checks qualify a candidate for Staging and which
+  authenticated Test Network results qualify it for Production promotion.
+
 - Correlate HTTP authentication and authorization rejections with a request ID
   and an explicit cause in logs, keeping credentials and diagnostic text out.
 

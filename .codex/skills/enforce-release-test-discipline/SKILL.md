@@ -145,9 +145,13 @@ description: Enforce branch, TDD, canonical FHIR and schema.org vocabulary, fixt
   normal local UI -> BFF -> high-level SDK -> GW/DataConv journey with real
   Playwright, in-memory services and no blockchain.
   Fixture pages, mocked routes and API-only Playwright are diagnostics and
-  never satisfy this cross-system gate. Run Fabric/local-network only after it
-  is green; staging repeats the journey after deployment, and production is
-  last.
+  never satisfy this cross-system gate. Run Fabric/local-network after it is
+  green, then deploy the candidate to Staging for Test Network. Record staging
+  deployment and authenticated Test Network acceptance as separate milestones.
+  Rerun the same lifecycle against the deployed candidate, with readback and
+  committed Fabric transaction evidence for ledger writes. Promote to
+  Production after this acceptance and verify the production rollout and smoke
+  check. Apply the [milestone checklist](../../../docs/LOCAL_FIRST_RELEASE_CONTRACT.md#staging-deployment-and-production-promotion).
 - Enable and execute every affected package or SDK live E2E against the real
   local services before releasing it. A live E2E reported as `SKIP` means the
   release gate failed; it is not passing evidence. Complete these live E2E
