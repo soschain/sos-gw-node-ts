@@ -11,7 +11,8 @@ Run the selected linux/amd64 image with native verification and an owned local
 TLS ICA/OIDC fixture plus Redis. Required explicit inputs: IMAGE_NAME,
 STRICT_FABRIC_DRIVER_MODULE, STRICT_FABRIC_DRIVER_CONFIG, LOCAL_REDIS_IMAGE,
 LOCAL_FABRIC_EVIDENCE_DIR. The external SDK driver is a test consumer only.
-FABRIC_PEER_CONTAINER selects the explicitly prepared peer (default gdc-peer0-host1).
+FABRIC_PEER_CONTAINER selects the prepared peer (default gdc-peer0-host1).
+FABRIC_TOOLS_CONTAINER selects its tools container (default gdc-fabric-tools).
 ConsentAccess, SMART IPS allow/deny and role licence are mandatory. Research
 is an explicitly selected additional journey, never an implied success.
 HELP

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Run the local image proof against the explicitly selected Fabric tools container for an isolated ledger.
+
 - Add the Gateway's provider-scoped patient device association service,
   encrypted transactional storage and SMART authorization checks. Preserve
   measurement attribution across a device handover. When the host supplies
