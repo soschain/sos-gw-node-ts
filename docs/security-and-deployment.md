@@ -262,7 +262,7 @@ runbook owns the actual target, prerequisite services and rollback configuration
 
 `./scripts/run-secure-e2e-google-user.sh` delegates to the existing Professional
 portal's `test:e2e:local` runner. Set `PORTAL_PROJECT_ROOT` to that reviewed
-external checkout. The launcher requires Node.js 26.13.0, selects this exact SOS
+external checkout. The launcher requires Node.js 26.x LTS, selects this exact SOS
 gateway checkout through `VET_GW_PROJECT_ROOT`, rejects another gateway path and
 runs with one Playwright worker. It forwards the runner's output and exit code;
 it accepts no arguments that could filter the complete journey.

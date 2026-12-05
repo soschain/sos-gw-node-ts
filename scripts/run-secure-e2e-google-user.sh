@@ -12,8 +12,8 @@ for command_name in node npm; do
     exit 2
   }
 done
-if [[ "$(node --version)" != 'v26.13.0' ]]; then
-  echo 'ERROR: this workspace requires Node.js 26.13.0 for the real local UI gate.' >&2
+if ! node -e 'process.exit(process.versions.node.startsWith("26.") ? 0 : 1)'; then
+  echo 'ERROR: the real local UI gate requires Node.js 26.x LTS.' >&2
   exit 2
 fi
 if [[ -z "${PORTAL_PROJECT_ROOT:-}" || ! -d "$PORTAL_PROJECT_ROOT" ]]; then
