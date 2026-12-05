@@ -5,7 +5,7 @@ import type { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-
 
 type Authorize = ReturnType<typeof createPatientDeviceAssociationAuthorization>;
 type AuthorizationRequest = Parameters<Authorize>[0];
-type AssociationOperation = Exclude<AuthorizationRequest['operation'], 'read-observations'>;
+type AssociationOperation = Exclude<AuthorizationRequest['operation'], 'read-observations' | 'withdraw-observations'>;
 type PresenterRequest = Omit<AuthorizationRequest, 'operation'>;
 type Presenter = NonNullable<Awaited<ReturnType<Authorize>>>;
 type DeviceIntent = Readonly<{ id: string; deviceReference: string }>;

@@ -2,6 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { IssueType } from 'fhir-data-utils-ts';
 import { buildVitalSignObservation, ObservationClaim, type VitalSignDeviceReading, type VitalSignKind, type VitalSignObservationStatus } from 'fhir-data-utils-ts/vital-sign-observations';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import type { PatientDeviceObservationWithdrawalRequest } from 'sos-sdk-core-ts/patient-device-observation-withdrawal';
 import {
   createPatientDeviceAssociationFirestoreRecords,
   createPatientDeviceAssociationMemoryRecords,
@@ -12,7 +13,7 @@ import { createPatientDeviceAssociationCommands } from '../services/PatientDevic
 import { PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
 import { createPatientDeviceAssociationVault } from '../services/PatientDeviceAssociationVault';
-import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation } from '../services/PatientDeviceObservationVault';
+import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../services/PatientDeviceObservationVault';
 import { getIndividualSectionId } from '../utils/individual-sections';
 import type { DeviceObservationSender } from './patient-device-association-catalog';
 
@@ -35,7 +36,9 @@ type Options = Readonly<{
   clock?: () => Date;
 }>;
 type ProviderRoute = Parameters<Options['authorization']['resolveTenant']>[0];
-type ReadingQuery = ProviderRoute & Readonly<{ subjectDid: string; deviceReference: string; bearer: string; after?: string }>;
+type ReadingRequest = ProviderRoute & Readonly<{ subjectDid: string; deviceReference: string; bearer: string }>;
+type ReadingQuery = ReadingRequest & Readonly<{ after?: string }>;
+type WithdrawalRequest = Omit<PatientDeviceObservationWithdrawalRequest, 'subjectReference' | 'deviceReference'>;
 type RegisteredReadingSource = ProviderRoute & Readonly<{
   issuer: string;
   reference: string;
@@ -111,6 +114,16 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
   }
 
   const authorize = createPatientDeviceAssociationAuthorization(authorization);
+  async function requireObservationAuthority(request: ReadingRequest, operation: 'read-observations' | 'withdraw-observations') {
+    const presenter = await authorize({ ...request, operation });
+    if (!presenter) throw new ManagerError('The device observation request is not authorized.', IssueType.Forbidden);
+    const { vaultId, target, actorDid } = presenter;
+    const { collection } = await selectVault(vaultId);
+    const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
+    if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
+    const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
+    return { vaultId, subject, actorDid, records: recordsIn(collection, section) };
+  }
   return {
     ...createPatientDeviceAssociationCommands({
       authorize,
@@ -118,15 +131,15 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
       selectDirectory: async vaultId => (await selectVault(vaultId)).directory,
     }),
     async listDeviceObservations({ after, ...request }: ReadingQuery) {
-      const presenter = await authorize({ ...request, operation: 'read-observations' });
-      if (!presenter) throw new ManagerError('The device observation request is not authorized.', IssueType.Forbidden);
-      const { vaultId, target } = presenter;
-      const { collection } = await selectVault(vaultId);
-      const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
-      if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
+      const { vaultId, subject, records } = await requireObservationAuthority(request, 'read-observations');
       const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
-      const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
-      return readPatientDeviceObservations(recordsIn(collection, section), { vaultId, kms }, subject, device, after);
+      return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after);
+    },
+    async withdrawDeviceObservations(request: ReadingRequest, correction: WithdrawalRequest) {
+      const { vaultId, subject, actorDid, records } = await requireObservationAuthority(request, 'withdraw-observations');
+      return withdrawPatientDeviceObservations(records, { vaultId, kms }, subject, actorDid, {
+        ...correction, subjectReference: request.subjectDid, deviceReference: request.deviceReference,
+      }, clock);
     },
     /** Internal boundary. The producer supplies a source established by provider-side authentication. */
     async recordDeviceReading(source: RegisteredReadingSource, reading: VitalSignDeviceReading) {

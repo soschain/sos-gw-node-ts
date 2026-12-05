@@ -6,7 +6,8 @@ import { individualMemberAssurance, registeredIndividualControllerMethods } from
 
 type TenantRoute = Readonly<{ tenantId: string; sector: string; jurisdiction: string }>;
 type AssociationOperation = 'list' | 'associate' | 'disassociate';
-type Action = Readonly<{ operation: AssociationOperation }> | Readonly<{ operation: 'read-observations'; deviceReference: string }>;
+type Action = Readonly<{ operation: AssociationOperation }>
+  | Readonly<{ operation: 'read-observations' | 'withdraw-observations'; deviceReference: string }>;
 type Request = TenantRoute & Readonly<{ subjectDid: string; bearer: string }> & Action;
 type ActorEvidence = TenantRoute & Readonly<{
   vaultId: string;
@@ -50,15 +51,15 @@ function exactDeviceScope(scope: unknown, subjectDid: string, operation: Associa
   });
 }
 
-function exactObservationScope(scope: unknown, subjectDid: string, deviceReference: string): string | undefined {
+function exactObservationScope(scope: unknown, subjectDid: string, deviceReference: string, action: 'r' | 'u'): string | undefined {
   if (typeof scope !== 'string' || !isPatientDeviceReference(deviceReference)) return undefined;
   const root = exactDeviceScope(scope, subjectDid, 'list');
   if (!root) return undefined;
   const device = `Device/${deviceReference.slice('urn:uuid:'.length)}`;
   const observation = scope.split(/\s+/u).find(token => {
     const [head, query, extra] = token.split('?');
-    const permission = /^organization\/Observation\.([rs]+)$/u.exec(head)?.[1];
-    if (!query || extra !== undefined || !permission?.includes('r')) return false;
+    const permission = /^organization\/Observation\.([rus]+)$/u.exec(head)?.[1];
+    if (!query || extra !== undefined || !permission?.includes(action)) return false;
     const filters = new URLSearchParams(query);
     return Array.from(filters.keys()).length === 2 && filters.get('subject') === subjectDid && filters.get('device') === device;
   });
@@ -77,8 +78,8 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     if (iss !== tenant.issuer || aud !== tenant.issuer || claims.emergency === true
       || claims.break_glass_incident_id !== undefined || typeof actorDid !== 'string' || !actorDid.startsWith('did:web:')
       || typeof clientId !== 'string' || !clientId.trim()) return undefined;
-    const scope = request.operation === 'read-observations'
-      ? exactObservationScope(claims.scope, subjectDid, request.deviceReference)
+    const scope = 'deviceReference' in request
+      ? exactObservationScope(claims.scope, subjectDid, request.deviceReference, request.operation === 'read-observations' ? 'r' : 'u')
       : exactDeviceScope(claims.scope, subjectDid, request.operation);
     if (!scope) return undefined;
 

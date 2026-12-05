@@ -1,9 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
-import { IssueType, ResourceTypesFhirR4, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts';
+import { IssueType, ObservationStatuses, ResourceTypesFhirR4, buildFlatClaimResourceEntry, type ObservationStatus } from 'fhir-data-utils-ts';
 import {
   ObservationClaim, parseObservationComponents, projectVitalSignObservationR4, type VitalSignObservationGraph,
 } from 'fhir-data-utils-ts/vital-sign-observations';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import {
+  createPatientDeviceObservationWithdrawal,
+  type PatientDeviceObservationWithdrawalReceipt,
+  type PatientDeviceObservationWithdrawalRequest,
+} from 'sos-sdk-core-ts/patient-device-observation-withdrawal';
+import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import type { createPatientDeviceAssociationVault, PatientDeviceAssociationRecords } from './PatientDeviceAssociationVault';
 
@@ -56,7 +62,8 @@ export async function recordPatientDeviceObservation(
 
   await records.transact(id, async (current, write) => {
     if (current) {
-      if (!current.jwe || current.content !== undefined || current.status !== EntityLifecycleStatus.Active) {
+      if (!current.jwe || current.content !== undefined
+        || (current.status !== EntityLifecycleStatus.Active && current.status !== EntityLifecycleStatus.EnteredInError)) {
         throw new Error('Invalid protected patient device observation.');
       }
       const stored = await kms.unprotectConfidentialData<{ claims: Record<string, string> }>(current, vaultId);
@@ -74,6 +81,70 @@ export async function recordPatientDeviceObservation(
     }
     await write(protectedRecord);
   });
+}
+
+/** Withdraw the indexed link and write its audit receipt atomically, retaining the original encrypted capture. */
+export async function withdrawPatientDeviceObservations(
+  records: PatientDeviceAssociationRecords,
+  protection: Protection,
+  patientReference: string,
+  actorReference: string,
+  request: PatientDeviceObservationWithdrawalRequest,
+  now?: () => Date,
+): Promise<PatientDeviceObservationWithdrawalReceipt> {
+  const { kms, vaultId } = protection;
+  return createPatientDeviceObservationWithdrawal({
+    now,
+    authorize: async () => actorReference,
+    async transact(apply) {
+      const receiptId = await kms.getHmacBase64Url(JSON.stringify([
+        patientDeviceObservationSection, 'withdrawal', request.operationId,
+      ]), vaultId);
+      const ids = request.observations.map(({ id }) => id.replaceAll('.', '_'));
+      return records.transactRecords([receiptId, ...ids], transaction => {
+        const sources = new Map<string, ConfidentialStorageDoc>();
+        return apply({
+          async read(id) {
+            const source = await transaction.read(id.replaceAll('.', '_'));
+            if (!source) return undefined;
+            if (!source.jwe || source.content !== undefined
+              || (source.status !== EntityLifecycleStatus.Active && source.status !== EntityLifecycleStatus.EnteredInError)) {
+              throw new Error('Invalid protected patient device observation.');
+            }
+            const { claims } = await kms.unprotectConfidentialData<{ claims: Record<string, string> }>(source, vaultId);
+            const device = claims[ObservationClaim.Device];
+            if (claims[ObservationClaim.Subject] !== patientReference || !device?.startsWith('Device/')) return undefined;
+            sources.set(id, source);
+            return {
+              id, subjectReference: request.subjectReference, deviceReference: `urn:uuid:${device.slice(7)}`,
+              status: source.status === EntityLifecycleStatus.EnteredInError ? ObservationStatuses.EnteredInError
+                : claims[ObservationClaim.Status] as ObservationStatus,
+              revision: source.sequence, measuredAt: claims[ObservationClaim.EffectiveDateTime],
+            };
+          },
+          async readReceipt() {
+            const prior = await transaction.read(receiptId);
+            if (!prior) return undefined;
+            if (!prior.jwe || prior.content !== undefined) throw new Error('Invalid protected device withdrawal receipt.');
+            return (await kms.unprotectConfidentialData<{ receipt: PatientDeviceObservationWithdrawalReceipt }>(prior, vaultId)).receipt;
+          },
+          async commit(receipt) {
+            const audit = await kms.protectConfidentialData({
+              id: receiptId, status: EntityLifecycleStatus.Active, sequence: 0, content: { receipt },
+            }, vaultId);
+            if (!audit.jwe || audit.content !== undefined) throw new Error('The device withdrawal receipt could not be protected.');
+            const withdrawn = receipt.observations.map(({ id, previousRevision }) => {
+              const source = sources.get(id);
+              if (!source) throw new Error('The protected device observation was not read.');
+              const { indexed: _indexed, ...capture } = source;
+              return { ...capture, status: EntityLifecycleStatus.EnteredInError, sequence: previousRevision + 1 };
+            });
+            await transaction.commit([audit, ...withdrawn]);
+          },
+        });
+      });
+    },
+  }).withdraw(request);
 }
 
 /** Callers authorize the exact patient and device before reading a bounded protected page. */
@@ -99,7 +170,7 @@ export async function readPatientDeviceObservations(
     const id = record.id.replaceAll('_', '.');
     const resourceType = ResourceTypesFhirR4.Observation;
     projectVitalSignObservationR4(buildFlatClaimResourceEntry({ entryId: id, resourceType, claims }));
-    return { id, resourceType, meta: { claims } };
+    return { id, resourceType, meta: { versionId: String(record.sequence), claims } };
   }));
   return { observations, next: rows.length > observationPageSize ? page.at(-1)?.id : undefined };
 }

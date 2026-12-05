@@ -1,7 +1,7 @@
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
-import { patientDeviceAssociationSection, type PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
+import { patientDeviceAssociationSection, type PatientDeviceAssociationRecords, type PatientDeviceRecordsTransaction } from '../services/PatientDeviceAssociationVault';
 import { getEnvSectionId } from '../utils/section-env';
 
 /** One adapter per provider in the process-owned local runtime. */
@@ -12,6 +12,24 @@ export function createPatientDeviceAssociationMemoryRecords(
 ): PatientDeviceAssociationRecords {
   const section = getEnvSectionId(sectionName);
   const read = (id: string) => repository.get<ConfidentialStorageDoc>(collection, id, section);
+  function transactRecords<T>(ids: readonly string[], operation: (transaction: PatientDeviceRecordsTransaction) => Promise<T>) {
+    const keys = [...new Set(ids)].sort();
+    function acquire(index: number): Promise<T> {
+      const key = keys[index];
+      if (key !== undefined) {
+        return repository.runExclusiveDocumentUpdate(collection, section, key, () => acquire(index + 1));
+      }
+      return operation({
+        read,
+        async commit(records) {
+          if (!await repository.put(collection, [...records], section)) {
+            throw new Error('The patient device records could not be saved.');
+          }
+        },
+      });
+    }
+    return acquire(0);
+  }
   return {
     read,
     async find(filter, page) {
@@ -23,12 +41,9 @@ export function createPatientDeviceAssociationMemoryRecords(
         .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0).slice(0, page.limit);
     },
     transact(id, operation) {
-      return repository.runExclusiveDocumentUpdate(collection, section, id, async () => operation(await read(id), async record => {
-        if (!await repository.put(collection, [record], section)) {
-          throw new Error('The patient device record could not be saved.');
-        }
-      }));
+      return transactRecords([id], async transaction => operation(await transaction.read(id), record => transaction.commit([record])));
     },
+    transactRecords,
   };
 }
 
@@ -41,6 +56,20 @@ export function createPatientDeviceAssociationFirestoreRecords(
   const sectionId = getEnvSectionId(sectionName);
   const section = firestore.collection(collection).doc(sectionId);
   const records = section.collection('documents');
+  function transactRecords<T>(ids: readonly string[], operation: (transaction: PatientDeviceRecordsTransaction) => Promise<T>) {
+    const references = [...new Set(ids)].map(id => records.doc(id));
+    return firestore.runTransaction(async transaction => {
+      const snapshots = await transaction.getAll(...references);
+      const current = new Map(snapshots.map(snapshot => [snapshot.id, snapshot.data() as ConfidentialStorageDoc | undefined]));
+      return operation({
+        async read(id) { return current.get(id); },
+        commit(updated) {
+          transaction.set(section, { id: sectionId }, { merge: true });
+          for (const record of updated) transaction.set(records.doc(record.id), record);
+        },
+      });
+    });
+  }
   return {
     async read(id) {
       return (await records.doc(id).get()).data() as ConfidentialStorageDoc | undefined;
@@ -55,14 +84,8 @@ export function createPatientDeviceAssociationFirestoreRecords(
       return result.docs.map(doc => doc.data() as ConfidentialStorageDoc);
     },
     transact(id, operation) {
-      const reference = records.doc(id);
-      return firestore.runTransaction(async transaction => {
-        const record = (await transaction.get(reference)).data() as ConfidentialStorageDoc | undefined;
-        return operation(record, updated => {
-          transaction.set(section, { id: sectionId }, { merge: true });
-          transaction.set(reference, updated);
-        });
-      });
+      return transactRecords([id], async transaction => operation(await transaction.read(id), record => transaction.commit([record])));
     },
+    transactRecords,
   };
 }

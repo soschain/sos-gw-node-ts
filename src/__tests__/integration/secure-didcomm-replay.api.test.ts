@@ -1,5 +1,5 @@
 // Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence.
-// Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify the genuine queued job's encrypted receipt and idempotent delivery; 4) close the assignment through HTTP; 5) reject a new reading at the closure time and read the retained encrypted history. A read grant must explicitly cover the selected patient and device.
+// Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
@@ -121,6 +121,7 @@ it.each([
   })).compactToken;
   const controllerGrant = await issueGrant(`${associationScope} ${observationScope}`);
   const associationGrant = await issueGrant(associationScope);
+  const withdrawalGrant = await issueGrant(`${associationScope} ${observationScope.replace('Observation.r?', 'Observation.u?')}`);
 
   const runtime = createPatientDeviceAssociationRuntime({
     storage, kms, clock: () => clock,
@@ -164,7 +165,7 @@ it.each([
   const server = express();
   server.use(express.urlencoded({ extended: true }));
   server.use(express.json());
-  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations));
+  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations));
   server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
     e.httpsBaseUrl, auth as any, new ReplayProtectionStoreMem()));
   const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
@@ -228,7 +229,7 @@ it.each([
     const history = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
       .query(observationQuery).expect(200);
     expect(history.body).toMatchObject({ type: 'searchset', entry: [{ resource: {
-      meta: { claims: { [ObservationClaim.Identifier]: e.resourceUuid } },
+      meta: { versionId: '0', claims: { [ObservationClaim.Identifier]: e.resourceUuid } },
     } }] });
     expect(history.body.entry).toHaveLength(1);
     const records = createPatientDeviceAssociationMemoryRecords(vault, vaultId, getIndividualSectionId(subjectDid, patientDeviceObservationSection));
@@ -241,6 +242,17 @@ it.each([
     const sourceAttachments = await vault.listContainersInSection(vaultId, privateSection);
     expect(sourceAttachments).toEqual([expect.objectContaining({ jwe: expect.anything() })]);
     expect(sourceAttachments[0]).not.toHaveProperty('content');
+    const withdrawal = { ...observationQuery, operationId: randomUUID(), reason: 'incorrect-patient',
+      observations: [{ id: history.body.entry[0].resource.id, revision: Number(history.body.entry[0].resource.meta.versionId) }] };
+    await request(server).delete(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`).send(withdrawal).expect(403);
+    const withdrawn = await request(server).delete(observationEndpoint).set('Authorization', `Bearer ${withdrawalGrant}`).send(withdrawal).expect(200);
+    expect(withdrawn.body.observations).toEqual([{
+      id: withdrawal.observations[0].id, previousRevision: 0, status: 'entered-in-error',
+    }]);
+    await deliver(collection, '200');
+    const correctedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query(observationQuery).expect(200);
+    expect(correctedHistory.body.entry).toEqual([]);
   } finally {
     transportQueue.stop();
   }

@@ -2,6 +2,7 @@
 // (2) race two already-authorized patients for one provider's device; (3) retrieve the winner through
 // the protected patient index using a fresh adapter; (4) disassociate and verify the closed window;
 // (5) race retries of a composite reading and recover one encrypted Observation from a fresh adapter.
+// (6) race correction and capture retry from separate clients; the correction remains indexed as an audit decision and never resurrects the reading.
 // The test uses only its own collection and exercises storage after authorization.
 import { createHmac, randomUUID } from 'node:crypto';
 import { jest } from '@jest/globals';
@@ -14,7 +15,7 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import { createPatientDeviceAssociationFirestoreRecords } from '../../../../adapters/patient-device-association-records';
 import { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceAssociationVault } from '../../../../services/PatientDeviceAssociationVault';
-import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation } from '../../../../services/PatientDeviceObservationVault';
+import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../../../../services/PatientDeviceObservationVault';
 import { getIndividualSectionId } from '../../../../utils/individual-sections';
 
 jest.setTimeout(30_000);
@@ -114,6 +115,20 @@ it('shares a device handover and an encrypted composite reading across Firestore
     await expect(read(`Device/${example.wearableUuid}`)).resolves.toMatchObject({ observations: [{ meta: { claims } }] });
     await expect(read(`Device/${example.organizationScopedResources.serviceUuid}`)).resolves.toEqual({ observations: [], next: undefined });
     await expect(read(`Device/${example.wearableUuid}`, matches[0].id)).resolves.toEqual({ observations: [], next: undefined });
+    const correction = {
+      operationId: example.resourceUuid, subjectReference: winner.target.reference, deviceReference,
+      reason: 'incorrect-patient' as const, observations: [{ id: matches[0].id.replaceAll('_', '.'), revision: 0 }],
+    };
+    const undo = () => withdrawPatientDeviceObservations(observations(connect()), protection, subjectReference,
+      example.didWeb, correction, () => new Date(now));
+    const [receipt, replay] = await Promise.all([undo(), undo(), recordPatientDeviceObservation(observations(reader), protection, observation)]);
+    expect(replay).toEqual(receipt);
+    expect(receipt.observations).toEqual([
+      { id: correction.observations[0].id, previousRevision: 0, status: 'entered-in-error' },
+    ]);
+    await expect(read(`Device/${example.wearableUuid}`)).resolves.toEqual({ observations: [], next: undefined });
+    await expect(observations(connect()).read(matches[0].id))
+      .resolves.toMatchObject({ jwe: matches[0].jwe, status: 'entered-in-error', sequence: 1 });
   } finally {
     await first.recursiveDelete(first.collection(collection));
     await Promise.all(applications.map(app => deleteApp(app)));

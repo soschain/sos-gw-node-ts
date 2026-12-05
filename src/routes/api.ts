@@ -650,7 +650,9 @@ export function createApiRouter(
   const router = express.Router();
   if (incidentDevices) router.use(createIncidentDeviceRouter(incidentDevices));
   if (patientDeviceAssociations) {
-    router.use(createPatientDeviceAssociationRouter(patientDeviceAssociations, patientDeviceAssociations.listDeviceObservations));
+    router.use(createPatientDeviceAssociationRouter(
+      patientDeviceAssociations, patientDeviceAssociations.listDeviceObservations, patientDeviceAssociations.withdrawDeviceObservations,
+    ));
   }
   const demoDirectory = new DemoWorkspaceCardDirectory(vaultRepository);
 

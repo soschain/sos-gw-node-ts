@@ -67,7 +67,8 @@ it.each([
         const readingScope = `organization/Observation.r?${new URLSearchParams({ subject: target.reference, device: `Device/${example.wearableUuid}` })}`;
         return {
           iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:${bearer}`, client_id: example.resourceUuid,
-          scope: bearer.endsWith('-readings') ? `${associationScope} ${readingScope}` : associationScope,
+          scope: bearer.endsWith('-withdraw') ? `${associationScope} ${readingScope.replace('Observation.r?', 'Observation.u?')}`
+            : bearer.endsWith('-readings') ? `${associationScope} ${readingScope}` : associationScope,
           ...(bearer.startsWith('personal') ? { acr: individualMemberAssurance, amr: registeredIndividualControllerMethods } :
             { acr: professionalAssurance, ledger_verified: true, vp_token: 'synthetic-professional-presentation',
               consent_ids: [example.organizationScopedResources.serviceUuid] }),
@@ -123,7 +124,8 @@ it.each([
   await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings', deviceReference: `urn:uuid:${example.resourceUuid}` }))
     .rejects.toMatchObject({ status: '403' });
   const page = await start().listDeviceObservations({ ...query, bearer: 'professional-readings' });
-  expect(page.observations).toEqual([{ id: stored[0].id.replaceAll('_', '.'), resourceType: 'Observation', meta: { claims: observation.primary.claims } }]);
+  expect(page.observations).toEqual([{ id: stored[0].id.replaceAll('_', '.'), resourceType: 'Observation',
+    meta: { versionId: '0', claims: observation.primary.claims } }]);
   expect(page.next).toBeUndefined();
   await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).resolves.toEqual(page);
   await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings', after: stored[0].id }))
@@ -212,4 +214,30 @@ it.each([
   expect(imported.observations.find(({ meta }) => meta.claims[ObservationClaim.Identifier] === readings[1].entryId)
     ?.meta.claims[ObservationClaim.ComponentValueQuantityNumber]).toBe(JSON.stringify([120, 80]));
   expect(imported.observations.every(({ meta }) => meta.claims[ObservationClaim.Subject] === patientReference)).toBe(true);
+
+  const selection = {
+    operationId: example.organizationScopedResources.serviceUuid,
+    reason: 'incorrect-patient' as const,
+    observations: [{ id: page.observations[0].id, revision: 0 }],
+  };
+  await expect(start().withdrawDeviceObservations({ ...query, bearer: 'professional-readings' }, selection)).rejects.toMatchObject({ status: '403' });
+  await expect(start().withdrawDeviceObservations({ ...query, deviceReference: otherDevice, bearer: 'professional-withdraw' }, selection))
+    .rejects.toMatchObject({ status: '403' });
+  const correctionRequest = { ...query, bearer: 'professional-withdraw' };
+  const [receipt, replay] = await Promise.all([
+    commands.withdrawDeviceObservations(correctionRequest, selection),
+    start().withdrawDeviceObservations(correctionRequest, selection),
+  ]);
+  expect(replay).toEqual(receipt);
+  expect(receipt.observations).toEqual([{
+    id: page.observations[0].id, previousRevision: 0, status: 'entered-in-error',
+  }]);
+  const afterWithdrawal = await start().listDeviceObservations({ ...query, bearer: 'personal-readings' });
+  expect(afterWithdrawal.observations).toHaveLength(2);
+  expect(afterWithdrawal.observations.some(({ id }) => id === page.observations[0].id)).toBe(false);
+  const savedSource = await vaultRepository.get(physicalCollection, stored[0].id,
+    getIndividualSectionId(target.reference, 'patient-device-observations'));
+  expect(savedSource).toMatchObject({ jwe: stored[0].jwe, status: 'entered-in-error', sequence: 1 });
+  await start().recordDeviceReading(source, reading);
+  await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).resolves.toEqual(afterWithdrawal);
 });

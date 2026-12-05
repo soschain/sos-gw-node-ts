@@ -10,6 +10,7 @@
 - Validate the patient and captured time of every reading in a trusted device collection before storing its observations.
 - Require a catalogue binding for the authenticated organization that sends a device reading collection.
 - Import patient-assigned FHIR R4 vital-sign collections submitted as signed Medical Devices Communications.
+- Withdraw incorrectly assigned device observations with an exact patient and device grant. Retain encrypted source measurements and store a protected audit receipt atomically.
 
 - Add the Gateway's provider-scoped patient device association service,
   encrypted transactional storage and SMART authorization checks. Keep dated

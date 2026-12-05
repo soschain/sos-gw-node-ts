@@ -6,3 +6,11 @@ export const PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE = Object.freeze({
   associationId: REPOSITORY_SAFE_EXAMPLES.resourceUuid,
   deviceReference: `urn:uuid:${REPOSITORY_SAFE_EXAMPLES.wearableUuid}`,
 });
+
+export const PATIENT_DEVICE_OBSERVATION_WITHDRAWAL_EXAMPLE = Object.freeze({
+  subjectDid: PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.subjectDid,
+  deviceReference: PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.deviceReference,
+  operationId: REPOSITORY_SAFE_EXAMPLES.organizationScopedResources.serviceUuid,
+  reason: 'incorrect-patient',
+  observations: [{ id: REPOSITORY_SAFE_EXAMPLES.resourceUuid, revision: 0 }],
+});

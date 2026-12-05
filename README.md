@@ -195,6 +195,11 @@ capture time and records the encrypted Observation in that patient's own
 index section. Authorized presenters read it from the same patient index.
 Routine device readings stay off-chain.
 
+To withdraw an incorrectly assigned reading from device history, use the
+current revision returned by `Observation/_patient-device`. The withdrawal
+requires an Observation update grant for the exact patient and device. The
+Gateway preserves the encrypted source and saves an audit receipt.
+
 ## Documentation
 
 Start with [the documentation index](docs/README.md):

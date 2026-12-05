@@ -6,6 +6,11 @@ import type { PatientDeviceAssociation, PatientDeviceAssociationStore } from 'so
 
 export const patientDeviceAssociationSection = 'patient-device-associations';
 
+export interface PatientDeviceRecordsTransaction {
+  read(id: string): Promise<ConfidentialStorageDoc | undefined>;
+  commit(records: readonly ConfidentialStorageDoc[]): Promise<void> | void;
+}
+
 export interface PatientDeviceAssociationRecords {
   read(id: string): Promise<ConfidentialStorageDoc | undefined>;
   find(attribute: IndexedAttribute, page?: Readonly<{ limit: number; after?: string }>): Promise<ConfidentialStorageDoc[]>;
@@ -13,6 +18,7 @@ export interface PatientDeviceAssociationRecords {
     id: string,
     apply: (current: ConfidentialStorageDoc | undefined, write: (record: ConfidentialStorageDoc) => Promise<void> | void) => Promise<T>,
   ): Promise<T>;
+  transactRecords<T>(ids: readonly string[], apply: (transaction: PatientDeviceRecordsTransaction) => Promise<T>): Promise<T>;
 }
 
 type Options = Readonly<{

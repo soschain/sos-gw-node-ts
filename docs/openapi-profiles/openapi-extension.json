@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-05T22:08:07.885Z",
+    "x-profile-generated-at": "2026-12-05T23:14:54.310Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2374,6 +2374,20 @@
       },
       "PatientDeviceObservationDevice": {
         "value": "urn:uuid:00000000-0000-4000-8000-000000000014"
+      },
+      "PatientDeviceObservationWithdrawal": {
+        "value": {
+          "subjectDid": "did:web:example.invalid:example-tenant:human-index",
+          "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014",
+          "operationId": "00000000-0000-4000-8000-000000000011",
+          "reason": "incorrect-patient",
+          "observations": [
+            {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "revision": 0
+            }
+          ]
+        }
       }
     },
     "schemas": {
@@ -3556,7 +3570,7 @@
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device": {
       "get": {
         "summary": "Read stored device observations for one authorized patient and device",
-        "description": "Requires current read authority for the patient and exact device. Follow the Bundle next link until absent, including when a page contains no observations for this device.",
+        "description": "Requires current read authority for the patient and exact device. Follow the Bundle next link until absent. Each Observation exposes its revision in meta.versionId.",
         "parameters": [
           {
             "name": "tenantId",
@@ -3631,6 +3645,128 @@
           },
           "403": {
             "description": "Patient or device access denied"
+          },
+          "503": {
+            "description": "Observation service unavailable"
+          }
+        },
+        "x-profile": "extension"
+      },
+      "delete": {
+        "summary": "Withdraw selected device observations from one patient's history",
+        "description": "Requires a current Observation update grant for the exact patient and device. The Gateway preserves the original measurement, records the withdrawal and removes the affected readings from history.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "subjectDid",
+                  "deviceReference",
+                  "operationId",
+                  "reason",
+                  "observations"
+                ],
+                "properties": {
+                  "subjectDid": {
+                    "type": "string"
+                  },
+                  "deviceReference": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "incorrect-patient",
+                      "invalid-capture"
+                    ]
+                  },
+                  "observations": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "revision"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "examples": {
+                "withdrawal": {
+                  "$ref": "#/components/examples/PatientDeviceObservationWithdrawal"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized withdrawal receipt"
+          },
+          "400": {
+            "description": "Invalid selection"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Patient or device access denied"
+          },
+          "404": {
+            "description": "Selected observation not found in the patient and device history"
+          },
+          "409": {
+            "description": "Stale revision or reused operation identifier"
+          },
+          "415": {
+            "description": "Content type unsupported"
           },
           "503": {
             "description": "Observation service unavailable"

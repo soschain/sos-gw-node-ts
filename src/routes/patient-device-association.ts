@@ -14,6 +14,8 @@ const path = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Ind
 type Commands = ReturnType<typeof createPatientDeviceAssociationCommands>;
 type Action = Exclude<keyof Commands, 'listAvailable'>;
 type ReadObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['listDeviceObservations'];
+type WithdrawObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['withdrawDeviceObservations'];
+type WithdrawalCommand = Parameters<WithdrawObservations>[1] & { subjectDid: string; deviceReference: string };
 const observationPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Observation}/_patient-device`;
 
 const subjectPattern = /^did:web:[^\s/?#]{1,1015}$/u;
@@ -64,7 +66,11 @@ function error(res: Response, status: number, issue: Parameters<typeof createOpe
 }
 
 /** A patient-scoped device association can be managed by either authorized presenter. */
-export function createPatientDeviceAssociationRouter(commands: Commands, readObservations?: ReadObservations): Router {
+export function createPatientDeviceAssociationRouter(
+  commands: Commands,
+  readObservations?: ReadObservations,
+  withdrawObservations?: WithdrawObservations,
+): Router {
   const router = Router();
 
   function handle(action: Action) {
@@ -186,7 +192,7 @@ export function createPatientDeviceAssociationRouter(commands: Commands, readObs
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device:
    *   get:
    *     summary: Read stored device observations for one authorized patient and device
-   *     description: Requires current read authority for the patient and exact device. Follow the Bundle next link until absent, including when a page contains no observations for this device.
+   *     description: Requires current read authority for the patient and exact device. Follow the Bundle next link until absent. Each Observation exposes its revision in meta.versionId.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
@@ -209,6 +215,48 @@ export function createPatientDeviceAssociationRouter(commands: Commands, readObs
    *       '400': { description: Invalid query }
    *       '401': { description: Authentication required }
    *       '403': { description: Patient or device access denied }
+   *       '503': { description: Observation service unavailable }
+   *   delete:
+   *     summary: Withdraw selected device observations from one patient's history
+   *     description: Requires a current Observation update grant for the exact patient and device. The Gateway preserves the original measurement, records the withdrawal and removes the affected readings from history.
+   *     parameters:
+   *       - { name: tenantId, in: path, required: true, schema: { type: string } }
+   *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
+   *       - { name: sector, in: path, required: true, schema: { type: string } }
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             additionalProperties: false
+   *             required: [subjectDid, deviceReference, operationId, reason, observations]
+   *             properties:
+   *               subjectDid: { type: string }
+   *               deviceReference: { type: string, format: uri }
+   *               operationId: { type: string, format: uuid }
+   *               reason: { type: string, enum: [incorrect-patient, invalid-capture] }
+   *               observations:
+   *                 type: array
+   *                 minItems: 1
+   *                 maxItems: 100
+   *                 items:
+   *                   type: object
+   *                   additionalProperties: false
+   *                   required: [id, revision]
+   *                   properties:
+   *                     id: { type: string }
+   *                     revision: { type: integer, minimum: 0 }
+   *           examples:
+   *             withdrawal: { $ref: '#/components/examples/PatientDeviceObservationWithdrawal' }
+   *     responses:
+   *       '200': { description: Authorized withdrawal receipt }
+   *       '400': { description: Invalid selection }
+   *       '401': { description: Authentication required }
+   *       '403': { description: Patient or device access denied }
+   *       '404': { description: Selected observation not found in the patient and device history }
+   *       '409': { description: Stale revision or reused operation identifier }
+   *       '415': { description: Content type unsupported }
    *       '503': { description: Observation service unavailable }
    */
   if (readObservations) router.get(observationPath, async (req, res) => {
@@ -235,6 +283,33 @@ export function createPatientDeviceAssociationRouter(commands: Commands, readObs
       const status = reason instanceof ManagerError ? Number(reason.status) : 503;
       if (reason instanceof ManagerError && status >= 400 && status < 500) {
         return error(res, status, reason.code, 'The patient device observation request was denied.');
+      }
+      return error(res, 503, IssueType.Exception, 'The patient device observation service is unavailable.');
+    }
+  });
+  if (withdrawObservations) router.delete(observationPath, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const bearer = /^Bearer (\S+)$/iu.exec(req.get('authorization') ?? '')?.[1];
+    if (!bearer) return error(res, 401, IssueType.Security, 'Authentication is required.');
+    if (!req.is('application/json')) return error(res, 415, IssueType.Invalid, 'The withdrawal requires JSON.');
+    const body = req.body as WithdrawalCommand | undefined;
+    if (!body || typeof body !== 'object' || Object.keys(body).length !== 5) {
+      return error(res, 400, IssueType.Invalid, 'Invalid patient device observation withdrawal.');
+    }
+    const { subjectDid, deviceReference, operationId, reason, observations } = body;
+    if (typeof subjectDid !== 'string' || !subjectPattern.test(subjectDid) || !isPatientDeviceReference(deviceReference)
+      || !Array.isArray(observations) || observations.some(selection => !selection || Object.keys(selection).length !== 2)) {
+      return error(res, 400, IssueType.Invalid, 'Invalid patient device observation withdrawal.');
+    }
+    const { tenantId, sector, jurisdiction } = req.params;
+    try {
+      const receipt = await withdrawObservations({ tenantId, sector, jurisdiction, subjectDid, deviceReference, bearer },
+        { operationId, reason, observations });
+      return res.json(receipt);
+    } catch (reason) {
+      const status = reason instanceof ManagerError ? Number(reason.status) : 503;
+      if (reason instanceof ManagerError && status >= 400 && status < 500) {
+        return error(res, status, reason.code, 'The patient device observation could not be withdrawn.');
       }
       return error(res, 503, IssueType.Exception, 'The patient device observation service is unavailable.');
     }
