@@ -8,7 +8,7 @@ import {
 import type { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
 import { createPatientDeviceAssociationAuthorization } from '../services/PatientDeviceAssociationAuthorization';
 import { createPatientDeviceAssociationCommands } from '../services/PatientDeviceAssociationCommands';
-import { PatientDeviceAssociationDirectory } from '../services/PatientDeviceAssociationDirectory';
+import { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceAssociationVault } from '../services/PatientDeviceAssociationVault';
 
 type Storage =

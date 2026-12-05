@@ -10,6 +10,8 @@
   can request available devices without receiving details of other patients.
   Recognize an explicit device permission in a grouped Personal scope and
   recheck active professional Consent for both association and disassociation.
+  Reuse the shared SDK's association history and measurement attribution in
+  the Gateway runtime and the Demo vault.
 
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 

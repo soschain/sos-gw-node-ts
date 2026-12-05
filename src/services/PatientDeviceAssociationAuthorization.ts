@@ -1,7 +1,7 @@
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { professionalAssurance } from './LedgerPresentationVerifier';
 import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
-import type { PatientDeviceAssociation } from './PatientDeviceAssociationDirectory';
+import type { PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
 
 type TenantRoute = Readonly<{ tenantId: string; sector: string; jurisdiction: string }>;

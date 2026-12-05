@@ -2,7 +2,7 @@ import { DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims';
 import type { ConfidentialStorageDoc, IndexedAttribute } from 'sos-data-utils-ts/confidential-storage';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
-import type { PatientDeviceAssociation, PatientDeviceAssociationStore } from './PatientDeviceAssociationDirectory';
+import type { PatientDeviceAssociation, PatientDeviceAssociationStore } from 'sos-sdk-core-ts/patient-device-association-directory';
 
 export const patientDeviceAssociationSection = 'patient-device-associations';
 

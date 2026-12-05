@@ -2,8 +2,8 @@
 // A trusted monitor sample resolves the patient at measurement time without taking patient identity from its payload.
 import { ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
-import { PatientDeviceAssociationDirectory, type PatientDeviceAssociation } from '../../../services/PatientDeviceAssociationDirectory';
-import { createPatientDeviceVitalSigns } from '../../../services/PatientDeviceVitalSigns';
+import { PatientDeviceAssociationDirectory, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
 
 it('routes a temperature reading to the patient assigned at measurement time and denies unassigned or unsupported samples', async () => {
   const deviceReference = `urn:uuid:${example.wearableUuid}`;

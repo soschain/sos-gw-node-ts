@@ -6,7 +6,7 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { createPatientDeviceAssociationMemoryRecords } from '../../../adapters/patient-device-association-records';
 import { createPatientDeviceAssociationVault } from '../../../services/PatientDeviceAssociationVault';
-import { PatientDeviceAssociationDirectory } from '../../../services/PatientDeviceAssociationDirectory';
+import { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 
 it('commits one protected association across concurrent writers and reads the winner from another directory', async () => {
   const vault = new VaultMemRepository();

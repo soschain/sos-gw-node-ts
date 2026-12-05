@@ -1,7 +1,7 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // A registered device has one active patient per provider, supports an authorized handover, and attributes historical samples to the patient at measurement time.
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
-import { PatientDeviceAssociationDirectory, type PatientDeviceAssociation, type PatientDeviceAssociationStore } from '../../../services/PatientDeviceAssociationDirectory';
+import { PatientDeviceAssociationDirectory, type PatientDeviceAssociation, type PatientDeviceAssociationStore } from 'sos-sdk-core-ts/patient-device-association-directory';
 
 const deviceReference = `urn:uuid:${example.wearableUuid}`;
 const patient = { kind: 'person', reference: example.subjectCardProviders.humanIndexDid } as const;

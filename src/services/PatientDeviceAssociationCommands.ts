@@ -1,7 +1,7 @@
 import { IssueType } from 'fhir-data-utils-ts';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { createPatientDeviceAssociationAuthorization } from './PatientDeviceAssociationAuthorization';
-import type { PatientDeviceAssociationDirectory } from './PatientDeviceAssociationDirectory';
+import type { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 
 type Authorize = ReturnType<typeof createPatientDeviceAssociationAuthorization>;
 type AuthorizationRequest = Parameters<Authorize>[0];
