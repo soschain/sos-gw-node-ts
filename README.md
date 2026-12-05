@@ -179,6 +179,11 @@ or both. It can also supply a `name` and a coded `type` as a
 association and disassociation requests under
 `DeviceUseStatement/_association`.
 
+When the Gateway imports a reading, it resolves the device assignment at
+capture time and records the encrypted Observation in that patient's own
+index section. Authorized presenters read it from the same patient index.
+Routine device readings stay off-chain.
+
 ## Documentation
 
 Start with [the documentation index](docs/README.md):

@@ -1,5 +1,5 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
-// The provider vault shares assignments across presenters, retains one protected copy of a late reading, and discloses it only to presenters with the exact device read grant.
+// The provider vault shares assignments across presenters, retains one protected copy in the assigned patient's own index, and discloses it only through the exact device read grant.
 import { createHmac } from 'node:crypto';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
@@ -10,6 +10,7 @@ import { VaultMemRepository } from '../../../database/repositories/vault/vault.m
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import { getEnvSectionId } from '../../../utils/section-env';
+import { getIndividualSectionId } from '../../../utils/individual-sections';
 
 it.each([
   { kind: 'animal', reference: example.subjectCardProviders.animalIndexDid },
@@ -93,9 +94,12 @@ it.each([
   });
   await expect(start().recordDeviceReading(source, { ...reading, value: 39 })).rejects.toMatchObject({ status: '409' });
   const stored = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(
-    physicalCollection, getEnvSectionId('patient-device-observations'),
+    physicalCollection, getIndividualSectionId(target.reference, 'patient-device-observations'),
   );
   expect(stored).toHaveLength(1);
+  await expect(vaultRepository.listContainersInSection(
+    physicalCollection, getEnvSectionId('patient-device-observations'),
+  )).resolves.toEqual([]);
   expect(stored[0].content).toBeUndefined();
   expect(stored[0].indexed?.attributes).toContainEqual({
     name: hash(ObservationClaim.Subject, logicalVaultId), value: hash(patientReference, logicalVaultId),

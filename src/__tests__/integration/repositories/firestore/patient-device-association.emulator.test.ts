@@ -15,6 +15,7 @@ import { createPatientDeviceAssociationFirestoreRecords } from '../../../../adap
 import { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceAssociationVault } from '../../../../services/PatientDeviceAssociationVault';
 import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation } from '../../../../services/PatientDeviceObservationVault';
+import { getIndividualSectionId } from '../../../../utils/individual-sections';
 
 jest.setTimeout(30_000);
 const host = process.env.FIRESTORE_EMULATOR_HOST ?? '';
@@ -87,7 +88,8 @@ it('shares a device handover and an encrypted composite reading across Firestore
       subjectReference, deviceReference: `Device/${example.wearableUuid}`,
       readings: [{ kind: 'blood-pressure', entryId: example.resourceUuid, measuredAt: new Date(start).toISOString(), systolic: 120, diastolic: 80 }],
     });
-    const observations = (db: Firestore) => createPatientDeviceAssociationFirestoreRecords(db, collection, patientDeviceObservationSection);
+    const patientSection = getIndividualSectionId(winner.target.reference, patientDeviceObservationSection);
+    const observations = (db: Firestore) => createPatientDeviceAssociationFirestoreRecords(db, collection, patientSection);
     await Promise.all([
       recordPatientDeviceObservation(observations(first), protection, observation),
       recordPatientDeviceObservation(observations(connect()), protection, observation),
@@ -97,6 +99,11 @@ it('shares a device handover and an encrypted composite reading across Firestore
     ], protection.vaultId);
     const matches = await observations(connect()).find(index);
     expect(matches).toHaveLength(1);
+    const otherPatient = winner.target.kind === 'person' ? animal : person;
+    await expect(createPatientDeviceAssociationFirestoreRecords(connect(), collection,
+      getIndividualSectionId(otherPatient.reference, patientDeviceObservationSection)).find(index)).resolves.toEqual([]);
+    await expect(createPatientDeviceAssociationFirestoreRecords(connect(), collection, patientDeviceObservationSection).find(index))
+      .resolves.toEqual([]);
     expect(matches[0].content).toBeUndefined();
     const { claims } = await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(matches[0], protection.vaultId);
     expect(projectVitalSignObservationR4(buildFlatClaimResourceEntry({

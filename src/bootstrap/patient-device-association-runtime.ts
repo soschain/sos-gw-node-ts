@@ -13,6 +13,7 @@ import { PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget 
 import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
 import { createPatientDeviceAssociationVault } from '../services/PatientDeviceAssociationVault';
 import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation } from '../services/PatientDeviceObservationVault';
+import { getIndividualSectionId } from '../utils/individual-sections';
 
 type Storage =
   | Readonly<{ kind: 'memory'; repository: VaultMemRepository }>
@@ -74,7 +75,8 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
       const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
       if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
       const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
-      return readPatientDeviceObservations(recordsIn(collection, patientDeviceObservationSection), { vaultId, kms }, subject, device, after);
+      const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
+      return readPatientDeviceObservations(recordsIn(collection, section), { vaultId, kms }, subject, device, after);
     },
     /** Internal boundary. The producer supplies a source established by provider-side authentication. */
     async recordDeviceReading(source: RegisteredReadingSource, reading: VitalSignDeviceReading) {
@@ -94,7 +96,8 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
         },
       });
       const result = await projector.project({ reference, permittedKinds }, reading);
-      await recordPatientDeviceObservation(recordsIn(collection, patientDeviceObservationSection), {
+      const section = getIndividualSectionId(result.association.target.reference, patientDeviceObservationSection);
+      await recordPatientDeviceObservation(recordsIn(collection, section), {
         vaultId: provider.vaultId, kms,
       }, result.observation);
       return result;
