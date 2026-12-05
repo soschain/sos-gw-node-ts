@@ -1,5 +1,5 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
-// Local Gateway composition resolves the provider's physical vault and gives both authorized channels the same directory.
+// Local Gateway composition resolves the physical vault, shares assignments across presenters, and admits one concurrent assignment across runtimes.
 import { createHmac } from 'node:crypto';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
@@ -68,9 +68,19 @@ it.each([
   await commands.disassociate(professional, intent);
   await expect(start().list(personal)).resolves.toEqual([]);
 
-  const laterIntent = { ...intent, id: example.organizationScopedResources.serviceUuid };
-  const next = await commands.associate(professional, laterIntent);
+  const firstAttempt = { ...intent, id: example.organizationScopedResources.serviceUuid };
+  const secondAttempt = { ...intent, id: example.wearableUuid };
+  const attempts = await Promise.allSettled([
+    commands.associate(professional, firstAttempt),
+    start().associate(personal, secondAttempt),
+  ]);
+  const accepted = attempts.filter(attempt => attempt.status === 'fulfilled');
+  const denied = attempts.filter(attempt => attempt.status === 'rejected');
+  expect(accepted).toHaveLength(1);
+  expect(denied).toHaveLength(1);
+  expect(denied[0].reason).toMatchObject({ message: 'The device is already associated.' });
+  const next = accepted[0].value;
   await expect(start().list(personal)).resolves.toEqual([next]);
-  await commands.disassociate(personal, laterIntent);
+  await commands.disassociate(personal, { ...intent, id: next.id });
   await expect(start().list(professional)).resolves.toEqual([]);
 });

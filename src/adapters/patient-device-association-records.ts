@@ -11,8 +11,6 @@ export function createPatientDeviceAssociationMemoryRecords(
 ): PatientDeviceAssociationRecords {
   const section = getEnvSectionId(patientDeviceAssociationSection);
   const read = (id: string) => repository.get<ConfidentialStorageDoc>(collection, id, section);
-  let pending = Promise.resolve();
-
   return {
     read,
     async find(filter) {
@@ -21,13 +19,11 @@ export function createPatientDeviceAssociationMemoryRecords(
         attribute.name === filter.name && attribute.value === filter.value));
     },
     transact(id, operation) {
-      const result = pending.then(async () => operation(await read(id), async record => {
+      return repository.runExclusiveDocumentUpdate(collection, section, id, async () => operation(await read(id), async record => {
         if (!await repository.put(collection, [record], section)) {
           throw new Error('The device association could not be saved.');
         }
       }));
-      pending = result.then(() => undefined, () => undefined);
-      return result;
     },
   };
 }
