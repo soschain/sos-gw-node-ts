@@ -137,10 +137,9 @@ export class QueueAdapterGcpPubSub implements QueueAdapter {
         result: encryptedResult,
         contentType: envelope.request.contentType,
       };
-    } catch (error) {
-      const errorMessage = `Catastrophic failure in worker while processing job ${envelope.jobName}: ${(error as Error).message}`;
-      console.error(errorMessage);
-      finalResult = { status: 'FAILED', result: JSON.stringify({ error: errorMessage }) };
+    } catch {
+      console.error('[QueueAdapterGcpPubSub] Failed to process an asynchronous job.');
+      finalResult = { status: 'FAILED', result: JSON.stringify({ error: 'Gateway operation failed.' }) };
     }
 
     try {

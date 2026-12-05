@@ -1,5 +1,6 @@
 // Flow contract: a durable async request is published once, processed by a pull subscriber,
-// persisted before acknowledgement, and remains pollable through a different process instance.
+// persisted as authenticated ciphertext before acknowledgement, and remains pollable through a different process instance.
+// The memory fallback protects jobs up to the worker boundary and protects the stored response.
 
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import { AdapterCryptoSdkNode } from '../../../gdc-backend-utils-node/adapters/node/crypto';
@@ -49,6 +50,13 @@ class FirestoreFake {
       },
     };
   }
+}
+
+async function createQueueTestKms(wrappedKeyRepository = new InMemoryWrappedKeyRepository()) {
+  const kms = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), {} as any,
+    { wrappedKeyRepository, envelopeAdapter: new InMemoryEnvelopeAdapter() });
+  await kms.init();
+  return kms;
 }
 
 class SubscriptionFake extends EventEmitter {
@@ -103,7 +111,8 @@ describe('async queue startup selection', () => {
     const { client, params, subscription, testPermissions, worker } = setup();
     // gRPC UNAVAILABLE is the provider failure under test.
     testPermissions.mockRejectedValueOnce(Object.assign(new Error('service unavailable'), { code: 14 }));
-    const runtime = await buildAsyncJobInfrastructure(params);
+    const kms = await createQueueTestKms();
+    const runtime = await buildAsyncJobInfrastructure({ ...params, payloadProtection: kms });
     const { queueAdapter, asyncResponseStore } = runtime;
     try {
       expect(queueAdapter).toBeInstanceOf(QueueAdapterMem);
@@ -121,6 +130,7 @@ describe('async queue startup selection', () => {
       await expect(asyncResponseStore.get(thid)).resolves.toMatchObject({ status: 'COMPLETED', result: 'encrypted-result' });
     } finally {
       queueAdapter.stop();
+      kms.destroy();
     }
   });
 
@@ -226,17 +236,8 @@ describe('durable async job adapters', () => {
           delete: async (reference: string) => { remove(reference); },
         };
     const wrappedKeyRepository = new InMemoryWrappedKeyRepository();
-    const makeKms = async () => {
-      const kms = new KmsService(
-        new CryptographyService(new AdapterCryptoSdkNode()),
-        {} as any,
-        { wrappedKeyRepository, envelopeAdapter: new InMemoryEnvelopeAdapter() },
-      );
-      await kms.init();
-      return kms;
-    };
-    const writer = await makeKms();
-    const reader = await makeKms();
+    const writer = await createQueueTestKms(wrappedKeyRepository);
+    const reader = await createQueueTestKms(wrappedKeyRepository);
     try {
       const store = new AsyncJobPayloadStoreEncrypted('private-job-bucket', writer, objectStore, 'async-jobs/vet');
       const restartedStore = new AsyncJobPayloadStoreEncrypted('private-job-bucket', reader, objectStore, 'async-jobs/vet');
@@ -301,23 +302,52 @@ describe('durable async job adapters', () => {
     })).rejects.toThrow('ASYNC_RESPONSE_STORE_PROVIDER=firestore');
   });
 
-  it('persists a response in Firestore so another store instance can retrieve it', async () => {
+  it('queues a sealed job and opens its original bytes only when dispatching to the worker', async () => {
+    const responseStore = { set: jest.fn(), get: jest.fn(), delete: jest.fn() };
+    const worker = { process: jest.fn().mockResolvedValue('encrypted-result') };
+    const queue = new QueueAdapterMem(responseStore, worker as any);
+    queue.stop();
+    const request = { tenantId: 'host', content: { thid: 'memory-thread', body: 'synthetic confidential request', bytes: Buffer.from([1, 2]) } };
+    await queue.addJob('example', request as any);
+    const memory = queue as unknown as { queue: unknown[]; processQueue(): Promise<void> };
+    expect(JSON.stringify(memory.queue)).not.toContain(request.content.body);
+    await memory.processQueue();
+    expect(worker.process).toHaveBeenCalledWith('example', request);
+    expect(responseStore.set).toHaveBeenCalledWith('memory-thread', expect.objectContaining({ status: 'COMPLETED' }));
+  });
+
+  it('seals a Firestore result for a restarted process and rejects an envelope moved to another thread', async () => {
     const firestore = new FirestoreFake();
-    const firstProcess = new AsyncResponseStoreFirestore(firestore as any, {
-      collectionName: 'gw_async_responses',
-      ttlSeconds: 3600,
-    });
-    const secondProcess = new AsyncResponseStoreFirestore(firestore as any, {
-      collectionName: 'gw_async_responses',
-      ttlSeconds: 3600,
-    });
-
-    await firstProcess.set('thread/one', { status: 'PENDING', vaultId: 'host' });
-
-    await expect(secondProcess.get('thread/one')).resolves.toEqual({ status: 'PENDING', vaultId: 'host' });
-    const persisted = [...firestore.documents.values()][0].value;
-    expect(persisted?.expiresAt).toBeInstanceOf(Date);
-    expect([...firestore.documents.keys()][0]).not.toContain('thread/one');
+    const wrappedKeyRepository = new InMemoryWrappedKeyRepository();
+    const writer = await createQueueTestKms(wrappedKeyRepository);
+    const reader = await createQueueTestKms(wrappedKeyRepository);
+    let now = new Date('2026-01-01T00:00:00Z');
+    const options = { collectionName: 'gw_async_responses', ttlSeconds: 3600, now: () => now };
+    try {
+      const firstProcess = new AsyncResponseStoreFirestore(firestore, { ...options, protection: writer });
+      const secondProcess = new AsyncResponseStoreFirestore(firestore, { ...options, protection: reader });
+      const result = { status: 'FAILED', vaultId: 'fixture-tenant', result: 'synthetic confidential response' } as const;
+      await firstProcess.set('thread/one', result);
+      await expect(secondProcess.get('thread/one')).resolves.toEqual(result);
+      const [first] = firestore.documents.values();
+      expect(first.value?.expiresAt).toBeInstanceOf(Date);
+      expect(JSON.stringify(first.value)).not.toMatch(/fixture-tenant|synthetic confidential response/);
+      expect([...firestore.documents.keys()][0]).not.toContain('thread/one');
+      await firstProcess.set('thread/two', { status: 'PENDING' });
+      const [, second] = firestore.documents.values();
+      second.value = first.value;
+      await expect(secondProcess.get('thread/two')).rejects.toThrow();
+      // Records created by the earlier deployment remain pollable until TTL.
+      second.value = { job: result, expiresAt: first.value?.expiresAt };
+      await expect(secondProcess.get('thread/two')).resolves.toEqual(result);
+      second.value = { ...second.value, sealedJob: null };
+      await expect(secondProcess.get('thread/two')).rejects.toThrow();
+      now = new Date('2026-01-01T01:00:00Z');
+      await expect(secondProcess.get('thread/one')).resolves.toBeUndefined();
+    } finally {
+      writer.destroy();
+      reader.destroy();
+    }
   });
 
   it('publishes a versioned job and acknowledges only after the completed response is durable', async () => {

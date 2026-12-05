@@ -1,4 +1,4 @@
-// src/__tests__/unit/adapters/async-response-store.mem.test.ts
+// Flow contract: the polling store holds only authenticated ciphertext and returns a fresh result to the matching thread.
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
 import { AsyncResponseStoreMem } from '../../../adapters/async-response-store.mem';
@@ -23,6 +23,16 @@ describe('AsyncResponseStoreMem', () => {
     // Assert
     expect(retrievedJob).toBeDefined();
     expect(retrievedJob).toEqual(job);
+  });
+
+  it('seals results in memory and rejects a result moved to another thread', () => {
+    const response = { ...testCompletedJob, result: 'synthetic confidential response' };
+    store.set(testThid1, response);
+    const records = (store as unknown as { store: Map<string, unknown> }).store;
+    expect(JSON.stringify(records.get(testThid1))).not.toContain(response.result);
+    expect(store.get(testThid1)).toEqual(response);
+    records.set('other-thread', records.get(testThid1));
+    expect(() => store.get('other-thread')).toThrow();
   });
 
   it('should return undefined for a non-existent job', () => {

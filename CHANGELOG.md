@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Encrypt queued jobs and polling responses in memory, and encrypt new polling
+  records in Firestore across gateway replicas. Unexpired legacy polling
+  records remain readable. Unexpected queue failures return a generic error.
+
 - Build and run the Gateway image on Node.js 26.14.0. Run the local UI
   verification on the current Node.js 26.x LTS release.
 
