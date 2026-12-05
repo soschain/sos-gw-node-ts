@@ -20,6 +20,16 @@ persist invitations, terminal states and unanswered audio as Communications.
 Cross-portal synthetic-card discovery belongs to the non-production GW storage
 adapter and must not introduce an assistant-service dependency.
 
+## Deployment and acceptance
+
+Keep workflow parity and release evidence distinct. The same lifecycle and
+permission expectations apply in local Fabric and Test Network. Staging
+deployment makes the tested candidate available in the configured access
+paths; authenticated Test Network acceptance is the gate for Production.
+Apply the [milestone checklist](../../../docs/LOCAL_FIRST_RELEASE_CONTRACT.md#staging-deployment-and-production-promotion).
+A production portal that exposes Demo or Test Network uses the selected path's
+isolated server configuration and evidence.
+
 ## Mandatory local-first release continuity
 
 Follow `docs/LOCAL_FIRST_RELEASE_CONTRACT.md`. Make at most three attempts at

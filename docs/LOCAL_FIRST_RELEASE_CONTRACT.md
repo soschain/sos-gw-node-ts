@@ -23,6 +23,33 @@ A skip, accepted error, placeholder, HTTP 200 alone or unverified manual step
 is not passing evidence. After a failure, resume at the smallest failed gate
 unless an earlier boundary changed or its state is no longer trustworthy.
 
+## Staging deployment and production promotion
+
+Use **Staging** for the hosted preproduction portal deployment. Use **Demo**
+for the access path using synthetic data, and **Test Network** for the access
+path using the deployed Gateway and Test Network Fabric. QA describes the
+validation activity. It does not add an environment or a network mode.
+
+| Milestone | Required evidence |
+| --- | --- |
+| Deploy the candidate to Staging for Demo | Run the affected local Demo checks and a real browser journey with the Demo provider. Build using the exact published dependencies and confirm the hosted revision. An independent BFF-only Demo patch can reach Staging on its own scope. |
+| Deploy the candidate to Staging for Test Network | For affected Gateway-backed flows, run the actual UI → BFF → SDK → Gateway journey in `test`, then its Fabric lifecycle in `local-network`. Pin the published package versions and record the deployed portal revisions, Gateway image digest and selected Test Network profile. |
+| Accept the deployed candidate in Test Network | Rerun the same affected lifecycle and assertions against the deployed portal and Gateway with Test Network identities and data. Verify authorized reads, expected denials and durable readback. Capture committed Fabric transaction IDs for operations that write to the ledger. |
+| Promote to Production (`network`) | Require the authenticated Test Network result for the candidate being promoted. Promote the verified Gateway image by digest. For the portals, retain the verified source revision and dependency lockfiles and verify the production build and rollout. Run a production smoke check with authorized test identities. |
+
+Report staging deployment and Test Network acceptance as separate results.
+A staging rollout makes a candidate available for testing. If acceptance
+fails, correct the affected local gate, deploy the revised staging candidate
+and rerun its affected acceptance before production promotion. Reuse the
+lifecycle and expected results across local Fabric and Test Network; use each
+network's own fixtures, credentials and transaction IDs.
+
+A Production portal can expose Demo or Test Network access when its trusted
+server configuration explicitly enables it. Apply the policy of the selected
+access path and isolate its identities, data stores, keys and ledger
+configuration from Production. Exercising that path on a production hostname
+proves only the selected path.
+
 ## Dependency and artifact boundary
 
 This repository is a deployable service and must never be published to npm.
