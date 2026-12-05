@@ -28,7 +28,7 @@ it('shows a Personal association to Professional, and a Professional disassociat
   }, () => new Date(example.organizationScopedResources.slotStart));
 
   const selectDirectory = jest.fn(async () => directory);
-  const deviceIsAvailable = jest.fn(async () => true);
+  const listDevices = jest.fn(async () => [{ reference: command.deviceReference }]);
   const commands = createPatientDeviceAssociationCommands({
     async authorize(request) {
       if (![personal.bearer, professional.bearer].includes(request.bearer) || request.subjectDid !== subjectDid) return undefined;
@@ -36,14 +36,14 @@ it('shows a Personal association to Professional, and a Professional disassociat
         actorDid: `${example.didWeb}:${request.bearer}`, clientId: example.organizationScopedResources.serviceUuid };
     },
     selectDirectory,
-    deviceIsAvailable,
+    listDevices,
   });
 
   await expect(commands.associate({ ...personal, subjectDid: example.subjectCardProviders.animalIndexDid }, command))
     .rejects.toThrow(/not authorized/i);
   expect(selectDirectory).not.toHaveBeenCalled();
-  expect(deviceIsAvailable).not.toHaveBeenCalled();
-  deviceIsAvailable.mockResolvedValueOnce(false);
+  expect(listDevices).not.toHaveBeenCalled();
+  listDevices.mockResolvedValueOnce([]);
   await expect(commands.associate(personal, command)).rejects.toThrow(/not available/i);
   expect(selectDirectory).not.toHaveBeenCalled();
 

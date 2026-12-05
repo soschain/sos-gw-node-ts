@@ -52,15 +52,17 @@ it.each([
       verifyController: async () => target,
       verifyProfessional: async () => target,
     },
-    deviceIsAvailable: async (_presenter, candidate) => candidate === reference,
+    listDevices: async () => [{ reference }],
   });
   const personal = { ...presenter, bearer: 'personal' };
   const professional = { ...presenter, bearer: 'professional' };
   const intent = { id: example.resourceUuid, deviceReference: reference };
   const commands = start();
   await expect(commands.associate(personal, { ...intent, deviceReference: `urn:uuid:${example.resourceUuid}` })).rejects.toThrow(/not available/i);
+  await expect(commands.listAvailable(professional)).resolves.toEqual([{ reference }]);
   const association = await commands.associate(personal, intent);
   await expect(start().list(professional)).resolves.toEqual([association]);
+  await expect(start().listAvailable(professional)).resolves.toEqual([]);
   await expect(vaultRepository.getAllSections(logicalVaultId)).resolves.toEqual([]);
   await expect(vaultRepository.getAllSections(physicalCollection)).resolves.toHaveLength(1);
   await commands.disassociate(professional, intent);

@@ -10,15 +10,14 @@ const veterinary = { issuer: otherProvider, target: { kind: 'animal' as const } 
 it('allows only devices configured by the issuing provider for the patient species', async () => {
   const veterinaryDevice = `urn:uuid:${example.resourceUuid}`;
   const catalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([
-    { issuer: example.didWeb, reference, patientKinds: ['person'] },
+    { issuer: example.didWeb, reference, patientKinds: ['person'], name: 'Temperature monitor' },
     { issuer: otherProvider, reference: veterinaryDevice, patientKinds: ['animal'] },
   ]));
   if (!catalogue) throw new Error('Expected a configured device catalogue.');
-  await expect(catalogue(human, reference)).resolves.toBe(true);
-  await expect(catalogue(veterinary, veterinaryDevice)).resolves.toBe(true);
-  await expect(catalogue(veterinary, reference)).resolves.toBe(false);
-  await expect(catalogue({ ...human, target: veterinary.target }, reference)).resolves.toBe(false);
-  await expect(catalogue(human, veterinaryDevice)).resolves.toBe(false);
+  await expect(catalogue(human)).resolves.toEqual([{ reference, name: 'Temperature monitor' }]);
+  await expect(catalogue(veterinary)).resolves.toEqual([{ reference: veterinaryDevice }]);
+  await expect(catalogue({ ...human, target: veterinary.target })).resolves.toEqual([]);
+  await expect(catalogue({ ...veterinary, target: human.target })).resolves.toEqual([]);
 });
 
 it('leaves the feature disabled without a catalogue and rejects invalid or duplicate configuration', () => {
@@ -31,6 +30,7 @@ it('leaves the feature disabled without a catalogue and rejects invalid or dupli
     JSON.stringify([{ ...entry, reference: example.wearableUuid }]),
     JSON.stringify([{ ...entry, patientKinds: [] }]),
     JSON.stringify([{ ...entry, patientKinds: ['unknown'] }]),
+    JSON.stringify([{ ...entry, type: 'uncoded' }]),
     JSON.stringify([entry, { ...entry, issuer: otherProvider }]),
   ]) {
     expect(() => configurePatientDeviceAssociationCatalog(input)).toThrow(/PATIENT_DEVICE_CATALOG_JSON/u);

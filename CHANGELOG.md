@@ -6,7 +6,8 @@
   its device inventory, the Gateway checks the controller's current licence
   or revalidates the professional presentation and current patient consent
   before listing or changing an association. Configure devices by provider
-  and patient type with `PATIENT_DEVICE_CATALOG_JSON`.
+  and patient type with `PATIENT_DEVICE_CATALOG_JSON`. Authorized presenters
+  can request available devices without receiving details of other patients.
 
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 

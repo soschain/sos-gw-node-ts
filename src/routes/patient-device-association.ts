@@ -1,17 +1,17 @@
 import { Router, type Request, type Response } from 'express';
 import { IssueType, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
-import { DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims';
+import { DeviceClaim, DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims';
 import { IssueLevel } from 'fhir-data-utils-ts/operation-outcome';
 import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gateway-response-contract';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { validate as isUuid } from 'uuid';
-import type { createPatientDeviceAssociationCommands } from '../services/PatientDeviceAssociationCommands';
+import type { createPatientDeviceAssociationCommands, PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
 import { isPatientDeviceReference, type PatientDeviceAssociation } from '../services/PatientDeviceAssociationDirectory';
 import { createOperationOutcome } from '../utils/outcome';
 
 const path = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.DeviceUseStatement}/_association`;
 type Commands = ReturnType<typeof createPatientDeviceAssociationCommands>;
-type Action = keyof Commands;
+type Action = Exclude<keyof Commands, 'listAvailable'>;
 
 const subjectPattern = /^did:web:[^\s/?#]{1,1015}$/u;
 const writeKeys = ['subjectDid', 'associationId', 'deviceReference'];
@@ -42,6 +42,20 @@ function project(link: PatientDeviceAssociation) {
   };
 }
 
+function projectDevice(device: PatientDeviceChoice) {
+  return {
+    resourceType: ResourceTypesFhirR4.Device,
+    id: device.reference.slice('urn:uuid:'.length),
+    meta: {
+      claims: {
+        [DeviceClaim.Identifier]: device.reference,
+        ...(device.name && { [DeviceClaim.DeviceName]: device.name }),
+        ...(device.type && { [DeviceClaim.Type]: device.type }),
+      },
+    },
+  };
+}
+
 function error(res: Response, status: number, issue: Parameters<typeof createOperationOutcome>[1], message: string) {
   return res.status(status).json(createOperationOutcome(IssueLevel.Error, issue, message));
 }
@@ -60,19 +74,23 @@ export function createPatientDeviceAssociationRouter(commands: Commands): Router
       }
       const mutation = action === 'list' ? undefined : mutationFrom(req.body);
       const subjectDid = action === 'list' ? req.query.subjectDid : mutation?.subjectDid;
+      const showAvailable = req.query.available === 'true';
       if (typeof subjectDid !== 'string' || !subjectPattern.test(subjectDid)
-        || (action === 'list' && Object.keys(req.query).length !== 1)) {
+        || (action === 'list' && ((req.query.available !== undefined && !showAvailable)
+          || Object.keys(req.query).length !== (showAvailable ? 2 : 1)))) {
         return error(res, 400, IssueType.Invalid, 'Invalid patient device association request.');
       }
       const { tenantId, sector, jurisdiction } = req.params;
       const presenter = { tenantId, sector, jurisdiction, subjectDid, bearer };
       try {
         if (action === 'list') {
-          const links = await commands.list(presenter);
+          const resources = showAvailable
+            ? (await commands.listAvailable(presenter)).map(projectDevice)
+            : (await commands.list(presenter)).map(project);
           return res.json({
             resourceType: ResourceTypesFhirR4.Bundle,
             type: 'collection',
-            entry: links.map(link => ({ resource: project(link) })),
+            entry: resources.map(resource => ({ resource })),
           });
         }
         if (!mutation) return error(res, 400, IssueType.Invalid, 'Invalid patient device association request.');
@@ -101,11 +119,15 @@ export function createPatientDeviceAssociationRouter(commands: Commands): Router
    *     - { name: jurisdiction, in: path, required: true, schema: { type: string } }
    *     - { name: sector, in: path, required: true, schema: { type: string } }
    *   get:
-   *     summary: Read the active clinical devices for the authorized patient
+   *     summary: Read active associations or available devices for the authorized patient
    *     parameters:
    *       - { name: subjectDid, in: query, required: true, schema: { type: string } }
+   *       - name: available
+   *         in: query
+   *         description: Request unassigned devices with the permission to associate a device for this patient.
+   *         schema: { type: string, enum: ['true'] }
    *     responses:
-   *       '200': { description: Claims-first DeviceUseStatement collection }
+   *       '200': { description: Claims-first DeviceUseStatement collection or Device collection when available is true }
    *       '400': { description: Invalid query }
    *       '401': { description: Authentication required }
    *       '403': { description: Patient access denied }

@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-05T19:23:18.377Z",
+    "x-profile-generated-at": "2026-12-05T19:38:16.089Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -3341,7 +3341,7 @@
         }
       ],
       "get": {
-        "summary": "Read the active clinical devices for the authorized patient",
+        "summary": "Read active associations or available devices for the authorized patient",
         "parameters": [
           {
             "name": "subjectDid",
@@ -3350,11 +3350,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "available",
+            "in": "query",
+            "description": "Request unassigned devices with the permission to associate a device for this patient.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Claims-first DeviceUseStatement collection"
+            "description": "Claims-first DeviceUseStatement collection or Device collection when available is true"
           },
           "400": {
             "description": "Invalid query"

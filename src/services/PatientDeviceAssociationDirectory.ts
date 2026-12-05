@@ -93,6 +93,12 @@ export class PatientDeviceAssociationDirectory {
       && record.effectiveUntil === undefined && record.effectiveFrom <= now);
   }
 
+  async isAssigned(deviceReference: string): Promise<boolean> {
+    validateDevice(deviceReference);
+    const last = (await this.store.read(deviceReference)).at(-1);
+    return last !== undefined && last.effectiveUntil === undefined;
+  }
+
   async associationAt(deviceReference: string, measuredAt: string): Promise<PatientDeviceAssociation | undefined> {
     validateDevice(deviceReference);
     if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(measuredAt)) {

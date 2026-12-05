@@ -8,10 +8,11 @@ type AuthorizationRequest = Parameters<Authorize>[0];
 type PresenterRequest = Omit<AuthorizationRequest, 'operation'>;
 type Presenter = NonNullable<Awaited<ReturnType<Authorize>>>;
 type DeviceIntent = Readonly<{ id: string; deviceReference: string }>;
+export type PatientDeviceChoice = Readonly<{ reference: string; name?: string; type?: string }>;
 type Options = Readonly<{
   authorize: Authorize;
   selectDirectory(vaultId: string): Promise<PatientDeviceAssociationDirectory>;
-  deviceIsAvailable(presenter: Presenter, deviceReference: string): Promise<boolean>;
+  listDevices(presenter: Presenter): Promise<readonly PatientDeviceChoice[]>;
 }>;
 
 /** The controller and workforce adapters share these commands and the patient provider's directory. */
@@ -30,10 +31,18 @@ export function createPatientDeviceAssociationCommands(options: Options) {
       const directory = await options.selectDirectory(presenter.vaultId);
       return directory.listActive(presenter.target);
     },
+    async listAvailable(request: PresenterRequest) {
+      const presenter = await requirePresenter(request, 'associate');
+      const directory = await options.selectDirectory(presenter.vaultId);
+      const devices = await options.listDevices(presenter);
+      const assigned = await Promise.all(devices.map(device => directory.isAssigned(device.reference)));
+      return devices.filter((_, index) => !assigned[index]);
+    },
     async associate(request: PresenterRequest, intent: DeviceIntent) {
       const presenter = await requirePresenter(request, 'associate');
       const { id, deviceReference } = intent;
-      if (!await options.deviceIsAvailable(presenter, deviceReference)) {
+      const devices = await options.listDevices(presenter);
+      if (!devices.some(device => device.reference === deviceReference)) {
         throw new ManagerError('The device is not available for association.', IssueType.Forbidden);
       }
       const directory = await options.selectDirectory(presenter.vaultId);

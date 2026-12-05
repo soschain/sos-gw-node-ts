@@ -1,4 +1,5 @@
 import { isPatientDeviceReference, type PatientDeviceAssociation } from '../services/PatientDeviceAssociationDirectory';
+import type { PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
 
 type PatientKind = PatientDeviceAssociation['target']['kind'];
 type PatientProvider = Readonly<{ issuer: string; target: { kind: PatientKind } }>;
@@ -19,19 +20,26 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   }
   if (!Array.isArray(input)) throw new Error(`${key} must be an array of device registrations.`);
   if (!input.length) return undefined;
-  const devices = new Map<string, { issuer: string; patientKinds: ReadonlySet<PatientKind> }>();
+  const references = new Set<string>();
+  const devicesByProvider = new Map<string, { device: PatientDeviceChoice; patientKinds: ReadonlySet<PatientKind> }[]>();
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
-    const { issuer, reference, patientKinds } = item as Record<string, unknown>;
+    const { issuer, reference, patientKinds, name, type } = item as Record<string, unknown>;
     if (typeof issuer !== 'string' || !/^did:web:[^\s/?#]{1,1015}$/u.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
-      || !patientKinds.every(validKind) || devices.has(reference)) {
+      || !patientKinds.every(validKind) || references.has(reference)) {
       throw new Error(`${key} requires a provider DID, a unique canonical device reference and supported patient kinds.`);
     }
-    devices.set(reference, { issuer, patientKinds: new Set(patientKinds) });
+    if ((name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 120))
+      || (type !== undefined && (typeof type !== 'string' || !/^[^|\s]+\|[^|\s]+$/u.test(type)))) {
+      throw new Error(`${key} accepts an optional device name and a device type in system|code format.`);
+    }
+    references.add(reference);
+    const devices = devicesByProvider.get(issuer) ?? [];
+    devices.push({ device: { reference, ...(typeof name === 'string' && { name: name.trim() }),
+      ...(typeof type === 'string' && { type }) }, patientKinds: new Set(patientKinds) });
+    devicesByProvider.set(issuer, devices);
   }
-  return async ({ issuer, target }: PatientProvider, reference: string): Promise<boolean> => {
-    const device = devices.get(reference);
-    return device?.issuer === issuer && device.patientKinds.has(target.kind);
-  };
+  return async ({ issuer, target }: PatientProvider): Promise<readonly PatientDeviceChoice[]> =>
+    (devicesByProvider.get(issuer) ?? []).filter(entry => entry.patientKinds.has(target.kind)).map(entry => entry.device);
 }

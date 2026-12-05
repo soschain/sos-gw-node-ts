@@ -20,16 +20,16 @@ type Options = Readonly<{
   kms: Parameters<typeof createPatientDeviceAssociationVault>[1]['kms'];
   resolveCollection(vaultId: string): Promise<string | undefined>;
   authorization: Parameters<typeof createPatientDeviceAssociationAuthorization>[0];
-  deviceIsAvailable: Parameters<typeof createPatientDeviceAssociationCommands>[0]['deviceIsAvailable'];
+  listDevices: Parameters<typeof createPatientDeviceAssociationCommands>[0]['listDevices'];
   clock?: () => Date;
 }>;
 
 /** Both presenters use one directory in the verified patient's provider vault. */
-export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCollection, authorization, deviceIsAvailable, clock }: Options) {
+export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCollection, authorization, listDevices, clock }: Options) {
   const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory }>();
   return createPatientDeviceAssociationCommands({
     authorize: createPatientDeviceAssociationAuthorization(authorization),
-    deviceIsAvailable,
+    listDevices,
     async selectDirectory(vaultId) {
       const collection = await resolveCollection(vaultId);
       if (!collection) throw new ManagerError('The patient provider vault is unavailable.', IssueType.NoStore);

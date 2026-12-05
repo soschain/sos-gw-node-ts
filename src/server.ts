@@ -151,7 +151,7 @@ interface StartServerOptions {
   incidentDevices?: (storage: Pick<Awaited<ReturnType<typeof buildInfrastructure>>, 'vaultRepository' | 'kmsService'>) =>
     RegionalIncidentDeviceAuthorization;
   /** The host supplies its trusted inventory of devices available for patient association. */
-  patientDeviceCatalog?: Parameters<typeof createPatientDeviceAssociationRuntime>[0]['deviceIsAvailable'];
+  patientDeviceCatalog?: Parameters<typeof createPatientDeviceAssociationRuntime>[0]['listDevices'];
   /** Trusted composition supplies approved evidence and the managed document signer. */
   proofOfAge?: Readonly<{
     configurationId: string;
@@ -615,7 +615,7 @@ async function startServer(options?: StartServerOptions) {
     storage: patientDeviceStorage,
     kms: kmsService,
     resolveCollection: vaultId => tenantManager.getCollectionName(vaultId),
-    deviceIsAvailable: deviceCatalog,
+    listDevices: deviceCatalog,
     authorization: {
       resolveTenant: resolveSmartTenant,
       verify: verifySmartAccess,
