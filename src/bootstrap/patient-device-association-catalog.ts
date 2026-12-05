@@ -1,4 +1,4 @@
-import { isPatientDeviceReference, type PatientDeviceAssociation } from '../services/PatientDeviceAssociationDirectory';
+import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import type { PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
 
 type PatientKind = PatientDeviceAssociation['target']['kind'];

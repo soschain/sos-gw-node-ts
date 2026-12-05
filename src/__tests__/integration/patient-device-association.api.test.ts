@@ -17,7 +17,7 @@ import { createPatientDeviceAssociationCommands } from '../../services/PatientDe
 import { startServer } from '../../server';
 import {
   PatientDeviceAssociationDirectory, type PatientDeviceAssociation,
-} from '../../services/PatientDeviceAssociationDirectory';
+} from 'sos-sdk-core-ts/patient-device-association-directory';
 
 it('shares one authorized device association across the two presenters at the HTTP boundary', async () => {
   const key = new Uint8Array(32).fill(7);

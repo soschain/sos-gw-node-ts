@@ -10,7 +10,7 @@ import { IssueType } from 'fhir-data-utils-ts';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { createPatientDeviceAssociationFirestoreRecords } from '../../../../adapters/patient-device-association-records';
-import { PatientDeviceAssociationDirectory } from '../../../../services/PatientDeviceAssociationDirectory';
+import { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceAssociationVault } from '../../../../services/PatientDeviceAssociationVault';
 
 jest.setTimeout(30_000);

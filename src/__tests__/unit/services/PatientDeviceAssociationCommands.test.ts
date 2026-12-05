@@ -5,7 +5,7 @@ import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repositor
 import { createPatientDeviceAssociationCommands } from '../../../services/PatientDeviceAssociationCommands';
 import {
   PatientDeviceAssociationDirectory, type PatientDeviceAssociation,
-} from '../../../services/PatientDeviceAssociationDirectory';
+} from 'sos-sdk-core-ts/patient-device-association-directory';
 
 const deviceReference = `urn:uuid:${example.wearableUuid}`;
 const subjectDid = example.subjectCardProviders.humanIndexDid;

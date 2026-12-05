@@ -6,7 +6,7 @@ import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gat
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { validate as isUuid } from 'uuid';
 import type { createPatientDeviceAssociationCommands, PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
-import { isPatientDeviceReference, type PatientDeviceAssociation } from '../services/PatientDeviceAssociationDirectory';
+import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createOperationOutcome } from '../utils/outcome';
 
 const path = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.DeviceUseStatement}/_association`;
