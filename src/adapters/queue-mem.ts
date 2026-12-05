@@ -4,11 +4,7 @@ import { IAsyncResponseStore, StoredJob } from './async-response-store.mem';
 import { QueueAdapter } from './queue';
 import { Worker } from '../worker'
 
-/**
- * An in-memory implementation of the QueueAdapter.
-import { Worker } from '../worker';
-import { JobRequest } from '../models/confidential-job';
-import { IAsyncResponseStore, StoredJob } from './async-response-store.mem';
+import { MemoryJobCipher, type SealedMemoryJob } from './memory-job-cipher';
 
 /**
  * An in-memory implementation of the QueueAdapter.
@@ -20,7 +16,8 @@ import { IAsyncResponseStore, StoredJob } from './async-response-store.mem';
  * like RabbitMQ or Redis (e.g., BullMQ) without changing any other part of the system.
  */
 export class QueueAdapterMem implements QueueAdapter {
-  private queue: { name: string; request: JobRequest; priority: number }[] = [];
+  private readonly queue: { name: string; thid?: string; sealed: SealedMemoryJob; priority: number }[] = [];
+  private readonly cipher = new MemoryJobCipher();
   private activeJobs = 0;
   private responseStore: IAsyncResponseStore;
   private worker: Worker;
@@ -38,7 +35,9 @@ export class QueueAdapterMem implements QueueAdapter {
    * Adds a job to the in-memory queue.
    */
   async addJob(jobName: string, request: JobRequest, priority = 10): Promise<void> {
-    this.queue.push({ name: jobName, request, priority });
+    const thid = request.content?.thid;
+    const sealed = this.cipher.seal(request, JSON.stringify([jobName, thid]));
+    this.queue.push({ name: jobName, thid, sealed, priority });
     // Sort by priority (lower value = higher priority)
     this.queue.sort((a, b) => a.priority - b.priority);
   }
@@ -50,7 +49,7 @@ export class QueueAdapterMem implements QueueAdapter {
     if (this.queue.length > 0) {
       const job = this.queue.shift();
       if (job) {
-        const thid = job.request.content?.thid;
+        const { name, thid, sealed } = job;
         if (!thid) {
           console.error(`Job ${job.name} is missing a 'thid'. Skipping.`);
           return;
@@ -58,27 +57,26 @@ export class QueueAdapterMem implements QueueAdapter {
         this.activeJobs += 1;
         try {
           // Delegate to the worker, which now returns the final, encrypted JWE string.
-          const encryptedResult = await this.worker.process(job.name, job.request);
+          const request = this.cipher.open<JobRequest>(sealed, JSON.stringify([name, thid]));
+          const encryptedResult = await this.worker.process(name, request);
           
           // CRITICAL ARCHITECTURE: The vaultId MUST be persisted in the stored job.
           // It is constructed here from the job's tenantId (alternateName) and sector,
           // because this is the last point before the result is stored for polling.
-          const vaultId = job.request.tenantId === 'host'
+          const vaultId = request.tenantId === 'host'
             ? 'host'
-            : getTenantVaultId(job.request.sector!, job.request.tenantId!);
+            : getTenantVaultId(request.sector!, request.tenantId!);
 
           const finalResult: StoredJob = { 
             status: 'COMPLETED', 
             vaultId: vaultId, // Persist the vaultId
             result: encryptedResult,
-            contentType: job.request.contentType, // Persist the original content type
+            contentType: request.contentType, // Persist the original content type
           };
           await this.responseStore.set(thid, finalResult);
-        } catch (error) {
-          // This catch is for catastrophic errors where the worker itself fails.
-          const errorMessage = `Catastrophic failure in worker while processing job ${job.name}: ${(error as Error).message}`;
-          console.error(errorMessage);
-          const finalResult: StoredJob = { status: 'FAILED', result: JSON.stringify({ error: errorMessage }) };
+        } catch {
+          console.error('[QueueAdapterMem] Failed to process an asynchronous job.');
+          const finalResult: StoredJob = { status: 'FAILED', result: JSON.stringify({ error: 'Gateway operation failed.' }) };
           await this.responseStore.set(thid, finalResult);
         } finally {
           this.activeJobs -= 1;
@@ -92,7 +90,9 @@ export class QueueAdapterMem implements QueueAdapter {
    * In a real system, this would be a more robust consumer process.
    */
   private startWorker(): void {
-    this.intervalId = setInterval(() => { this.processQueue(); }, 50);
+    this.intervalId = setInterval(() => {
+      void this.processQueue().catch(() => console.error('[QueueAdapterMem] Failed to persist an asynchronous response.'));
+    }, 50);
   }
 
   public getUsage(): { pending: number; active: number } {

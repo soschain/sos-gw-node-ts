@@ -92,12 +92,18 @@ export async function buildAsyncJobInfrastructure(params: {
     throw new Error('QUEUE_PROVIDER=gcp-pubsub requires ASYNC_RESPONSE_STORE_PROVIDER=firestore.');
   }
 
-  const asyncResponseStore: IAsyncResponseStore = responseStoreProvider === 'firestore'
-    ? new AsyncResponseStoreFirestore((params.firestoreFactory || getFirestore)(), {
-        collectionName: env.ASYNC_RESPONSE_FIRESTORE_COLLECTION || 'gw_async_responses',
-        ttlSeconds: Number(env.ASYNC_RESPONSE_TTL_SECONDS || 86400),
-      })
-    : new AsyncResponseStoreMem();
+  const { payloadProtection } = params;
+  let asyncResponseStore: IAsyncResponseStore;
+  if (responseStoreProvider === 'firestore') {
+    if (!payloadProtection) throw new Error('ASYNC_RESPONSE_STORE_PROVIDER=firestore requires encrypted response storage.');
+    asyncResponseStore = new AsyncResponseStoreFirestore((params.firestoreFactory || getFirestore)(), {
+      protection: payloadProtection,
+      collectionName: env.ASYNC_RESPONSE_FIRESTORE_COLLECTION || 'gw_async_responses',
+      ttlSeconds: Number(env.ASYNC_RESPONSE_TTL_SECONDS || 86400),
+    });
+  } else {
+    asyncResponseStore = new AsyncResponseStoreMem();
+  }
 
   if (queueProvider === 'mem') {
     return {
@@ -107,7 +113,6 @@ export async function buildAsyncJobInfrastructure(params: {
     };
   }
 
-  const { payloadProtection } = params;
   if (!payloadProtection) throw new Error('QUEUE_PROVIDER=gcp-pubsub requires encrypted payload storage.');
 
   const topicName = String(env.GCP_PUBSUB_TOPIC || '').trim();

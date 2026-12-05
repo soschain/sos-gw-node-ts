@@ -1,6 +1,8 @@
 // src/adapters/async-response-store.mem.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
+import { MemoryJobCipher, type SealedMemoryJob } from './memory-job-cipher';
+
 /**
  * Represents the structure of a stored job result.
  */
@@ -45,14 +47,16 @@ export interface IAsyncResponseStore {
  * In a scaled environment, this would be replaced with Redis, Firestore, etc.
  */
 export class AsyncResponseStoreMem implements IAsyncResponseStore {
-  private store = new Map<string, StoredJob>();
+  private readonly store = new Map<string, SealedMemoryJob>();
+  private readonly cipher = new MemoryJobCipher();
 
   public get(thid: string): StoredJob | undefined {
-    return this.store.get(thid);
+    const sealed = this.store.get(thid);
+    return sealed && this.cipher.open<StoredJob>(sealed, thid);
   }
 
   public set(thid: string, value: StoredJob): void {
-    this.store.set(thid, value);
+    this.store.set(thid, this.cipher.seal(value, thid));
   }
 
   public delete(thid: string): void {
