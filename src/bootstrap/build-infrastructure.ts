@@ -19,6 +19,7 @@ import { AdapterCryptoSdkNode } from '../gdc-backend-utils-node/adapters/node/cr
 import type { ILogger } from '../loggers/ILogger';
 import { ConsoleLogger } from '../loggers/ConsoleLogger';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import type { AsyncJobPayloadProtection } from '../adapters/async-job-payload-store';
 import { KmsService } from '../services/KmsService';
 import { DemoKmsService } from '../services/DemoKmsService';
 import { TenantsCacheManager } from '../managers/TenantsCacheManager';
@@ -38,6 +39,7 @@ export async function buildInfrastructure(options: {
   logger: ILogger;
   tenantManager: TenantsCacheManager;
   kmsService: IKmsService;
+  asyncJobPayloadProtection: AsyncJobPayloadProtection;
   infrastructureReplayProtectionStore?: IReplayProtectionStore;
 }> {
   const { config, hostCollectionName } = options;
@@ -125,17 +127,12 @@ export async function buildInfrastructure(options: {
   }
   console.log(`[GW-API] Using envelope provider: ${envelopeProvider}`);
   const kmsOptions = { wrappedKeyRepository, envelopeAdapter, es256CredentialTenantVaultId: options.es256CredentialTenantVaultId };
-  if (config.nodeEnv === 'demo') {
-    const realKmsService = new KmsService(cryptographyService, tenantManager, kmsOptions);
-    kmsService = new DemoKmsService(realKmsService);
-    console.log('[GW-API] Using DemoKmsService (with real key generation).');
-  } else {
-    kmsService = new KmsService(cryptographyService, tenantManager, kmsOptions);
-    console.log('[GW-API] Using KmsService.');
-  }
+  const asyncJobPayloadProtection = new KmsService(cryptographyService, tenantManager, kmsOptions);
+  kmsService = config.nodeEnv === 'demo' ? new DemoKmsService(asyncJobPayloadProtection) : asyncJobPayloadProtection;
+  console.log(`[GW-API] Using ${config.nodeEnv === 'demo' ? 'DemoKmsService (with real key generation)' : 'KmsService'}.`);
   if (options.initializeKms !== false) {
     await kmsService.init();
   }
 
-  return { vaultRepository, storageAdapter, cryptographyService, logger, tenantManager, kmsService, infrastructureReplayProtectionStore };
+  return { vaultRepository, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore };
 }

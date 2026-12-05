@@ -2,6 +2,10 @@
 
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 
+- Encrypt queued jobs and polling responses in memory, and encrypt new polling
+  records in Firestore across gateway replicas. Unexpired legacy polling
+  records remain readable. Unexpected queue failures return a generic error.
+
 - Build and run the Gateway image on Node.js 26.14.0. Run the local UI
   verification on the current Node.js 26.x LTS release.
 

@@ -275,6 +275,7 @@ async function startServer(options?: StartServerOptions) {
     logger,
     tenantManager,
     kmsService,
+    asyncJobPayloadProtection,
     infrastructureReplayProtectionStore,
   } = await buildInfrastructure({
     config, hostCollectionName, initializeKms: false,
@@ -464,7 +465,7 @@ async function startServer(options?: StartServerOptions) {
     queueProvider: config.queueProvider,
     responseStoreProvider: process.env.ASYNC_RESPONSE_STORE_PROVIDER,
     worker,
-    payloadProtection: kmsService,
+    payloadProtection: asyncJobPayloadProtection,
   });
   const federatedSmartVerificationManager = new FederatedSmartVerificationManager({
     kmsService,
