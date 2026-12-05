@@ -1,4 +1,4 @@
-import type { Firestore } from 'firebase-admin/firestore';
+import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
 import { patientDeviceAssociationSection, type PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
@@ -14,10 +14,13 @@ export function createPatientDeviceAssociationMemoryRecords(
   const read = (id: string) => repository.get<ConfidentialStorageDoc>(collection, id, section);
   return {
     read,
-    async find(filter) {
+    async find(filter, page) {
       const candidates = await repository.listContainersInSection<ConfidentialStorageDoc>(collection, section);
-      return candidates.filter(record => record.indexed?.attributes.some(attribute =>
+      const matches = candidates.filter(record => record.indexed?.attributes.some(attribute =>
         attribute.name === filter.name && attribute.value === filter.value));
+      if (!page) return matches;
+      return matches.filter(record => !page.after || record.id > page.after)
+        .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0).slice(0, page.limit);
     },
     transact(id, operation) {
       return repository.runExclusiveDocumentUpdate(collection, section, id, async () => operation(await read(id), async record => {
@@ -42,8 +45,13 @@ export function createPatientDeviceAssociationFirestoreRecords(
     async read(id) {
       return (await records.doc(id).get()).data() as ConfidentialStorageDoc | undefined;
     },
-    async find(attribute) {
-      const result = await records.where('indexed.attributes', 'array-contains', attribute).get();
+    async find(attribute, page) {
+      let query = records.where('indexed.attributes', 'array-contains', attribute);
+      if (page) {
+        query = query.orderBy(FieldPath.documentId()).limit(page.limit);
+        if (page.after) query = query.startAfter(page.after);
+      }
+      const result = await query.get();
       return result.docs.map(doc => doc.data() as ConfidentialStorageDoc);
     },
     transact(id, operation) {

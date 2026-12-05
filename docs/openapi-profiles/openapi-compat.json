@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-05T19:38:16.089Z",
+    "x-profile-generated-at": "2026-12-05T22:08:07.875Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2267,6 +2267,12 @@
           "associationId": "00000000-0000-4000-8000-000000000001",
           "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
         }
+      },
+      "PatientDeviceObservationSubject": {
+        "value": "did:web:example.invalid:example-tenant:human-index"
+      },
+      "PatientDeviceObservationDevice": {
+        "value": "urn:uuid:00000000-0000-4000-8000-000000000014"
       }
     },
     "schemas": {

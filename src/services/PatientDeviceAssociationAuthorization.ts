@@ -1,18 +1,19 @@
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { professionalAssurance } from './LedgerPresentationVerifier';
 import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
-import type { PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
 
 type TenantRoute = Readonly<{ tenantId: string; sector: string; jurisdiction: string }>;
 type AssociationOperation = 'list' | 'associate' | 'disassociate';
-type Request = TenantRoute & Readonly<{ operation: AssociationOperation; subjectDid: string; bearer: string }>;
+type Action = Readonly<{ operation: AssociationOperation }> | Readonly<{ operation: 'read-observations'; deviceReference: string }>;
+type Request = TenantRoute & Readonly<{ subjectDid: string; bearer: string }> & Action;
 type ActorEvidence = TenantRoute & Readonly<{
   vaultId: string;
   actorDid: string;
   clientId: string;
   subjectDid: string;
-  operation: AssociationOperation;
+  operation: Action['operation'];
 }>;
 type ProfessionalEvidence = ActorEvidence & Readonly<{
   issuer: string;
@@ -49,9 +50,25 @@ function exactDeviceScope(scope: unknown, subjectDid: string, operation: Associa
   });
 }
 
+function exactObservationScope(scope: unknown, subjectDid: string, deviceReference: string): string | undefined {
+  if (typeof scope !== 'string' || !isPatientDeviceReference(deviceReference)) return undefined;
+  const root = exactDeviceScope(scope, subjectDid, 'list');
+  if (!root) return undefined;
+  const device = `Device/${deviceReference.slice('urn:uuid:'.length)}`;
+  const observation = scope.split(/\s+/u).find(token => {
+    const [head, query, extra] = token.split('?');
+    const permission = /^organization\/Observation\.([rs]+)$/u.exec(head)?.[1];
+    if (!query || extra !== undefined || !permission?.includes('r')) return false;
+    const filters = new URLSearchParams(query);
+    return Array.from(filters.keys()).length === 2 && filters.get('subject') === subjectDid && filters.get('device') === device;
+  });
+  return observation ? `${root} ${observation}` : undefined;
+}
+
 /** Authenticated transport and current patient authority must agree before a device operation. */
 export function createPatientDeviceAssociationAuthorization(options: Options) {
-  return async ({ tenantId, sector, jurisdiction, bearer, subjectDid, operation }: Request) => {
+  return async (request: Request) => {
+    const { tenantId, sector, jurisdiction, bearer, subjectDid, operation } = request;
     const route = { tenantId, sector, jurisdiction };
     const tenant = await options.resolveTenant(route);
     if (!tenant) return undefined;
@@ -60,7 +77,9 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     if (iss !== tenant.issuer || aud !== tenant.issuer || claims.emergency === true
       || claims.break_glass_incident_id !== undefined || typeof actorDid !== 'string' || !actorDid.startsWith('did:web:')
       || typeof clientId !== 'string' || !clientId.trim()) return undefined;
-    const scope = exactDeviceScope(claims.scope, subjectDid, operation);
+    const scope = request.operation === 'read-observations'
+      ? exactObservationScope(claims.scope, subjectDid, request.deviceReference)
+      : exactDeviceScope(claims.scope, subjectDid, request.operation);
     if (!scope) return undefined;
 
     const evidence = { ...route, vaultId: tenant.vaultId, actorDid, clientId, subjectDid, operation };

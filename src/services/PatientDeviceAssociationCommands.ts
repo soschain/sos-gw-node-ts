@@ -5,6 +5,7 @@ import type { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-
 
 type Authorize = ReturnType<typeof createPatientDeviceAssociationAuthorization>;
 type AuthorizationRequest = Parameters<Authorize>[0];
+type AssociationOperation = Exclude<AuthorizationRequest['operation'], 'read-observations'>;
 type PresenterRequest = Omit<AuthorizationRequest, 'operation'>;
 type Presenter = NonNullable<Awaited<ReturnType<Authorize>>>;
 type DeviceIntent = Readonly<{ id: string; deviceReference: string }>;
@@ -17,7 +18,7 @@ type Options = Readonly<{
 
 /** The controller and workforce adapters share these commands and the patient provider's directory. */
 export function createPatientDeviceAssociationCommands(options: Options) {
-  async function requirePresenter(request: PresenterRequest, operation: AuthorizationRequest['operation']): Promise<Presenter> {
+  async function requirePresenter(request: PresenterRequest, operation: AssociationOperation): Promise<Presenter> {
     const presenter = await options.authorize({ ...request, operation });
     if (!presenter || presenter.operation !== operation || presenter.target.reference !== request.subjectDid) {
       throw new ManagerError('The device operation is not authorized for this patient.', IssueType.Forbidden);

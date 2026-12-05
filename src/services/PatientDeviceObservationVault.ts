@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { IssueType, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts';
+import { IssueType, ResourceTypesFhirR4, buildFlatClaimResourceEntry } from 'fhir-data-utils-ts';
 import {
   ObservationClaim, parseObservationComponents, projectVitalSignObservationR4, type VitalSignObservationGraph,
 } from 'fhir-data-utils-ts/vital-sign-observations';
@@ -8,6 +8,19 @@ import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import type { createPatientDeviceAssociationVault, PatientDeviceAssociationRecords } from './PatientDeviceAssociationVault';
 
 export const patientDeviceObservationSection = 'patient-device-observations';
+const observationPageSize = 100;
+type Protection = Parameters<typeof createPatientDeviceAssociationVault>[1];
+
+async function observationIndexes({ kms, vaultId }: Protection, subject: string, device: string) {
+  const attributes = await kms.protectAttributesNameAndValue([
+    { name: ObservationClaim.Subject, value: subject, type: 'string' },
+    { name: ObservationClaim.Device, value: device, type: 'string' },
+  ], vaultId);
+  if (attributes.length !== 2 || attributes.some(({ name, value }) => !name || !value)) {
+    throw new Error('The patient device observation could not be indexed.');
+  }
+  return attributes;
+}
 
 /** A composite measurement occupies one encrypted record, including all component quantities. */
 function observationClaims(observation: VitalSignObservationGraph) {
@@ -30,11 +43,12 @@ function observationClaims(observation: VitalSignObservationGraph) {
 /** The same provider and device reading identifier can commit only one clinical capture. */
 export async function recordPatientDeviceObservation(
   records: PatientDeviceAssociationRecords,
-  { vaultId, kms }: Parameters<typeof createPatientDeviceAssociationVault>[1],
+  protection: Protection,
   observation: VitalSignObservationGraph,
 ): Promise<void> {
   const claims = observationClaims(observation);
   const device = claims[ObservationClaim.Device];
+  const { vaultId, kms } = protection;
   if (!device) throw new ManagerError('An attributed device is required.', IssueType.Invalid);
   const id = await kms.getHmacBase64Url(JSON.stringify([
     patientDeviceObservationSection, device, claims[ObservationClaim.Identifier],
@@ -51,13 +65,7 @@ export async function recordPatientDeviceObservation(
       }
       return;
     }
-    const attributes = await kms.protectAttributesNameAndValue([
-      { name: ObservationClaim.Subject, value: claims[ObservationClaim.Subject], type: 'string' },
-      { name: ObservationClaim.Device, value: device, type: 'string' },
-    ], vaultId);
-    if (attributes.length !== 2 || attributes.some(({ name, value }) => !name || !value)) {
-      throw new Error('The patient device observation could not be indexed.');
-    }
+    const attributes = await observationIndexes(protection, claims[ObservationClaim.Subject], device);
     const protectedRecord = await kms.protectConfidentialData({
       id, status: EntityLifecycleStatus.Active, sequence: 0, content: { claims }, indexed: { attributes },
     }, vaultId);
@@ -66,4 +74,33 @@ export async function recordPatientDeviceObservation(
     }
     await write(protectedRecord);
   });
+}
+
+/** Callers authorize the exact patient and device before reading a bounded protected page. */
+export async function readPatientDeviceObservations(
+  records: PatientDeviceAssociationRecords,
+  protection: Protection,
+  subject: string,
+  device: string,
+  after?: string,
+) {
+  const [patientIndex, deviceIndex] = await observationIndexes(protection, subject, device);
+  const rows = await records.find(patientIndex, { limit: observationPageSize + 1, after });
+  const page = rows.slice(0, observationPageSize);
+  const forDevice = page.filter(record => record.indexed?.attributes.some(({ name, value }) =>
+    name === deviceIndex.name && value === deviceIndex.value));
+  const observations = await Promise.all(forDevice.map(async record => {
+    if (!record.jwe || record.content !== undefined || record.status !== EntityLifecycleStatus.Active) {
+      throw new Error('Invalid protected patient device observation.');
+    }
+    const { claims } = await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(record, protection.vaultId);
+    if (claims?.[ObservationClaim.Subject] !== subject || claims[ObservationClaim.Device] !== device) {
+      throw new Error('Patient device observation does not match its protected index.');
+    }
+    const id = record.id.replaceAll('_', '.');
+    const resourceType = ResourceTypesFhirR4.Observation;
+    projectVitalSignObservationR4(buildFlatClaimResourceEntry({ entryId: id, resourceType, claims }));
+    return { id, resourceType, meta: { claims } };
+  }));
+  return { observations, next: rows.length > observationPageSize ? page.at(-1)?.id : undefined };
 }

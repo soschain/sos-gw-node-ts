@@ -6,6 +6,7 @@
 // 5. Boot the ordinary Gateway with an operator inventory, require authentication on the mounted route, and reject recording for an unregistered provider.
 // 6. Show available units only to a presenter with association permission for the patient.
 //    Once a unit is associated, its previous availability reveals no other patient.
+// 7. Read observations through an authenticated, bounded route for the exact patient and device.
 import express from 'express';
 import request from 'supertest';
 import { SignJWT, jwtVerify } from 'jose';
@@ -56,7 +57,10 @@ it('shares one authorized device association across the two presenters at the HT
   });
   const gateway = express();
   gateway.use(express.json());
-  gateway.use(createPatientDeviceAssociationRouter(commands));
+  gateway.use(createPatientDeviceAssociationRouter(commands, async input => {
+    if (input.subjectDid !== subjectDid || input.deviceReference !== deviceReference) throw new Error('Unexpected reading target.');
+    return { observations: [], next: input.after ? undefined : associationId };
+  }));
   const api = request(gateway);
   const path = `/${example.tenantId}/cds-CA-BC/v1/health-care/individual/org.hl7.fhir.api/DeviceUseStatement/_association`;
   const personalToken = await signed(controller);
@@ -98,6 +102,15 @@ it('shares one authorized device association across the two presenters at the HT
   expect(associatedByProfessional.body.entry[0].resource.id).toBe(replacement.associationId);
   await api.delete(path).set('Authorization', `Bearer ${personalToken}`).send(replacement).expect(200);
 
+  const observationPath = path.replace('DeviceUseStatement/_association', 'Observation/_patient-device');
+  const query = { subjectDid, deviceReference };
+  await api.get(observationPath).query(query).expect(401);
+  await api.get(observationPath).set('Authorization', `Bearer ${professionalToken}`).query({ ...query, after: '../' }).expect(400);
+  const readingPage = await api.get(observationPath).set('Authorization', `Bearer ${professionalToken}`).query(query).expect(200);
+  expect(readingPage.body).toMatchObject({ type: 'searchset', entry: [], link: [{ relation: 'next', url: expect.any(String) }] });
+  const lastPage = await api.get(readingPage.body.link[0].url).set('Authorization', `Bearer ${professionalToken}`).expect(200);
+  expect(lastPage.body.link).toBeUndefined();
+
 });
 
 it('mounts the authenticated device routes during ordinary Gateway startup with configured inventory', async () => {
@@ -115,6 +128,8 @@ it('mounts the authenticated device routes during ordinary Gateway startup with 
     await api.get(path).query({ subjectDid: body.subjectDid, available: 'true' }).expect(401);
     await api.put(path).send(body).expect(401);
     await api.delete(path).send(body).expect(401);
+    await api.get(path.replace('DeviceUseStatement/_association', 'Observation/_patient-device'))
+      .query({ subjectDid: body.subjectDid, deviceReference: body.deviceReference }).expect(401).expect('Cache-Control', 'no-store');
     expect(runtime.recordPatientDeviceReading).toBeDefined();
     await expect(runtime.recordPatientDeviceReading!({
       issuer: example.didWeb, tenantId: example.tenantId, jurisdiction: 'CA-BC', sector: 'health-care',

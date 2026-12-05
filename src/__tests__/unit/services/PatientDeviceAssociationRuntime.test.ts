@@ -1,5 +1,5 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
-// The provider vault shares assignments across presenters, admits one concurrent assignment, and retains one protected copy of a late reading attributed to the patient at capture time.
+// The provider vault shares assignments across presenters, retains one protected copy of a late reading, and discloses it only to presenters with the exact device read grant.
 import { createHmac } from 'node:crypto';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
@@ -54,10 +54,12 @@ it.each([
       resolveTenant: async route => route.tenantId === provider.tenantId && route.sector === provider.sector
         && route.jurisdiction === provider.jurisdiction ? { issuer: example.didWeb, vaultId: logicalVaultId } : undefined,
       async verify(bearer) {
+        const associationScope = `organization/Composition.cru?${new URLSearchParams({ subject: target.reference, section: HealthcareCoreSections.MedicalDevices.attributeValue })}`;
+        const readingScope = `organization/Observation.r?${new URLSearchParams({ subject: target.reference, device: `Device/${example.wearableUuid}` })}`;
         return {
           iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:${bearer}`, client_id: example.resourceUuid,
-          scope: `organization/Composition.cru?${new URLSearchParams({ subject: target.reference, section: HealthcareCoreSections.MedicalDevices.attributeValue })}`,
-          ...(bearer === 'personal' ? { acr: individualMemberAssurance, amr: registeredIndividualControllerMethods } :
+          scope: bearer.endsWith('-readings') ? `${associationScope} ${readingScope}` : associationScope,
+          ...(bearer.startsWith('personal') ? { acr: individualMemberAssurance, amr: registeredIndividualControllerMethods } :
             { acr: professionalAssurance, ledger_verified: true, vp_token: 'synthetic-professional-presentation',
               consent_ids: [example.organizationScopedResources.serviceUuid] }),
         };
@@ -99,6 +101,16 @@ it.each([
     name: hash(ObservationClaim.Subject, logicalVaultId), value: hash(patientReference, logicalVaultId),
   });
   expect(encrypted.get(String(stored[0].jwe?.ciphertext))).toEqual({ claims: observation.primary.claims });
+  const query = { ...presenter, deviceReference: reference };
+  await expect(start().listDeviceObservations({ ...query, bearer: 'professional' })).rejects.toMatchObject({ status: '403' });
+  await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings', deviceReference: `urn:uuid:${example.resourceUuid}` }))
+    .rejects.toMatchObject({ status: '403' });
+  const page = await start().listDeviceObservations({ ...query, bearer: 'professional-readings' });
+  expect(page.observations).toEqual([{ id: stored[0].id.replaceAll('_', '.'), resourceType: 'Observation', meta: { claims: observation.primary.claims } }]);
+  expect(page.next).toBeUndefined();
+  await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).resolves.toEqual(page);
+  await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings', after: stored[0].id }))
+    .resolves.toEqual({ observations: [], next: undefined });
   await expect(start().recordDeviceReading(source, { ...reading, measuredAt: unlinkedAt })).rejects.toThrow(/no active patient association/i);
   await expect(start().recordDeviceReading({ ...source, tenantId: example.wearableUuid }, reading)).rejects.toThrow(/provider/i);
   await expect(start().recordDeviceReading({ ...source, issuer: target.reference }, reading)).rejects.toThrow(/provider/i);

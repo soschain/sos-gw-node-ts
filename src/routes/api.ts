@@ -61,7 +61,7 @@ import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope'
 import { DemoWorkspaceCardDirectory } from '../services/demo/DemoWorkspaceCardDirectory';
 import { createIncidentDeviceRouter, type IncidentDeviceHttpRuntime } from './incident-device';
 import { createPatientDeviceAssociationRouter } from './patient-device-association';
-import type { createPatientDeviceAssociationCommands } from '../services/PatientDeviceAssociationCommands';
+import type { createPatientDeviceAssociationRuntime } from '../bootstrap/patient-device-association-runtime';
 
 const FORWARDED_HEADER_SEPARATOR = ',';
 type SecurityMode = 'strict' | 'compat' | 'demo';
@@ -645,11 +645,13 @@ export function createApiRouter(
   tenantPresentationVerificationManager?: TenantPresentationVerificationManager,
   legacyPublicUrls: readonly string[] = [],
   incidentDevices?: IncidentDeviceHttpRuntime,
-  patientDeviceAssociations?: ReturnType<typeof createPatientDeviceAssociationCommands>,
+  patientDeviceAssociations?: ReturnType<typeof createPatientDeviceAssociationRuntime>,
 ): express.Router {
   const router = express.Router();
   if (incidentDevices) router.use(createIncidentDeviceRouter(incidentDevices));
-  if (patientDeviceAssociations) router.use(createPatientDeviceAssociationRouter(patientDeviceAssociations));
+  if (patientDeviceAssociations) {
+    router.use(createPatientDeviceAssociationRouter(patientDeviceAssociations, patientDeviceAssociations.listDeviceObservations));
+  }
   const demoDirectory = new DemoWorkspaceCardDirectory(vaultRepository);
 
   router.post('/api/internal/demo/cards', async (req, res) => {

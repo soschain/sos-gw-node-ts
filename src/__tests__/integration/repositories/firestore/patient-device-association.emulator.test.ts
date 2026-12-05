@@ -14,7 +14,7 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import { createPatientDeviceAssociationFirestoreRecords } from '../../../../adapters/patient-device-association-records';
 import { PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceAssociationVault } from '../../../../services/PatientDeviceAssociationVault';
-import { patientDeviceObservationSection, recordPatientDeviceObservation } from '../../../../services/PatientDeviceObservationVault';
+import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation } from '../../../../services/PatientDeviceObservationVault';
 
 jest.setTimeout(30_000);
 const host = process.env.FIRESTORE_EMULATOR_HOST ?? '';
@@ -102,6 +102,11 @@ it('shares a device handover and an encrypted composite reading across Firestore
     expect(projectVitalSignObservationR4(buildFlatClaimResourceEntry({
       entryId: observation.primary.entryId, resourceType: observation.primary.resourceType, claims,
     }))).toEqual(projectVitalSignObservationR4(observation));
+    const read = (device: string, after?: string) =>
+      readPatientDeviceObservations(observations(connect()), protection, subjectReference, device, after);
+    await expect(read(`Device/${example.wearableUuid}`)).resolves.toMatchObject({ observations: [{ meta: { claims } }] });
+    await expect(read(`Device/${example.organizationScopedResources.serviceUuid}`)).resolves.toEqual({ observations: [], next: undefined });
+    await expect(read(`Device/${example.wearableUuid}`, matches[0].id)).resolves.toEqual({ observations: [], next: undefined });
   } finally {
     await first.recursiveDelete(first.collection(collection));
     await Promise.all(applications.map(app => deleteApp(app)));

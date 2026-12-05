@@ -4,6 +4,7 @@
 - Reject concurrent duplicate patient device assignments across Gateway adapters sharing the same in-memory vault.
 - Resolve Observation patient and device claims from the provider's saved assignment history for trusted in-process reading sources.
 - Persist these readings as encrypted Observation claims. Retrying an identical reading commits one record, while changing a reading under the same device identifier is rejected.
+- Add a paged read of device observations for the exact patient and device in the current SMART grant, including readings retained after disassociation.
 
 - Add the Gateway's provider-scoped patient device association service,
   encrypted transactional storage and SMART authorization checks. Keep dated

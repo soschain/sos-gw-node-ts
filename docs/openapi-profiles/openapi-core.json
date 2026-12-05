@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-05T19:23:18.362Z",
+    "x-profile-generated-at": "2026-12-05T22:08:07.861Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2179,6 +2179,12 @@
           "associationId": "00000000-0000-4000-8000-000000000001",
           "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
         }
+      },
+      "PatientDeviceObservationSubject": {
+        "value": "did:web:example.invalid:example-tenant:human-index"
+      },
+      "PatientDeviceObservationDevice": {
+        "value": "urn:uuid:00000000-0000-4000-8000-000000000014"
       }
     },
     "schemas": {

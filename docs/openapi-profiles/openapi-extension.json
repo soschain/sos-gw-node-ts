@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-05T19:38:16.100Z",
+    "x-profile-generated-at": "2026-12-05T22:08:07.885Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2368,6 +2368,12 @@
           "associationId": "00000000-0000-4000-8000-000000000001",
           "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
         }
+      },
+      "PatientDeviceObservationSubject": {
+        "value": "did:web:example.invalid:example-tenant:human-index"
+      },
+      "PatientDeviceObservationDevice": {
+        "value": "urn:uuid:00000000-0000-4000-8000-000000000014"
       }
     },
     "schemas": {
@@ -3545,6 +3551,92 @@
           }
         },
         "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device": {
+      "get": {
+        "summary": "Read stored device observations for one authorized patient and device",
+        "description": "Requires current read authority for the patient and exact device. Follow the Bundle next link until absent, including when a page contains no observations for this device.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subjectDid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "examples": {
+              "patient": {
+                "$ref": "#/components/examples/PatientDeviceObservationSubject"
+              }
+            }
+          },
+          {
+            "name": "deviceReference",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "examples": {
+              "device": {
+                "$ref": "#/components/examples/PatientDeviceObservationDevice"
+              }
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "description": "Cursor from the previous response"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Claims-first Observation searchset Bundle with up to 100 entries"
+          },
+          "400": {
+            "description": "Invalid query"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Patient or device access denied"
+          },
+          "503": {
+            "description": "Observation service unavailable"
+          }
+        },
+        "x-profile": "extension"
       }
     },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-capture": {

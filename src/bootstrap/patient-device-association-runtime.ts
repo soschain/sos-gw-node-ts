@@ -12,7 +12,7 @@ import { createPatientDeviceAssociationCommands } from '../services/PatientDevic
 import { PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
 import { createPatientDeviceAssociationVault } from '../services/PatientDeviceAssociationVault';
-import { patientDeviceObservationSection, recordPatientDeviceObservation } from '../services/PatientDeviceObservationVault';
+import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation } from '../services/PatientDeviceObservationVault';
 
 type Storage =
   | Readonly<{ kind: 'memory'; repository: VaultMemRepository }>
@@ -32,6 +32,7 @@ type Options = Readonly<{
   clock?: () => Date;
 }>;
 type ProviderRoute = Parameters<Options['authorization']['resolveTenant']>[0];
+type ReadingQuery = ProviderRoute & Readonly<{ subjectDid: string; deviceReference: string; bearer: string; after?: string }>;
 type RegisteredReadingSource = ProviderRoute & Readonly<{
   issuer: string;
   reference: string;
@@ -58,12 +59,23 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
     return vault;
   }
 
+  const authorize = createPatientDeviceAssociationAuthorization(authorization);
   return {
     ...createPatientDeviceAssociationCommands({
-      authorize: createPatientDeviceAssociationAuthorization(authorization),
+      authorize,
       listDevices,
       selectDirectory: async vaultId => (await selectVault(vaultId)).directory,
     }),
+    async listDeviceObservations({ after, ...request }: ReadingQuery) {
+      const presenter = await authorize({ ...request, operation: 'read-observations' });
+      if (!presenter) throw new ManagerError('The device observation request is not authorized.', IssueType.Forbidden);
+      const { vaultId, target } = presenter;
+      const { collection } = await selectVault(vaultId);
+      const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
+      if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
+      const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
+      return readPatientDeviceObservations(recordsIn(collection, patientDeviceObservationSection), { vaultId, kms }, subject, device, after);
+    },
     /** Internal boundary. The producer supplies a source established by provider-side authentication. */
     async recordDeviceReading(source: RegisteredReadingSource, reading: VitalSignDeviceReading) {
       const { tenantId, sector, jurisdiction, reference, permittedKinds } = source;

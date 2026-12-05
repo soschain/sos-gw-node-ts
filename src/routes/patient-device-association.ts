@@ -8,10 +8,13 @@ import { validate as isUuid } from 'uuid';
 import type { createPatientDeviceAssociationCommands, PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createOperationOutcome } from '../utils/outcome';
+import type { createPatientDeviceAssociationRuntime } from '../bootstrap/patient-device-association-runtime';
 
 const path = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.DeviceUseStatement}/_association`;
 type Commands = ReturnType<typeof createPatientDeviceAssociationCommands>;
 type Action = Exclude<keyof Commands, 'listAvailable'>;
+type ReadObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['listDeviceObservations'];
+const observationPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Observation}/_patient-device`;
 
 const subjectPattern = /^did:web:[^\s/?#]{1,1015}$/u;
 const writeKeys = ['subjectDid', 'associationId', 'deviceReference'];
@@ -61,7 +64,7 @@ function error(res: Response, status: number, issue: Parameters<typeof createOpe
 }
 
 /** A patient-scoped device association can be managed by either authorized presenter. */
-export function createPatientDeviceAssociationRouter(commands: Commands): Router {
+export function createPatientDeviceAssociationRouter(commands: Commands, readObservations?: ReadObservations): Router {
   const router = Router();
 
   function handle(action: Action) {
@@ -177,5 +180,64 @@ export function createPatientDeviceAssociationRouter(commands: Commands): Router
   router.get(path, handle('list'));
   router.put(path, handle('associate'));
   router.delete(path, handle('disassociate'));
+
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device:
+   *   get:
+   *     summary: Read stored device observations for one authorized patient and device
+   *     description: Requires current read authority for the patient and exact device. Follow the Bundle next link until absent, including when a page contains no observations for this device.
+   *     parameters:
+   *       - { name: tenantId, in: path, required: true, schema: { type: string } }
+   *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
+   *       - { name: sector, in: path, required: true, schema: { type: string } }
+   *       - name: subjectDid
+   *         in: query
+   *         required: true
+   *         schema: { type: string }
+   *         examples:
+   *           patient: { $ref: '#/components/examples/PatientDeviceObservationSubject' }
+   *       - name: deviceReference
+   *         in: query
+   *         required: true
+   *         schema: { type: string, format: uri }
+   *         examples:
+   *           device: { $ref: '#/components/examples/PatientDeviceObservationDevice' }
+   *       - { name: after, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }, description: Cursor from the previous response }
+   *     responses:
+   *       '200': { description: Claims-first Observation searchset Bundle with up to 100 entries }
+   *       '400': { description: Invalid query }
+   *       '401': { description: Authentication required }
+   *       '403': { description: Patient or device access denied }
+   *       '503': { description: Observation service unavailable }
+   */
+  if (readObservations) router.get(observationPath, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const bearer = /^Bearer (\S+)$/iu.exec(req.get('authorization') ?? '')?.[1];
+    if (!bearer) return error(res, 401, IssueType.Security, 'Authentication is required.');
+    const { subjectDid, deviceReference, after } = req.query;
+    if (typeof subjectDid !== 'string' || !subjectPattern.test(subjectDid) || !isPatientDeviceReference(deviceReference)
+      || (after !== undefined && (typeof after !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(after)))
+      || Object.keys(req.query).length !== (after === undefined ? 2 : 3)) {
+      return error(res, 400, IssueType.Invalid, 'Invalid patient device observation query.');
+    }
+    const { tenantId, sector, jurisdiction } = req.params;
+    try {
+      const { observations, next } = await readObservations({ tenantId, sector, jurisdiction, subjectDid, deviceReference, bearer, after });
+      const route = observationPath.replace(':tenantId', encodeURIComponent(tenantId))
+        .replace(':jurisdiction', encodeURIComponent(jurisdiction)).replace(':sector', encodeURIComponent(sector));
+      const link = next ? [{ relation: 'next', url: `${route}?${new URLSearchParams({ subjectDid, deviceReference, after: next })}` }] : undefined;
+      return res.json({
+        resourceType: ResourceTypesFhirR4.Bundle, type: 'searchset', entry: observations.map(resource => ({ resource })),
+        ...(link && { link }),
+      });
+    } catch (reason) {
+      const status = reason instanceof ManagerError ? Number(reason.status) : 503;
+      if (reason instanceof ManagerError && status >= 400 && status < 500) {
+        return error(res, status, reason.code, 'The patient device observation request was denied.');
+      }
+      return error(res, 503, IssueType.Exception, 'The patient device observation service is unavailable.');
+    }
+  });
   return router;
 }

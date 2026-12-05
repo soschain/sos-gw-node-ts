@@ -8,7 +8,7 @@ export const patientDeviceAssociationSection = 'patient-device-associations';
 
 export interface PatientDeviceAssociationRecords {
   read(id: string): Promise<ConfidentialStorageDoc | undefined>;
-  find(attribute: IndexedAttribute): Promise<ConfidentialStorageDoc[]>;
+  find(attribute: IndexedAttribute, page?: Readonly<{ limit: number; after?: string }>): Promise<ConfidentialStorageDoc[]>;
   transact<T>(
     id: string,
     apply: (current: ConfidentialStorageDoc | undefined, write: (record: ConfidentialStorageDoc) => Promise<void> | void) => Promise<T>,

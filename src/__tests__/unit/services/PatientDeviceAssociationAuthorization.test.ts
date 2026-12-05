@@ -95,3 +95,24 @@ it('accepts the explicit medical-device section in a grouped Personal clinical s
   }) });
   await expect(authorize(request)).resolves.toBeUndefined();
 });
+
+it('revalidates the exact patient and device observation permission separately from association', async () => {
+  const { authorize, verify, verifyProfessional } = fixture();
+  const deviceReference = `urn:uuid:${example.wearableUuid}`;
+  const reading = { ...request, operation: 'read-observations' as const, deviceReference };
+  const observationScope = (subject: string, device: string) =>
+    `organization/Observation.r?${new URLSearchParams({ subject, device })}`;
+  const readScope = `${scopeFor('r')} ${observationScope(subjectDid, `Device/${example.wearableUuid}`)}`;
+  verify.mockResolvedValueOnce({ ...verified, scope: readScope });
+  await expect(authorize(reading)).resolves.toMatchObject({ target, operation: reading.operation });
+  expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({ scope: readScope }));
+  verifyProfessional.mockResolvedValueOnce(undefined);
+  verify.mockResolvedValueOnce({ ...verified, scope: readScope });
+  await expect(authorize(reading)).resolves.toBeUndefined();
+  for (const scope of [scopeFor('r'), `${scopeFor('r')} ${observationScope(subjectDid, `Device/${example.resourceUuid}`)}`,
+    `${scopeFor('r')} ${observationScope(example.subjectCardProviders.animalIndexDid, `Device/${example.wearableUuid}`)}`]) {
+    verify.mockResolvedValueOnce({ ...verified, scope });
+    await expect(authorize(reading)).resolves.toBeUndefined();
+  }
+  expect(verifyProfessional).toHaveBeenCalledTimes(2);
+});
