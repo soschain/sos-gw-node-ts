@@ -23,6 +23,7 @@ import { VaultMemRepository } from '../../../database/repositories/vault/vault.m
 import { PublicHealthStatisticsCollection } from '../../../services/PublicHealthStatisticsCollection';
 import { PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE, PUBLIC_HEALTH_STATISTICS_REPORT } from '../../../utils/public-health-statistics';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { PublicHealthStatisticsCollectionPurposes } from 'sos-data-utils-ts/public-health-statistics-policy';
 import { TwinCompositionManager } from '../../../managers/TwinCompositionManager';
 import type { TenantsCacheManager } from '../../../managers/TenantsCacheManager';
@@ -1337,6 +1338,48 @@ describe('CommunicationManager Unit Tests', () => {
 
   describe('process (attachment to DocumentReference projection)', () => {
     const subjectDid = 'did:web:api.acme.org:individual:abc';
+
+    it('checks a device collection before writing the attachment or projecting clinical state', async () => {
+      const importDeviceCollection = jest.fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new ManagerError('Device collection denied', IssueType.Forbidden))
+        .mockResolvedValue(undefined);
+      const manager = new CommunicationManager({
+        tenantsCacheManager: mockTenantsCacheManager, vaultRepository: mockVaultRepository,
+        kmsService: mockKmsService, importDeviceCollection,
+      });
+      mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
+      const collection = { resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.collection,
+        entry: [{ resource: { resourceType: ResourceTypesFhirR4.Observation, id: EXAMPLE_OBSERVATION_IDENTIFIER } }] };
+      const job: JobRequest = {
+        id: randomUUID(), status: JobStatus.DRAFT, sequence: 0, createdAtTimestamp: Date.now(),
+        tenantId: REPOSITORY_SAFE_EXAMPLES.tenantId, jurisdiction: EXAMPLE_HEALTHCARE_JURISDICTION,
+        sector: GatewaySector.HEALTH_CARE, section: 'individual', format: Format.FHIR_API,
+        resourceType: ResourceTypesFhirR4.Communication, action: '_batch',
+        content: {
+          jti: randomUUID(), thid: randomUUID(), iss: EXAMPLE_PROVIDER_ORGANIZATION_DID, aud: testServerDid,
+          exp: Math.floor(Date.now() / 1000) + 300, type: 'org.hl7.fhir.r4.Bundle',
+          body: { resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, data: [{ resource: {
+            resourceType: ResourceTypesFhirR4.Communication,
+            meta: { claims: {
+              [CommunicationClaim.Status]: 'completed',
+              [CommunicationClaim.Subject]: EXAMPLE_SUBJECT_DID,
+              [CommunicationClaim.Topic]: HealthcareCoreSections.MedicalDevices.attributeValue,
+              [CommunicationClaim.ContentAttachmentType]: EXAMPLE_CONTENT_TYPE_FHIR_JSON,
+              [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify(collection)).toString('base64'),
+            } },
+          } }] },
+        } as IDecodedDidcommPayload,
+      };
+      const result = await manager.process(job);
+      expect(importDeviceCollection).toHaveBeenCalledWith(expect.objectContaining({ job, subjectDid: EXAMPLE_SUBJECT_DID, collection }));
+      expect(result.body).toMatchObject({ data: [{ response: { status: '403' } }] });
+      expect(mockVaultRepository.put).not.toHaveBeenCalled();
+      const accepted = await manager.process(job);
+      expect(accepted.body).toMatchObject({ data: [{ response: { status: '200' } }] });
+      const stored = mockVaultRepository.put.mock.calls.flatMap(([, records]) => records);
+      expect(stored).toContainEqual(expect.objectContaining({ contentType: ResourceTypesFhirR4.DocumentReference }));
+      expect(stored).not.toContainEqual(expect.objectContaining({ contentType: ResourceTypesFhirR4.Observation }));
+    });
 
     it.each([
       ['application/fhir+json', Buffer.from(JSON.stringify({ resourceType: 'Observation', status: 'final' }), 'utf8').toString('base64')],

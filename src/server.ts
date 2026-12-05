@@ -61,7 +61,10 @@ import { CredentialLedgerAdapterMem } from './adapters/CredentialLedgerAdapterMe
 import { createNetworkRouter } from './routes/network';
 import { assertStripeWebhookConfig, createWebhooksRouter } from './routes/webhooks';
 import { IBlockchainAdapter } from './adapters/IBlockchainAdapter';
-import { CommunicationManager } from './managers/CommunicationManager';
+import { CommunicationManager, type DeviceCollectionImport } from './managers/CommunicationManager';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { createPatientDeviceCommunicationImport } from './bootstrap/patient-device-communication-import';
 import { DocumentReferenceManager } from './managers/DocumentReferenceManager';
 import { DeviceRegistrationManager } from './managers/DeviceRegistrationManager';
 import { IAuthorizationManager } from './managers/auth/IAuthorizationManager';
@@ -306,6 +309,7 @@ async function startServer(options?: StartServerOptions) {
   } else {
     await kmsService.init();
   }
+  let importDeviceCollection: DeviceCollectionImport | undefined;
   const {
     hostingManager,
     icaManager,
@@ -371,6 +375,10 @@ async function startServer(options?: StartServerOptions) {
     logger,
     cryptographyService,
     replayProtectionStore: infrastructureReplayProtectionStore,
+    async importDeviceCollection(input) {
+      if (!importDeviceCollection) throw new ManagerError('Device collection imports are unavailable.', IssueType.NoStore);
+      await importDeviceCollection(input);
+    },
   });
 
   /**
@@ -651,6 +659,9 @@ async function startServer(options?: StartServerOptions) {
       },
     },
   });
+  if (patientDeviceAssociations) {
+    importDeviceCollection = createPatientDeviceCommunicationImport(patientDeviceAssociations);
+  }
   const apiRouter = createApiRouter(
     queueAdapter,
     tenantManager,

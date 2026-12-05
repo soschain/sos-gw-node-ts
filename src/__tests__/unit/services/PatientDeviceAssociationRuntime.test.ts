@@ -4,13 +4,18 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
-import { ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
+import { buildVitalSignObservation, ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations';
+import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
+import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
+import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patient-device-association-runtime';
+import { createPatientDeviceCommunicationImport } from '../../../bootstrap/patient-device-communication-import';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getIndividualSectionId } from '../../../utils/individual-sections';
+import type { RegisteredDidcommTransportEvidence } from '../../../utils/individual-registration-admission';
 
 it.each([
   { kind: 'animal', reference: example.subjectCardProviders.animalIndexDid },
@@ -171,10 +176,40 @@ it.each([
   ])).rejects.toThrow(/no active patient association/i);
   await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings' })).resolves.toEqual(page);
 
-  for (const runtime of [commands, start()]) {
-    await expect(runtime.recordDeviceReadingCollection(source, target.reference, readings)).resolves.toHaveLength(2);
-  }
+  const mixedReadings = [readings[0], {
+    kind: 'blood-pressure' as const, entryId: readings[1].entryId, measuredAt, systolic: 120, diastolic: 80,
+  }];
+  const collection = { resourceType: 'Bundle', type: BundleTypes.collection, entry: mixedReadings.map(item => ({
+    resource: projectVitalSignObservationR4(buildVitalSignObservation({
+      ...item, status: 'final', subjectReference: patientReference, deviceReference: `Device/${example.wearableUuid}`,
+    })),
+  })) };
+  // The adapter receives ingress metadata after signature verification. Exercise the separate plaintext rejection here.
+  const job: JobRequest & { authenticatedTransport: RegisteredDidcommTransportEvidence } = {
+    ...provider, status: JobStatus.DRAFT, sequence: 0, id: randomUUID(), createdAtTimestamp: Date.now(),
+    section: 'individual', format: 'org.hl7.fhir.r4', resourceType: ResourceTypesFhirR4.Communication, action: '_batch',
+    contentType: 'application/x-www-form-urlencoded', content: {
+      iss: senderDid, aud: source.issuer, jti: randomUUID(), thid: randomUUID(), type: 'org.hl7.fhir.r4.Bundle', body: {},
+    },
+    authenticatedTransport: { kind: 'registered-didcomm', actorDid: senderDid, signingKeyId: `${senderDid}#test`,
+      signingKeyThumbprint: 'test-key-thumbprint', signedClientId: example.resourceUuid },
+  };
+  const delivery = { job, issuer: source.issuer, subjectDid: target.reference, collection };
+  const plaintextJob = { ...job, contentType: 'application/fhir+json', authenticatedTransport: undefined };
+  await expect(createPatientDeviceCommunicationImport(start())({
+    ...delivery, job: plaintextJob,
+  })).rejects.toMatchObject({ status: '403' });
+  const misaddressed = { ...collection, entry: collection.entry.map(({ resource }) => ({
+    resource: { ...resource, subject: { reference: `Patient/${example.wearableUuid}` } },
+  })) };
+  await expect(createPatientDeviceCommunicationImport(start())({ ...delivery, collection: misaddressed }))
+    .rejects.toMatchObject({ status: '403' });
+  await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings' })).resolves.toEqual(page);
+  for (const runtime of [commands, start()]) await createPatientDeviceCommunicationImport(runtime)(delivery);
   const imported = await start().listDeviceObservations({ ...query, bearer: 'personal-readings' });
   expect(imported.observations).toHaveLength(3);
+  expect(imported.observations.filter(({ meta }) => meta.claims[ObservationClaim.Status] === 'final')).toHaveLength(2);
+  expect(imported.observations.find(({ meta }) => meta.claims[ObservationClaim.Identifier] === readings[1].entryId)
+    ?.meta.claims[ObservationClaim.ComponentValueQuantityNumber]).toBe(JSON.stringify([120, 80]));
   expect(imported.observations.every(({ meta }) => meta.claims[ObservationClaim.Subject] === patientReference)).toBe(true);
 });

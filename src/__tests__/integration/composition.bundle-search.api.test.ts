@@ -14,6 +14,7 @@ import { createHash } from 'crypto';
 import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
+import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
 import { BlockchainAdapterMem } from '../../adapters/BlockchainAdapterMem';
 import { readFileSync } from 'fs';
 import { getTenantVaultId, generateTenantCollectionNameFromClaims } from '../../utils/tenant';
@@ -25,6 +26,7 @@ import { startServer, resetServerConfig } from '../../server';
 import { getEnvSectionId } from '../../utils/section-env';
 import { getSubjectScopedSectionId } from '../../utils/individual-sections';
 import { ResourceTypesFhirR4 } from "fhir-data-utils-ts/constants";
+import { FhirCodeSystem } from 'fhir-data-utils-ts/observation-claims';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { CompositionAttesterModes, DocumentReferenceClaim } from "fhir-data-utils-ts/claims";
@@ -542,7 +544,7 @@ describe('Composition Bundle _search API (integration)', () => {
     }
   });
 
-  it.each(['historical', 'protected', 'different subject', 'ledger rejected', 'versions', 'bundle versions'])('checks Communication attachment handling for %s DocumentReference', async (storage) => {
+  it.each(['historical', 'protected', 'different subject', 'ledger rejected', 'versions', 'bundle versions', 'unsigned device collection'])('checks Communication attachment handling for %s', async (storage) => {
     process.env.NODE_ENV = 'test';
     process.env.NETWORK_MODE = 'test';
     process.env.DB_PROVIDER = 'mem';
@@ -562,7 +564,10 @@ describe('Composition Bundle _search API (integration)', () => {
 
     resetServerConfig();
 
-    const { app, queueAdapter, tenantManager, vaultRepository, kmsService, blockchainAdapter } = await startServer({ listen: false });
+    const { app, queueAdapter, tenantManager, vaultRepository, kmsService, blockchainAdapter } = await startServer({
+      listen: false,
+      ...(storage === 'unsigned device collection' && { patientDeviceCatalog: async () => [] }),
+    });
     const server = createServer(app);
     try {
       await new Promise<void>((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
@@ -608,6 +613,37 @@ describe('Composition Bundle _search API (integration)', () => {
         ? 'zb2rhfJk6M9MHiMagUhM6YJ6R7Sx9nN2m7r8cfDkQ2uYbGxZq'
         : buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(pdf).digest());
       const sectionId = getSubjectScopedSectionId(subjectDid, 'individual', 'document-references');
+      if (storage === 'unsigned device collection') {
+        const thid = 'unsigned-device-collection';
+        const collection = { resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.collection,
+          entry: [{ resource: { resourceType: ResourceTypesFhirR4.Observation, id: REPOSITORY_SAFE_EXAMPLES.resourceUuid } }] };
+        const [, code] = HealthcareCoreSections.MedicalDevices.attributeValue.split('|');
+        const submitted = await post(`${route}/Communication/_batch`, {
+          thid,
+          iss: EXAMPLE_TENANT_SERVICE_DID,
+          body: { resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, entry: [{
+            request: { method: 'POST', url: ResourceTypesFhirR4.Communication },
+            resource: {
+              resourceType: ResourceTypesFhirR4.Communication, status: 'completed', subject: { reference: subjectDid },
+              topic: { coding: [{ system: FhirCodeSystem.Loinc, code }] },
+              payload: [{ contentAttachment: { contentType: 'application/fhir+json', data: Buffer.from(JSON.stringify(collection)).toString('base64') } }],
+            },
+          }] },
+        });
+        expect(submitted.status).toBe(202);
+        let reply;
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+          reply = await post(`${route}/Communication/_batch-response`, { thid });
+          if (reply.status === 200) break;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        expect(reply?.status).toBe(200);
+        expect(JSON.parse(reply!.text)).toMatchObject({ data: [{ response: { status: '403' } }] });
+        for (const section of ['document-references', 'attachments', 'patient-device-observations']) {
+          await expect(vaultRepository.listContainersInSection(tenantVaultId, getSubjectScopedSectionId(subjectDid, 'individual', section))).resolves.toEqual([]);
+        }
+        return;
+      }
       if (storage === 'versions' || storage === 'bundle versions') {
         const identifier = `urn:uuid:${REPOSITORY_SAFE_EXAMPLES.resourceUuid}`;
         const jsonBundle = storage === 'bundle versions';

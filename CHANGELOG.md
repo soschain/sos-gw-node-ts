@@ -9,6 +9,7 @@
 - Filter device history by the selected device before paging so other devices cannot consume its page or create an extra continuation.
 - Validate the patient and captured time of every reading in a trusted device collection before storing its observations.
 - Require a catalogue binding for the authenticated organization that sends a device reading collection.
+- Import patient-assigned FHIR R4 vital-sign collections submitted as signed Medical Devices Communications.
 
 - Add the Gateway's provider-scoped patient device association service,
   encrypted transactional storage and SMART authorization checks. Keep dated

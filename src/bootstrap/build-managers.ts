@@ -30,7 +30,7 @@ import { buildSubjectIdentityLedgerPortFromEnv } from '../utils/subject-identity
 import { CompositionManager } from '../managers/CompositionManager';
 import { TwinCompositionManager } from '../managers/TwinCompositionManager';
 import { DocumentReferenceManager } from '../managers/DocumentReferenceManager';
-import { CommunicationManager } from '../managers/CommunicationManager';
+import { CommunicationManager, type DeviceCollectionImport } from '../managers/CommunicationManager';
 import { SubscriptionManager } from '../managers/SubscriptionManager';
 import { DeviceRegistrationManager } from '../managers/DeviceRegistrationManager';
 import { LicenseManager } from '../managers/LicenseManager';
@@ -143,6 +143,7 @@ export function buildManagers(options: {
   logger: ILogger;
   cryptographyService: CryptographyService;
   replayProtectionStore?: IReplayProtectionStore;
+  importDeviceCollection?: DeviceCollectionImport;
 }) {
   const { config, vaultRepository, kmsService, tenantManager, storageAdapter, logger, cryptographyService } = options;
   const hostRuntime = {
@@ -285,6 +286,7 @@ export function buildManagers(options: {
     individualManager,
     taskManager,
     blockchainAdapter,
+    importDeviceCollection: options.importDeviceCollection,
   });
   const subscriptionManager = new SubscriptionManager({
     vaultRepository,

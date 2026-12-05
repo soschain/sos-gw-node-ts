@@ -40,7 +40,7 @@ import {
   selectProjectedDocumentReferenceClaims,
 } from '../utils/projected-document-reference';
 import { IDecodedDidcommPayload } from 'sos-data-utils-ts/confidential-job';
-import { BundleJsonApi, BundleEntryResponse, ErrorEntry } from 'sos-data-utils-ts/bundle-contract';
+import { BundleJsonApi, BundleEntryResponse, BundleTypes, ErrorEntry } from 'sos-data-utils-ts/bundle-contract';
 import type { OperationOutcome } from 'fhir-data-utils-ts/operation-outcome';
 import { determineResourceId } from '../utils/resource';
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
@@ -260,6 +260,13 @@ const MINIMAL_DOCUMENT_INDEX_TAG_CLAIMS: Partial<Record<SupportedProjectedResour
 const FHIR_SUBSETTED_TAG_SYSTEM = 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue';
 const FHIR_SUBSETTED_TAG_CODE = 'SUBSETTED';
 
+export type DeviceCollectionImport = (input: Readonly<{
+  job: JobRequest;
+  issuer: string;
+  subjectDid: string;
+  collection: Record<string, unknown>;
+}>) => Promise<void>;
+
 interface CommunicationManagerOptions {
   tenantsCacheManager: ITenantsManager;
   vaultRepository: IVaultRepository;
@@ -268,6 +275,7 @@ interface CommunicationManagerOptions {
   individualManager?: IJobProcessor;
   taskManager?: IJobProcessor;
   blockchainAdapter?: IBlockchainAdapter;
+  importDeviceCollection?: DeviceCollectionImport;
 }
 
 const COMMUNICATION_RESOURCE_TYPE = 'Communication' as const;
@@ -321,8 +329,9 @@ export class CommunicationManager implements IJobProcessor {
   private readonly individualManager?: IJobProcessor;
   private readonly taskManager?: IJobProcessor;
   private readonly blockchainAdapter?: IBlockchainAdapter;
+  private readonly importDeviceCollection?: DeviceCollectionImport;
 
-  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter }: CommunicationManagerOptions) {
+  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection }: CommunicationManagerOptions) {
     this.tenantsCacheManager = tenantsCacheManager;
     this.vaultRepository = vaultRepository;
     this.kmsService = kmsService;
@@ -330,6 +339,7 @@ export class CommunicationManager implements IJobProcessor {
     this.individualManager = individualManager;
     this.taskManager = taskManager;
     this.blockchainAdapter = blockchainAdapter;
+    this.importDeviceCollection = importDeviceCollection;
   }
 
   /**
@@ -357,6 +367,7 @@ export class CommunicationManager implements IJobProcessor {
       [body];
 
     for (const entry of entries) {
+      let deviceCollectionImport = false;
       try {
         const fhirResource = this.resolveCommunicationResource(entry);
 
@@ -383,17 +394,29 @@ export class CommunicationManager implements IJobProcessor {
         const documentProjections = projectsAttachedClinicalState
           ? this.prepareDocumentReferenceProjections(entry, fhirResource)
           : [];
+        const deviceCollection = projectsAttachedClinicalState ? this.resolveAttachedDeviceCollection(entry, fhirResource) : undefined;
+        if (deviceCollection) {
+          deviceCollectionImport = true;
+          const { collection, inlineCount } = deviceCollection;
+          const subjectDid = this.resolveCommunicationSubject(entry, fhirResource);
+          if (inlineCount !== 1 || !subjectDid) {
+            throw new ManagerError('Device readings require one FHIR collection and one patient.', IssueType.Invalid);
+          }
+          if (!this.importDeviceCollection) throw new ManagerError('Device collection imports are unavailable.', IssueType.NoStore);
+          await this.importDeviceCollection({ job, issuer: serverDid, subjectDid, collection });
+        }
         await this.persistDocumentReferenceProjections(job, documentProjections);
         await this.persistCommunicationChannelRecord(job, entry as any, fhirResource, commMsg);
-        if (projectsAttachedClinicalState) {
+        const projectsClinicalResources = projectsAttachedClinicalState && !deviceCollectionImport;
+        if (projectsClinicalResources) {
           await this.persistCompositionProjectionFromCommunication(job, entry as any, fhirResource, serverDid);
         }
         const documentStatisticIssues: OperationOutcome['issue'] = [];
-        const clinicalBatchResponses = projectsAttachedClinicalState
+        const clinicalBatchResponses = projectsClinicalResources
           ? await this.persistProjectedResourcesFromCommunication(job, entry as any, fhirResource, documentStatisticIssues)
           : [];
 
-        const embeddedSearchResponseEntries = projectsAttachedClinicalState
+        const embeddedSearchResponseEntries = projectsClinicalResources
           ? await this.executeEmbeddedSearchRequest(job, entry, fhirResource)
           : undefined;
         if (embeddedSearchResponseEntries !== undefined) {
@@ -424,6 +447,7 @@ export class CommunicationManager implements IJobProcessor {
         });
 
       } catch (error) {
+        const deviceImportError = deviceCollectionImport && error instanceof ManagerError ? error : undefined;
         const diagnostics = error instanceof Error ? error.message : 'Unknown error during conversion.';
         const identifierClaim =
           (entry as any)?.resource?.meta?.claims?.[CommunicationClaim.Identifier] ??
@@ -431,12 +455,12 @@ export class CommunicationManager implements IJobProcessor {
         const resourceId = determineResourceId(identifierClaim, process.env.NODE_ENV);
         bundleEntries.push({
           response: {
-            status: String(HttpStatusCodes.InternalServerError),
+            status: deviceImportError?.status ?? String(HttpStatusCodes.InternalServerError),
             outcome: {
               resourceType: ResourceTypesFhirR4.OperationOutcome,
               issue: [{
                 severity: 'error',
-                code: 'processing',
+                code: deviceImportError?.code ?? 'processing',
                 diagnostics,
                 details: { text: diagnostics },
               }],
@@ -3563,6 +3587,16 @@ export class CommunicationManager implements IJobProcessor {
       transportAttachment,
       documentAttachment: transportAttachment,
     };
+  }
+
+  private resolveAttachedDeviceCollection(entry: unknown, resource: FhirCommunication) {
+    const [system, code, extra] = (this.resolveCommunicationTopic(entry, resource) ?? '').split('|');
+    if (extra !== undefined || this.toCanonicalCodingToken(system, code) !== HealthcareCoreSections.MedicalDevices.attributeValue) return undefined;
+    const attachments = this.resolveCommunicationAttachments(entry, resource);
+    const inline = attachments.filter(({ documentAttachment }) => documentAttachment.data);
+    const collection = inline.map(({ documentAttachment }) => this.parseAttachmentJson(documentAttachment))
+      .find(parsed => parsed?.resourceType === ResourceTypesFhirR4.Bundle && parsed.type === BundleTypes.collection);
+    return collection ? { collection, inlineCount: inline.length } : undefined;
   }
 
   private parseAttachmentJson(attachment: Record<string, any>): any | undefined {

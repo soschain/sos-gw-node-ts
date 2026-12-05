@@ -182,6 +182,13 @@ association and disassociation requests under
 For collection imports, the operator binds the sender's authenticated
 `did:web` to the device in its `observationSenderDid` setting. The Gateway
 checks the sender, device and index provider against that registration.
+The sender delivers an R4 collection of vital-sign Observations for one
+patient and device through a signed `Communication/_batch`, using the
+Medical Devices topic and an inline FHIR JSON attachment. The Gateway
+preserves the attachment and the Observation status, and verifies all
+capture times against the assignment history before writing readings.
+A notification with only an attachment URL records the reference in the
+patient index. The provider serves the measurements through its own API.
 
 When the Gateway imports a reading, it resolves the device assignment at
 capture time and records the encrypted Observation in that patient's own

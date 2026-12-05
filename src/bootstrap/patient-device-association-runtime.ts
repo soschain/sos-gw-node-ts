@@ -1,6 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { IssueType } from 'fhir-data-utils-ts';
-import type { VitalSignDeviceReading, VitalSignKind } from 'fhir-data-utils-ts/vital-sign-observations';
+import { buildVitalSignObservation, ObservationClaim, type VitalSignDeviceReading, type VitalSignKind, type VitalSignObservationStatus } from 'fhir-data-utils-ts/vital-sign-observations';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import {
   createPatientDeviceAssociationFirestoreRecords,
@@ -41,6 +41,7 @@ type RegisteredReadingSource = ProviderRoute & Readonly<{
   reference: string;
   permittedKinds: readonly VitalSignKind[];
 }>;
+type ImportedReading = VitalSignDeviceReading & Readonly<{ status?: VitalSignObservationStatus }>;
 
 /** Both presenters use one directory in the verified patient's provider vault. */
 export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCollection, resolvePatientReference, authorization, listDevices, isObservationSender, clock }: Options) {
@@ -64,8 +65,9 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
 
   async function recordReadings(
     source: RegisteredReadingSource,
-    readings: readonly VitalSignDeviceReading[],
+    readings: readonly ImportedReading[],
     expectedSubjectDid?: string,
+    reportedPatientReference?: string,
   ) {
     const { tenantId, sector, jurisdiction, reference, permittedKinds } = source;
     const provider = await authorization.resolveTenant({ tenantId, sector, jurisdiction });
@@ -82,12 +84,24 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
         }
         const devices = await listDevices({ issuer: provider.issuer, target });
         if (!devices.some(device => device.reference === reference)) return undefined;
-        return resolvePatientReference({ vaultId: provider.vaultId, subjectDid: target.reference, kind: target.kind });
+        const patientReference = await resolvePatientReference({ vaultId: provider.vaultId, subjectDid: target.reference, kind: target.kind });
+        if (reportedPatientReference !== undefined && patientReference !== reportedPatientReference) {
+          throw new ManagerError('The attached Observation subject differs from the assigned patient.', IssueType.Forbidden);
+        }
+        return patientReference;
       },
     });
     const projections: Awaited<ReturnType<typeof projector.project>>[] = [];
     for (const reading of readings) {
-      projections.push(await projector.project({ reference, permittedKinds }, reading));
+      const projected = await projector.project({ reference, permittedKinds }, reading);
+      const { status } = reading;
+      if (status && status !== 'preliminary') {
+        const claims = projected.observation.primary.claims;
+        projected.observation = buildVitalSignObservation({
+          ...reading, status, subjectReference: claims[ObservationClaim.Subject], deviceReference: claims[ObservationClaim.Device],
+        });
+      }
+      projections.push(projected);
     }
     for (const { association, observation } of projections) {
       const section = getIndividualSectionId(association.target.reference, patientDeviceObservationSection);
@@ -120,14 +134,14 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
       return projection;
     },
     /** Import one authenticated device's readings for the declared patient. Validate every assignment before any write. */
-    async recordDeviceReadingCollection(source: RegisteredReadingSource & Readonly<{ senderDid: string }>, subjectDid: string, readings: readonly VitalSignDeviceReading[]) {
+    async recordDeviceReadingCollection(source: RegisteredReadingSource & Readonly<{ senderDid: string }>, subjectDid: string, readings: readonly ImportedReading[], reportedPatientReference?: string) {
       if (!isObservationSender?.(source)) {
         throw new ManagerError('The authenticated sender is not registered for this device.', IssueType.Forbidden);
       }
       if (!subjectDid || !readings.length || new Set(readings.map(reading => reading.entryId)).size !== readings.length) {
         throw new ManagerError('A device reading collection requires one patient and distinct reading identifiers.', IssueType.Invalid);
       }
-      return recordReadings(source, readings, subjectDid);
+      return recordReadings(source, readings, subjectDid, reportedPatientReference);
     },
   };
 }
