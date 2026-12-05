@@ -11,8 +11,9 @@
 // key before launching an offer. The trust anchor remains outside the credential.
 // 6. Request a verifier transaction for the same reviewed profile. A key-binding presentation
 // finishes only for the initiating client. A verifier token or a repeated result stays private.
+// 7. Advertise opt-in proof algorithms, redeem a P-384 or ML-DSA wallet proof, and verify the exact tenant signature.
 import { execFileSync } from 'node:child_process';
-import { createHash, createPublicKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign, verify, X509Certificate } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -214,13 +215,19 @@ it('keeps an enabled age offer separate from the employee profile and rejects ca
   } finally { kms.destroy(); vault.clear(); }
 });
 
-it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s through the public credential endpoint', async kind => {
+it.each([
+  { kind: 'identity', issuerAlgorithm: 'ES256', holderAlgorithm: 'ES256' },
+  { kind: 'qualification', issuerAlgorithm: 'ES384', holderAlgorithm: 'ES384' },
+  { kind: 'identity', issuerAlgorithm: 'ES384', holderAlgorithm: 'Ed25519' },
+  { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-44' },
+  { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-65' },
+] as const)('redeems reviewed employer $kind with $holderAlgorithm and issues $issuerAlgorithm', async ({ kind, issuerAlgorithm, holderAlgorithm }) => {
   const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
     configurationId: 'employee', credentialSigningAlgorithm: 'ML-DSA-65' as const, vct: `${e.httpsBaseUrl}/types/employee` };
-  const reviewedIdentity = { configurationId: 'reviewed-employer-identity',
-    vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
-  const reviewedQualification = { configurationId: 'reviewed-employer-qualification',
-    vct: `${e.httpsBaseUrl}/types/reviewed-employer-qualification` };
+  const reviewedIdentity = { configurationId: 'reviewed-employer-identity', credentialSigningAlgorithm: issuerAlgorithm,
+    holderProofAlgorithms: holderAlgorithm === 'ES256' ? undefined : ['ES256', holderAlgorithm] as const, vct: `${e.httpsBaseUrl}/types/reviewed-employer-identity` };
+  const reviewedQualification = { configurationId: 'reviewed-employer-qualification', credentialSigningAlgorithm: issuerAlgorithm,
+    holderProofAlgorithms: holderAlgorithm === 'ES256' ? undefined : ['ES256', holderAlgorithm] as const, vct: `${e.httpsBaseUrl}/types/reviewed-employer-qualification` };
   const expectedProfile = kind === 'qualification' ? reviewedQualification : reviewedIdentity;
   const path = `/${profile.tenantId}/cds-${profile.jurisdiction}/v1/${profile.sector}/identity/openid/wallet`;
   const tenantVaultId = getTenantVaultId(profile.sector, profile.tenantId);
@@ -229,8 +236,11 @@ it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s th
   const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), cache, {
     es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(profile, reviewedIdentity, reviewedQualification),
   });
-  const key = await generateKeyPair('ES256');
-  const wallet = await exportJWK(key.publicKey);
+  const walletKeys = holderAlgorithm === 'Ed25519' ? generateKeyPairSync('ed25519')
+    : holderAlgorithm.startsWith('ML-DSA-')
+      ? generateKeyPairSync(holderAlgorithm === 'ML-DSA-44' ? 'ml-dsa-44' : 'ml-dsa-65')
+      : generateKeyPairSync('ec', { namedCurve: holderAlgorithm === 'ES384' ? 'P-384' : 'P-256' });
+  const wallet = walletKeys.publicKey.export({ format: 'jwk' });
   const now = Math.floor(Date.now() / 1000);
   const actorDid = `${e.didWeb}:employee`;
   const givenName = 'Review';
@@ -279,7 +289,8 @@ it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s th
     })).status).toBe(403);
     const metadata = await request(app).get('/.well-known/openid-credential-issuer' + path);
     expect(metadata.body.credential_configurations_supported[expectedProfile.configurationId]).toMatchObject({
-      format: 'dc+sd-jwt', vct: expectedProfile.vct,
+      format: 'dc+sd-jwt', vct: expectedProfile.vct, credential_signing_alg_values_supported: [issuerAlgorithm],
+      proof_types_supported: { jwt: { proof_signing_alg_values_supported: expectedProfile.holderProofAlgorithms ?? ['ES256'] } },
     });
     if (kind === 'qualification') {
       currentQualification = { ...qualification, subjectReference: e.didWeb };
@@ -300,8 +311,15 @@ it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s th
         tx_code: prepared.body.transactionCode,
       }).expect(200);
       const { body: nonce } = await request(app).post(path + '/nonce').expect(200);
-      const walletProof = await new SignJWT({ nonce: nonce.c_nonce }).setAudience(offer.credential_issuer).setIssuedAt(now)
-        .setProtectedHeader({ alg: 'ES256', typ: 'openid4vci-proof+jwt', jwk: wallet }).sign(key.privateKey);
+      const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+      const header = encode({ alg: holderAlgorithm, typ: 'openid4vci-proof+jwt', jwk: wallet });
+      const payload = encode({ nonce: nonce.c_nonce, aud: offer.credential_issuer, iat: now });
+      const signingInput = Buffer.from(header + '.' + payload, 'ascii');
+      const signature = holderAlgorithm === 'Ed25519' || holderAlgorithm.startsWith('ML-DSA-')
+        ? sign(null, signingInput, walletKeys.privateKey)
+        : sign(holderAlgorithm === 'ES384' ? 'sha384' : 'sha256', signingInput,
+          { key: walletKeys.privateKey, dsaEncoding: 'ieee-p1363' });
+      const walletProof = signingInput.toString('ascii') + '.' + signature.toString('base64url');
       return () => request(app).post(path + '/credential').set('Authorization', `Bearer ${token.access_token}`)
         .send({ credential_configuration_id: expectedProfile.configurationId, proofs: { jwt: [walletProof] } });
     };
@@ -314,11 +332,18 @@ it.each(['identity', 'qualification'] as const)('redeems reviewed employer %s th
     const redeem = await prepareRedemption(input.vp_token);
     const { body: issued } = await redeem().expect(200);
     const [credential, disclosure] = issued.credentials[0].credential.split('~');
-    const signingKey = await kms.getPublicVerificationKey(tenantVaultId, 'ES256', 'vc_sign');
-    const { payload } = await jwtVerify(credential, await importJWK(signingKey as Parameters<typeof importJWK>[0]), {
-      issuer: e.didWeb, algorithms: ['ES256'], typ: 'dc+sd-jwt',
-    });
-    expect(payload).toMatchObject({ vct: expectedProfile.vct, cnf: { jwk: wallet } });
+    const [headerPart, payloadPart, signaturePart] = credential.split('.');
+    const header = JSON.parse(Buffer.from(headerPart, 'base64url').toString('utf8'));
+    const payload = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
+    const signingKey = await kms.getPublicVerificationKey(tenantVaultId, issuerAlgorithm, 'vc_sign');
+    expect(header).toMatchObject({ alg: issuerAlgorithm, typ: 'dc+sd-jwt', kid: signingKey?.kid });
+    const signature = Buffer.from(signaturePart, 'base64url');
+    const signed = Buffer.from(headerPart + '.' + payloadPart, 'ascii');
+    const issuerKey = createPublicKey({ key: signingKey as JsonWebKey, format: 'jwk' });
+    expect(issuerAlgorithm === 'ML-DSA-65' ? verify(null, signed, issuerKey, signature)
+      : verify(issuerAlgorithm === 'ES384' ? 'sha384' : 'sha256', signed,
+        { key: issuerKey, dsaEncoding: 'ieee-p1363' }, signature)).toBe(true);
+    expect(payload).toMatchObject({ iss: e.didWeb, vct: expectedProfile.vct, cnf: { jwk: wallet } });
     const disclosed = JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1);
     if (kind === 'qualification') {
       expect(payload.exp).toBe(qualificationExpiry);

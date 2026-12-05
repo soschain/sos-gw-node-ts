@@ -6,6 +6,9 @@ import type { ITenantsManager } from '../managers/ITenantsManager';
 import { getTenantVaultId } from '../utils/tenant';
 import { validateProfessionalWalletIssuerCertificate } from '../utils/professional-wallet-certificate';
 
+const walletHolderProofAlgorithms = ['ES256', 'ES384', 'Ed25519', 'ML-DSA-44', 'ML-DSA-65'] as const;
+type WalletHolderProofAlgorithm = typeof walletHolderProofAlgorithms[number];
+
 type WalletProfile = Readonly<{
   tenantId: string;
   jurisdiction: string;
@@ -13,16 +16,17 @@ type WalletProfile = Readonly<{
   configurationId: string;
   vct: string;
   credentialSigningAlgorithm?: ProfessionalCredentialSigningAlgorithm;
+  holderProofAlgorithms?: readonly WalletHolderProofAlgorithm[];
 }>;
 
-export type EmployerWalletProfile = Pick<WalletProfile, 'configurationId' | 'vct' | 'credentialSigningAlgorithm'>;
+export type EmployerWalletProfile = Pick<WalletProfile, 'configurationId' | 'vct' | 'credentialSigningAlgorithm' | 'holderProofAlgorithms'>;
 
 /** Requests the ES256 credential key at tenant provisioning if an enabled SD-JWT profile needs it. */
 export function resolveProfessionalWalletEs256TenantVaultId(
   occupation?: WalletProfile,
   ...reviewedProfiles: (EmployerWalletProfile | undefined)[]
 ): string | undefined {
-  if (occupation && [occupation, ...reviewedProfiles].some(profile => profile && profile.credentialSigningAlgorithm !== 'ML-DSA-65')) {
+  if (occupation && [occupation, ...reviewedProfiles].some(profile => profile && (profile.credentialSigningAlgorithm ?? 'ES256') === 'ES256')) {
     return getTenantVaultId(occupation.sector, occupation.tenantId);
   }
   return undefined;
@@ -62,7 +66,11 @@ function isProfile(value: unknown): value is WalletProfile {
     && typeof profile.sector === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(profile.sector)
     && typeof profile.configurationId === 'string' && /^[A-Za-z0-9_-]{1,100}$/u.test(profile.configurationId)
     && (profile.credentialSigningAlgorithm === undefined || profile.credentialSigningAlgorithm === 'ES256'
-      || profile.credentialSigningAlgorithm === 'ML-DSA-65')
+      || profile.credentialSigningAlgorithm === 'ES384' || profile.credentialSigningAlgorithm === 'ML-DSA-65')
+    && (profile.holderProofAlgorithms === undefined || (Array.isArray(profile.holderProofAlgorithms)
+      && profile.holderProofAlgorithms.length > 0
+      && new Set(profile.holderProofAlgorithms).size === profile.holderProofAlgorithms.length
+      && profile.holderProofAlgorithms.every(algorithm => walletHolderProofAlgorithms.includes(algorithm))))
     && typeof profile.vct === 'string' && /^https:\/\/[^\s#?]+$/u.test(profile.vct));
 }
 
@@ -108,6 +116,11 @@ export function createProfessionalWalletRouter(options: {
   const { profile, manager, tenants, proofOfAge, reviewedIdentity, reviewedQualification, authorizationCode } = options;
   const reviewedProfiles = [reviewedIdentity, reviewedQualification].filter((candidate): candidate is EmployerWalletProfile => Boolean(candidate));
   const profiles = [profile, ...reviewedProfiles];
+  const sdkProofAlgorithms = (walletSdk as { walletHolderProofAlgorithms?: readonly string[] }).walletHolderProofAlgorithms;
+  if (profiles.some(profile => profile.holderProofAlgorithms?.some(algorithm => algorithm !== 'ES256'
+    && !sdkProofAlgorithms?.includes(algorithm)))) {
+    throw new Error('Configured holder proof algorithms require a compatible Antifraud SDK.');
+  }
   if (reviewedProfiles.some(candidate => !isProfile({ ...profile, ...candidate }))
       || new Set(profiles.map(candidate => candidate.vct)).size !== profiles.length) {
     throw new Error('Invalid or overlapping employer wallet credential types.');
@@ -133,12 +146,12 @@ export function createProfessionalWalletRouter(options: {
   const credentialIssuer = new URL(root, publicOrigin).href;
   const issuerCertificate = options.issuerCertificates === undefined ? undefined
     : validateProfessionalWalletIssuerCertificate(options.issuerCertificates, credentialIssuer);
-  if (issuerCertificate && profiles.every(selected => selected.credentialSigningAlgorithm === 'ML-DSA-65')) {
-    throw new Error('Professional wallet issuer certificates require an ES256 credential configuration.');
+  const certificateMatches = (selected: EmployerWalletProfile) =>
+    issuerCertificate?.algorithm === (selected.credentialSigningAlgorithm ?? 'ES256');
+  if (issuerCertificate && !profiles.some(certificateMatches)) {
+    throw new Error('Professional wallet issuer certificates require a matching ECDSA credential configuration.');
   }
-  if (options.presentation && (!issuerCertificate || !reviewedProfiles.some(
-    selected => selected.credentialSigningAlgorithm !== 'ML-DSA-65',
-  ))) throw new Error('Professional wallet presentations require a certificate-backed reviewed credential.');
+  if (options.presentation && (!issuerCertificate || !reviewedProfiles.some(certificateMatches))) throw new Error('Professional wallet presentations require a certificate-backed reviewed credential.');
   async function tenant(configurationId: string): Promise<ProfessionalWalletTenant | undefined> {
     const selected = professionalProfiles.get(configurationId);
     if (!selected) return undefined;
@@ -146,7 +159,7 @@ export function createProfessionalWalletRouter(options: {
     if (!tenantDid || !await tenants.isTenantOperational(tenantVaultId)) return undefined;
     const credentialSigningAlgorithm = selected.credentialSigningAlgorithm ?? 'ES256';
     return { tenantVaultId, tenantDid, authorizationAudience, configurationId, vct: selected.vct,
-      credentialSigningAlgorithm, ...(issuerCertificate && credentialSigningAlgorithm === 'ES256' && { issuerCertificate }) };
+      credentialSigningAlgorithm, ...(issuerCertificate && certificateMatches(selected) && { issuerCertificate }) };
   }
 
   const externalConfigurations = new Set(authorizationCode?.configurationIds);
@@ -165,6 +178,7 @@ export function createProfessionalWalletRouter(options: {
         scope: authorizationCode.verification.policy.credentialScope,
       }),
       credential_signing_alg_values_supported: [selected.credentialSigningAlgorithm ?? 'ES256'],
+      ...(selected.holderProofAlgorithms && { holderProofAlgorithms: selected.holderProofAlgorithms }),
     },
   ]));
   const ageCredentialConfiguration = proofOfAge && {
@@ -419,7 +433,7 @@ export function createProfessionalWalletRouter(options: {
    *     tags: [2. Device and Identity Registration]
    *     summary: Read OpenID4VCI Credential Issuer metadata for the tenant
    *     responses:
-   *       '200': { description: Tenant issuer, supported credentials and endpoints }
+   *       '200': { description: 'Tenant issuer and its supported credentials, holder proof algorithms and endpoints' }
    * /.well-known/oauth-authorization-server/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/wallet:
    *   get:
    *     tags: [2. Device and Identity Registration]

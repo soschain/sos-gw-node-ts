@@ -1,0 +1,159 @@
+# Portable credential signature migration
+
+The project target is to have provider-issued personal, professional and
+veterinary credentials in use before **March 15, 2027**. Chrome announced
+that its default trust change on that date applies to HTTPS certificate
+chains containing an ECDSA P-256 CA key. The December 2 NSA advisory urges
+an accelerated transition for US National Security Systems and describes
+disclosures about some cryptographic systems. The public notices give no
+general break finding for P-256 credential signatures, P-384 or Ed25519.
+Track browser TLS, private Fabric and ICA certificate chains, and credential
+signing keys as distinct migration work. Hybrid TLS key agreement has its
+own deployment and does not supply a credential signature.
+[Chrome announcement](https://blog.google/security/keeping-https-connections-safe-in-chrome/)
+· [NSA announcement](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)
+
+## Profiles to verify
+
+| Profile | Signature and transport | Verification |
+| --- | --- | --- |
+| SHC compatibility | ES256 compact JWS on the front. The proposed card profile requires a detached ML-DSA proof over the exact decompressed payload on the reverse. | An SHC reader checks the front under the SMART Health Cards rules. The card verifier checks both signatures and trusts the issuers for their respective purposes. |
+| Post-quantum Card (PQC) | Proposed binary COSE/ML-DSA with one numbered QR on each portrait face. The wallet carries the entire signed object. | Assemble both parts, reject incomplete or mixed parts, and verify issuer, authorized key, signature, validity and applicable status. Offline verification requires available trusted keys. State the freshness of any cached status. |
+| Other credential exports | Choose an explicit, interoperable profile for ES384, Ed25519, ML-DSA-44 or ML-DSA-65. Maintain distinct signing policies for OpenID wallet, compact Gaia-X JWS, and JSON credential proofs. | Check the applicable issuer and holder algorithm requirements and external wallet or verifier acceptance. Track experiments separately from profile conformance. |
+
+The current SMART Health Cards wire profile requires ES256. The binary COSE
+card and detached QR formats are proposals. Use versioned framing and resolve
+the issuer's trusted key before treating a reconstructed credential as
+verified. The SHA-256 pairing prefix identifies QR parts. The ML-DSA
+signature authenticates the assembled credential. A manual card-number or DID
+lookup must enforce access and verify retrieved evidence. Neither a
+portable card nor a verified relationship grants data access on its own.
+[SMART Health Cards signing](https://spec.smarthealth.cards/#health-cards-are-compact)
+· [RFC 7797](https://www.rfc-editor.org/rfc/rfc7797.html)
+· [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)
+
+## Credential subject formats
+
+**Post-quantum Card (PQC)** is the internal name for the card format. It
+adapts the SMART Health Cards compact, compressed credential and QR delivery
+model to a signed binary envelope for both health and non-health credentials.
+Use a versioned credential profile to define the format in
+`credentialSubject`. The signature covers the profile identifier, subject
+identifier and payload so that a verifier can select the corresponding schema
+and issuer policy. [SMART Health Cards Framework](https://spec.smarthealth.cards/)
+
+| Subject payload | Applications |
+| --- | --- |
+| FHIR R4 Bundle | Health and vaccination evidence, or an identity or professional role projection with applicable FHIR semantics. |
+| JSON:API document | Antifraud and other sector credentials, using the existing claims-first primary-document pattern with `data[]` and `resource.meta.claims` at the domain boundary. |
+
+Define each credential's claims and validation in its owning domain. For a
+JSON:API profile, validate the document structure and its domain schema under
+the declared version. Non-health claims can use their own vocabulary and
+verification rules. [JSON:API specification](https://jsonapi.org/format/)
+
+The gateway and owning issuer enforce authoritative readback, issuance
+eligibility, signing-key custody and authorization, key discovery, rotation
+and status. The personal portal collects optional disclosure before
+issuance. The professional portal displays and prints the authorized
+assignment or clinical evidence. Shared SDKs handle the wire format,
+verification and print planning. The veterinary FHIR R4 projection keeps the
+animal DID as the signed credential subject. The optional `RelatedPerson`
+uses the owner or keeper DID and the attested relationship, with no human
+name, birth date or contact details.
+
+## Identity and index providers
+
+For individual, professional and animal identity cards, bind the subject's
+card DID and authoritative index-provider identifier to the signed credential.
+The professional profile also carries the authorized role and organization.
+If the animal card includes an owner, keeper or other responsible
+representative, bind their DID, relationship and index-provider identifier
+separately. The animal's index provider and the representative's provider
+may differ. Verify each provider's identity and scope independently of the
+credential issuer. Use the relationship and minimal routing identifiers
+when the disclosure is authorized.
+
+The proposed animal identity can include species, breed, birth year,
+registered and common names, and optional microchip. Add measured weight
+with its unit and measurement date, coat colour and eye colour where the
+profile supports them. Keep the full registered name from the authoritative
+record as one value, including all its name parts, and keep the common
+name separately. Preserve the registered name in its original script.
+If another script is needed for lookup or travel, carry the transliteration
+as a separate field associated with the original name, including the target
+script and the scheme or asserting source when available. Store the optional
+ISO 11784/11785 microchip identifier as a 15-digit string.
+
+## Sizing evidence and acceptance
+
+SMART Health Cards carry a compact JWS. The payload is raw-DEFLATE
+compressed and base64url-encoded. The resulting JWS text is mapped to
+two decimal digits per character by subtracting 45 from each ASCII value.
+The QR uses numeric mode for that digit sequence. The proposed binary
+COSE profile writes the compressed payload and the signature as raw bytes
+in QR byte mode. Under the tested framing, two V29-L codes with ML-DSA-44
+hold 756 compressed payload bytes in binary COSE or 392 bytes with compact
+JWS and SHC-style numeric part encoding. Those profile-specific payload
+limits account for the space used by the headers, signature and fragment
+framing.
+[SMART Health Cards QR encoding](https://spec.smarthealth.cards/#health-cards-as-qr-codes)
+
+The synthetic measurement used tagged binary `COSE_Sign1`, a protected
+32-byte key identifier, raw DEFLATE credential bytes and 15 bytes of framing
+per part. With ML-DSA-44 at correction level M, the animal-only fixture
+uses 468 compressed bytes and two V32-M codes. Adding the owner link
+uses 600 bytes and two V33-M codes. Adding the microchip uses 626 bytes
+and still fits two V33-M codes. The **747-byte compressed credential budget**
+fits two V33-M codes with this framing, regardless of which subject schema
+produced the bytes. Count signed profile metadata and added fields in the
+actual compressed output. For clinical or other adhesive labels, each
+symbol occupies 53.2 mm at 300 dpi and four dots per module, including the
+quiet zone. That demo uses 0.339 mm modules. At a 0.4 mm module target the
+ideal width is 62.8 mm. At 300 dpi, five whole dots per module give 0.423 mm
+and a 66.5 mm symbol. Allow printer margins beyond the quiet zone. A 55 mm
+label cannot meet the 0.4 mm target with V33. A wider label with at least
+70 mm of usable print width is a trial candidate. The equivalent
+626-byte ML-DSA-65 identity needs two V38-M codes. The expanded animal
+fields and JSON:API specimens still need their own measurements.
+Print trials require the final physical stock, print width, resolution
+and supported phone cameras. [QR version capacities](https://www.qrcode.com/en/about/versionPage/versionPage31_40.html)
+· [DENSO WAVE module sizing](https://www.qrcode.com/en/howto/cell.html)
+
+## International Health Booklet
+
+The booklet brings signed records together in a digital wallet or an illustrated
+clinical-history PDF. An individual consultation can issue an independent
+portable credential for an immunization, a prescription copy, an implanted
+device, an allergy or a vital-sign observation. The proposed 2027 print layout
+uses one V33-M QR per portrait face or a pair of numbered adhesive labels.
+The current SMART Health Cards compatibility example uses an ES256 front.
+Ed25519 is a size-conscious classical option for a separate transition profile
+with a required ML-DSA proof, subject to verifier acceptance.
+
+Care workflows can record blood pressure and temperature with time, units and
+source, including in home and residential settings. Emergency workflows can
+present a minimal set of authorized alerts such as allergies and implants.
+The portable artifact does not grant clinical record access. Prescription
+copies preserve the official prescribing and dispensing workflow, including
+Mi Salud@UE where applicable. Population-level reporting is a separate
+authorized, aggregate workflow.
+[Spain's Ministry of Health on ePrescription](https://www.sanidad.gob.es/areas/saludDigital/recetaElectronicaUE/home.htm)
+
+Proposed checkpoints for the March target:
+
+1. By January 31, 2027, review issuer and TLS certificate inventories,
+   freeze the portable profile and optional disclosures, and agree on
+   key discovery, rotation and status behavior.
+2. By February 28, verify issue, print, scan and wallet import through the
+   authorized provider journeys in the affected local and Test Network gates.
+   Record cross-card mix rejection, altered payload rejection, status failure
+   and manual lookup. Test actual portrait cards and adhesive labels.
+3. By March 12, verify approved production promotion and use, capture the
+   demonstration, and prepare the Foundation's SMART Health Cards submission
+   with synthetic vectors, reproducible sizing, print scan results and the
+   SHC compatibility matrix.
+
+The sizing samples establish QR capacity. The COSE issuer profile, printed
+binary QR scanning and the provider-issued card flows with both signatures
+still require end-to-end evidence before the rollout target can be called met.

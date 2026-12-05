@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-03T21:01:23.073Z",
+    "x-profile-generated-at": "2026-12-05T10:15:41.149Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -3178,8 +3178,7 @@
         "summary": "Read OpenID4VCI Credential Issuer metadata for the tenant",
         "responses": {
           "200": {
-            "description": "Tenant issuer",
-            "supported credentials and endpoints": null
+            "description": "Tenant issuer and its supported credentials, holder proof algorithms and endpoints"
           }
         },
         "x-profile": "compat"

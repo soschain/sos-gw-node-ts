@@ -24,7 +24,7 @@ function isProfile(profile: unknown): profile is EmployerWalletProfile {
   return isRecord(profile) && typeof profile.configurationId === 'string' && /^[A-Za-z0-9_-]{1,100}$/u.test(profile.configurationId)
     && typeof profile.vct === 'string' && /^https:\/\/[^\s#?]+$/u.test(profile.vct)
     && (profile.credentialSigningAlgorithm === undefined || profile.credentialSigningAlgorithm === 'ES256'
-      || profile.credentialSigningAlgorithm === 'ML-DSA-65');
+      || profile.credentialSigningAlgorithm === 'ES384' || profile.credentialSigningAlgorithm === 'ML-DSA-65');
 }
 
 export function readReviewedWalletAuthority(environment: NodeJS.ProcessEnv, allowLoopbackTest = false): Config | undefined {

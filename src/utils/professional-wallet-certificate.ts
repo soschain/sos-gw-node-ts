@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 
 export type ProfessionalWalletIssuerCertificate = Readonly<{
   issuer: string;
+  algorithm: 'ES256' | 'ES384';
   x5c: readonly string[];
   publicKey: KeyObject;
   validFrom: number;
@@ -31,8 +32,8 @@ export function validateProfessionalWalletIssuerCertificate(
   const matchesHost = isIP(hostname) ? leaf.checkIP(hostname) : leaf.checkHost(hostname, { subject: 'never' });
   const publicKey = leaf.publicKey;
   const jwk = publicKey.export({ format: 'jwk' });
-  if (!matchesHost || leaf.ca || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || leaf.verify(publicKey)) {
-    throw new Error('Professional wallet issuer certificate does not match the HTTPS issuer or ES256 profile.');
+  if (!matchesHost || leaf.ca || jwk.kty !== 'EC' || (jwk.crv !== 'P-256' && jwk.crv !== 'P-384') || leaf.verify(publicKey)) {
+    throw new Error('Professional wallet issuer certificate does not match the HTTPS issuer or a supported ECDSA profile.');
   }
   if (chain.some(certificate => certificate.raw.equals(anchor.raw))) {
     throw new Error('The trust anchor must remain outside the professional wallet certificate chain.');
@@ -47,5 +48,6 @@ export function validateProfessionalWalletIssuerCertificate(
   const validFrom = Math.ceil(Math.max(...certificates.map(certificate => certificate.validFromDate.getTime())) / 1000);
   const validUntil = Math.floor(Math.min(...certificates.map(certificate => certificate.validToDate.getTime())) / 1000);
   if (validFrom >= validUntil) throw new Error('Professional wallet issuer certificate chain has no shared validity period.');
-  return { issuer, x5c: chain.map(certificate => certificate.raw.toString('base64')), publicKey, validFrom, validUntil };
+  const algorithm = jwk.crv === 'P-384' ? 'ES384' : 'ES256';
+  return { issuer, algorithm, x5c: chain.map(certificate => certificate.raw.toString('base64')), publicKey, validFrom, validUntil };
 }
