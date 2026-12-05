@@ -179,6 +179,10 @@ or both. It can also supply a `name` and a coded `type` as a
 association and disassociation requests under
 `DeviceUseStatement/_association`.
 
+For collection imports, the operator binds the sender's authenticated
+`did:web` to the device in its `observationSenderDid` setting. The Gateway
+checks the sender, device and index provider against that registration.
+
 When the Gateway imports a reading, it resolves the device assignment at
 capture time and records the encrypted Observation in that patient's own
 index section. Authorized presenters read it from the same patient index.

@@ -31,9 +31,10 @@ it.each([
   let otherRegistered = false;
   const patientReference = `Patient/${example.resourceUuid}`;
   const { subjectDid: _subjectDid, ...provider } = presenter;
-  const source = { ...provider, issuer: example.didWeb, reference, permittedKinds: ['temperature'] as const };
+  const senderDid = `${example.didWeb}:observation-sender`;
+  const source = { ...provider, issuer: example.didWeb, reference, permittedKinds: ['temperature'] as const, senderDid };
   const reading = { kind: 'temperature' as const, entryId: example.resourceUuid, measuredAt, value: 38 };
-  const start = () => createPatientDeviceAssociationRuntime({
+  const start = (configureSender = true) => createPatientDeviceAssociationRuntime({
     storage: { kind: 'memory', repository: vaultRepository },
     resolveCollection: async vaultId => vaultId === logicalVaultId ? physicalCollection : undefined,
     clock: () => new Date(now),
@@ -74,6 +75,8 @@ it.each([
       ...(registered ? [{ reference }] : []),
       ...(otherRegistered ? [{ reference: otherDevice }] : []),
     ],
+    ...(configureSender && { isObservationSender: (input: { issuer: string; reference: string; senderDid: string }) =>
+      input.issuer === source.issuer && input.reference === reference && input.senderDid === senderDid }),
   });
   const personal = { ...presenter, bearer: 'personal' };
   const professional = { ...presenter, bearer: 'professional' };
@@ -156,6 +159,10 @@ it.each([
     ...reading, entryId,
   }));
   const otherSubject = target.kind === 'person' ? example.subjectCardProviders.animalIndexDid : example.subjectCardProviders.humanIndexDid;
+  await expect(start(false).recordDeviceReadingCollection(source, target.reference, readings)).rejects.toMatchObject({ status: '403' });
+  const unauthorizedSource = { ...source, senderDid: otherSubject };
+  await expect(start().recordDeviceReadingCollection(unauthorizedSource, target.reference, readings))
+    .rejects.toMatchObject({ status: '403' });
   await expect(start().recordDeviceReadingCollection(source, otherSubject, readings)).rejects.toMatchObject({ status: '403' });
   await expect(start().recordDeviceReadingCollection(source, target.reference, [readings[0], readings[0]]))
     .rejects.toMatchObject({ status: '400' });

@@ -1,23 +1,31 @@
-// Flow contract: only a device configured for the patient's provider and species can be associated.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Association inventory is filtered by provider and species. The configured observation sender is verified separately.
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { configurePatientDeviceAssociationCatalog } from '../../../bootstrap/patient-device-association-catalog';
 
 const reference = `urn:uuid:${example.wearableUuid}`;
 const otherProvider = `${example.didWeb}:other-provider`;
+const senderDid = `${example.didWeb}:observation-sender`;
 const human = { issuer: example.didWeb, target: { kind: 'person' as const } };
 const veterinary = { issuer: otherProvider, target: { kind: 'animal' as const } };
 
 it('allows only devices configured by the issuing provider for the patient species', async () => {
   const veterinaryDevice = `urn:uuid:${example.resourceUuid}`;
   const catalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([
-    { issuer: example.didWeb, reference, patientKinds: ['person'], name: 'Temperature monitor' },
+    { issuer: example.didWeb, reference, patientKinds: ['person'], name: 'Temperature monitor', observationSenderDid: senderDid },
     { issuer: otherProvider, reference: veterinaryDevice, patientKinds: ['animal'] },
   ]));
   if (!catalogue) throw new Error('Expected a configured device catalogue.');
-  await expect(catalogue(human)).resolves.toEqual([{ reference, name: 'Temperature monitor' }]);
-  await expect(catalogue(veterinary)).resolves.toEqual([{ reference: veterinaryDevice }]);
-  await expect(catalogue({ ...human, target: veterinary.target })).resolves.toEqual([]);
-  await expect(catalogue({ ...veterinary, target: human.target })).resolves.toEqual([]);
+  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, name: 'Temperature monitor' }]);
+  await expect(catalogue.listDevices(veterinary)).resolves.toEqual([{ reference: veterinaryDevice }]);
+  await expect(catalogue.listDevices({ ...human, target: veterinary.target })).resolves.toEqual([]);
+  await expect(catalogue.listDevices({ ...veterinary, target: human.target })).resolves.toEqual([]);
+
+  const source = { issuer: example.didWeb, reference, senderDid };
+  expect(catalogue.isObservationSender(source)).toBe(true);
+  expect(catalogue.isObservationSender({ ...source, senderDid: example.didWeb })).toBe(false);
+  expect(catalogue.isObservationSender({ ...source, issuer: otherProvider })).toBe(false);
+  expect(catalogue.isObservationSender({ issuer: otherProvider, reference: veterinaryDevice, senderDid })).toBe(false);
 });
 
 it('leaves the feature disabled without a catalogue and rejects invalid or duplicate configuration', () => {
@@ -31,6 +39,7 @@ it('leaves the feature disabled without a catalogue and rejects invalid or dupli
     JSON.stringify([{ ...entry, patientKinds: [] }]),
     JSON.stringify([{ ...entry, patientKinds: ['unknown'] }]),
     JSON.stringify([{ ...entry, type: 'uncoded' }]),
+    JSON.stringify([{ ...entry, observationSenderDid: 'invalid' }]),
     JSON.stringify([entry, { ...entry, issuer: otherProvider }]),
   ]) {
     expect(() => configurePatientDeviceAssociationCatalog(input)).toThrow(/PATIENT_DEVICE_CATALOG_JSON/u);

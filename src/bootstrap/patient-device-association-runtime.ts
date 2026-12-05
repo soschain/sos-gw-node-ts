@@ -14,6 +14,7 @@ import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vi
 import { createPatientDeviceAssociationVault } from '../services/PatientDeviceAssociationVault';
 import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation } from '../services/PatientDeviceObservationVault';
 import { getIndividualSectionId } from '../utils/individual-sections';
+import type { DeviceObservationSender } from './patient-device-association-catalog';
 
 type Storage =
   | Readonly<{ kind: 'memory'; repository: VaultMemRepository }>
@@ -30,6 +31,7 @@ type Options = Readonly<{
   }): Promise<string | undefined>;
   authorization: Parameters<typeof createPatientDeviceAssociationAuthorization>[0];
   listDevices: Parameters<typeof createPatientDeviceAssociationCommands>[0]['listDevices'];
+  isObservationSender?(source: DeviceObservationSender): boolean;
   clock?: () => Date;
 }>;
 type ProviderRoute = Parameters<Options['authorization']['resolveTenant']>[0];
@@ -41,7 +43,7 @@ type RegisteredReadingSource = ProviderRoute & Readonly<{
 }>;
 
 /** Both presenters use one directory in the verified patient's provider vault. */
-export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCollection, resolvePatientReference, authorization, listDevices, clock }: Options) {
+export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCollection, resolvePatientReference, authorization, listDevices, isObservationSender, clock }: Options) {
   const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory }>();
   function recordsIn(collection: string, section?: string) {
     return storage.kind === 'memory'
@@ -118,7 +120,10 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
       return projection;
     },
     /** Import one authenticated device's readings for the declared patient. Validate every assignment before any write. */
-    async recordDeviceReadingCollection(source: RegisteredReadingSource, subjectDid: string, readings: readonly VitalSignDeviceReading[]) {
+    async recordDeviceReadingCollection(source: RegisteredReadingSource & Readonly<{ senderDid: string }>, subjectDid: string, readings: readonly VitalSignDeviceReading[]) {
+      if (!isObservationSender?.(source)) {
+        throw new ManagerError('The authenticated sender is not registered for this device.', IssueType.Forbidden);
+      }
       if (!subjectDid || !readings.length || new Set(readings.map(reading => reading.entryId)).size !== readings.length) {
         throw new ManagerError('A device reading collection requires one patient and distinct reading identifiers.', IssueType.Invalid);
       }

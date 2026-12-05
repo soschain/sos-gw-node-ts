@@ -590,8 +590,9 @@ async function startServer(options?: StartServerOptions) {
       },
     }),
   };
-  const deviceCatalog = options?.patientDeviceCatalog
-    ?? configurePatientDeviceAssociationCatalog(process.env.PATIENT_DEVICE_CATALOG_JSON);
+  const configuredDeviceCatalog = options?.patientDeviceCatalog
+    ? undefined : configurePatientDeviceAssociationCatalog(process.env.PATIENT_DEVICE_CATALOG_JSON);
+  const deviceCatalog = options?.patientDeviceCatalog ?? configuredDeviceCatalog?.listDevices;
   let patientDeviceStorage: Parameters<typeof createPatientDeviceAssociationRuntime>[0]['storage'] | undefined;
   if (deviceCatalog) {
     if (config.dbProvider === 'firestore') {
@@ -620,6 +621,7 @@ async function startServer(options?: StartServerOptions) {
       return patient?.target.kind === kind ? patient.patientReference : undefined;
     },
     listDevices: deviceCatalog,
+    isObservationSender: configuredDeviceCatalog?.isObservationSender,
     authorization: {
       resolveTenant: resolveSmartTenant,
       verify: verifySmartAccess,

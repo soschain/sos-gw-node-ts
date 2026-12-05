@@ -3,6 +3,8 @@ import type { PatientDeviceChoice } from '../services/PatientDeviceAssociationCo
 
 type PatientKind = PatientDeviceAssociation['target']['kind'];
 type PatientProvider = Readonly<{ issuer: string; target: { kind: PatientKind } }>;
+export type DeviceObservationSender = Readonly<{ issuer: string; reference: string; senderDid: string }>;
+const didWeb = /^did:web:[^\s/?#]{1,1015}$/u;
 
 function validKind(value: unknown): value is PatientKind {
   return value === 'person' || value === 'animal';
@@ -22,10 +24,11 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   if (!input.length) return undefined;
   const references = new Set<string>();
   const devicesByProvider = new Map<string, { device: PatientDeviceChoice; patientKinds: ReadonlySet<PatientKind> }[]>();
+  const observationSenders = new Map<string, { issuer: string; senderDid: string }>();
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
-    const { issuer, reference, patientKinds, name, type } = item as Record<string, unknown>;
-    if (typeof issuer !== 'string' || !/^did:web:[^\s/?#]{1,1015}$/u.test(issuer)
+    const { issuer, reference, patientKinds, name, type, observationSenderDid } = item as Record<string, unknown>;
+    if (typeof issuer !== 'string' || !didWeb.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
       || !patientKinds.every(validKind) || references.has(reference)) {
       throw new Error(`${key} requires a provider DID, a unique canonical device reference and supported patient kinds.`);
@@ -34,12 +37,25 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       || (type !== undefined && (typeof type !== 'string' || !/^[^|\s]+\|[^|\s]+$/u.test(type)))) {
       throw new Error(`${key} accepts an optional device name and a device type in system|code format.`);
     }
+    if (observationSenderDid !== undefined) {
+      if (typeof observationSenderDid !== 'string' || !didWeb.test(observationSenderDid)) {
+        throw new Error(`${key} requires observationSenderDid to be a did:web.`);
+      }
+      observationSenders.set(reference, { issuer, senderDid: observationSenderDid });
+    }
     references.add(reference);
     const devices = devicesByProvider.get(issuer) ?? [];
     devices.push({ device: { reference, ...(typeof name === 'string' && { name: name.trim() }),
       ...(typeof type === 'string' && { type }) }, patientKinds: new Set(patientKinds) });
     devicesByProvider.set(issuer, devices);
   }
-  return async ({ issuer, target }: PatientProvider): Promise<readonly PatientDeviceChoice[]> =>
-    (devicesByProvider.get(issuer) ?? []).filter(entry => entry.patientKinds.has(target.kind)).map(entry => entry.device);
+  return {
+    async listDevices({ issuer, target }: PatientProvider): Promise<readonly PatientDeviceChoice[]> {
+      return (devicesByProvider.get(issuer) ?? []).filter(entry => entry.patientKinds.has(target.kind)).map(entry => entry.device);
+    },
+    isObservationSender({ issuer, reference, senderDid }: DeviceObservationSender) {
+      const registration = observationSenders.get(reference);
+      return registration?.issuer === issuer && registration.senderDid === senderDid;
+    },
+  };
 }
