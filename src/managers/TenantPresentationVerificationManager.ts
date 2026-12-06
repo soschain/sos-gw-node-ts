@@ -43,12 +43,18 @@ export class TenantPresentationVerificationManager {
     if (typeof body.vp_token !== 'string' || !Array.isArray(body.acr_values) || !body.acr_values.length || !body.acr_values.every(value => typeof value === 'string')) throw new Error('Invalid presentation request.');
     for (const name of ['token_issuer', 'token_subject', 'token_scope', 'token_purpose', 'client_id']) if (body[name] !== undefined && typeof body[name] !== 'string') throw new Error('Invalid authorization context.');
     if (body.consent_identifiers !== undefined && (!Array.isArray(body.consent_identifiers) || !body.consent_identifiers.every(value => typeof value === 'string'))) throw new Error('Invalid consent identifiers.');
+    const { break_glass_incident_id: incidentId, emergency_consent_id: consentId } = body;
+    const emergency = incidentId !== undefined || consentId !== undefined;
+    if (emergency && (typeof incidentId !== 'string' || !incidentId.trim() || typeof consentId !== 'string' || !consentId.trim())) {
+      throw new Error('Emergency verification requires both incident and consent identifiers.');
+    }
     const result = await this.options.verifier.verifyVpToken({ tenantDid: recipient, tenantVaultId: vaultId, vpToken: body.vp_token,
       authenticatedClientId: body.client_id as string | undefined,
       acrValues: body.acr_values, presentationSubmission: body.presentation_submission,
       tokenIssuer: body.token_issuer as string | undefined, tokenSubject: body.token_subject as string | undefined,
       tokenScope: body.token_scope as string | undefined, tokenPurpose: body.token_purpose as string | undefined,
       consentIdentifiers: body.consent_identifiers as string[] | undefined,
+      ...(typeof incidentId === 'string' && typeof consentId === 'string' && { emergencyGrant: { incidentId, consentId } }),
     });
     const vpHash = createHash('sha256').update(body.vp_token).digest('hex');
     if (result.ledgerVerified !== true || result.vpHash !== vpHash || !body.acr_values.includes(result.acr) || !result.amr?.length) throw new Error('Presentation has no positive current-state result.');
@@ -56,6 +62,7 @@ export class TenantPresentationVerificationManager {
       nonce: body.nonce, acr: result.acr, amr: result.amr, vp_hash: vpHash, ledger_verified: true, trust_checks: result.trustChecks,
       token_issuer: body.token_issuer, token_subject: body.token_subject, token_scope: body.token_scope, client_id: body.client_id,
       token_purpose: body.token_purpose, consent_identifiers: body.consent_identifiers,
+      ...(emergency && { break_glass_incident_id: incidentId, emergency_consent_id: consentId }),
     });
   }
 }

@@ -56,6 +56,7 @@ import type {
   BreakGlassAuthorizer,
   BreakGlassRequest,
 } from '../security/break-glass';
+import { hasCurrentBreakGlassConsent } from '../security/break-glass';
 import {
   RESEARCH_STUDY_CONSENT_SECTION,
   RESEARCH_STUDY_SECTION,
@@ -695,6 +696,25 @@ export class OpenIdAuthManager implements IJobProcessor {
     if (!await this.tenantsCacheManager.tenantExists(vaultId) || !await this.tenantsCacheManager.isTenantOperational(vaultId)) throw new ManagerError('Authoritative consent tenant is unavailable.', IssueType.Forbidden);
     const did = await this.tenantsCacheManager.getDidDocument(vaultId);
     if (did?.id !== request.tokenIssuer) throw new ManagerError('Consent issuer mismatch.', IssueType.Forbidden);
+    if (request.emergencyGrant) {
+      const { subject } = this.extractPinnedSubjectAndSections(request.tokenScope);
+      const [, , , tenantId, , , sector] = request.tokenIssuer.split(':');
+      const patientKind = sector === DataspaceSectors.HealthCare ? 'person' : sector === DataspaceSectors.AnimalCare ? 'animal' : undefined;
+      if (!tenantId || !patientKind || getTenantVaultId(sector, tenantId) !== vaultId
+        || !request.authenticatedClientId || identity?.acr !== professionalAssurance || !identity.employeeId
+        || identity.actorDid !== request.tokenSubject || request.tokenPurpose !== HealthcareConsentPurposes.EmergencyTreatment
+        || !subject.startsWith(`${request.tokenIssuer}:individual:multibase:`)
+        || request.tokenScope !== buildScopeSmartCompositionAccess({ subjectDid: subject, sections: ['*'] })) {
+        throw new ManagerError('Emergency verification requires a registered responder and a read-only indexed patient scope.', IssueType.Forbidden);
+      }
+      const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId, subjectDid: subject });
+      if (patient?.reference !== subject || patient.kind !== patientKind || !await hasCurrentBreakGlassConsent(this.vaultRepository, {
+        ...request.emergencyGrant, vaultId, tenantId, sector, actorDid: request.tokenSubject, subjectDid: subject, scope: request.tokenScope,
+      })) {
+        throw new ManagerError('No current emergency consent covers the responder, patient and incident.', IssueType.Forbidden);
+      }
+      return;
+    }
     if (requestsClinicalDeviceAssignment(request.tokenScope)) {
       const scope = parseClinicalDeviceAssignmentScope(request.tokenScope);
       const clinician = parseProfessionalDidIdentity(request.tokenSubject);

@@ -20,6 +20,8 @@ import { tryGetJwkThumbprint } from '../utils/ledger-organization-registration-h
 import type { IReplayProtectionStore } from '../adapters/replay-protection-store';
 import { getEnvSectionId } from '../utils/section-env';
 import { getTenantVaultId } from '../utils/tenant';
+import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { professionalAssurance } from '../services/LedgerPresentationVerifier';
 
 const JWT_BEARER_ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 const TOKEN_INTROSPECTION_JWT_TYPE = 'token-introspection+jwt';
@@ -64,6 +66,7 @@ type VerifiedIndexToken = Readonly<{
   consentIdentifiers: string[];
   expiresAt: number;
   tokenId: string;
+  emergencyGrant?: Readonly<{ incidentId: string; consentId: string; authorizationId: string }>;
 }>;
 
 function sha256Hex(value: string): string {
@@ -157,7 +160,9 @@ export class FederatedSmartVerificationManager {
         purpose: verifiedToken.purpose,
         exp: verifiedToken.expiresAt,
         jti: verifiedToken.tokenId,
-        consent_ids: verifiedToken.consentIdentifiers,
+        ...(verifiedToken.emergencyGrant ? { emergency: true, emergency_consent_id: verifiedToken.emergencyGrant.consentId,
+          break_glass_incident_id: verifiedToken.emergencyGrant.incidentId,
+          break_glass_authorization_id: verifiedToken.emergencyGrant.authorizationId } : { consent_ids: verifiedToken.consentIdentifiers }),
         token_hash: sha256Hex(input.token),
         vp_hash: verifiedToken.presentationHash,
         ledger_verified: true,
@@ -317,7 +322,19 @@ export class FederatedSmartVerificationManager {
     if (!Number.isFinite(expiresAt) || expiresAt <= this.now()) {
       throw new ManagerError('Federated SMART token is expired.', IssueType.Forbidden);
     }
-    if (payload.ledger_verified !== true || (consentIdentifiers.length === 0 && payload.acr !== 'urn:antifraud:acr:openid4vp:individual')) {
+    const { emergency, emergency_consent_id: consentId, break_glass_incident_id: incidentId,
+      break_glass_authorization_id: authorizationId } = payload;
+    let emergencyGrant: VerifiedIndexToken['emergencyGrant'];
+    if (emergency !== undefined || consentId !== undefined || incidentId !== undefined || authorizationId !== undefined) {
+      if (emergency !== true || payload.acr !== professionalAssurance || payload.purpose !== HealthcareConsentPurposes.EmergencyTreatment
+        || typeof consentId !== 'string' || !consentId.trim() || typeof incidentId !== 'string' || !incidentId.trim()
+        || typeof authorizationId !== 'string' || !authorizationId.trim()
+        || typeof payload.client_id !== 'string' || !payload.client_id.trim()) {
+        throw new ManagerError('Federated SMART token lacks complete emergency authorization evidence.', IssueType.Forbidden);
+      }
+      emergencyGrant = { consentId, incidentId, authorizationId };
+    }
+    if (payload.ledger_verified !== true || (!emergencyGrant && consentIdentifiers.length === 0 && payload.acr !== 'urn:antifraud:acr:openid4vp:individual')) {
       throw new ManagerError('Federated SMART token lacks verified consent evidence.', IssueType.Forbidden);
     }
     if (sha256Hex(presentation) !== presentationHash) {
@@ -332,15 +349,17 @@ export class FederatedSmartVerificationManager {
       purpose: typeof payload.purpose === 'string' ? payload.purpose : undefined,
       presentation,
       presentationHash,
-      consentIdentifiers,
+      consentIdentifiers: emergencyGrant ? [] : consentIdentifiers,
       expiresAt,
       tokenId,
+      emergencyGrant,
     };
   }
 
   private async verifyCurrentEvidence(token: VerifiedIndexToken, tenantDid: string, tenantVaultId: string): Promise<void> {
     const acr = String(token.payload.acr || '').trim();
     const holderClientId = token.payload.client_id;
+    const grant = token.emergencyGrant;
     const result = await this.dependencies.clearingHouseService.verifyVpToken({
       tenantDid,
       tenantVaultId,
@@ -353,6 +372,7 @@ export class FederatedSmartVerificationManager {
       tokenScope: token.scope,
       tokenPurpose: token.purpose,
       consentIdentifiers: token.consentIdentifiers,
+      ...(grant && { emergencyGrant: { consentId: grant.consentId, incidentId: grant.incidentId } }),
     });
     if (result.ledgerVerified !== true || result.vpHash !== token.presentationHash) {
       throw new ManagerError('Clearing House could not verify current presentation and consent evidence.', IssueType.Forbidden);

@@ -2,12 +2,13 @@
 
 import { createHash } from 'node:crypto';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
-import { buildClientAssertionFixture } from 'antifraud-sdk-node-ts/examples/client-assertion';
 import { EXAMPLE_DEVICE_CLIENT_ID, EXAMPLE_EMPLOYEE_DEVICE_CLIENT_ID_PRIMARY, EXAMPLE_SUBJECT_DID } from 'sos-data-utils-ts/gateway-flow-examples';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { SmartIntrospectionExtensionFields } from 'sos-data-utils-ts/smart-authorization-profile';
+import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import { buildDeterministicSignedJwt } from '../../utils/deterministic-jwt-fixtures';
 import { FederatedSmartVerificationManager } from '../../../managers/FederatedSmartVerificationManager';
 import type { IKmsService } from '../../../gdc-backend-utils-node/models/IKmsService';
@@ -28,22 +29,24 @@ function encodeKmsFixture(payload: Record<string, unknown>, header: Record<strin
 }
 
 describe('FederatedSmartVerificationManager', () => {
-  it('authenticates the registered EHR and signs an RFC 9701 response without broadening the original authorization', async () => {
+  it.each([false, true])('preserves the original authorization in the signed RFC 9701 response (emergency=%s)', async emergency => {
     const verifyAudience = `${CUSTODIAN_TENANT_DID}/identity/openid/smart/token/_verify`;
-    const clientAssertionFixture = await buildClientAssertionFixture({
-      clientId: EXAMPLE_DEVICE_CLIENT_ID,
-      audience: verifyAudience,
-      issuedAt: FIXED_NOW_SECONDS,
-      expiresIn: FIXED_NOW_SECONDS + 300,
-      nonce: 'federated-smart-client-assertion',
-      additionalClaims: { jti: 'ehr-client-assertion-jti' },
+    const createClientAssertion = (jti: string) => buildDeterministicSignedJwt({
+      seed: EXAMPLE_DEVICE_CLIENT_ID, purpose: 'federated-smart-client-assertion',
+      payload: { iss: EXAMPLE_DEVICE_CLIENT_ID, sub: EXAMPLE_DEVICE_CLIENT_ID, aud: verifyAudience,
+        iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 300, jti },
     });
+    const clientAssertionFixture = await createClientAssertion('ehr-client-assertion-jti');
     const scope = buildScopeSmartCompositionAccess({
       subjectDid: EXAMPLE_SUBJECT_DID,
-      sections: [HealthcareCoreSections.AllergiesAndIntolerances.attributeValue],
+      sections: emergency ? ['*'] : [HealthcareCoreSections.AllergiesAndIntolerances.attributeValue],
       accessVerb: 'rs',
     });
     const presentationHash = createHash('sha256').update(PROFESSIONAL_PRESENTATION, 'utf8').digest('hex');
+    const purpose = emergency ? HealthcareConsentPurposes.EmergencyTreatment : HealthcareConsentPurposes.Treatment;
+    const authorization = emergency ? { emergency: true, emergency_consent_id: example.wearableUuid,
+      break_glass_incident_id: example.resourceUuid, break_glass_authorization_id: example.organizationScopedResources.serviceUuid }
+      : { consent_ids: [CONSENT_IDENTIFIER] };
     const foreignTokenFixture = await buildDeterministicSignedJwt({
       seed: 'federated-smart-index-provider',
       purpose: 'index-smart-token',
@@ -52,7 +55,8 @@ describe('FederatedSmartVerificationManager', () => {
         aud: INDEX_PROVIDER_DID,
         sub: PROFESSIONAL_DID,
         scope,
-        purpose: HealthcareConsentPurposes.Treatment,
+        purpose,
+        acr: professionalAssurance,
         client_id: EXAMPLE_EMPLOYEE_DEVICE_CLIENT_ID_PRIMARY,
         iat: FIXED_NOW_SECONDS,
         nbf: FIXED_NOW_SECONDS,
@@ -61,7 +65,7 @@ describe('FederatedSmartVerificationManager', () => {
         vp_token: PROFESSIONAL_PRESENTATION,
         vp_hash: presentationHash,
         ledger_verified: true,
-        consent_ids: [CONSENT_IDENTIFIER],
+        ...authorization,
       },
     });
 
@@ -110,16 +114,17 @@ describe('FederatedSmartVerificationManager', () => {
       }),
     });
 
-    const result = await manager.verify({
+    const input = {
       tenantId: 'custodian',
       jurisdiction: 'ES',
       sector: 'health-care',
       token: foreignTokenFixture.compactToken,
       tokenTypeHint: 'access_token',
       clientAssertionType: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-      clientAssertion: clientAssertionFixture.jwt,
+      clientAssertion: clientAssertionFixture.compactToken,
       requestUrl: verifyAudience,
-    });
+    };
+    const result = await manager.verify(input);
 
     expect(result.active).toBe(true);
     expect(decodeProtectedHeader(result.compactResponse).typ).toBe('token-introspection+jwt');
@@ -132,10 +137,10 @@ describe('FederatedSmartVerificationManager', () => {
       aud: INDEX_PROVIDER_DID,
       sub: PROFESSIONAL_DID,
       scope,
-      purpose: HealthcareConsentPurposes.Treatment,
+      purpose,
       exp: FIXED_NOW_SECONDS + 300,
       jti: 'index-smart-token-jti',
-      consent_ids: [CONSENT_IDENTIFIER],
+      ...authorization,
       [SmartIntrospectionExtensionFields.VpToken]: PROFESSIONAL_PRESENTATION,
     });
     expect(outer.token_introspection.exp).toBeLessThanOrEqual(FIXED_NOW_SECONDS + 300);
@@ -147,7 +152,15 @@ describe('FederatedSmartVerificationManager', () => {
       tokenIssuer: INDEX_PROVIDER_DID,
       tokenSubject: PROFESSIONAL_DID,
       tokenScope: scope,
-      consentIdentifiers: [CONSENT_IDENTIFIER],
+      consentIdentifiers: emergency ? [] : [CONSENT_IDENTIFIER],
+      ...(emergency && { emergencyGrant: { incidentId: example.resourceUuid, consentId: example.wearableUuid } }),
     }));
+    if (emergency) {
+      clearingHouseService.verifyVpToken.mockRejectedValueOnce(new Error('The indexed incident consent has expired.'));
+      const retry = await createClientAssertion('ehr-client-new-assertion-jti');
+      const denied = await manager.verify({ ...input, clientAssertion: retry.compactToken });
+      expect(denied.active).toBe(false);
+      expect(decodeJwt(denied.compactResponse).token_introspection).toEqual({ active: false });
+    }
   });
 });

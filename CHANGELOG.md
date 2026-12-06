@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Recheck federated Break Glass consent at the patient index and bind the incident and consent to the signed Clearing House exchange.
 - Route federated SMART verification through the authenticated custodian tenant’s Clearing House trust and retain the original index token’s registered holder.
 - Bind Break Glass from a printed human or veterinary card to the active indexed patient before recording the audit or issuing the read-only emergency token.
 - Preserve existing veterinary Break Glass requests for explicitly named sections of the printed card.

@@ -25,6 +25,7 @@ export type ClearingHouseVerificationRequest = {
   tokenScope?: string;
   tokenPurpose?: string;
   consentIdentifiers?: string[];
+  emergencyGrant?: Readonly<{ incidentId: string; consentId: string }>;
 };
 export type ClearingHouseVerificationResult = {
   /** Native, in-process activation authority. Remote receipts never populate this field. */
@@ -68,6 +69,7 @@ export class ClearingHouseService implements IClearingHouseService {
     }
     const hash = createHash('sha256').update(request.vpToken).digest('hex');
     if (mode === 'stub' && isLocalDemoSecurityMode()) {
+      if (request.emergencyGrant) throw new Error('Emergency verification requires a current consent check.');
       return { acr: request.acrValues[0], amr: ['openid4vp', 'vc'], vpHash: hash, ledgerVerified: true };
     }
     if (mode !== 'remote') throw new Error('Unsupported Clearing House mode: simulation is restricted to explicit local demo.');
@@ -75,9 +77,12 @@ export class ClearingHouseService implements IClearingHouseService {
     const trust = await (this.options.resolveTrust || resolveConfiguredClearingHouseTrust)(tenantDid);
     const endpoint = assertTenantClearingHouseTrust(trust, tenantDid, this.options.allowLocalTestEndpoint);
     const nonce = randomUUID();
+    const emergency = request.emergencyGrant ? { break_glass_incident_id: request.emergencyGrant.incidentId,
+      emergency_consent_id: request.emergencyGrant.consentId } : {};
     const body = JSON.stringify({ nonce, tenant_did: tenantDid, vp_token: request.vpToken, presentation_submission: request.presentationSubmission,
       acr_values: request.acrValues, token_issuer: request.tokenIssuer, token_subject: request.tokenSubject,
-      token_scope: request.tokenScope, client_id: request.authenticatedClientId, token_purpose: request.tokenPurpose, consent_identifiers: request.consentIdentifiers });
+      token_scope: request.tokenScope, client_id: request.authenticatedClientId, token_purpose: request.tokenPurpose,
+      consent_identifiers: request.consentIdentifiers, ...emergency });
     if (!this.options.signClientAssertion) throw new Error('Signed Clearing House request authentication is not configured.');
     const assertion = await this.options.signClientAssertion({ tenantDid, tenantVaultId: request.tenantVaultId, audience: endpoint.href,
       requestHash: canonicalRequestDigest(JSON.parse(body)) });
@@ -91,7 +96,7 @@ export class ClearingHouseService implements IClearingHouseService {
     const payload = await verifyPinnedJwt(compact, trust.jwks, trust.issuer, this.options.now?.() ?? Math.floor(Date.now() / 1000), {
       audience: trust.audience, cryptography: this.options.cryptography,
     });
-    const requiredClaims: Record<string, unknown> = { ledger_verified: true, vp_hash: hash };
+    const requiredClaims: Record<string, unknown> = { ledger_verified: true, vp_hash: hash, ...emergency };
     for (const [name, value] of Object.entries({ token_issuer: request.tokenIssuer, token_subject: request.tokenSubject,
       token_scope: request.tokenScope, client_id: request.authenticatedClientId, token_purpose: request.tokenPurpose,
       consent_identifiers: request.consentIdentifiers })) {

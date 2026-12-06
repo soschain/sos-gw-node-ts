@@ -11,6 +11,8 @@ import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-
 import { professionalAssurance, type VerifiedPresentationIdentity } from '../../../services/LedgerPresentationVerifier';
 import { OpenIdAuthManager } from '../../../managers/OpenIdAuthManager';
 import { getTenantVaultId } from '../../../utils/tenant';
+import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
+import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
 
 const subject = example.subjectCardProviders.humanIndexDid;
 const section = HealthcareCoreSections.MedicalDevices.attributeValue;
@@ -22,6 +24,42 @@ const identity: VerifiedPresentationIdentity = {
 };
 const purpose = HealthcareConsentPurposes.Treatment;
 const scope = (action: string) => `organization/Composition.${action}?${new URLSearchParams({ subject, section })}`;
+
+it.each(['health-care', 'animal-care'])('rechecks the current incident consent at the %s index', async sector => {
+  const issuer = `did:web:example.invalid:${example.tenantId}:cds-CA-BC:v1:${sector}`;
+  const vaultId = getTenantVaultId(sector, example.tenantId);
+  const actorDid = identity.actorDid;
+  const patient = `${issuer}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.phoneE164 }).slice('urn:multibase:'.length)}`;
+  const tokenScope = buildScopeSmartCompositionAccess({ subjectDid: patient, sections: ['*'] });
+  const incidentId = example.resourceUuid;
+  const record = {
+    [ClaimConsent.identifier]: `urn:uuid:${consentId}`, [ClaimConsent.status]: ConsentStatuses.Active,
+    [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: patient,
+    [ClaimConsent.actorIdentifier]: actorDid, [ClaimConsent.eventBasedOn]: `urn:sha256:${createHash('sha256').update(incidentId).digest('hex')}`,
+    [ClaimConsent.purpose]: HealthcareConsentPurposes.EmergencyTreatment, [ClaimConsent.action]: tokenScope,
+    [ClaimConsent.periodStart]: new Date(Date.now() - 60_000).toISOString(), [ClaimConsent.periodEnd]: new Date(Date.now() + 60_000).toISOString(),
+    notificationIdHash: createHash('sha256').update(example.wearableUuid).digest('hex'),
+  };
+  const storageId = emergencyConsentStorageId(example.tenantId, sector, actorDid, patient, incidentId);
+  const get = jest.fn(async (vault: string, id: string) => vault === vaultId && id === storageId ? record : undefined);
+  const manager = new OpenIdAuthManager({} as any, {
+    tenantExists: async () => true, isTenantOperational: async () => true, getDidDocument: async () => ({ id: issuer }),
+  } as any, { get } as any, {} as any, undefined, {
+    resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient
+      ? { reference: patient, kind: sector === 'health-care' ? 'person' : 'animal' } : undefined,
+  });
+  const input = { tokenIssuer: issuer, tokenSubject: actorDid, tokenScope, tokenPurpose: HealthcareConsentPurposes.EmergencyTreatment,
+    authenticatedClientId: example.wearableUuid, vpToken: 'fixture-vp', acrValues: [professionalAssurance],
+    emergencyGrant: { incidentId, consentId } };
+  const responder = { ...identity, employeeId: example.wearableUuid };
+  await expect(manager.verifyCurrentConsentContext(input, responder)).resolves.toBeUndefined();
+  await expect(manager.verifyCurrentConsentContext({ ...input, emergencyGrant: { incidentId: example.wearableUuid, consentId } }, responder))
+    .rejects.toThrow(/emergency/i);
+  await expect(manager.verifyCurrentConsentContext({ ...input, tokenScope: tokenScope.replace('.rs?', '.u?') }, responder)).rejects.toThrow(/emergency/i);
+  await expect(manager.verifyCurrentConsentContext(input, { ...responder, actorDid: issuer })).rejects.toThrow(/emergency/i);
+  record[ClaimConsent.periodEnd] = new Date(Date.now() - 1_000).toISOString();
+  await expect(manager.verifyCurrentConsentContext(input, responder)).rejects.toThrow(/emergency/i);
+});
 
 it('rechecks clinical assignment for a verified employee of an active organization without a patient grant', async () => {
   const organization = `${example.didWeb}:cds-CA-BC:v1:health-care`;

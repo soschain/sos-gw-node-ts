@@ -829,7 +829,7 @@ export function createApiRouter(
    *   post:
    *     tags: [2.2 SMART Token]
    *     summary: Verify a presentation for an explicitly trusted tenant backend
-   *     description: Gateway extension. Requires a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration.
+   *     description: Gateway extension. Requires a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration. For a Break Glass check, the signed request and result bind both the incident and emergency consent identifiers.
    *     responses:
    *       '200': { description: Tenant-signed verification JWT }
    *       '401': { description: Missing backend assertion }
@@ -866,6 +866,8 @@ export function createApiRouter(
    *       index-provider signature, the original professional presentation and the referenced
    *       consent evidence. The signed result preserves the original subject, purpose, scope and
    *       expiration and cannot increase the authorization granted by the index provider.
+   *       For Break Glass, the index rechecks the current incident-bound emergency consent and
+   *       the result retains the original emergency authorization identifiers.
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'
