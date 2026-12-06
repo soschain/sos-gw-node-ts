@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Document the optional four-Gateway monitoring-service discovery profile and the current boundaries between catalogues, equipment assignments and protected readings.
 - Coordinate organization equipment shared across explicitly configured patient indexes. Reserve before opening the patient assignment and release only after closure is persisted.
 - Add protected owner-side storage for equipment reservations by patient index. Test concurrent reservation, restart readback and handover in PostgreSQL.
 - Quote zero CAD for workforce seats when the host has selected only the virtual test payment method. Reject virtual confirmation for an Offer with a nonzero or invalid price.

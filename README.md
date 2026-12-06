@@ -165,6 +165,7 @@ journey with ledger readback.
 ### Patient device assignments
 
 - [Clinical assignment and equipment ownership](docs/PATIENT_DEVICE_INTEGRATION.md#gateway-implementation-status)
+- [Monitoring service discovery and the optional four-host test](docs/PATIENT_DEVICE_INTEGRATION.md#discovering-monitoring-services)
 - [Patient indexes and care organizations on separate hosts](docs/PATIENT_DEVICE_INTEGRATION.md#patient-indexes-and-care-organizations-on-separate-hosts)
 - [Controller notices and organization-controlled readings](docs/PATIENT_DEVICE_INTEGRATION.md#monitoring-notices-and-access-to-readings)
 - [Requests for record access and break-glass](docs/PATIENT_DEVICE_INTEGRATION.md#access-requests-and-emergency-access)
