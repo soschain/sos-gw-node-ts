@@ -37,9 +37,11 @@ export function createPatientDeviceAssociationCommands(options: Options) {
 
   async function requireInventoryDevice(presenter: Presenter, reference: string) {
     const devices = await availableInventory(presenter);
-    if (!devices.some(device => device.reference === reference)) {
+    const device = devices.find(device => device.reference === reference);
+    if (!device) {
       throw new ManagerError('The device is not available to the presenter.', IssueType.Forbidden);
     }
+    return device;
   }
 
   return {
@@ -61,9 +63,10 @@ export function createPatientDeviceAssociationCommands(options: Options) {
     async associate(request: PresenterRequest, intent: DeviceIntent) {
       const presenter = await requirePresenter(request, 'associate');
       const { id, deviceReference } = intent;
-      await requireInventoryDevice(presenter, deviceReference);
+      const device = await requireInventoryDevice(presenter, deviceReference);
       const directory = await options.selectDirectory(presenter.vaultId);
-      return directory.associate({ id, deviceReference, target: presenter.target });
+      const assignment = { id, deviceReference, target: presenter.target, ownerOrganizationDid: device.ownerOrganizationDid ?? null };
+      return directory.associate(assignment);
     },
     async disassociate(request: PresenterRequest, intent: DeviceIntent) {
       const presenter = await requirePresenter(request, 'disassociate');

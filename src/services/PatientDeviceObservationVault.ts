@@ -17,10 +17,12 @@ export const patientDeviceObservationSection = 'patient-device-observations';
 const observationPageSize = 100;
 type Protection = Parameters<typeof createPatientDeviceAssociationVault>[1];
 
-async function observationIndexes({ kms, vaultId }: Protection, subject: string, device: string) {
+async function observationIndexes({ kms, vaultId }: Protection, subject: string, device: string, ownerOrganizationDid?: string) {
+  // Keep organization telemetry outside the patient-controlled device index,
+  // while retaining a single storage ID for idempotent ingestion across owners.
   const attributes = await kms.protectAttributesNameAndValue([
     { name: ObservationClaim.Subject, value: subject, type: 'string' },
-    { name: ObservationClaim.Device, value: device, type: 'string' },
+    { name: ObservationClaim.Device, value: ownerOrganizationDid ? JSON.stringify([device, ownerOrganizationDid]) : device, type: 'string' },
   ], vaultId);
   if (attributes.length !== 2 || attributes.some(({ name, value }) => !name || !value)) {
     throw new Error('The patient device observation could not be indexed.');
@@ -51,6 +53,7 @@ export async function recordPatientDeviceObservation(
   records: PatientDeviceAssociationRecords,
   protection: Protection,
   observation: VitalSignObservationGraph,
+  ownerOrganizationDid?: string,
 ): Promise<void> {
   const claims = observationClaims(observation);
   const device = claims[ObservationClaim.Device];
@@ -72,7 +75,7 @@ export async function recordPatientDeviceObservation(
       }
       return;
     }
-    const attributes = await observationIndexes(protection, claims[ObservationClaim.Subject], device);
+    const attributes = await observationIndexes(protection, claims[ObservationClaim.Subject], device, ownerOrganizationDid);
     const protectedRecord = await kms.protectConfidentialData({
       id, status: EntityLifecycleStatus.Active, sequence: 0, content: { claims }, indexed: { attributes },
     }, vaultId);
@@ -93,6 +96,7 @@ export async function withdrawPatientDeviceObservations(
   now?: () => Date,
 ): Promise<PatientDeviceObservationWithdrawalReceipt> {
   const { kms, vaultId } = protection;
+  const [, patientDeviceIndex] = await observationIndexes(protection, patientReference, `Device/${request.deviceReference.slice('urn:uuid:'.length)}`);
   return createPatientDeviceObservationWithdrawal({
     now,
     authorize: async () => actorReference,
@@ -111,6 +115,8 @@ export async function withdrawPatientDeviceObservations(
               || (source.status !== EntityLifecycleStatus.Active && source.status !== EntityLifecycleStatus.EnteredInError)) {
               throw new Error('Invalid protected patient device observation.');
             }
+            if (source.status === EntityLifecycleStatus.Active && !source.indexed?.attributes.some(attribute =>
+              attribute.name === patientDeviceIndex.name && attribute.value === patientDeviceIndex.value)) return undefined;
             const { claims } = await kms.unprotectConfidentialData<{ claims: Record<string, string> }>(source, vaultId);
             const device = claims[ObservationClaim.Device];
             if (claims[ObservationClaim.Subject] !== patientReference || !device?.startsWith('Device/')) return undefined;

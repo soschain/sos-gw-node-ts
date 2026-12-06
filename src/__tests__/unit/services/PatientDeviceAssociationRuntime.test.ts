@@ -248,4 +248,25 @@ it.each([
   expect(savedSource).toMatchObject({ jwe: stored[0].jwe, status: 'entered-in-error', sequence: 1 });
   await start().recordDeviceReading(source, reading);
   await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).resolves.toEqual(afterWithdrawal);
+
+  // A late reading still belongs to the original organization after the
+  // catalogue has reclassified the physical device. Neither read grants nor
+  // withdrawals under patient authority can reach that protected capture.
+  ownerOrganizationDid = `${example.didWeb}:clinical-organization`;
+  const clinic = await start().associate(personal, { ...intent, id: example.organizationScopedResources.scheduleUuid });
+  expect(clinic).toMatchObject({ ownerOrganizationDid });
+  const clinicReading = { ...reading, entryId: example.organizationScopedResources.scheduleUuid, measuredAt: unlinkedAt };
+  await start().recordDeviceReading(source, clinicReading);
+  ownerOrganizationDid = undefined;
+  await start().recordDeviceReading(source, clinicReading);
+  const lateReading = { ...clinicReading, entryId: example.organizationScopedResources.placeUuid };
+  await start().recordDeviceReading(source, lateReading);
+  await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).resolves.toEqual(afterWithdrawal);
+  const clinicObservationId = hash(JSON.stringify(['patient-device-observations', `Device/${example.wearableUuid}`, clinicReading.entryId]), logicalVaultId);
+  const clinicalCapture = await vaultRepository.get<ConfidentialStorageDoc>(physicalCollection, clinicObservationId,
+    getIndividualSectionId(target.reference, 'patient-device-observations'));
+  expect(clinicalCapture).toMatchObject({ status: 'active', sequence: 0, jwe: expect.any(Object) });
+  await expect(start().withdrawDeviceObservations(correctionRequest, { ...selection, operationId: example.wearableUuid,
+    observations: [{ id: clinicObservationId, revision: 0 }],
+  })).rejects.toMatchObject({ status: '404' });
 });

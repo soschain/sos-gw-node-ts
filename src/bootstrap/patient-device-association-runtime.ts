@@ -78,6 +78,7 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
       throw new ManagerError('The reading source is not authorized for this provider.', IssueType.Forbidden);
     }
     const { collection, directory } = await selectVault(provider.vaultId);
+    const registeredOwners = new Map<string, string | undefined>();
     const projector = createPatientDeviceVitalSigns({
       directory,
       now: clock,
@@ -86,7 +87,9 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
           throw new ManagerError('The device assignment does not match the collection subject.', IssueType.Forbidden);
         }
         const devices = await listDevices({ issuer: provider.issuer, target });
-        if (!devices.some(device => device.reference === reference)) return undefined;
+        const device = devices.find(choice => choice.reference === reference);
+        if (!device) return undefined;
+        registeredOwners.set(target.reference, device.ownerOrganizationDid);
         const patientReference = await resolvePatientReference({ vaultId: provider.vaultId, subjectDid: target.reference, kind: target.kind });
         if (reportedPatientReference !== undefined && patientReference !== reportedPatientReference) {
           throw new ManagerError('The attached Observation subject differs from the assigned patient.', IssueType.Forbidden);
@@ -108,7 +111,11 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
     }
     for (const { association, observation } of projections) {
       const section = getIndividualSectionId(association.target.reference, patientDeviceObservationSection);
-      await recordPatientDeviceObservation(recordsIn(collection, section), { vaultId: provider.vaultId, kms }, observation);
+      // Earlier assignments have no ownership snapshot. Use the provider's
+      // existing registration for those captures until classified explicitly.
+      const owner = 'ownerOrganizationDid' in association ? association.ownerOrganizationDid : registeredOwners.get(association.target.reference);
+      await recordPatientDeviceObservation(recordsIn(collection, section), { vaultId: provider.vaultId, kms }, observation,
+        typeof owner === 'string' ? owner : undefined);
     }
     return projections;
   }
