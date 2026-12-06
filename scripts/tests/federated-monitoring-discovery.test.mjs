@@ -1,7 +1,7 @@
 // Flow contract: the opt-in discovery check requires four distinct Gateway origins, published Root CA scopes and exact ICA member bindings.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -29,8 +29,9 @@ function fixture({ omitScope = false, wrongMemberSource = false, catalogueUrl = 
     });
   const replies = new Map([[catalogueUrl, { 'dcat:dataset': datasets }]]);
   for (const dataset of datasets) {
-    const participant = members.find(({ jurisdiction, sector }) => jurisdiction === dataset.spatial && sector === dataset.theme);
-    replies.set(dataset.id, { 'dcat:service': [{ 'dcat:endpointURL': participant.memberDiscoveryUrl }] });
+    const endpoints = new Set(members.filter(({ jurisdiction, sector }) => jurisdiction === dataset.spatial && sector === dataset.theme)
+      .map(({ memberDiscoveryUrl }) => memberDiscoveryUrl));
+    replies.set(dataset.id, { 'dcat:service': [...endpoints].map(endpoint => ({ 'dcat:endpointURL': endpoint })) });
   }
   for (const participant of members) {
     replies.set(participant.tenantDidUrl, { id: participant.tenantDid });
@@ -62,8 +63,6 @@ test('discovers the ICA that lists each tenant when two ICAs serve the same scop
   const members = participants.map(participant => participant.role === 'clinic'
     ? { ...participant, memberDiscoveryUrl: secondaryIca } : participant);
   const network = fixture({ members });
-  const dataset = network.replies.get(root)['dcat:dataset'].find(entry => entry.theme === 'health-care');
-  network.replies.get(dataset.id)['dcat:service'].push({ 'dcat:endpointURL': secondaryIca });
   const topology = members.map(({ memberDiscoveryUrl, ...participant }) => participant);
 
   const results = await runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: topology }, network.fetch);
@@ -133,7 +132,7 @@ test('requires the Root CA scope to advertise the configured ICA discovery endpo
   await assert.rejects(runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: changed }, network.fetch), /CA\/animal-care.*ICA endpoint/);
 });
 
-test('runs the opt-in CLI against separate HTTP origins', async t => {
+test('runs the documented topology against four HTTP Gateway origins and discovers the correct ICA in each scope', async t => {
   let replies;
   async function openOrigin() {
     const server = createServer((request, response) => {
@@ -149,20 +148,28 @@ test('runs the opt-in CLI against separate HTTP origins', async t => {
   const catalogueUrl = `${await openOrigin()}/.well-known/dcat3/catalog.json`;
   const icaEs = await openOrigin();
   const icaCa = await openOrigin();
-  const members = await Promise.all(participants.map(async participant => {
+  const clinicIca = await openOrigin();
+  const example = JSON.parse(await readFile(new URL('../../docs/examples/monitoring-federation.topology.json', import.meta.url), 'utf8'));
+  const members = await Promise.all(example.participants.map(async participant => {
     const gateway = await openOrigin();
-    const ica = participant.jurisdiction === 'ES' ? icaEs : icaCa;
-    const authority = new URL(gateway).host.replace(':', '%3A');
-    return { ...participant, tenantDid: participant.tenantDid.replace(`${participant.role}.example`, authority),
-      tenantDidUrl: `${gateway}${new URL(participant.tenantDidUrl).pathname}`,
-      memberDiscoveryUrl: `${ica}${new URL(participant.memberDiscoveryUrl).pathname}` };
+    const ica = participant.role === 'clinic' ? clinicIca : participant.jurisdiction === 'ES' ? icaEs : icaCa;
+    const [, , exampleAuthority, tenant, jurisdiction, version, sector] = participant.tenantDid.split(':');
+    const authority = encodeURIComponent(new URL(gateway).host);
+    return { ...participant, tenantDid: participant.tenantDid.replace(`:${exampleAuthority}:`, `:${authority}:`),
+      tenantDidUrl: `${gateway}/${tenant}/${jurisdiction}/${version}/${sector}/did.json`,
+      memberDiscoveryUrl: `${ica}/ica/${jurisdiction}/${version}/${sector}/network/members/_discover` };
   }));
   ({ replies } = fixture({ catalogueUrl, members }));
+  await mkdir('test-results', { recursive: true });
   const directory = await mkdtemp(join('test-results', 'discovery-contract-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const manifest = join(directory, 'topology.json');
   const topology = members.map(({ memberDiscoveryUrl, tenantDidUrl, ...participant }) => participant);
   await writeFile(manifest, JSON.stringify({ rootCatalogUrl: catalogueUrl, participants: topology }));
   const { stdout } = await promisify(execFile)('npm', ['run', '--silent', 'test:multi-host:discovery', '--', manifest]);
-  assert.deepEqual(JSON.parse(stdout).participants.map(({ role }) => role), roles);
+  const results = JSON.parse(stdout).participants;
+  assert.deepEqual(results.map(({ role }) => role), roles);
+  assert.deepEqual(results.map(({ icaOrigin }) => icaOrigin), [icaEs, icaCa, clinicIca, icaCa]);
+  assert.deepEqual(results.map(({ scope }) => scope), ['ES/health-care', 'CA/animal-care', 'ES/health-care', 'CA/health-care']);
+  assert.deepEqual(results.map(({ tenantDidDocumentUrl }) => tenantDidDocumentUrl), members.map(({ tenantDidUrl }) => tenantDidUrl));
 });

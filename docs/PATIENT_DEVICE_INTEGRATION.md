@@ -76,26 +76,19 @@ For the engineering and operations handoff, record the actual run commands and e
 
 ### Run the multi-host discovery check
 
-From the SOS Gateway checkout, pass an environment-specific topology file to the opt-in command.
+From the SOS Gateway checkout, copy the [four-participant topology](examples/monitoring-federation.topology.json), replace the example URLs and tenant DIDs, and pass that file to the opt-in command.
 
 ```bash
 npm run test:multi-host:discovery -- ./path/to/topology.json
 ```
 
-The file contains `rootCatalogUrl` and a `participants` array with exactly one entry per role. Copy the entry below for `human-index`, `animal-index`, `clinic`, and `manufacturer`, using the actual hosted tenant DID, jurisdiction and sector. Set `rootCatalogUrl` to the environment’s Root CA DCAT catalogue URL. The check derives the Gateway origin and canonical `did.json` URL from the DID and verifies that the DID uses the expected jurisdiction and sector. The four Gateway origins must be distinct. A single ICA can serve multiple participants, and a scope can have several ICAs.
-
-```json
-{
-  "role": "animal-index",
-  "jurisdiction": "ES",
-  "sector": "animal-care",
-  "tenantDid": "did:web:animal-index.example:animal-index:cds-ES:v1:animal-care"
-}
-```
+The file contains `rootCatalogUrl` and one participant per role (`human-index`, `animal-index`, `clinic` and `manufacturer`). Set `rootCatalogUrl` to the environment’s Root CA DCAT catalogue. Use each tenant’s actual jurisdiction, sector and hosted DID. The check derives the Gateway origin and canonical `did.json` URL from the DID and verifies the scope. Use four distinct Gateway origins. A single ICA can serve multiple participants, and several ICAs can serve the same jurisdiction and sector.
 
 The check follows the Root CA catalogue’s `dcat:dataset` entries for each jurisdiction and sector. Each scope dataset advertises its ICA member discovery endpoints in `dcat:service` using `dcat:endpointURL`. The check finds which advertised ICA lists the expected tenant and verifies the DID document directly at the canonical Gateway URL. It accepts the Gateway’s `/.well-known/did.json` compatibility URL as a published member source. Existing manifests can retain `tenantDidUrl` to pin the published source to one of those URLs. If more than one ICA lists a tenant in that scope, set the optional `memberDiscoveryUrl` to the expected published ICA endpoint. The output records the ICA endpoint, Gateway origin and resolved DID document URL for each tenant.
 
 The current Root CA static publisher advertises the scope dataset link but does not write that dataset. A deployment must serve the ICA entries from that URL for this check to pass. The discovery check verifies published routes and their agreement. Certificate chain and revocation, patient association, manufacturer authorization, and hosted browser acceptance are separate checks in the federation profile.
+
+Run `npm run test:multi-host:discovery:local` to exercise the CLI with local HTTP fixtures for the Root CA, three ICAs and four Gateway origins. The fixture includes two ICAs in the same jurisdiction and sector, as well as participants in another jurisdiction. The single-Gateway Demo uses its existing test command.
 
 ## Portal and Gateway key configuration
 

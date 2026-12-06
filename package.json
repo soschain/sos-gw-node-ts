@@ -82,6 +82,7 @@
     "test:e2e:test-network-unid": "NODE_OPTIONS=--experimental-vm-modules TEST_ENV=e2e jest --no-coverage src/__tests__/e2e/consentaccess.test-network-unid.e2e.spec.ts",
     "test:e2e:real": "bash ./scripts/test-e2e-real-precheck.sh",
     "test:multi-host:discovery": "node scripts/check-federated-monitoring-discovery.mjs",
+    "test:multi-host:discovery:local": "node --test scripts/tests/federated-monitoring-discovery.test.mjs",
     "ica:a4:fullcycle": "node ./scripts/run-ica-a4-fullcycle.mjs",
     "ica:antifraud:fullcycle": "JURISDICTION=ES PDF_PATH=$HOME/path/to/workspace/examples/example-organization.pdf SECTOR=animal-care node ./scripts/run-ica-a4-fullcycle.mjs",
     "seed:dev": "ts-node --esm scripts/seed-dev-cas.ts",

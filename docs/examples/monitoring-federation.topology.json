@@ -1,0 +1,29 @@
+{
+  "rootCatalogUrl": "https://root.example/.well-known/dcat3/catalog.json",
+  "participants": [
+    {
+      "role": "human-index",
+      "jurisdiction": "ES",
+      "sector": "health-care",
+      "tenantDid": "did:web:human-index.example:tenant:cds-ES:v1:health-care"
+    },
+    {
+      "role": "animal-index",
+      "jurisdiction": "CA",
+      "sector": "animal-care",
+      "tenantDid": "did:web:animal-index.example:tenant:cds-CA:v1:animal-care"
+    },
+    {
+      "role": "clinic",
+      "jurisdiction": "ES",
+      "sector": "health-care",
+      "tenantDid": "did:web:clinic.example:tenant:cds-ES:v1:health-care"
+    },
+    {
+      "role": "manufacturer",
+      "jurisdiction": "CA",
+      "sector": "health-care",
+      "tenantDid": "did:web:manufacturer.example:tenant:cds-CA:v1:health-care"
+    }
+  ]
+}
