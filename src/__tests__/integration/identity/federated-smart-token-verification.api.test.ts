@@ -5,12 +5,14 @@
 // Human and veterinary patient routes run on separate origins. Each verifies its own signed grant and persists only its own assignment.
 // The manufacturer accepts a routine remote professional read only while the exact device consent and clinic registration are current.
 // The manufacturer fixture returns only captures in the exact authorized patient, device and assignment window after verifying the signed receipt.
+// The patient index verifies a caregiver's signed presentation against the current registered device, licence and consent before releasing readings.
 
 import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { importJWK, jwtVerify } from 'jose';
+import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import { createApiRouter } from '../../../routes/api';
 import { createPatientDeviceAssociationRouter } from '../../../routes/patient-device-association';
 import { invokeExpress } from '../helpers/invokeExpress';
@@ -39,7 +41,17 @@ import { LedgerPresentationVerifier, professionalAssurance } from '../../../serv
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { individualMemberAssurance } from '../../../services/registered-individual-member-authority';
 import { DemoMemberConsentRoleClaims } from 'sos-data-utils-ts/demo-member-lifecycle';
-import { buildIndividualMemberDidWeb } from 'sos-data-utils-ts/hosted-did';
+import { buildIndividualMemberDidWeb, buildSecureIdValueMember } from 'sos-data-utils-ts/hosted-did';
+import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { getIndividualMemberIdentityVC } from 'sos-data-utils-ts/individual-smart';
+import { buildLocalClearingHouseVerifier } from '../../../bootstrap/build-clearing-house-verifier';
+import { CredentialLedgerAdapterMem } from '../../../adapters/CredentialLedgerAdapterMem';
+import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
+import { TenantsCacheManager } from '../../../managers/TenantsCacheManager';
+import { KmsService } from '../../../services/KmsService';
+import { AdapterCryptoSdkNode } from '../../../gdc-backend-utils-node/adapters/node/crypto';
+import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
+import { getEnvSectionId } from '../../../utils/section-env';
 import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
 import { getTenantVaultId } from '../../../utils/tenant';
 import { getIndividualSectionId } from '../../../utils/individual-sections';
@@ -76,15 +88,42 @@ describe('federated SMART token verification API', () => {
     const printedCard = SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD.find(card => card.subjectKind === 'animal')!.uhcId;
     const remoteActor = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinic, role, contactKind: 'phone', contact: example.phoneE164 });
     const caregiverRole = DemoMemberConsentRoleClaims.Caregiver;
-    const caregiverActor = buildIndividualMemberDidWeb({ individualDidWeb: indexedPatient(animal), role: caregiverRole });
+    const [caregiverRoleSystem, caregiverRoleCode] = caregiverRole.split('|');
+    const caregiverEmail = example.firstContactEmail;
+    const caregiverActor = buildIndividualMemberDidWeb({ individualDidWeb: indexedPatient(animal),
+      memberId: buildSecureIdValueMember({ secureIdTypeMember: SecureIdTypesIndividual.Email, privateIdValueMember: caregiverEmail }),
+      roleType: caregiverRoleSystem, roleValue: caregiverRoleCode });
     const caregiverConsentId = `urn:uuid:${example.resourceUuid}`;
+    const caregiverClientId = example.organizationScopedResources.placeUuid;
     const ehr = example.wearableUuid;
     const sign = (issuer: string, payload: Record<string, unknown>, header?: Record<string, unknown>) =>
       buildDeterministicSignedJwt({ seed: issuer, purpose: 'federated-introspection-fixture', payload, header });
     const keys = async (issuer: string) => ({ keys: [(await sign(issuer, {})).publicJwk] });
+    const caregiverPresentation = (await sign(caregiverClientId, { iss: caregiverClientId, aud: animal, iat: now, exp: now + 120,
+      jti: randomUUID(), acr: individualMemberAssurance, vp: { holder: caregiverClientId, verifiableCredential: [
+        getIndividualMemberIdentityVC({ actorDid: caregiverActor, subjectDid: indexedPatient(animal), relationship: caregiverRole,
+          email: caregiverEmail }),
+      ] } })).compactToken;
     const digest = (value: string) => createHash('sha256').update(value).digest('hex');
     const servers: Server[] = [];
     const queue = { addJob: jest.fn() } as any;
+    const animalVaultId = getTenantVaultId('animal-care', 'index');
+    const memberVault = new VaultMemRepository();
+    const cryptography = new CryptographyService(new AdapterCryptoSdkNode());
+    const memberKms: KmsService = new KmsService(cryptography,
+      new TenantsCacheManager(memberVault, () => memberKms, animalVaultId));
+    const memberLicenceId = example.organizationScopedResources.serviceUuid;
+    const accountSubject = example.resourceUuid;
+    async function storeMemberRecord(id: string, section: string, status: string, content: Record<string, unknown>) {
+      const record = await memberKms.protectConfidentialData({ id, status, sequence: 0, content } as any, animalVaultId);
+      await memberVault.put(animalVaultId, [record], getEnvSectionId(section));
+    }
+    async function setCaregiverDeviceActive(active: boolean) {
+      await storeMemberRecord(caregiverClientId, 'device-profiles', active ? 'active' : 'inactive', {
+        clientId: caregiverClientId, jwks: await keys(caregiverClientId), actorDid: caregiverActor,
+        authorizedSubjectDid: indexedPatient(animal), licenseId: memberLicenceId, authenticatedSubject: `firebase:${accountSubject}`,
+      });
+    }
     async function start(app: ReturnType<typeof express>) {
       const { server, origin } = await listenLoopback(app);
       servers.push(server);
@@ -110,6 +149,14 @@ describe('federated SMART token verification API', () => {
       (await sign(tenantDid, { iss: tenantDid, sub: tenantDid, aud: audience, request_hash: requestHash,
         iat: now, exp: now + 60, jti: randomUUID() })).compactToken;
     try {
+      await memberKms.init();
+      await memberKms.provisionKeys(animalVaultId);
+      await setCaregiverDeviceActive(true);
+      await storeMemberRecord(memberLicenceId, 'device-licenses', 'active', {
+        id: memberLicenceId, status: 'active', userClass: LICENSE_USER_CLASS_INDIVIDUAL, exp: now + 600,
+        subjectId: accountSubject, authorizedSubjectDid: indexedPatient(animal), issuedToRole: caregiverRole,
+        issuedToEmail: caregiverEmail, deviceBindings: [{ clientId: caregiverClientId, status: 'active' }],
+      });
       const clinicApp = express();
       const clinicOrigin = await start(clinicApp);
       clinicApp.use(express.json());
@@ -153,10 +200,15 @@ describe('federated SMART token verification API', () => {
         const indexAuth = new OpenIdAuthManager({
           getPublicVerificationKey: async () => (await keys(issuer)).keys[0],
           createCompactJws: async (payload: Record<string, unknown>) => (await sign(issuer, payload, { typ: 'JWT' })).compactToken,
+          unprotectConfidentialData: memberKms.unprotectConfidentialData.bind(memberKms),
         } as any, { ...tenants(issuer, jurisdiction), findTenantVaultIdByDid: async (did: string) => did === issuer ? vaultId : undefined } as any, {
-          get: async (vault: string, id: string) => animalConsentActive && vault === vaultId && id === storageId ? consent : undefined,
+          async get(vault: string, id: string, section?: string) {
+            if (section === getEnvSectionId('device-profiles')) return memberVault.get(vault, id, section);
+            return animalConsentActive && vault === vaultId && id === storageId ? consent : undefined;
+          },
           async getContainersInSection(storedVault: string, section: string) {
             if (issuer !== animal || storedVault !== vaultId) return [];
+            if (section === getEnvSectionId('device-licenses')) return memberVault.getContainersInSection(storedVault, section);
             if (section === getIndividualSectionId(patient, 'rules')) return [{
               [ClaimConsent.identifier]: caregiverConsentId, [ClaimConsent.status]: caregiverConsentActive ? ConsentStatuses.Active : ConsentStatuses.Inactive,
               [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: patient,
@@ -171,7 +223,7 @@ describe('federated SMART token verification API', () => {
             }];
             return [];
           },
-        } as any, indexClearingHouse, undefined, {
+        } as any, { verifyVpToken: request => memberVerifier.verifyVpToken(request) }, undefined, {
           resolveRemoteWorkforceVerifier: () => indexClearingHouse,
           resolveClinicalDevicePatient: async ({ subjectDid }) => [patient, printedCard].includes(subjectDid) && issuer === animal
             ? { kind: 'animal', reference: patient, cardAliases: [printedCard] } : undefined,
@@ -180,6 +232,11 @@ describe('federated SMART token verification API', () => {
         const currentIndexVerifier = new LedgerPresentationVerifier({
           network: 'test', ledgerKind: 'memory', ledger: {} as any, resolveHolderKeys: registeredHolderKeys,
           resolveIssuerKeys: registeredHolderKeys, assertActiveKey: jest.fn(),
+          authorize: (request, identity) => indexAuth.verifyCurrentConsentContext(request, identity),
+        });
+        const memberVerifier = buildLocalClearingHouseVerifier({ network: 'test', ledgerKind: 'memory',
+          ledger: new CredentialLedgerAdapterMem(), vaultRepository: memberVault, kmsService: memberKms, cryptography,
+          tenants: { ...tenants(issuer, jurisdiction), findTenantVaultIdByDid: async (did: string) => did === issuer ? vaultId : undefined } as any,
           authorize: (request, identity) => indexAuth.verifyCurrentConsentContext(request, identity),
         });
         const verifier = new TenantPresentationVerificationManager({
@@ -203,10 +260,7 @@ describe('federated SMART token verification API', () => {
               return result;
             }
             if (request.tokenSubject === caregiverActor) {
-              // The fixture supplies the enrolled identity at the presentation boundary, then checks the actual consent policy.
-              await indexAuth.verifyCurrentConsentContext(request, {
-                actorDid: caregiverActor, acr: individualMemberAssurance, role: caregiverRole, subjectDid: patient,
-              });
+              return memberVerifier.verifyVpToken(request);
             } else if (issuer === animal && !animalConsentActive) {
               throw new Error('This index cannot establish current consent.');
             }
@@ -219,31 +273,35 @@ describe('federated SMART token verification API', () => {
         app.use(express.json());
         app.use(createApiRouter(queue, {} as any, {} as any, {} as any, {} as any, {} as any, origin,
           undefined, undefined, undefined, undefined, false, undefined, verifier));
+        async function issueRoutineRead(input: { actor: string; clientId: string; audience: string; scope: string; acr: string; presentation: string }) {
+          const { actor, clientId, audience, scope, acr, presentation } = input;
+          const assertion = await sign(clientId, { iss: clientId, sub: clientId, aud: audience,
+            iat: now, exp: now + 60, jti: randomUUID() });
+          const response = await indexAuth.process({
+            id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
+            tenantId, sector, jurisdiction, section: 'identity', format: 'openid', resourceType: 'smart', action: 'token',
+            content: { thid: example.resourceUuid, iss: actor, aud: issuer, body: {
+              sub: actor, scope, purpose: HealthcareConsentPurposes.Treatment, acr_values: acr,
+              vp_token: presentation, client_id: clientId, client_assertion: assertion.compactToken, client_assertion_type: 'private_key_jwt',
+            } },
+          } as JobRequest);
+          const { access_token: token, scope: issuedScope, subject, expires_in: expiresIn } = response.body;
+          expect(issuedScope).toBe(routineScope);
+          expect(subject).toBe(patient);
+          expect(expiresIn).toBeGreaterThan(0);
+          return token;
+        }
         return { trust: { homeTenantReference: custodian, issuer, audience: custodian, jwks: await keys(issuer),
           sourceTenant: { tenantReference: issuer, endpoint: `${origin}/${tenantId}/cds-${jurisdiction}/v1/${sector}/identity/openid/presentation/_verify`,
             capabilities: ['verifier'] }, trustedFederatedTenantReferences: [issuer] },
-          async issueRoutineRead() {
-            const clientId = example.organizationScopedResources.scheduleUuid;
-            const assertion = await sign(clientId, { iss: clientId, sub: clientId, aud: example.httpsBaseUrl,
-              iat: now, exp: now + 60, jti: randomUUID() });
-            const response = await indexAuth.process({
-              id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
-              tenantId, sector, jurisdiction, section: 'identity', format: 'openid', resourceType: 'smart', action: 'token',
-              content: { thid: example.resourceUuid, iss: remoteActor, aud: issuer, body: {
-                sub: remoteActor, scope: routineScopeFor(printedCard), purpose: HealthcareConsentPurposes.Treatment, acr_values: professionalAssurance,
-                vp_token: example.resourceUuid, client_id: clientId, client_assertion: assertion.compactToken, client_assertion_type: 'private_key_jwt',
-              } },
-            } as JobRequest);
-            const { access_token: token, scope, subject, expires_in: expiresIn } = response.body;
-            expect(scope).toBe(routineScope);
-            expect(subject).toBe(patient);
-            expect(expiresIn).toBeGreaterThan(0);
-            return token;
-          },
+          issueRoutineRead: () => issueRoutineRead({ actor: remoteActor, clientId: example.organizationScopedResources.scheduleUuid,
+            audience: example.httpsBaseUrl, scope: routineScopeFor(printedCard), acr: professionalAssurance, presentation: example.resourceUuid }),
+          issueCaregiverRead: () => issueRoutineRead({ actor: caregiverActor, clientId: caregiverClientId,
+            audience: issuer, scope: routineScope, acr: individualMemberAssurance, presentation: caregiverPresentation }),
         };
       }
       const { trust: humanTrust } = await indexSource(human, 'ES', 'health-care');
-      const { trust: animalTrust, issueRoutineRead } = await indexSource(animal, 'CA-BC', 'animal-care');
+      const { trust: animalTrust, issueRoutineRead, issueCaregiverRead } = await indexSource(animal, 'CA-BC', 'animal-care');
       process.env.CLEARING_HOUSE_TENANTS_JSON = JSON.stringify({ [custodian]: {
         ...humanTrust, indexSources: { [human]: humanTrust, [animal]: animalTrust },
       } });
@@ -279,15 +337,14 @@ describe('federated SMART token verification API', () => {
           sections: emergency ? ['*'] : [device ? HealthcareCoreSections.MedicalDevices.attributeValue : HealthcareCoreSections.VitalSigns.attributeValue] })
           + (device ? ` organization/Observation.r?${new URLSearchParams({ subject, device: `Device/${device}` })}` : '');
         const present = example.resourceUuid;
-        const caregiver = issuer === animal && acr === individualMemberAssurance && device !== undefined;
         const { compactToken: token } = await sign(issuer, { iss: issuer, aud: issuer,
-          sub: workforceClinic ? remoteActor : caregiver ? caregiverActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
+          sub: workforceClinic ? remoteActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
           client_id: example.organizationScopedResources.scheduleUuid, vp_token: present, vp_hash: digest(present),
           ledger_verified: true, iat: now, exp: expiresAt, jti: randomUUID(),
           purpose: emergency ? HealthcareConsentPurposes.EmergencyTreatment : HealthcareConsentPurposes.Treatment,
           ...(emergency ? { emergency: true, emergency_consent_id: example.wearableUuid,
             break_glass_incident_id: example.resourceUuid, break_glass_authorization_id: example.organizationScopedResources.serviceUuid }
-            : { consent_ids: [caregiver ? caregiverConsentId : `urn:uuid:${example.organizationScopedResources.serviceUuid}`] }),
+            : { consent_ids: [`urn:uuid:${example.organizationScopedResources.serviceUuid}`] }),
           ...(workforceClinic && { workforce_clinic: workforceClinic }),
         });
         return { token, scope };
@@ -394,7 +451,7 @@ describe('federated SMART token verification API', () => {
         }
       });
       const doctor = await issueRoutineRead();
-      const caregiver = (await grant(animal, individualMemberAssurance, false, undefined, example.wearableUuid)).token;
+      const caregiver = await issueCaregiverRead();
       const responder = (await grant(animal, professionalAssurance, true, clinic)).token;
       const expired = (await grant(animal, professionalAssurance, true, clinic, undefined, now - 1)).token;
       const readMeasurements = (token: string, id: string = example.resourceUuid) => fetch(`${manufacturerOrigin}${collectionPath}/${id}`, {
@@ -421,13 +478,23 @@ describe('federated SMART token verification API', () => {
       const caregiverAfterClinicWithdrawal = await readMeasurements(caregiver);
       expect(caregiverAfterClinicWithdrawal.status).toBe(200);
       await caregiverAfterClinicWithdrawal.arrayBuffer();
+      await setCaregiverDeviceActive(false);
+      await expect(issueCaregiverRead()).rejects.toThrow(/registration.*inactive/i);
+      expect((await readMeasurements(caregiver)).status).toBe(403);
+      await setCaregiverDeviceActive(true);
+      const caregiverAfterReactivation = await readMeasurements(caregiver);
+      expect(caregiverAfterReactivation.status).toBe(200);
+      await caregiverAfterReactivation.arrayBuffer();
       caregiverConsentActive = false;
+      await expect(issueCaregiverRead()).rejects.toThrow(/consent/i);
       expect((await readMeasurements(caregiver)).status).toBe(403);
       expect(queue.addJob).not.toHaveBeenCalled();
     } finally {
       clock.mockRestore();
       process.env = oldEnvironment;
       await Promise.all(servers.map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+      memberKms.destroy();
+      memberVault.clear();
     }
   });
 
