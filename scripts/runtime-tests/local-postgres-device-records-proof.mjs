@@ -1,11 +1,15 @@
-// Flow contract: concurrent writers preserve both updates in PostgreSQL, a failed batch rolls back, and a fresh process reads both the protected records and their index.
+// Flow contract: PostgreSQL serializes writes and equipment reservations; a fresh process reads committed records and can complete an authorized handover.
 import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
 import pg from 'pg';
+import { CompactEncrypt, compactDecrypt } from 'jose';
 import { buildExampleConfidentialStorageDoc } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { EquipmentAssignmentDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceAssociationPostgresRecords } from '../../build/adapters/patient-device-association-records.js';
 import { PostgresVaultRepository } from '../../build/database/repositories/postgres/postgres.vault.repository.js';
 import { ensurePostgresVaultSchema } from '../../build/database/repositories/postgres/postgres.schema.js';
+import { createEquipmentAssignmentVault, equipmentAssignmentReservationSection } from '../../build/services/PatientDeviceAssociationVault.js';
 
 const [action, fixtureId] = process.argv.slice(2);
 assert.ok(['write', 'read'].includes(action) && /^[a-f0-9]{32}$/u.test(fixtureId ?? ''), 'Select write or read and a unique 32-hex fixture identifier.');
@@ -24,6 +28,35 @@ const peer = new pg.Pool(poolOptions);
 const openRecords = pool => createPatientDeviceAssociationPostgresRecords(new PostgresVaultRepository(pool, schema, schema), schema);
 const records = openRecords(primary);
 const concurrent = openRecords(peer);
+const openReservations = pool => createPatientDeviceAssociationPostgresRecords(
+  new PostgresVaultRepository(pool, schema, schema), schema, equipmentAssignmentReservationSection,
+);
+// The probe derives an isolated test key so both invocations can decrypt the same rows.
+const fixtureKey = createHash('sha256').update(schema).digest();
+const equipmentKms = {
+  async getHmacBase64Url(value, scope) {
+    return createHmac('sha256', fixtureKey).update(JSON.stringify([scope, value])).digest('base64url');
+  },
+  async protectConfidentialData({ content, ...row }) {
+    const compact = await new CompactEncrypt(Buffer.from(JSON.stringify(content)))
+      .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' }).encrypt(fixtureKey);
+    const [header, encryptedKey, iv, ciphertext, tag] = compact.split('.');
+    return { ...row, jwe: { protected: header, encrypted_key: encryptedKey, iv, ciphertext, tag } };
+  },
+  async unprotectConfidentialData(row) {
+    const { protected: header, encrypted_key: encryptedKey, iv, ciphertext, tag } = row.jwe;
+    const { plaintext } = await compactDecrypt([header, encryptedKey, iv, ciphertext, tag].join('.'), fixtureKey);
+    return JSON.parse(Buffer.from(plaintext).toString('utf8'));
+  },
+};
+const equipmentVault = pool => createEquipmentAssignmentVault(openReservations(pool), { vaultId: schema, kms: equipmentKms });
+const humanIndex = new EquipmentAssignmentDirectory(equipmentVault(primary));
+const animalIndex = new EquipmentAssignmentDirectory(equipmentVault(peer));
+const equipmentReference = 'urn:uuid:' + example.wearableUuid;
+const assignments = [
+  { indexDid: example.subjectCardProviders.humanIndexDid, associationId: example.resourceUuid },
+  { indexDid: example.subjectCardProviders.animalIndexDid, associationId: example.organizationScopedResources.scheduleUuid },
+];
 const indexed = { attributes: buildExampleConfidentialStorageDoc().indexed.attributes.filter(attribute => !attribute.unique) };
 const device = buildExampleConfidentialStorageDoc({ indexed });
 const withdrawal = buildExampleConfidentialStorageDoc({ indexed, id: example.resourceUuid });
@@ -46,6 +79,12 @@ try {
       await transaction.commit([{ ...current, sequence: 3 }, rolledBack]);
       throw abort;
     }), error => error === abort);
+    const reservations = await Promise.allSettled([
+      humanIndex.reserve(equipmentReference, assignments[0]),
+      animalIndex.reserve(equipmentReference, assignments[1]),
+    ]);
+    assert.deepEqual(reservations.map(result => result.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(reservations.find(result => result.status === 'rejected').reason.code, 'conflict');
   }
 
   assert.deepEqual(await concurrent.read(device.id), { ...device, sequence: 2 });
@@ -56,7 +95,19 @@ try {
   const [second] = await concurrent.find(attribute, { limit: 1, after: first.id });
   assert.deepEqual(new Set([first.id, second.id]), new Set([device.id, withdrawal.id]));
   assert.deepEqual(await concurrent.find(attribute, { limit: 1, after: second.id }), []);
-  console.log(JSON.stringify({ action, sequence: 2, records: 2, rolledBack: true }));
+  const [winningIndex] = await equipmentVault(peer).read(equipmentReference);
+  assert.ok(assignments.some(assignment => assignment.indexDid === winningIndex.indexDid
+    && assignment.associationId === winningIndex.associationId));
+  assert.equal(await humanIndex.isReserved(equipmentReference), true);
+  if (action === 'read') {
+    const otherIndex = assignments.find(assignment => assignment.indexDid !== winningIndex.indexDid);
+    await assert.rejects(animalIndex.reserve(equipmentReference, otherIndex), { code: 'conflict' });
+    await humanIndex.release(equipmentReference, winningIndex);
+    await animalIndex.reserve(equipmentReference, otherIndex);
+    await humanIndex.release(equipmentReference, winningIndex);
+    assert.deepEqual(await equipmentVault(peer).read(equipmentReference), [{ ...winningIndex, released: true }, otherIndex]);
+  }
+  console.log(JSON.stringify({ action, sequence: 2, records: 2, rolledBack: true, equipmentReservation: action === 'read' ? 'handed-over' : 'committed' }));
 } finally {
   if (action === 'read') await primary.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
   await Promise.all([primary.end(), peer.end()]);

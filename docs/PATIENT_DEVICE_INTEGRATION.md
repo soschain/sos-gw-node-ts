@@ -24,6 +24,8 @@ In a federated assignment, Professional must resolve the selected card’s provi
 
 The equipment home host must coordinate the active assignment across patient index hosts. It needs a protected reference to the current assignment and its index. The patient index holds the clinical assignment and any readings it receives. A repeated request must preserve one assignment, and a second index must be unable to activate the same device while the first assignment remains open.
 
+The equipment reservation store serializes requests for each physical device. It records the patient index DID and the assignment ID, with a released record retained to reject a delayed repeat. Patient identity and observations stay at the index. For the federated flow, the patient index must obtain a reservation before opening the assignment. It must persist closure before requesting release. An interrupted operation must resume against the same assignment ID. A timeout alone cannot make the device available to another index.
+
 The current registered Professional device client limits the index to the enrollment host. A single-host test covers the assignment lifecycle within that boundary. Federated acceptance requires a separate organization host and separate human and animal index hosts, with a qualified professional able to assign and remove owned equipment at each applicable index. It must also prove patient-bound emergency reads and denials for the wrong patient, an untrusted provider, a revoked professional registration and competing assignments for one device. The patient records must stay on their respective index hosts.
 
 ## Accessing measurements held by Laika

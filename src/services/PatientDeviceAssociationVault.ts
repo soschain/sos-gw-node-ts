@@ -2,9 +2,16 @@ import { DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims';
 import type { ConfidentialStorageDoc, IndexedAttribute } from 'sos-data-utils-ts/confidential-storage';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
-import type { PatientDeviceAssociation, PatientDeviceAssociationStore } from 'sos-sdk-core-ts/patient-device-association-directory';
+import {
+  isPatientDeviceAssociationId,
+  type EquipmentAssignmentRecord,
+  type EquipmentAssignmentStore,
+  type PatientDeviceAssociation,
+  type PatientDeviceAssociationStore,
+} from 'sos-sdk-core-ts/patient-device-association-directory';
 
 export const patientDeviceAssociationSection = 'patient-device-associations';
+export const equipmentAssignmentReservationSection = 'equipment-assignment-reservations';
 
 export interface PatientDeviceRecordsTransaction {
   read(id: string): Promise<ConfidentialStorageDoc | undefined>;
@@ -25,6 +32,57 @@ type Options = Readonly<{
   vaultId: string;
   kms: Pick<IKmsService, 'getHmacBase64Url' | 'protectConfidentialData' | 'unprotectConfidentialData' | 'protectAttributesNameAndValue'>;
 }>;
+
+/** Protect the owner-side routing reservation independently of clinical records in the patient index. */
+export function createEquipmentAssignmentVault(
+  records: Pick<PatientDeviceAssociationRecords, 'read' | 'transact'>,
+  { vaultId, kms }: Options,
+): EquipmentAssignmentStore {
+  const key = (reference: string) => kms.getHmacBase64Url(JSON.stringify([equipmentAssignmentReservationSection, reference]), vaultId);
+
+  async function read(record: ConfidentialStorageDoc | undefined, id: string): Promise<readonly EquipmentAssignmentRecord[]> {
+    if (!record) return [];
+    if (record.id !== id || record.status !== EntityLifecycleStatus.Active || !record.jwe || record.content !== undefined) {
+      throw new Error('Invalid protected equipment reservation.');
+    }
+    const { reservations } = await kms.unprotectConfidentialData<{ reservations: unknown }>(record, vaultId);
+    if (!Array.isArray(reservations) || !reservations.length
+      || reservations.some((item, index) => !item || typeof item !== 'object'
+        || !isPatientDeviceAssociationId(item.associationId) || typeof item.indexDid !== 'string'
+        || !/^did:web:[^\s/?#*]{1,1015}$/u.test(item.indexDid)
+        || (item.released !== true && (item.released !== undefined || index !== reservations.length - 1))
+        || Object.keys(item).length !== (item.released === true ? 3 : 2))
+      || new Set(reservations.map(item => item.associationId)).size !== reservations.length) {
+      throw new Error('Invalid protected equipment reservation history.');
+    }
+    return reservations;
+  }
+
+  return {
+    async read(reference) {
+      const id = await key(reference);
+      return read(await records.read(id), id);
+    },
+    async transact(reference, update) {
+      const id = await key(reference);
+      await records.transact(id, async (current, write) => {
+        const previous = await read(current, id);
+        const reservations = update(previous);
+        if (reservations === previous) return;
+        const protectedRecord = await kms.protectConfidentialData({
+          id,
+          status: EntityLifecycleStatus.Active,
+          sequence: (current?.sequence ?? -1) + 1,
+          content: { reservations },
+        }, vaultId);
+        if (!protectedRecord.jwe || protectedRecord.content !== undefined) {
+          throw new Error('The equipment reservation could not be protected.');
+        }
+        await write(protectedRecord);
+      });
+    },
+  };
+}
 
 /** Protect association history under the device provider's logical vault identity. */
 export function createPatientDeviceAssociationVault(
