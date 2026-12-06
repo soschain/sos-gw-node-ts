@@ -88,7 +88,21 @@ The file contains `rootCatalogUrl` and one participant per role (`human-index`, 
 
 The check follows the Root CA catalogue’s `dcat:dataset` entries for each jurisdiction and sector. Each scope dataset advertises its ICA member discovery endpoints in `dcat:service` using `dcat:endpointURL`. The check finds which advertised ICA lists the expected tenant and verifies the DID document directly at the canonical Gateway URL. It accepts the Gateway’s `/.well-known/did.json` compatibility URL as a published member source. Existing manifests can retain `tenantDidUrl` to pin the published source to one of those URLs. If more than one ICA lists a tenant in that scope, set the optional `memberDiscoveryUrl` to the expected published ICA endpoint. The output records the ICA endpoint, Gateway origin and resolved DID document URL for each tenant.
 
-Set `manufacturerOfferings` to the public Product and Service IDs you expect the manufacturer to publish. The check opens the verified manufacturer's tenant DCAT catalogue, confirms that it advertises its own offering endpoint, then verifies each requested entry's type, ID, publisher and sector. Replace the fixture IDs in the example with published IDs. You can omit this field to run the four-tenant discovery check alone. Product-version compatibility, observation filters and access to measurements still require their own acceptance checks.
+Set `manufacturerOfferings` to the public Product and Service IDs you expect the manufacturer to publish. The check opens the verified manufacturer's tenant DCAT catalogue, confirms that it advertises its own offering endpoint, then verifies each requested entry's type, ID, publisher and sector. Replace the fixture IDs in the example with published IDs. You can omit this field to run the four-tenant discovery check alone.
+
+To check what a specific version measures, publish the [FHIR R4 capability description](examples/monitoring-capabilities.fhir.json) on the verified manufacturer's Gateway origin and put that HTTPS address in the public Service's `url`. Use one description per model and version, with one `DeviceDefinition` and the corresponding coded `ObservationDefinition` resources. Add the expected fields to that Service in the topology. The command reports the verified URL, model, version and codes. The portal still needs to use the discovered definitions to populate the filters. Reading measurements remains subject to the provider's access checks. [HL7 DeviceDefinition](https://hl7.org/fhir/R4/devicedefinition-definitions.html) · [HL7 ObservationDefinition](https://hl7.org/fhir/R4/observationdefinition-definitions.html)
+
+```json
+{
+  "id": "fixture-monitoring",
+  "type": "Service",
+  "capabilities": {
+    "modelNumber": "fixture-monitor",
+    "version": "2.0",
+    "observationCodes": ["http://loinc.org|8310-5", "http://loinc.org|8867-4"]
+  }
+}
+```
 
 The Root CA static publisher advertises the scope dataset link. The deployed Spain health-care catalogue currently returns HTTP 404 at that link. For each supported jurisdiction and sector, the Root CA deployment must serve a dataset with the member discovery endpoint of every active ICA in that scope. The command names the affected scope if the dataset is unreachable or contains no ICA endpoints. It checks published routes and their agreement. Certificate chain and revocation, patient association, manufacturer authorization, and hosted browser acceptance are separate checks in the federation profile. [Published Root CA catalogue](https://ca.unid.online/.well-known/dcat3/catalog.json)
 

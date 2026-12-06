@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Verify a manufacturer service's published FHIR model, version and observation codes in the optional four-host discovery check.
 - Include authorized active devices with declared observation codes in monitoring source discovery before their first reading.
 - Check signed monitoring collections against the specific observation codes configured for the registered device before importing any readings.
 - Verify expected manufacturer products and services from the opt-in four-host discovery command through the tenant's public catalogue.

@@ -3,11 +3,15 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildAuthorityDidWeb } from 'antifraud-data-utils-ts/organization-identity';
 import { publicOfferingResourceKey, readPublicOfferingCatalog } from 'antifraud-data-utils-ts/public-offering-catalog';
+import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
 import { buildGatewayDataspaceCatalogArtifactPath, buildGatewayDataspaceOfferingCatalogPath } from 'sos-data-utils-ts/gateway-dataspace-routing';
 import { createHostedDidWeb } from 'sos-data-utils-ts/hosted-did';
 
 const roles = ['human-index', 'animal-index', 'clinic', 'manufacturer'];
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+const observationCode = /^[^|\s]+\|[^|\s]+(?: [^|\s]+)*$/u;
+const hasText = value => typeof value === 'string' && Boolean(value.trim());
 
 function publicUrl(value, label) {
   if (typeof value !== 'string' || !URL.canParse(value)) throw new Error(`${label} requires an absolute URL.`);
@@ -35,6 +39,42 @@ function resolveParticipantTenant({ role, tenantDid, tenantDidUrl, jurisdiction,
   return { canonical, publishedUrls: configured ? [configured.href] : aliases, tenantId };
 }
 
+async function verifyMonitoringCapabilities(canonical, service, expected, get) {
+  const label = `Manufacturer Service ${service.id}`;
+  const url = publicUrl(service.url, `${label} capability description`);
+  if (url.origin !== canonical.origin) throw new Error(`${label} must publish its capability description on the verified Gateway origin.`);
+  const bundle = await get(url);
+  const resources = Array.isArray(bundle?.entry) ? bundle.entry.map(entry => entry?.resource) : [];
+  if (bundle?.resourceType !== ResourceTypesFhirR4.Bundle || bundle.type !== BundleTypes.collection || !resources.length
+    || resources.some(resource => !['DeviceDefinition', 'ObservationDefinition'].includes(resource?.resourceType))) {
+    throw new Error(`${label} requires a FHIR R4 collection of device and observation definitions.`);
+  }
+  const devices = resources.filter(resource => resource.resourceType === 'DeviceDefinition');
+  const [device] = devices;
+  if (devices.length !== 1 || device.modelNumber !== expected.modelNumber
+    || !Array.isArray(device.version) || device.version.length !== 1 || device.version[0] !== expected.version) {
+    throw new Error(`${label} does not describe the expected model and version.`);
+  }
+  const codes = new Set();
+  for (const resource of resources.filter(resource => resource.resourceType === 'ObservationDefinition')) {
+    if (!Array.isArray(resource.code?.coding) || !resource.code.coding.length) {
+      throw new Error(`${label} must publish coded observation definitions.`);
+    }
+    for (const coding of resource.code.coding) {
+      const { system, code } = coding ?? {};
+      const token = `${system}|${code}`;
+      if (!hasText(system) || !hasText(code) || !observationCode.test(token)) {
+        throw new Error(`${label} must publish observation codes in system|code form.`);
+      }
+      codes.add(token);
+    }
+  }
+  if (codes.size !== expected.observationCodes.length || expected.observationCodes.some(code => !codes.has(code))) {
+    throw new Error(`${label} did not publish the expected observation codes.`);
+  }
+  return { url: url.href, modelNumber: device.modelNumber, version: device.version[0], observationCodes: [...codes] };
+}
+
 async function verifyManufacturerOfferings(route, expected, get) {
   const { tenantId, tenantDid, jurisdiction, sector, canonical } = route;
   const tenantRoute = { tenantId, jurisdiction, sector, version: 'v1' };
@@ -46,14 +86,18 @@ async function verifyManufacturerOfferings(route, expected, get) {
     throw new Error('The manufacturer tenant did not advertise its own offering catalogue.');
   }
   const offerings = readPublicOfferingCatalog(await get(offeringUrl));
-  const published = new Set(offerings.filter(item => item.publisher.id === tenantDid && item.sector === sector)
-    .map(publicOfferingResourceKey));
-  for (const { id, type } of expected) {
-    if (!published.has(publicOfferingResourceKey({ id, type }))) {
+  const published = new Map(offerings.filter(item => item.publisher.id === tenantDid && item.sector === sector)
+    .map(item => [publicOfferingResourceKey(item), item]));
+  const entries = [];
+  for (const { id, type, capabilities } of expected) {
+    const offering = published.get(publicOfferingResourceKey({ id, type }));
+    if (!offering) {
       throw new Error(`The manufacturer tenant has no published ${type} with ID ${id} in ${jurisdiction}/${sector}.`);
     }
+    const verified = capabilities && await verifyMonitoringCapabilities(canonical, offering, capabilities, get);
+    entries.push({ id, type, ...(verified && { capabilities: verified }) });
   }
-  return { url: offeringUrl.href, entries: expected.map(({ id, type }) => ({ id, type })) };
+  return { url: offeringUrl.href, entries };
 }
 
 export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch) {
@@ -68,6 +112,15 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
       || (offering.type !== 'Product' && offering.type !== 'Service'))
     || new Set(manufacturerOfferings.map(publicOfferingResourceKey)).size !== manufacturerOfferings.length)) {
     throw new Error('manufacturerOfferings requires distinct Product or Service identifiers.');
+  }
+  for (const { type, capabilities } of manufacturerOfferings ?? []) {
+    if (capabilities === undefined) continue;
+    const codes = capabilities?.observationCodes;
+    if (type !== 'Service' || !hasText(capabilities?.modelNumber) || !hasText(capabilities?.version)
+      || !Array.isArray(codes) || !codes.length || !codes.every(code => typeof code === 'string' && observationCode.test(code))
+      || new Set(codes).size !== codes.length) {
+      throw new Error('Manufacturer capabilities require a Service, a model number, one version and distinct observation codes.');
+    }
   }
   const routes = participants.map(participant => {
     const { role, tenantDid, jurisdiction, sector } = participant;
@@ -90,7 +143,7 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
     const address = url.href;
     if (!fetched.has(address)) fetched.set(address, (async () => {
       const response = await fetchImpl(url, {
-        headers: { accept: 'application/json, application/did+json, application/ld+json' },
+        headers: { accept: 'application/json, application/did+json, application/ld+json, application/fhir+json' },
         redirect: 'error', signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) throw new Error(`Discovery returned HTTP ${response.status} at ${address}.`);

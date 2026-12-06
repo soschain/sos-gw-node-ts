@@ -1,0 +1,31 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "DeviceDefinition",
+        "modelNumber": "fixture-monitor",
+        "version": ["2.0"]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "ObservationDefinition",
+        "code": {
+          "coding": [{ "system": "http://loinc.org", "code": "8310-5", "display": "Body temperature" }]
+        },
+        "permittedDataType": ["Quantity"]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "ObservationDefinition",
+        "code": {
+          "coding": [{ "system": "http://loinc.org", "code": "8867-4", "display": "Heart rate" }]
+        },
+        "permittedDataType": ["Quantity"]
+      }
+    }
+  ]
+}

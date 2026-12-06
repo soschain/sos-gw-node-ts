@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { VitalSignCode } from 'fhir-data-utils-ts/vital-sign-observations';
 import { buildGatewayDataspaceCatalogArtifactPath, buildGatewayDataspaceOfferingCatalogPath } from 'sos-data-utils-ts/gateway-dataspace-routing';
 import { runFederatedMonitoringDiscovery } from '../check-federated-monitoring-discovery.mjs';
 
@@ -92,6 +93,34 @@ test('discovers expected products and services through the verified manufacturer
 
   network.replies.set(catalogUrl, { 'dcat:service': [{ ...service, 'dcat:endpointURL': offeringUrl.replace('manufacturer.example', 'other.example') }] });
   await assert.rejects(runFederatedMonitoringDiscovery(topology, network.fetch), /manufacturer.*offering catalogue/);
+  assert.ok(!network.requested.some(url => url.includes('other.example')));
+});
+
+test('verifies the published observation capabilities for one product version', async () => {
+  const network = fixture();
+  const manufacturer = participants.find(({ role }) => role === 'manufacturer');
+  const descriptor = { modelNumber: 'fixture-monitor', version: '2.0', observationCodes: [VitalSignCode.temperature, VitalSignCode.heartRate] };
+  const service = { id: 'fixture-monitoring', type: 'Service' };
+  const { offeringUrl, offerings } = seedManufacturer(network.replies, manufacturer, [service]);
+  const descriptionUrl = new URL('/monitoring/version-2.json', manufacturer.tenantDidUrl).href;
+  offerings[0].url = descriptionUrl;
+  const bundle = JSON.parse(await readFile(new URL('../../docs/examples/monitoring-capabilities.fhir.json', import.meta.url), 'utf8'));
+  const { entry: entries } = bundle;
+  network.replies.set(descriptionUrl, bundle);
+  const topology = { rootCatalogUrl: root, participants, manufacturerOfferings: [{ ...service, capabilities: descriptor }] };
+  const results = await runFederatedMonitoringDiscovery(topology, network.fetch);
+  assert.deepEqual(results.find(({ role }) => role === 'manufacturer').publishedOfferings.entries,
+    [{ ...service, capabilities: { ...descriptor, url: descriptionUrl } }]);
+  assert.ok(network.requested.indexOf(offeringUrl) < network.requested.indexOf(descriptionUrl));
+
+  network.replies.set(descriptionUrl, { ...bundle, entry: [
+    { resource: { ...entries[0].resource, version: ['1.0'] } }, ...entries.slice(1),
+  ] });
+  await assert.rejects(runFederatedMonitoringDiscovery(topology, network.fetch), /fixture-monitoring.*model.*version/);
+  network.replies.set(descriptionUrl, { ...bundle, entry: entries.slice(0, 2) });
+  await assert.rejects(runFederatedMonitoringDiscovery(topology, network.fetch), /fixture-monitoring.*observation codes/);
+  offerings[0].url = descriptionUrl.replace('manufacturer.example', 'other.example');
+  await assert.rejects(runFederatedMonitoringDiscovery(topology, network.fetch), /fixture-monitoring.*origin/);
   assert.ok(!network.requested.some(url => url.includes('other.example')));
 });
 
