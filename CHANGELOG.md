@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Match phone- and email-addressed patient device grants to the verified professional’s registered contact identifier during SMART issuance and current consent checks.
+
 - Revalidate professional device-reading SMART grants against the current observation consent for the selected patient and device.
 
 - Run the local image proof against the explicitly selected Fabric tools container for an isolated ledger.

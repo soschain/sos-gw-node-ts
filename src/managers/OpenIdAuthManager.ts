@@ -75,6 +75,8 @@ import { normalizePublicAliasList } from 'antifraud-data-utils-ts/public-aliases
 import { getAuthenticatedJobActorIdentifiers } from '../utils/authenticated-job-actor';
 import { normalizeIndexedEmail, normalizeIndexedPhone } from '../utils/indexed-contact';
 import { buildStableActorIdentifier } from 'antifraud-data-utils-ts/organization-identity';
+import { parseConsentActorToken } from 'sos-data-utils-ts/consent-coverage';
+import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 
 type TokenRequestBody = {
   client_id?: string;
@@ -106,6 +108,24 @@ type ParsedPermission = {
   operations: string[];
   filters: Record<string, string[]>;
 };
+
+const medicalDevicesSection = normalizeCodeSystemAndValue(HealthcareCoreSections.MedicalDevices.attributeValue);
+
+function patientDeviceProfessionalContact(
+  actorDid: string,
+  acr: string | undefined,
+  permissions: readonly ParsedPermission[],
+): string | undefined {
+  if (acr !== professionalAssurance) return undefined;
+  const isDeviceRoot = ({ resourceType, filters }: ParsedPermission) =>
+    resourceType === ResourceTypesFhirR4.Composition
+    && filters.section?.length === 1 && filters.section[0] === medicalDevicesSection
+    && Object.keys(filters).length === 1;
+  if (!permissions.some(isDeviceRoot) || !permissions.every(permission => isDeviceRoot(permission)
+    || (permission.resourceType === ResourceTypesFhirR4.Observation
+      && permission.filters.device?.length === 1 && Object.keys(permission.filters).length === 1))) return undefined;
+  return parseProfessionalDidIdentity(actorDid)?.stableActorIdentifier;
+}
 
 export class OpenIdAuthManager implements IJobProcessor {
   private readonly assertionReplay: IReplayProtectionStore;
@@ -354,7 +374,10 @@ export class OpenIdAuthManager implements IJobProcessor {
     const activeRules = (rules || []).filter((rule) => this.isRuleTimeActive(rule));
     let grantedScope = scope;
     const requestedScopeTokens = scope.split(/\s+/).map((value) => value.trim()).filter(Boolean);
-    const compositionReadOnlyRequest = requestedScopeTokens.length > 0
+    const deviceProfessionalContact = accessProof.mode === 'vp_token'
+      ? patientDeviceProfessionalContact(actor.sub, accessProof.acr, requestedPermissions)
+      : undefined;
+    const compositionReadOnlyRequest = !deviceProfessionalContact && requestedScopeTokens.length > 0
       && requestedScopeTokens.every((value) =>
         /^organization\/Composition\.(?:r|rs)\?/i.test(value));
     const sharedProjection = compositionReadOnlyRequest
@@ -433,6 +456,7 @@ export class OpenIdAuthManager implements IJobProcessor {
           requestedPermissions,
           jurisdiction: job.jurisdiction,
           actorSubjectAliases,
+          deviceProfessionalContact,
         });
 
     let breakGlassAuthorization: BreakGlassAuthorization | undefined;
@@ -617,10 +641,11 @@ export class OpenIdAuthManager implements IJobProcessor {
     const rules = await this.vaultRepository.getContainersInSection<any>(vaultId, getIndividualSectionId(subject, 'rules'));
     const activeRules = rules.filter(rule => getClaimValue(rule, ClaimConsent.status) === ConsentStatuses.Active && this.isRuleTimeActive(rule));
     const requestedPermissions = this.parseRequestedScopePermissions(request.tokenScope);
-    const professionalActionScope = identity?.acr === professionalAssurance
+    const deviceProfessionalContact = patientDeviceProfessionalContact(request.tokenSubject, identity?.acr, requestedPermissions);
+    const professionalActionScope = Boolean(deviceProfessionalContact) || (identity?.acr === professionalAssurance
       && requestedPermissions.some(permission =>
         (permission.resourceType === ResourceTypesFhirR4.Observation && permission.filters.device?.length)
-        || permission.operations.some(operation => ['c', 'u', 'd'].includes(operation)));
+        || permission.operations.some(operation => ['c', 'u', 'd'].includes(operation))));
     const jurisdiction = request.tokenIssuer.split(':').find(value => value.startsWith('cds-'))?.slice(4) || '';
     if (identity && !professionalActionScope) {
       const projection = deriveGrantedSmartScopes(activeRules as ConsentRule[], { requestedScopes: request.tokenScope,
@@ -644,6 +669,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       requestedPermissions,
       jurisdiction,
       actorSubjectAliases: new Set([actor.sub, ...(identity?.sameAs ?? [])]),
+      deviceProfessionalContact,
     });
     const ids = new Set(evaluation.applicableRules.map(rule => String(getClaimValue(rule, ClaimConsent.identifier) || '')).filter(Boolean));
     if (!evaluation.allowed || !request.consentIdentifiers.every(id => ids.has(id))) throw new ManagerError('Current consent does not authorize this request.', IssueType.Forbidden);
@@ -1565,6 +1591,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     requestedPermissions: ParsedPermission[];
     jurisdiction: string;
     actorSubjectAliases?: ReadonlySet<string>;
+    deviceProfessionalContact?: string;
   }): {
     allowed: boolean;
     missingSections: string[];
@@ -1603,6 +1630,7 @@ export class OpenIdAuthManager implements IJobProcessor {
             actorEmail,
             normalizedJurisdiction,
             input.actorSubjectAliases,
+            input.deviceProfessionalContact,
           );
           if (!match) return undefined;
           return {
@@ -1789,6 +1817,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     actorEmail: string | undefined,
     jurisdiction: string,
     actorSubjectAliases?: ReadonlySet<string>,
+    deviceProfessionalContact?: string,
   ): 'direct' | 'organization' | 'jurisdiction' | undefined {
     const ruleActor = String(getClaimValue<string>(rule, 'Consent.actor-identifier') || '').trim();
     if (!ruleActor) return undefined;
@@ -1796,6 +1825,16 @@ export class OpenIdAuthManager implements IJobProcessor {
     if (actorEmail && ruleActor.toLowerCase() === actorEmail) return 'direct';
     if (ruleActor === actor.sub) return 'direct';
     if (actorSubjectAliases?.has(ruleActor)) return 'direct';
+    if (deviceProfessionalContact) {
+      const target = parseConsentActorToken(ruleActor);
+      if (target?.kind === 'phone' || target?.kind === 'email') {
+        try {
+          if (buildStableActorIdentifier({ contactKind: target.kind, contact: ruleActor }) === deviceProfessionalContact) return 'direct';
+        } catch {
+          // An invalid stored contact does not match the registered professional.
+        }
+      }
+    }
 
     if (ruleActor.startsWith('did:web:')) {
       // Descendant DIDs name distinct actors or services, not the organization itself.
