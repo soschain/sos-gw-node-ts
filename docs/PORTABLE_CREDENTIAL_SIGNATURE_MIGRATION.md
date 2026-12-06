@@ -95,6 +95,68 @@ three-part card uses `PQC1/3:` through `PQC3/3:`. These prefixes define an
 application profile inspired by numbered SHC chunks. The COSE structure and
 ML-DSA signature use RFC 9052 and RFC 9964. [EU HCERT transport](https://github.com/ehn-dcc-development/eu-dcc-hcert-spec/blob/main/hcert_spec.md#42-barcode) · [Base45](https://www.rfc-editor.org/rfc/rfc9285.html) · [COSE](https://www.rfc-editor.org/rfc/rfc9052.html) · [ML-DSA](https://www.rfc-editor.org/rfc/rfc9964.html)
 
+### Physical width at 300 dpi
+
+A V29 symbol has 133 modules per side. The four-module quiet zone adds
+eight, for 141 modules across. At exactly 0.400 mm per module the result
+is 56.40 mm with the quiet zone. A 300 dpi printer needs five whole dots
+per module to meet a minimum of 0.400 mm, which gives 0.4233 mm per module
+and a V29 width of 59.69 mm. With 0.5 mm of alignment margin per side,
+the usable print width for V29 must be at least 60.69 mm.
+
+| Version | Width with quiet zone at 5 dots and 300 dpi | Required usable width with alignment margins |
+| --- | --- | --- |
+| V27 | 56.30 mm | 57.30 mm |
+| V28 | 58.00 mm | 59.00 mm |
+| V29 | 59.69 mm | 60.69 mm |
+
+Error correction changes capacity at the same QR version. The widths above
+apply to both L and M. [DENSO WAVE module counts](https://www.qrcode.com/en/about/versionPage/versionPage21_30.html) · [Printer dot sizing](https://www.qrcode.com/en/howto/cell.html)
+
+### JSON:API documents with flat attributes
+
+The JSON:API specimens use a `credentialSubject.data` array. Each object
+has a contextual `type`, a document-local `id` and flat claims in
+`attributes`. The vaccination documents contain Patient `resource:0`,
+Organization `resource:1` and Immunization `resource:2`. The immunization
+keeps the patient and performer references, administration date, status,
+lot and coded vaccine. The synthetic animal identity keeps both name
+scripts, the common name, year, microchip, species, breed, coat and eye
+colour, weight, and the related person's DID.
+
+Reverse-DNS vaccine aliases belong to this profile. The rabies example
+expands `no.whocc.atcvet` to `http://www.whocc.no/atcvet`. The tetanus
+example expands `org.hl7.fhir.sid.cvx` to `http://hl7.org/fhir/sid/cvx`
+and uses code 113 for adult Td. [JSON:API attributes](https://jsonapi.org/format/#document-resource-object-attributes) · [CDC CVX code table](https://www2.cdc.gov/vaccines/iis/iisstandards/vaccines.asp?rpt=cvx)
+
+| Synthetic document | Minified JSON | zlib of JSON alone | Verified on 60 mm L | Verified on 58 mm M | Verified on 55 mm M |
+| --- | ---: | ---: | --- | --- | --- |
+| Animal identity | 665 B | 369 B | 2 × V28-L | 3 × V26-M | 4 × V22-M |
+| Rabies vaccination | 566 B | 284 B | 2 × V28-L | 3 × V25-M | 3 × V25-M |
+| Td vaccination | 566 B | 273 B | 2 × V27-L | 3 × V25-M | 3 × V25-M |
+
+The encoder signs the original JSON in COSE and then compresses the
+complete envelope. The zlib-of-JSON column measures the document alone
+for comparison. It excludes the signature and COSE overhead. The label
+budget is applied to the final Base45 characters and prefixes. Two
+V27-L symbols hold at most 2,833 bytes of zlib-compressed COSE with the
+two seven-character prefixes. Two V28-L symbols hold 2,954 bytes
+under the same framing. In 48
+local signing trials per specimen with 16-byte key identifiers, all
+three fitted into two symbols on 60 mm L. On 58 mm L, the animal identity
+required three parts in every trial. Rabies and Td fitted in two in 27
+and 47 trials respectively. Recompute the part count for each issuance.
+
+Reproduce each specimen using the JSON:API option in the PDF demo.
+
+```bash
+node scripts/demo-cose-base45-card.mjs <built-codec> issue test-results/pqc-jsonapi L 60 jsonapi animal-identity
+node scripts/demo-cose-base45-card.mjs <built-codec> issue test-results/pqc-jsonapi L 60 jsonapi rabies
+node scripts/demo-cose-base45-card.mjs <built-codec> issue test-results/pqc-jsonapi L 60 jsonapi tetanus
+```
+
+### Earlier FHIR representations using the same transport
+
 The synthetic veterinary example signs 547 JSON bytes containing a FHIR R4
 Bundle with a Patient DID, vaccination code, date, status and lot. The
 encoder chooses the part count from the actual Base45 length. The test
