@@ -140,5 +140,9 @@ it('revalidates the exact patient and device observation permission separately f
     verify.mockResolvedValueOnce({ ...verified, scope });
     await expect(authorize(reading)).resolves.toBeUndefined();
   }
+  for (const emergencyClaims of [{ emergency: true }, { break_glass_incident_id: example.resourceUuid }]) {
+    verify.mockResolvedValueOnce({ ...verified, scope: readScope, ...emergencyClaims });
+    await expect(authorize(reading)).resolves.toBeUndefined();
+  }
   expect(verifyProfessional).toHaveBeenCalledTimes(2);
 });
