@@ -1,17 +1,36 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildAuthorityDidWeb } from 'antifraud-data-utils-ts/organization-identity';
+import { createHostedDidWeb } from 'sos-data-utils-ts/hosted-did';
 
 const roles = ['human-index', 'animal-index', 'clinic', 'manufacturer'];
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 function publicUrl(value, label) {
   if (typeof value !== 'string' || !URL.canParse(value)) throw new Error(`${label} requires an absolute URL.`);
   const url = new URL(value);
-  const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const loopback = url.protocol === 'http:' && loopbackHosts.has(url.hostname);
   if ((!loopback && url.protocol !== 'https:') || url.username || url.password || url.search || url.hash) {
     throw new Error(`${label} requires a public HTTPS or local loopback URL without credentials, query or fragment.`);
   }
   return url;
+}
+
+function resolveParticipantTenant({ role, tenantDid, tenantDidUrl, jurisdiction, sector }) {
+  const match = typeof tenantDid === 'string' && /^did:web:([^:]+):([A-Za-z0-9][A-Za-z0-9.-]*):cds-[^:]+:v1:[^:]+$/u.exec(tenantDid);
+  if (!match) throw new Error(`${role} requires a hosted v1 tenant DID.`);
+  const [, didAuthority, tenantId] = match;
+  const authority = publicUrl(`https://${decodeURIComponent(didAuthority)}`, `${role} tenant DID authority`);
+  const configured = tenantDidUrl === undefined ? undefined : publicUrl(tenantDidUrl, `${role} tenant DID URL`);
+  if (loopbackHosts.has(authority.hostname) && (!configured || configured.protocol === 'http:')) authority.protocol = 'http:';
+  const canonicalDid = createHostedDidWeb(buildAuthorityDidWeb({ authority: authority.origin }), tenantId, { jurisdiction, sector, version: 'v1' });
+  if (tenantDid !== canonicalDid) throw new Error(`${role} tenant DID does not match its host, jurisdiction and sector.`);
+  const path = `/${tenantId}/cds-${jurisdiction}/v1/${sector}`;
+  const canonical = new URL(`${path}/did.json`, authority);
+  const aliases = [canonical.href, new URL(`${path}/.well-known/did.json`, authority).href];
+  if (configured && !aliases.includes(configured.href)) throw new Error(`${role} tenant DID URL does not resolve its tenant DID.`);
+  return { canonical, publishedUrls: configured ? [configured.href] : aliases };
 }
 
 export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch) {
@@ -27,12 +46,12 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
       || !/^[a-z][a-z0-9-]+$/u.test(sector)) throw new Error(`${role} requires a tenant DID, jurisdiction and sector.`);
     return {
       ...participant,
-      tenant: publicUrl(participant.tenantDidUrl, `${role} tenant DID`),
+      ...resolveParticipantTenant(participant),
       pinnedIca: participant.memberDiscoveryUrl === undefined
         ? undefined : publicUrl(participant.memberDiscoveryUrl, `${role} ICA discovery`),
     };
   });
-  if (new Set(routes.map(({ tenant }) => tenant.origin)).size !== roles.length
+  if (new Set(routes.map(({ canonical }) => canonical.origin)).size !== roles.length
     || new Set(routes.map(({ tenantDid }) => tenantDid)).size !== roles.length) {
     throw new Error('Use four distinct Gateway origins and four distinct participant tenant DIDs.');
   }
@@ -54,7 +73,7 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
   const catalogue = await get(root);
   const datasets = Array.isArray(catalogue['dcat:dataset']) ? catalogue['dcat:dataset'] : [];
   const results = [];
-  for (const { role, jurisdiction, sector, tenantDid, tenant, pinnedIca } of routes) {
+  for (const { role, jurisdiction, sector, tenantDid, canonical, publishedUrls, pinnedIca } of routes) {
     const scope = `${jurisdiction}/${sector}`;
     const matches = datasets.filter(dataset => dataset?.spatial === jurisdiction && dataset.theme === sector);
     if (matches.length === 0) throw new Error(`Root CA must publish a catalogue dataset for ${scope}.`);
@@ -81,10 +100,10 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
     if (bindings.length > 1) throw new Error(`${role} is listed by more than one ICA in ${scope}. Pin the expected authority.`);
     const binding = bindings[0];
     if (!binding || binding.candidates.length !== 1 || binding.candidates[0].did?.document?.id !== tenantDid
-      || binding.candidates[0].did?.meta?.sourceUrl !== tenant.href || (await get(tenant)).id !== tenantDid) {
+      || !publishedUrls.includes(binding.candidates[0].did?.meta?.sourceUrl) || (await get(canonical)).id !== tenantDid) {
       throw new Error(`${role} does not have an exact ICA member binding to the configured Gateway DID document.`);
     }
-    results.push({ role, tenantDid, gatewayOrigin: tenant.origin, scope, icaOrigin: binding.ica.origin,
+    results.push({ role, tenantDid, tenantDidDocumentUrl: canonical.href, gatewayOrigin: canonical.origin, scope, icaOrigin: binding.ica.origin,
       memberDiscoveryUrl: binding.ica.href });
   }
   return results;

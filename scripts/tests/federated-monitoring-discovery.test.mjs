@@ -14,8 +14,8 @@ const participants = roles.map((role, i) => ({
   role,
   jurisdiction: i === 1 ? 'CA' : 'ES',
   sector: i === 1 ? 'animal-care' : 'health-care',
-  tenantDid: `did:web:${role}.example:tenant`,
-  tenantDidUrl: `https://${role}.example/tenant/did.json`,
+  tenantDid: `did:web:${role}.example:tenant:cds-${i === 1 ? 'CA:v1:animal-care' : 'ES:v1:health-care'}`,
+  tenantDidUrl: `https://${role}.example/tenant/cds-${i === 1 ? 'CA/v1/animal-care' : 'ES/v1/health-care'}/did.json`,
   memberDiscoveryUrl: `https://ica-${i === 1 ? 'ca' : 'es'}.example/ica/cds-${i === 1 ? 'CA/v1/animal-care' : 'ES/v1/health-care'}/network/members/_discover`,
 }));
 
@@ -82,9 +82,43 @@ test('discovers the ICA that lists each tenant when two ICAs serve the same scop
 
 test('rejects one Gateway reused for two participants before making requests', async () => {
   const network = fixture();
-  const duplicate = participants.map((participant, i) => i === 3 ? { ...participant, tenantDidUrl: participants[0].tenantDidUrl } : participant);
+  const duplicate = participants.map((participant, i) => i === 3 ? { ...participant,
+    tenantDid: participant.tenantDid.replace('manufacturer.example:tenant', 'human-index.example:other'),
+    tenantDidUrl: participant.tenantDidUrl.replace('manufacturer.example/tenant', 'human-index.example/other'),
+  } : participant);
   await assert.rejects(runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: duplicate }, network.fetch), /four distinct Gateway origins/);
   assert.deepEqual(network.requested, []);
+});
+
+test('resolves each tenant from its DID and refuses a substituted host or jurisdiction', async () => {
+  const network = fixture();
+  const topology = participants.map(({ tenantDidUrl, ...participant }) => participant);
+  const results = await runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: topology }, network.fetch);
+  assert.equal(results[0].gatewayOrigin, 'https://human-index.example');
+  assert.equal(results[0].tenantDidDocumentUrl, participants[0].tenantDidUrl);
+  const substituted = participants.map(participant => participant.role === 'manufacturer'
+    ? { ...participant, tenantDidUrl: participant.tenantDidUrl.replace('manufacturer.example', 'another.example') } : participant);
+  const wrongScope = participants.map(participant => participant.role === 'manufacturer'
+    ? { ...participant, jurisdiction: 'CA' } : participant);
+  for (const invalid of [substituted, wrongScope]) {
+    const check = fixture({ members: invalid });
+    await assert.rejects(runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: invalid }, check.fetch), /manufacturer.*DID/);
+    assert.deepEqual(check.requested, []);
+  }
+});
+
+test('accepts the published tenant compatibility URL and independently resolves the canonical DID', async () => {
+  const network = fixture();
+  const canonical = participants[0].tenantDidUrl;
+  const published = canonical.replace(/\/did\.json$/, '/.well-known/did.json');
+  const member = network.replies.get(participants[0].memberDiscoveryUrl).data[0];
+  member.did.meta.sourceUrl = published;
+  const topology = participants.map(participant => participant.role === 'human-index'
+    ? { ...participant, tenantDidUrl: published } : participant);
+  const results = await runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: topology }, network.fetch);
+  assert.equal(results[0].tenantDidDocumentUrl, canonical);
+  assert.ok(network.requested.includes(canonical));
+  assert.ok(!network.requested.includes(published));
 });
 
 test('rejects a missing Root CA scope and an ICA member reported at the wrong host', async () => {
@@ -118,14 +152,16 @@ test('runs the opt-in CLI against separate HTTP origins', async t => {
   const members = await Promise.all(participants.map(async participant => {
     const gateway = await openOrigin();
     const ica = participant.jurisdiction === 'ES' ? icaEs : icaCa;
-    return { ...participant, tenantDidUrl: `${gateway}${new URL(participant.tenantDidUrl).pathname}`,
+    const authority = new URL(gateway).host.replace(':', '%3A');
+    return { ...participant, tenantDid: participant.tenantDid.replace(`${participant.role}.example`, authority),
+      tenantDidUrl: `${gateway}${new URL(participant.tenantDidUrl).pathname}`,
       memberDiscoveryUrl: `${ica}${new URL(participant.memberDiscoveryUrl).pathname}` };
   }));
   ({ replies } = fixture({ catalogueUrl, members }));
   const directory = await mkdtemp(join('test-results', 'discovery-contract-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const manifest = join(directory, 'topology.json');
-  const topology = members.map(({ memberDiscoveryUrl, ...participant }) => participant);
+  const topology = members.map(({ memberDiscoveryUrl, tenantDidUrl, ...participant }) => participant);
   await writeFile(manifest, JSON.stringify({ rootCatalogUrl: catalogueUrl, participants: topology }));
   const { stdout } = await promisify(execFile)('npm', ['run', '--silent', 'test:multi-host:discovery', '--', manifest]);
   assert.deepEqual(JSON.parse(stdout).participants.map(({ role }) => role), roles);
