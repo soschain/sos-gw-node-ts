@@ -31,8 +31,8 @@ function canonicalPatientDid(issuer: string, id: string): string {
 
 /** Resolves an active patient at one provider. Only verified clinical callers can enable printed-card lookup. */
 export function createPatientDeviceAssociationSubjectResolver({ repository, kms, resolveProvider }: Options) {
-  return async ({ vaultId, subjectDid, licensedId, allowPrintedCard }: Readonly<{
-    vaultId: string; subjectDid: string; licensedId?: string; allowPrintedCard?: true;
+  return async ({ vaultId, subjectDid, licensedId, allowPrintedCard, includeCardAliases }: Readonly<{
+    vaultId: string; subjectDid: string; licensedId?: string; allowPrintedCard?: true; includeCardAliases?: true;
   }>) => {
     const provider = await resolveProvider(vaultId);
     if (!provider) return undefined;
@@ -81,12 +81,15 @@ export function createPatientDeviceAssociationSubjectResolver({ repository, kms,
     if (!claims || getClaimValue(claims, GatewayClaim.OrganizationDid) !== reference) return undefined;
     const kind = getClaimValue(claims, SchemaOrgOrganizationClaim.AdditionalType) === AnimalIndividualRegistration.SubjectKind
       ? 'animal' as const : 'person' as const;
+    const aliases = protectedCard || includeCardAliases ? normalizePublicAliasList(getClaimValue(claims, aliasClaim)) : [];
     if (protectedCard) {
       if (kind !== printedKind) return undefined;
-      const confirmed = await protectAliases(normalizePublicAliasList(getClaimValue(claims, aliasClaim)));
+      const confirmed = await protectAliases(aliases);
       if (!confirmed.some(({ name, value }) => name === protectedCard?.name && value === protectedCard?.value)) return undefined;
     }
     const patientId = formatUuid(Buffer.from(normalizeUuid(record.id)!, 'hex'));
-    return { target: { kind, reference }, patientReference: `Patient/${patientId}` };
+    return { target: { kind, reference }, patientReference: `Patient/${patientId}`,
+      ...(includeCardAliases && { cardAliases: aliases.filter(alias => alias.startsWith('did:web:')
+        && (kind === 'animal' ? Boolean(parseAnimalCardDidWeb(alias)) : Boolean(parsePrintedHumanCardLocator(alias)))) }) };
   };
 }

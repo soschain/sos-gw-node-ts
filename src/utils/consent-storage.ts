@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import type { ConsentRule } from 'fhir-data-utils-ts';
-import { ClaimConsent } from 'fhir-data-utils-ts';
+import { ClaimConsent, ConsentStatuses } from 'fhir-data-utils-ts';
 import { RecordBase } from 'sos-data-utils-ts/confidential-storage';
 import { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { getClaimValue } from './claims';
@@ -147,6 +147,33 @@ export async function deleteConsentRule(input: PersistConsentRuleInput): Promise
   await input.vaultRepository.delete(
     input.tenantVaultId, ruleId, getSubjectScopedSectionId(subjectId, 'individual', 'consents'),
   );
+}
+
+/** A projected Consent omits the attachment. Recover the evidence from the same stored permission. */
+export async function restoreConsentForDeactivation(input: PersistConsentRuleInput): Promise<Record<string, unknown>> {
+  const { tenantVaultId, vaultRepository } = input;
+  const { subjectId, ruleId } = resolveConsentRuleStorageIdentity(input);
+  const stored = await vaultRepository.get<RecordBase & Record<string, unknown>>(
+    tenantVaultId, ruleId, getIndividualSectionId(subjectId, 'rules'),
+  );
+  const identifier = getClaimValue(input.claims, ClaimConsent.identifier);
+  if (!identifier || !stored || getClaimValue(stored, ClaimConsent.identifier) !== identifier) {
+    throw new Error('The consent permission to deactivate was not found.');
+  }
+  const hash = getClaimValue<string>(stored, ClaimConsent.attachmentId);
+  const contentType = getClaimValue<string>(stored, ClaimConsent.attachmentContentType);
+  if (!hash || !contentType) throw new Error('The saved consent evidence was not found.');
+  const attachment = await vaultRepository.get<RecordBase & { data: string; contentType: string }>(
+    tenantVaultId, hash, getIndividualSectionId(subjectId, 'attachments'),
+  );
+  if (!attachment?.data || attachment.contentType !== contentType
+    || createHash('sha3-384').update(Buffer.from(attachment.data, 'base64')).digest('hex') !== hash) {
+    throw new Error('The saved consent evidence was not found or did not match the permission.');
+  }
+  const { id: _id, ...claims } = stored;
+  setClaimValue(claims, ClaimConsent.attachmentData, attachment.data);
+  setClaimValue(claims, ClaimConsent.status, ConsentStatuses.Inactive);
+  return claims;
 }
 
 export async function persistConsentRuleAndAttachment(

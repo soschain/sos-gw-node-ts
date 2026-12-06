@@ -138,6 +138,8 @@ When the controller grants a professional at another clinic routine access, the 
 
 Professional can start a routine device read from the printed card. The trusted patient index resolves the card and issues the grant for its canonical patient DID. The SDK checks that the signed grant preserves the requested read scopes and exact device before using it.
 
+Personal permissions saved under the printed card remain attached to that record. On grant issuance and verification, the Gateway considers those permissions only if the active index still resolves that card to exactly the same patient. Deactivating the permission in Personal stops subsequent reads under that grant.
+
 A responder using patient-wide Break Glass can find the devices that produced the patient’s retained monitoring, including equipment that has left the catalogue. The Gateway checks the current emergency consent on each discovery and read request. An emergency grant limited to specific devices can read those devices directly. Professional opens the retained readings in read-only mode.
 
 To retire a registered unit, set `retired: true` on its `PATIENT_DEVICE_CATALOG_JSON` entry at the equipment owner and the patient indexes that use it. Keep the device reference, owner and authorized indexes in the entry while existing assignments are being closed. The unit disappears from the available-device list, and the owner refuses new reservations. An authorized presenter can still end an active assignment and retry release if the owner's response is lost. The closed assignment and its readings remain in the patient index under their existing access rules.

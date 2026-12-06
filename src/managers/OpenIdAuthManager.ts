@@ -123,7 +123,7 @@ type OpenIdAuthSecurityOptions = {
   clinicalDeviceVerifier?: IClearingHouseService;
   resolveRemoteWorkforceVerifier?: (tenantDid: string, clinicDid: string) => Pick<ClearingHouseService, 'verifyRegisteredWorkforce' | 'recheckRegisteredWorkforce'> | undefined;
   resolveClinicalDevicePatient?: (input: Readonly<{ vaultId: string; subjectDid: string }>) => Promise<Readonly<{
-    kind: 'person' | 'animal'; reference: string;
+    kind: 'person' | 'animal'; reference: string; cardAliases?: readonly string[];
   }> | undefined>;
 };
 
@@ -490,11 +490,14 @@ export class OpenIdAuthManager implements IJobProcessor {
       }
       memberCredential?.sameAs.forEach((alias) => actorSubjectAliases.add(alias));
     }
+    const consentSubjects = delegatedDeviceRead && purpose === HealthcareConsentPurposes.Treatment && accessProof.acr === professionalAssurance
+      ? await this.resolveDeviceConsentSubjects(tenantVaultId, subject) : [subject];
     const rules = study || clinicalDevice
       ? []
       : subject === '*' && isInterTenantResearchAccess && isSameTenantProfessional
         ? await this.getSubjectSpecificResearchRules(tenantVaultId)
-        : await this.vaultRepository.getContainersInSection<any>(tenantVaultId, getIndividualSectionId(subject, 'rules'));
+        : (await Promise.all(consentSubjects.map(consentSubject =>
+          this.vaultRepository.getContainersInSection<any>(tenantVaultId, getIndividualSectionId(consentSubject, 'rules'))))).flat();
     if (isInterTenantResearchAccess && isSameTenantProfessional) {
       const credentialBindsEmployee = Boolean(
         professionalCredential
@@ -591,6 +594,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       : this.evaluateRequestedConsent({
           rules: activeRules,
           subject,
+          permittedSubjects: consentSubjects,
           actor,
           purpose,
           requestedPermissions,
@@ -844,7 +848,11 @@ export class OpenIdAuthManager implements IJobProcessor {
     }
     if (!request.consentIdentifiers?.length) throw new ManagerError('Current authorization requires consent identifiers.', IssueType.Required);
     const actor = parseActorFromSub(request.tokenSubject);
-    const rules = await this.vaultRepository.getContainersInSection<any>(vaultId, getIndividualSectionId(subject, 'rules'));
+    const consentSubjects = remoteDeviceRead || (identity?.acr === professionalAssurance
+      && request.tokenPurpose === HealthcareConsentPurposes.Treatment && parseDelegatedDeviceReadScope(request.tokenScope))
+      ? await this.resolveDeviceConsentSubjects(vaultId, subject) : [subject];
+    const rules = (await Promise.all(consentSubjects.map(consentSubject =>
+      this.vaultRepository.getContainersInSection<any>(vaultId, getIndividualSectionId(consentSubject, 'rules'))))).flat();
     const activeRules = rules.filter(rule => getClaimValue(rule, ClaimConsent.status) === ConsentStatuses.Active && this.isRuleTimeActive(rule));
     const requestedPermissions = this.parseRequestedScopePermissions(request.tokenScope);
     const deviceProfessionalContact = patientDeviceProfessionalContact(request.tokenSubject,
@@ -870,6 +878,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     const evaluation = this.evaluateRequestedConsent({
       rules: activeRules,
       subject,
+      permittedSubjects: consentSubjects,
       actor: { ...actor, organization: getOrganizationDidFromIndividualDid(actor.sub),
         role: identity?.role || actor.role, identifier: identity?.email || actor.identifier },
       purpose: request.tokenPurpose,
@@ -885,6 +894,19 @@ export class OpenIdAuthManager implements IJobProcessor {
       throw new ManagerError('Current consent does not authorize this request.', IssueType.Forbidden);
     }
     if (remoteDeviceRead && clinicDid) await this.requireCurrentRemoteWorkforce(request, did.id, vaultId, clinicDid);
+  }
+
+  private async resolveDeviceConsentSubjects(vaultId: string, subject: string): Promise<string[]> {
+    const resolvePatient = this.securityOptions.resolveClinicalDevicePatient;
+    const patient = await resolvePatient?.({ vaultId, subjectDid: subject });
+    if (!resolvePatient || patient?.reference !== subject || !patient.cardAliases?.length) return [subject];
+    // The canonical record nominates its card aliases. Resolve each alias independently to reject
+    // ambiguous, revoked or reassigned card bindings before using any stored permission under it.
+    const verified = await Promise.all([...new Set(patient.cardAliases)].filter(alias => alias !== subject).map(async alias => {
+      const binding = await resolvePatient({ vaultId, subjectDid: alias });
+      return binding?.reference === subject && binding.kind === patient.kind ? alias : undefined;
+    }));
+    return [subject, ...verified.filter(alias => alias !== undefined)];
   }
 
   private async requireCurrentRemoteWorkforce(request: ClearingHouseVerificationRequest, issuer: string, vaultId: string, clinicDid: string) {
@@ -1820,6 +1842,7 @@ export class OpenIdAuthManager implements IJobProcessor {
   private evaluateRequestedConsent(input: {
     rules: any[];
     subject: string;
+    permittedSubjects?: readonly string[];
     actor: ReturnType<typeof parseActorFromSub>;
     purpose?: string;
     requestedPermissions: ParsedPermission[];
@@ -1851,12 +1874,17 @@ export class OpenIdAuthManager implements IJobProcessor {
       const candidates = (input.rules || [])
         .filter((rule) => {
           const ruleSubject = String(getClaimValue<string>(rule, ClaimConsent.subject) || '').trim();
-          return input.subject === '*' ? Boolean(ruleSubject && ruleSubject !== '*') : ruleSubject === input.subject;
+          return input.subject === '*' ? Boolean(ruleSubject && ruleSubject !== '*')
+            : (input.permittedSubjects ?? [input.subject]).includes(ruleSubject);
         })
         .filter((rule) => this.isRuleTimeActive(rule))
         .filter((rule) => this.matchesRulePurpose(rule, input.purpose))
         .filter((rule) => this.matchesRuleRole(rule, normalizedActorRole, actorEmail))
-        .filter((rule) => this.matchesRulePermission(rule, requestedPermission))
+        .filter((rule) => {
+          const ruleSubject = getClaimValue<string>(rule, ClaimConsent.subject);
+          const aliasedSubject = input.subject !== '*' && ruleSubject !== input.subject ? ruleSubject : undefined;
+          return this.matchesRulePermission(rule, requestedPermission, aliasedSubject);
+        })
         .map((rule) => {
           const match = this.resolveRuleMatchKind(
             rule,
@@ -1941,7 +1969,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     return normalizedRuleRoles.includes(normalizedActorRole);
   }
 
-  private matchesRulePermission(rule: any, requestedPermission: ParsedPermission): boolean {
+  private matchesRulePermission(rule: any, requestedPermission: ParsedPermission, aliasedRuleSubject?: string): boolean {
     const rawAction = String(getClaimValue<string>(rule, 'Consent.action') || '').trim();
     const parsedRulePermissions = this.parseStoredRulePermissions(rawAction);
     if (parsedRulePermissions.length === 0) {
@@ -1949,7 +1977,9 @@ export class OpenIdAuthManager implements IJobProcessor {
         && (!requestedPermission.filters.section || requestedPermission.filters.section.includes('*'));
     }
 
-    return parsedRulePermissions.some((rulePermission) => this.rulePermissionCoversRequest(rulePermission, requestedPermission));
+    return parsedRulePermissions.some((rulePermission) =>
+      (!aliasedRuleSubject || !rulePermission.filters.subject || rulePermission.filters.subject.every(value => value === aliasedRuleSubject))
+      && this.rulePermissionCoversRequest(rulePermission, requestedPermission));
   }
 
   private parseStoredRulePermissions(rawAction: string): ParsedPermission[] {

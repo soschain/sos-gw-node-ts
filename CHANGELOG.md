@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Honor routine device permissions saved under the currently verified printed card while issuing and verifying grants for the indexed patient.
+- Deactivate consent from its readback projection using the original stored evidence.
+
 - Resolve printed human and veterinary cards to the indexed patient for consented routine device reads.
 
 - Verify remote clinic workforce and current controller consent for routine, read-only grants for a single patient device.

@@ -33,6 +33,7 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { individualMemberAssurance } from '../../../services/registered-individual-member-authority';
 import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
 import { getTenantVaultId } from '../../../utils/tenant';
+import { getIndividualSectionId } from '../../../utils/individual-sections';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-fixtures';
 
@@ -133,17 +134,18 @@ describe('federated SMART token verification API', () => {
           createCompactJws: async (payload: Record<string, unknown>) => (await sign(issuer, payload, { typ: 'JWT' })).compactToken,
         } as any, { ...tenants(issuer, jurisdiction), findTenantVaultIdByDid: async (did: string) => did === issuer ? vaultId : undefined } as any, {
           get: async (vault: string, id: string) => animalConsentActive && vault === vaultId && id === storageId ? consent : undefined,
-          getContainersInSection: async () => animalConsentActive ? [{
+          getContainersInSection: async (storedVault: string, section: string) => animalConsentActive && storedVault === vaultId
+            && section === getIndividualSectionId(printedCard, 'rules') ? [{
             [ClaimConsent.identifier]: routineConsentId, [ClaimConsent.status]: ConsentStatuses.Active,
-            [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: patient,
+            [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: printedCard,
             [ClaimConsent.actorIdentifier]: remoteActor, [ClaimConsent.actorRole]: role,
             [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment,
-            [ClaimConsent.action]: routineScope,
+            [ClaimConsent.action]: routineScopeFor(printedCard),
           }] : [],
         } as any, indexClearingHouse, undefined, {
           resolveRemoteWorkforceVerifier: () => indexClearingHouse,
           resolveClinicalDevicePatient: async ({ subjectDid }) => [patient, printedCard].includes(subjectDid) && issuer === animal
-            ? { kind: 'animal', reference: patient } : undefined,
+            ? { kind: 'animal', reference: patient, cardAliases: [printedCard] } : undefined,
         });
         const registeredHolderKeys = jest.fn(async () => ({ keys: [] }));
         const currentIndexVerifier = new LedgerPresentationVerifier({

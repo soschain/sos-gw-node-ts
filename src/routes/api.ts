@@ -2301,7 +2301,11 @@ export function createApiRouter(
    *     tags:
    *       - 5. Consent
    *     summary: Create a FHIR Consent Resource
-   *     description: Submits an async job to create a FHIR Consent resource, wrapped in a DIDComm message.
+   *     description: |
+   *       Submits an asynchronous FHIR Consent batch wrapped in a DIDComm message.
+   *       To deactivate an existing permission, send its readback projection as a PUT entry with
+   *       `Consent.status=inactive`. The Gateway checks the stored Consent identifier and resolves
+   *       its original attachment when the projection omits the attachment bytes.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'

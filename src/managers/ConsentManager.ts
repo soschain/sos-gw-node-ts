@@ -29,6 +29,7 @@ import {
   deleteConsentRule,
   persistConsentRuleAndAttachment,
   requiredConsentClaimsFor,
+  restoreConsentForDeactivation,
 } from '../utils/consent-storage';
 import {
   buildConsentRulePrimaryDocument,
@@ -104,7 +105,7 @@ export class ConsentManager implements IJobProcessor {
             // Normalize contextualized claims:
             // - If `@context` is set (e.g. `org.hl7.fhir.r4`) and keys are sent without that prefix,
             //   prepend `${@context}.` and sort keys alphabetically (canonical form).
-            const claims = normalizeContextualizedClaims(rawClaims) as Record<string, any>;
+            let claims = normalizeContextualizedClaims(rawClaims) as Record<string, any>;
             const requestMethod = String((entry as any)?.request?.method || 'POST').trim().toUpperCase();
             const requestedStatus = getClaimValue<string>(claims, ClaimConsent.status);
             if (requestMethod === 'POST' && requestedStatus !== ConsentStatuses.Active) {
@@ -128,6 +129,13 @@ export class ConsentManager implements IJobProcessor {
               sector: job.sector as string,
               claims,
             });
+            if (requestMethod === 'PUT' && requestedStatus === ConsentStatuses.Inactive
+              && !getClaimValue(claims, ClaimConsent.attachmentData)
+              && requiredConsentClaimsFor(claims).includes(ClaimConsent.attachmentData)) {
+              claims = await restoreConsentForDeactivation({
+                vaultRepository: this.vaultRepository, tenantVaultId, sector: job.sector, claims,
+              });
+            }
             for (const claimKey of requiredConsentClaimsFor(claims)) {
               if (!getClaimValue(claims, claimKey)) {
                 throw new Error(`Missing required claim: ${claimKey}`);

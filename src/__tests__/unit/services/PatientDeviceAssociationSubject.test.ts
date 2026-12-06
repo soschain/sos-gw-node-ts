@@ -79,7 +79,8 @@ it.each(['human', 'animal'] as const)('binds a printed %s card to exactly one ac
   expect(protectAttributesNameAndValue).toHaveBeenCalledWith([{ name: SchemaOrgOrganizationClaim.SameAs, value: cardDid, type: 'string' }], scope.vaultId);
   await expect(resolve({ vaultId: scope.vaultId, subjectDid: cardDid })).resolves.toBeUndefined();
   await expect(resolve({ ...printed, vaultId: unrelated })).resolves.toBeUndefined();
+  await expect(resolve({ ...scope, includeCardAliases: true })).resolves.toMatchObject({ cardAliases: [cardDid] });
   await repository.put<ConfidentialStorageDoc>(collection, [{ ...record, id: unrelated }], section);
   await expect(resolve(printed)).resolves.toBeUndefined();
-  expect(opened.mock.calls).toEqual([[example.resourceUuid]]);
+  expect(opened.mock.calls).toEqual([[example.resourceUuid], [example.resourceUuid]]);
 });

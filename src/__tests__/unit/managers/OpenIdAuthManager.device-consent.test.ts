@@ -11,6 +11,7 @@ import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-
 import { professionalAssurance, type VerifiedPresentationIdentity } from '../../../services/LedgerPresentationVerifier';
 import { OpenIdAuthManager } from '../../../managers/OpenIdAuthManager';
 import { getTenantVaultId } from '../../../utils/tenant';
+import { getIndividualSectionId } from '../../../utils/individual-sections';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
 
@@ -330,23 +331,28 @@ it.each([
   const tokenScope = readScope(patient);
   const rule: Record<string, string> = {
     [ClaimConsent.status]: ConsentStatuses.Active, [ClaimConsent.decision]: ConsentDecisions.Permit,
-    [ClaimConsent.identifier]: consentId, [ClaimConsent.subject]: patient, [ClaimConsent.actorIdentifier]: `tel:${example.phoneE164}`,
-    [ClaimConsent.actorRole]: role, [ClaimConsent.purpose]: purpose, [ClaimConsent.action]: tokenScope,
+    [ClaimConsent.identifier]: consentId, [ClaimConsent.subject]: card, [ClaimConsent.actorIdentifier]: `tel:${example.phoneE164}`,
+    [ClaimConsent.actorRole]: role, [ClaimConsent.purpose]: purpose, [ClaimConsent.action]: readScope(card),
   };
   const clientId = example.resourceUuid;
   const vpToken = buildUnsignedProfessionalIdentityVpJwt({ clientId, actorDid, role });
   const expiresAt = Math.floor(Date.now() / 1000) + 30;
   const verifyRegisteredWorkforce = jest.fn().mockResolvedValue({ role, expiresAt });
+  const recheckRegisteredWorkforce = jest.fn().mockResolvedValue({ role, expiresAt });
   const createCompactJws = jest.fn().mockResolvedValue('signed-token');
+  let cardBelongsToPatient = true;
   const manager = new OpenIdAuthManager({
     getPublicVerificationKey: async () => ({ kid: example.wearableUuid }), createCompactJws,
   } as any, {
     tenantExists: async () => true, isTenantOperational: async () => true, getTenantJurisdiction: async () => jurisdiction,
     getDidDocument: async () => ({ id: issuer }), findTenantVaultIdByDid: async (did: string) => did === issuer ? vaultId : undefined,
-  } as any, { getContainersInSection: async () => [rule] } as any, {} as any, undefined, {
+  } as any, { getContainersInSection: async (_vault: string, storedSection: string) =>
+    storedSection === getIndividualSectionId(card, 'rules') ? [rule] : [],
+  } as any, {} as any, undefined, {
     resolveRemoteWorkforceVerifier: (_indexDid, ownerDid) => ownerDid === clinicDid
-      ? { verifyRegisteredWorkforce, recheckRegisteredWorkforce: jest.fn() } : undefined,
-    resolveClinicalDevicePatient: async ({ subjectDid }) => [patient, card].includes(subjectDid) ? { reference: patient, kind } : undefined,
+      ? { verifyRegisteredWorkforce, recheckRegisteredWorkforce } : undefined,
+    resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient || (subjectDid === card && cardBelongsToPatient)
+      ? { reference: patient, kind, cardAliases: [card] } : undefined,
   });
   const issue = (scope = tokenScope) => manager.process({
     id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
@@ -362,9 +368,18 @@ it.each([
   await expect(issue(readScope(card))).resolves.toMatchObject({ body: { subject: patient, scope: tokenScope } });
   expect(createCompactJws).toHaveBeenLastCalledWith(expect.objectContaining({ scope: tokenScope, consent_ids: [consentId] }),
     expect.anything(), vaultId, 'comm_sig', { typ: 'JWT' });
+  const recheck = () => manager.verifyCurrentConsentContext({
+    tenantDid: issuer, tenantVaultId: vaultId, tokenIssuer: issuer, tokenSubject: actorDid, tokenScope, tokenPurpose: purpose,
+    vpToken, authenticatedClientId: clientId, acrValues: [professionalAssurance], consentIdentifiers: [consentId], workforceClinic: clinicDid,
+  });
+  await expect(recheck()).resolves.toBeUndefined();
+  cardBelongsToPatient = false;
+  await expect(recheck()).rejects.toThrow(/consent/i);
+  cardBelongsToPatient = true;
   await expect(issue(tokenScope.replace(example.wearableUuid, example.resourceUuid))).rejects.toThrow(/consent/i);
   rule[ClaimConsent.status] = ConsentStatuses.Inactive;
   await expect(issue()).rejects.toThrow(/consent/i);
+  await expect(recheck()).rejects.toThrow(/consent/i);
   rule[ClaimConsent.status] = ConsentStatuses.Active;
   verifyRegisteredWorkforce.mockRejectedValueOnce(new Error('Workforce registration revoked'));
   await expect(issue()).rejects.toThrow(/workforce/i);

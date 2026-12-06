@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-06T12:49:26.846Z",
+    "x-profile-generated-at": "2026-12-06T13:14:07.838Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -7604,7 +7604,7 @@
           "5. Consent"
         ],
         "summary": "Create a FHIR Consent Resource",
-        "description": "Submits an async job to create a FHIR Consent resource, wrapped in a DIDComm message.",
+        "description": "Submits an asynchronous FHIR Consent batch wrapped in a DIDComm message.\nTo deactivate an existing permission, send its readback projection as a PUT entry with\n`Consent.status=inactive`. The Gateway checks the stored Consent identifier and resolves\nits original attachment when the projection omits the attachment bytes.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"

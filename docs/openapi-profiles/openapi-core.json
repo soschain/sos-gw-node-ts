@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-06T12:49:26.820Z",
+    "x-profile-generated-at": "2026-12-06T13:14:07.803Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -4084,7 +4084,7 @@
           "Core Flow (SDK E2E Use Cases)"
         ],
         "summary": "[Step 5.1] Create a FHIR Consent Resource",
-        "description": "[Step 5.1]\n\nSubmits an async job to create a FHIR Consent resource, wrapped in a DIDComm message.",
+        "description": "[Step 5.1]\n\nSubmits an asynchronous FHIR Consent batch wrapped in a DIDComm message.\nTo deactivate an existing permission, send its readback projection as a PUT entry with\n`Consent.status=inactive`. The Gateway checks the stored Consent identifier and resolves\nits original attachment when the projection omits the attachment bytes.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
