@@ -32,7 +32,7 @@ The organization responsible for the equipment decides who may read the measurem
 
 ## Access requests and emergency access
 
-A professional who needs other sections of the patient's record can request the specific sections and purpose from the controller. The request is an auditable Communication and the controller can review and approve or refuse it. Approval creates a separate, time- and scope-bound grant. When the situation meets the emergency policy, an eligible professional can invoke break-glass for the qualifying sections. The controller receives an auditable notification of the event. The existing emergency policy governs eligibility, reason, scope and expiry. Both paths concern access to the patient’s record and preserve the organization’s separate authority over its equipment telemetry.
+A professional who needs other sections of the patient's record can request the specific sections and purpose from the controller. The request is an auditable Communication and the controller can review and approve or refuse it. Approval creates a separate, time- and scope-bound grant. When the situation meets the emergency policy, an eligible professional can invoke break-glass for the qualifying sections directly or while the request is pending. The controller receives a separate auditable Communication for the emergency access event. The existing emergency policy governs eligibility, reason, scope and expiry. Both paths concern access to the patient’s record and preserve the organization’s separate authority over its equipment telemetry.
 
 ## Ledger and clinical traceability
 

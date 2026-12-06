@@ -164,7 +164,10 @@ journey with ledger readback.
 
 ### Patient device assignments
 
-Key rules for [access requests and break-glass](docs/PATIENT_DEVICE_INTEGRATION.md#access-requests-and-emergency-access), [monitoring notices and access to readings](docs/PATIENT_DEVICE_INTEGRATION.md#monitoring-notices-and-access-to-readings), and [ledger and clinical traceability](docs/PATIENT_DEVICE_INTEGRATION.md#ledger-and-clinical-traceability) are in the device integration guide. It also identifies which workflows still need implementation or acceptance.
+- [Clinical assignment and equipment ownership](docs/PATIENT_DEVICE_INTEGRATION.md#gateway-implementation-status)
+- [Controller notices and organization-controlled readings](docs/PATIENT_DEVICE_INTEGRATION.md#monitoring-notices-and-access-to-readings)
+- [Requests for record access and break-glass](docs/PATIENT_DEVICE_INTEGRATION.md#access-requests-and-emergency-access)
+- [Fabric audit evidence and implant traceability](docs/PATIENT_DEVICE_INTEGRATION.md#ledger-and-clinical-traceability)
 
 The patient's provider stores the assignment history for human and veterinary
 care. Existing patient-delegated operations require the exact patient and
