@@ -56,6 +56,14 @@ export class LedgerPresentationVerifier implements IClearingHouseService {
   }) {}
 
   async verifyVpToken(request: ClearingHouseVerificationRequest): Promise<ClearingHouseVerificationResult> {
+    if (request.workforceClinic !== undefined) {
+      if (this.options.network !== 'test' && this.options.ledgerKind !== 'fabric') throw new Error('Network verification requires the authoritative Fabric ledger.');
+      if (!request.emergencyGrant) throw new Error('Remote workforce presentation requires an emergency grant.');
+      // The clinic holds the wallet registration. The index checks its signed receipt and current incident consent.
+      await this.options.authorize(request);
+      return { acr: professionalAssurance, amr: ['openid4vp', 'vc'], ledgerVerified: true,
+        vpHash: createHash('sha256').update(request.vpToken).digest('hex') };
+    }
     return (await this.verifyPresentation(request)).result;
   }
 

@@ -1,4 +1,4 @@
-// Flow contract: clinical assignment tokens require the current employee, organization and active patient of the appropriate care kind. Delegated observations still require current consent.
+// Flow contract: clinical assignment tokens require the current employee, organization and active patient of the appropriate care kind. Delegated observations still require current consent. Remote Break Glass requires a current clinic receipt and a separate active incident consent.
 import { createHash } from 'node:crypto';
 import { buildOrganizationEmployeeDidWeb, buildStableActorIdentifier } from 'antifraud-data-utils-ts/organization-identity';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
@@ -28,7 +28,9 @@ const scope = (action: string) => `organization/Composition.${action}?${new URLS
 it.each(['health-care', 'animal-care'])('rechecks the current incident consent at the %s index', async sector => {
   const issuer = `did:web:example.invalid:${example.tenantId}:cds-CA-BC:v1:${sector}`;
   const vaultId = getTenantVaultId(sector, example.tenantId);
-  const actorDid = identity.actorDid;
+  const clinicDid = `did:web:clinic.example:clinic:cds-ES:v1:${sector}`;
+  const actorDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinicDid, role: identity.role!,
+    contactKind: 'phone', contact: example.phoneE164 });
   const patient = `${issuer}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.phoneE164 }).slice('urn:multibase:'.length)}`;
   const tokenScope = buildScopeSmartCompositionAccess({ subjectDid: patient, sections: ['*'] });
   const incidentId = example.resourceUuid;
@@ -42,23 +44,38 @@ it.each(['health-care', 'animal-care'])('rechecks the current incident consent a
   };
   const storageId = emergencyConsentStorageId(example.tenantId, sector, actorDid, patient, incidentId);
   const get = jest.fn(async (vault: string, id: string) => vault === vaultId && id === storageId ? record : undefined);
+  const recheckRegisteredWorkforce = jest.fn().mockResolvedValue({ role: identity.role, expiresAt: Math.floor(Date.now() / 1000) + 30 });
   const manager = new OpenIdAuthManager({} as any, {
     tenantExists: async () => true, isTenantOperational: async () => true, getDidDocument: async () => ({ id: issuer }),
   } as any, { get } as any, {} as any, undefined, {
+    resolveRemoteWorkforceVerifier: (_index, clinic) => clinic === clinicDid
+      ? { verifyRegisteredWorkforce: jest.fn(), recheckRegisteredWorkforce } : undefined,
     resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient
       ? { reference: patient, kind: sector === 'health-care' ? 'person' : 'animal' } : undefined,
   });
   const input = { tokenIssuer: issuer, tokenSubject: actorDid, tokenScope, tokenPurpose: HealthcareConsentPurposes.EmergencyTreatment,
     authenticatedClientId: example.wearableUuid, vpToken: 'fixture-vp', acrValues: [professionalAssurance],
     emergencyGrant: { incidentId, consentId } };
-  const responder = { ...identity, employeeId: example.wearableUuid };
+  const responder = { ...identity, actorDid, employeeId: example.wearableUuid };
   await expect(manager.verifyCurrentConsentContext(input, responder)).resolves.toBeUndefined();
   await expect(manager.verifyCurrentConsentContext({ ...input, emergencyGrant: { incidentId: example.wearableUuid, consentId } }, responder))
     .rejects.toThrow(/emergency/i);
   await expect(manager.verifyCurrentConsentContext({ ...input, tokenScope: tokenScope.replace('.rs?', '.u?') }, responder)).rejects.toThrow(/emergency/i);
   await expect(manager.verifyCurrentConsentContext(input, { ...responder, actorDid: issuer })).rejects.toThrow(/emergency/i);
+  const remote = { ...input, tenantDid: issuer, tenantVaultId: vaultId, workforceClinic: clinicDid };
+  await expect(manager.verifyCurrentConsentContext(remote)).resolves.toBeUndefined();
+  expect(recheckRegisteredWorkforce).toHaveBeenCalledWith({
+    tenantDid: issuer, tenantVaultId: vaultId, clinicDid, actorDid, clientId: example.wearableUuid, presentation: input.vpToken,
+  });
+  recheckRegisteredWorkforce.mockResolvedValueOnce({ role: HealthcareActorRoles.MedicalSecretary, expiresAt: Math.floor(Date.now() / 1000) + 30 });
+  await expect(manager.verifyCurrentConsentContext(remote)).rejects.toThrow(/workforce/i);
+  await expect(manager.verifyCurrentConsentContext({ ...remote, workforceClinic: issuer })).rejects.toThrow(/workforce/i);
+  await expect(manager.verifyCurrentConsentContext({ ...remote, tenantDid: clinicDid })).rejects.toThrow(/workforce/i);
+  expect(recheckRegisteredWorkforce).toHaveBeenCalledTimes(2);
   record[ClaimConsent.periodEnd] = new Date(Date.now() - 1_000).toISOString();
   await expect(manager.verifyCurrentConsentContext(input, responder)).rejects.toThrow(/emergency/i);
+  await expect(manager.verifyCurrentConsentContext(remote)).rejects.toThrow(/emergency/i);
+  expect(recheckRegisteredWorkforce).toHaveBeenCalledTimes(2);
 });
 
 it('rechecks clinical assignment for a verified employee of an active organization without a patient grant', async () => {
@@ -149,7 +166,7 @@ it.each([
     tenantExists: async () => true, isTenantOperational: async () => indexActive, getDidDocument: async () => ({ id: issuer }),
     getTenantJurisdiction: async () => 'CA-BC', findTenantVaultIdByDid: async () => undefined,
   } as any, {} as any, {} as any, undefined, {
-    resolveRemoteWorkforceVerifier: () => ({ verifyRegisteredWorkforce }),
+    resolveRemoteWorkforceVerifier: () => ({ verifyRegisteredWorkforce, recheckRegisteredWorkforce: jest.fn() }),
     resolveClinicalDevicePatient: async ({ subjectDid }) => patientActive && subjectDid === patient ? { reference: patient, kind } : undefined,
   });
   const body = { sub: actorDid, scope: tokenScope, purpose, acr_values: professionalAssurance, vp_token: vpToken,
@@ -202,7 +219,7 @@ it.each([
     tenantExists: async () => true, isTenantOperational: async () => true, getDidDocument: async () => ({ id: issuer }),
     getTenantJurisdiction: async () => 'CA-BC', findTenantVaultIdByDid: async () => undefined,
   } as any, { get: async () => undefined, getContainersInSection: async () => [] } as any, {} as any, { authorize }, {
-    resolveRemoteWorkforceVerifier: () => ({ verifyRegisteredWorkforce }),
+    resolveRemoteWorkforceVerifier: () => ({ verifyRegisteredWorkforce, recheckRegisteredWorkforce: jest.fn() }),
     resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient ? { reference: patient, kind } : undefined,
   });
   const body = { sub: actorDid, scope: tokenScope, purpose: HealthcareConsentPurposes.EmergencyTreatment,

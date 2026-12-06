@@ -121,7 +121,7 @@ type OpenIdAuthSecurityOptions = {
   legacyPublicUrls?: readonly string[];
   resolveClientRegistrationVault?: (actorDid: string, requestedVaultId: string) => Promise<string>;
   clinicalDeviceVerifier?: IClearingHouseService;
-  resolveRemoteWorkforceVerifier?: (tenantDid: string, clinicDid: string) => Pick<ClearingHouseService, 'verifyRegisteredWorkforce'> | undefined;
+  resolveRemoteWorkforceVerifier?: (tenantDid: string, clinicDid: string) => Pick<ClearingHouseService, 'verifyRegisteredWorkforce' | 'recheckRegisteredWorkforce'> | undefined;
   resolveClinicalDevicePatient?: (input: Readonly<{ vaultId: string; subjectDid: string }>) => Promise<Readonly<{
     kind: 'person' | 'animal'; reference: string;
   }> | undefined>;
@@ -744,13 +744,18 @@ export class OpenIdAuthManager implements IJobProcessor {
     if (!await this.tenantsCacheManager.tenantExists(vaultId) || !await this.tenantsCacheManager.isTenantOperational(vaultId)) throw new ManagerError('Authoritative consent tenant is unavailable.', IssueType.Forbidden);
     const did = await this.tenantsCacheManager.getDidDocument(vaultId);
     if (did?.id !== request.tokenIssuer) throw new ManagerError('Consent issuer mismatch.', IssueType.Forbidden);
+    const clinicDid = request.workforceClinic;
+    if (clinicDid !== undefined && !request.emergencyGrant) {
+      throw new ManagerError('Remote workforce verification requires an emergency grant.', IssueType.Forbidden);
+    }
     if (request.emergencyGrant) {
       const { subject } = this.extractPinnedSubjectAndSections(request.tokenScope);
       const [, , , tenantId, , , sector] = request.tokenIssuer.split(':');
       const patientKind = sector === DataspaceSectors.HealthCare ? 'person' : sector === DataspaceSectors.AnimalCare ? 'animal' : undefined;
-      if (!tenantId || !patientKind || getTenantVaultId(sector, tenantId) !== vaultId
-        || !request.authenticatedClientId || identity?.acr !== professionalAssurance || !identity.employeeId
-        || identity.actorDid !== request.tokenSubject || request.tokenPurpose !== HealthcareConsentPurposes.EmergencyTreatment
+      const clientId = request.authenticatedClientId;
+      if (!tenantId || !patientKind || getTenantVaultId(sector, tenantId) !== vaultId || !clientId
+        || (clinicDid === undefined && (identity?.acr !== professionalAssurance || !identity.employeeId || identity.actorDid !== request.tokenSubject))
+        || request.tokenPurpose !== HealthcareConsentPurposes.EmergencyTreatment
         || !subject.startsWith(`${request.tokenIssuer}:individual:multibase:`)
         || request.tokenScope !== buildScopeSmartCompositionAccess({ subjectDid: subject, sections: ['*'] })) {
         throw new ManagerError('Emergency verification requires a registered responder and a read-only indexed patient scope.', IssueType.Forbidden);
@@ -760,6 +765,20 @@ export class OpenIdAuthManager implements IJobProcessor {
         ...request.emergencyGrant, vaultId, tenantId, sector, actorDid: request.tokenSubject, subjectDid: subject, scope: request.tokenScope,
       })) {
         throw new ManagerError('No current emergency consent covers the responder, patient and incident.', IssueType.Forbidden);
+      }
+      if (clinicDid !== undefined) {
+        const professional = parseProfessionalDidIdentity(request.tokenSubject);
+        if (!professional || clinicDid === did.id || clinicDid !== professional.organizationDid
+          || request.tenantDid !== did.id || request.tenantVaultId !== vaultId
+          || request.acrValues.length !== 1 || request.acrValues[0] !== professionalAssurance || !request.vpToken) {
+          throw new ManagerError('Remote emergency verification requires the issuing index and the responder’s workforce clinic.', IssueType.Forbidden);
+        }
+        const verifier = this.securityOptions.resolveRemoteWorkforceVerifier?.(did.id, clinicDid);
+        const current = await verifier?.recheckRegisteredWorkforce({ tenantDid: did.id, tenantVaultId: vaultId, clinicDid,
+          actorDid: request.tokenSubject, clientId, presentation: request.vpToken });
+        if (!current || normalizeConsentActorRole(current.role, 'professional') !== normalizeConsentActorRole(professional.role, 'professional')) {
+          throw new ManagerError('Current remote workforce registration and role are required.', IssueType.Forbidden);
+        }
       }
       return;
     }

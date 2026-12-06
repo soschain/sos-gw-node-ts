@@ -31,6 +31,7 @@ export type ClearingHouseVerificationRequest = {
   tokenPurpose?: string;
   consentIdentifiers?: string[];
   emergencyGrant?: Readonly<{ incidentId: string; consentId: string }>;
+  workforceClinic?: string;
 };
 export type ClearingHouseVerificationResult = {
   /** Native, in-process activation authority. Remote receipts never populate this field. */
@@ -79,7 +80,7 @@ export class ClearingHouseService implements IClearingHouseService {
     }
     const hash = createHash('sha256').update(request.vpToken).digest('hex');
     if (mode === 'stub' && isLocalDemoSecurityMode()) {
-      if (request.emergencyGrant) throw new Error('Emergency verification requires a current consent check.');
+      if (request.emergencyGrant || request.workforceClinic !== undefined) throw new Error('Emergency verification requires a current consent check.');
       return { acr: request.acrValues[0], amr: ['openid4vp', 'vc'], vpHash: hash, ledgerVerified: true };
     }
     if (mode !== 'remote') throw new Error('Unsupported Clearing House mode: simulation is restricted to explicit local demo.');
@@ -88,12 +89,13 @@ export class ClearingHouseService implements IClearingHouseService {
     const nonce = randomUUID();
     const emergency = request.emergencyGrant ? { break_glass_incident_id: request.emergencyGrant.incidentId,
       emergency_consent_id: request.emergencyGrant.consentId } : {};
+    const workforce = request.workforceClinic === undefined ? {} : { workforce_clinic: request.workforceClinic };
     const body = JSON.stringify({ nonce, tenant_did: tenantDid, vp_token: request.vpToken, presentation_submission: request.presentationSubmission,
       acr_values: request.acrValues, token_issuer: request.tokenIssuer, token_subject: request.tokenSubject,
       token_scope: request.tokenScope, client_id: request.authenticatedClientId, token_purpose: request.tokenPurpose,
-      consent_identifiers: request.consentIdentifiers, ...emergency });
+      consent_identifiers: request.consentIdentifiers, ...emergency, ...workforce });
     const payload = await this.postSignedVerification(body, trust, tenantDid, request.tenantVaultId);
-    const requiredClaims: Record<string, unknown> = { ledger_verified: true, vp_hash: hash, ...emergency };
+    const requiredClaims: Record<string, unknown> = { ledger_verified: true, vp_hash: hash, ...emergency, ...workforce };
     for (const [name, value] of Object.entries({ token_issuer: request.tokenIssuer, token_subject: request.tokenSubject,
       token_scope: request.tokenScope, client_id: request.authenticatedClientId, token_purpose: request.tokenPurpose,
       consent_identifiers: request.consentIdentifiers })) {

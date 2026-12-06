@@ -67,6 +67,7 @@ type VerifiedIndexToken = Readonly<{
   expiresAt: number;
   tokenId: string;
   emergencyGrant?: Readonly<{ incidentId: string; consentId: string; authorizationId: string }>;
+  workforceClinic?: string;
 }>;
 
 function sha256Hex(value: string): string {
@@ -341,6 +342,10 @@ export class FederatedSmartVerificationManager {
       }
       emergencyGrant = { consentId, incidentId, authorizationId };
     }
+    const workforceClinic = payload.workforce_clinic;
+    if (workforceClinic !== undefined && (!emergencyGrant || typeof workforceClinic !== 'string' || !workforceClinic.startsWith('did:web:'))) {
+      throw new ManagerError('A remote workforce clinic requires a federated emergency grant.', IssueType.Forbidden);
+    }
     if (payload.ledger_verified !== true || (!emergencyGrant && consentIdentifiers.length === 0 && payload.acr !== 'urn:antifraud:acr:openid4vp:individual')) {
       throw new ManagerError('Federated SMART token lacks verified consent evidence.', IssueType.Forbidden);
     }
@@ -360,6 +365,7 @@ export class FederatedSmartVerificationManager {
       expiresAt,
       tokenId,
       emergencyGrant,
+      workforceClinic,
     };
   }
 
@@ -380,6 +386,7 @@ export class FederatedSmartVerificationManager {
       tokenPurpose: token.purpose,
       consentIdentifiers: token.consentIdentifiers,
       ...(grant && { emergencyGrant: { consentId: grant.consentId, incidentId: grant.incidentId } }),
+      ...(token.workforceClinic !== undefined && { workforceClinic: token.workforceClinic }),
     });
     if (result.ledgerVerified !== true || result.vpHash !== token.presentationHash) {
       throw new ManagerError('Clearing House could not verify current presentation and consent evidence.', IssueType.Forbidden);

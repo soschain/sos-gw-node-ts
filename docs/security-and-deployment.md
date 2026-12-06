@@ -253,6 +253,10 @@ the professional signs the original client assertion.
 This configuration also allows the index to verify a remote responder for a
 patient-wide Break Glass grant. The index rechecks the responder at the clinic
 and the active incident consent at the index when serving monitoring reads.
+When a manufacturer requests verification, the signed index token supplies the
+clinic DID. The signed Clearing House request and receipt bind that DID to the
+verification. The patient index checks the incident consent and independently
+requests current workforce evidence from its configured clinic.
 
 For remote equipment reservations, the patient index's entry in
 `CLEARING_HOUSE_TENANTS_JSON` can include `equipmentSources`, keyed by the

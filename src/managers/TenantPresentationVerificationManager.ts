@@ -61,10 +61,13 @@ export class TenantPresentationVerificationManager {
       return this.verifyWorkforce(body, trust, recipient, requester, vaultId, now);
     }
     if (body.consent_identifiers !== undefined && (!Array.isArray(body.consent_identifiers) || !body.consent_identifiers.every(value => typeof value === 'string'))) throw new Error('Invalid consent identifiers.');
-    const { break_glass_incident_id: incidentId, emergency_consent_id: consentId } = body;
+    const { break_glass_incident_id: incidentId, emergency_consent_id: consentId, workforce_clinic: workforceClinic } = body;
     const emergency = incidentId !== undefined || consentId !== undefined;
     if (emergency && (typeof incidentId !== 'string' || !incidentId.trim() || typeof consentId !== 'string' || !consentId.trim())) {
       throw new Error('Emergency verification requires both incident and consent identifiers.');
+    }
+    if (workforceClinic !== undefined && (!emergency || typeof workforceClinic !== 'string' || !workforceClinic.startsWith('did:web:'))) {
+      throw new Error('A remote workforce clinic requires emergency verification.');
     }
     const result = await this.options.verifier.verifyVpToken({ tenantDid: recipient, tenantVaultId: vaultId, vpToken: body.vp_token,
       authenticatedClientId: body.client_id as string | undefined,
@@ -73,6 +76,7 @@ export class TenantPresentationVerificationManager {
       tokenScope: body.token_scope as string | undefined, tokenPurpose: body.token_purpose as string | undefined,
       consentIdentifiers: body.consent_identifiers as string[] | undefined,
       ...(typeof incidentId === 'string' && typeof consentId === 'string' && { emergencyGrant: { incidentId, consentId } }),
+      ...(workforceClinic !== undefined && { workforceClinic }),
     });
     const vpHash = createHash('sha256').update(body.vp_token).digest('hex');
     if (result.ledgerVerified !== true || result.vpHash !== vpHash || !body.acr_values.includes(result.acr) || !result.amr?.length) throw new Error('Presentation has no positive current-state result.');
@@ -81,6 +85,7 @@ export class TenantPresentationVerificationManager {
       token_issuer: body.token_issuer, token_subject: body.token_subject, token_scope: body.token_scope, client_id: body.client_id,
       token_purpose: body.token_purpose, consent_identifiers: body.consent_identifiers,
       ...(emergency && { break_glass_incident_id: incidentId, emergency_consent_id: consentId }),
+      ...(workforceClinic !== undefined && { workforce_clinic: workforceClinic }),
     });
   }
 
@@ -94,7 +99,7 @@ export class TenantPresentationVerificationManager {
       || !(recheck || (hasAssertion && body.workforce_recheck === undefined))
       || typeof clientId !== 'string' || !clientId.trim() || typeof actorDid !== 'string' || !actorDid.startsWith('did:web:')
       || typeof presentation !== 'string' || !Array.isArray(body.acr_values) || body.acr_values.length !== 1 || body.acr_values[0] !== professionalAssurance
-      || ['token_scope', 'token_purpose', 'consent_identifiers', 'break_glass_incident_id', 'emergency_consent_id'].some(name => Object.hasOwn(body, name))) {
+      || ['token_scope', 'token_purpose', 'consent_identifiers', 'break_glass_incident_id', 'emergency_consent_id', 'workforce_clinic'].some(name => Object.hasOwn(body, name))) {
       throw new Error('Invalid workforce verification request.');
     }
     const proof = await this.options.verifyWorkforce({ tenantDid: recipient, tenantVaultId: vaultId, audience: trust.smartTokenAudience,

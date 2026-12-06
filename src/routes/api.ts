@@ -836,6 +836,8 @@ export function createApiRouter(
    *       Gateway extension. Requires an active verifier tenant at its registered jurisdiction
    *       and a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash.
    *       For a Break Glass check, the signed request and result bind the incident and emergency consent identifiers.
+   *       If the responder is registered at a separate clinic, the request and result also bind the
+   *       `workforce_clinic` DID. The index rechecks the clinic registration separately from incident consent.
    *       For workforce verification, an explicitly configured patient index sends the original client assertion
    *       and professional presentation. The clinic verifies the current registration and licence and signs
    *       a result bound to those inputs. For each subsequent use of the grant, the index can request a

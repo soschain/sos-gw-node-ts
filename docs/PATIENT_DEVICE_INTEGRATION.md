@@ -91,11 +91,13 @@ The current Root CA static publisher advertises the scope dataset link but does 
 Run `npm run test:multi-host:local` from SOS Gateway to run both local federation suites in sequence. The single-Gateway Demo uses its existing test command. The discovery suite (`npm run test:multi-host:discovery:local`) uses local HTTP fixtures for the Root CA, three ICAs and four Gateway origins. Two ICAs share a jurisdiction and sector. Other participants use another jurisdiction.
 
 Run `npm run test:multi-host:verification:local` to exercise the manufacturer’s
-Gateway verification endpoint against separate human and animal index origins.
+Gateway verification endpoint with separate human index, animal index and clinic origins.
 The test uses signed SMART tokens and signed Clearing House requests and receipts.
 It verifies that an active grant reaches its own index, an unconfigured issuer
 cannot select a verifier, and revoked emergency authority yields an inactive
-result. The index test fixtures stand in for enrollment and current consent.
+result. A separate clinic endpoint signs the workforce receipt for a veterinary
+emergency request. Revoking either clinic registration or the incident consent
+denies verification. The fixtures provide the registered clients and stored consent records.
 The same command exercises the patient index's Break Glass grant and read
 authorization with clinic workforce fixtures for human and animal care.
 Run the four-Gateway acceptance for the deployed authorities and manufacturer API.
@@ -118,7 +120,7 @@ When an owner or controller signs in with Google, Laika verifies the Google ID t
 
 When an authorized caregiver or veterinarian requests the data, their application presents a Smart Access Token from the animal’s index provider. Laika’s backend, registered as a client of its tenant organization, asks its Gateway to verify the token through the Clearing House. Before delivering the measurements, Laika checks that the signed verification result is active and that the grant covers the animal, the measurements requested and the permitted purpose. The professional credential establishes the veterinarian’s role. The controller’s grant determines which measurements held by Laika they may read. [Gateway verification contract](../src/routes/api.ts#L859)
 
-The Gateway selects its Clearing House trust from the custodian tenant that registered the requesting client. The custodian and Clearing House verification routes each check that their own tenant is active and that the URL uses its registered jurisdiction. Current-state verification uses the patient index’s issuer, the original presentation holder and the scope from the verified token. The signed response is addressed to the manufacturer’s registered client. For Break Glass, the signed Clearing House request and receipt bind the incident and consent identifiers. The patient index rechecks the active responder and patient, the read-only scope and the current emergency consent. The manufacturer still checks that the requested measurement belongs to that patient and assignment before serving it. Live verification across the four participants remains part of the federation acceptance. [Federated verifier](../src/managers/FederatedSmartVerificationManager.ts)
+The Gateway selects its Clearing House trust from the custodian tenant that registered the requesting client. The custodian and Clearing House verification routes each check that their own tenant is active and that the URL uses its registered jurisdiction. Current-state verification uses the patient index’s issuer, the original presentation holder and the scope from the verified token. The signed response is addressed to the manufacturer’s registered client. For Break Glass, the signed request and receipt bind the incident, consent and, when applicable, the responder’s workforce clinic DID. The index checks the read-only patient scope and current incident consent. For a remotely registered responder, it also asks the configured clinic to verify current registration. The verification request sent to the clinic contains the original workforce presentation and client identity. The manufacturer still checks that the requested measurement belongs to that patient and assignment before serving it. Live verification across the four participants remains part of the federation acceptance. [Federated verifier](../src/managers/FederatedSmartVerificationManager.ts)
 
 ## Monitoring notices and access to readings
 
