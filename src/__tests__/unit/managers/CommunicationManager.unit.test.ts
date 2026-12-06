@@ -3742,6 +3742,10 @@ describe('CommunicationManager Unit Tests', () => {
       expect(channelRecord.id).toBe('comm-audit-001');
       expect(channelRecord.contentType).toBe('CommMsgExtended');
       expect(channelRecord).not.toHaveProperty('resource');
+      expect(mockKmsService.protectAttributesNameAndValue).toHaveBeenCalledWith(
+        expect.arrayContaining([{ name: CommunicationClaim.Subject, value: subjectDid, unique: false }]),
+        tenantVaultId,
+      );
       expect(channelRecord.content).toEqual({
         claims: expect.objectContaining({
           [CommunicationClaim.Identifier]: 'comm-audit-001',

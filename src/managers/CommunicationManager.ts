@@ -993,7 +993,12 @@ export class CommunicationManager implements IJobProcessor {
         subject: claims[CommunicationClaim.Subject],
         sender: claims[CommunicationClaim.Sender],
         recipients: claims[CommunicationClaim.Recipient],
-      }),
+      }).map(attribute => ({
+        ...attribute,
+        // A patient's channel holds many Communications. The message ID,
+        // rather than a participant lookup value, identifies the record.
+        unique: false,
+      })),
       ...this.communicationScalarIndexAttributes(claims, CommunicationClaim.Category),
       ...this.communicationScalarIndexAttributes(claims, CommunicationClaim.Topic),
     ];

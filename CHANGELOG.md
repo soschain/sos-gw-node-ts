@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Store each protected index entry once per PostgreSQL document, while preserving any uniqueness requirement across documents. Human and veterinary card enrollment can write repeated index entries.
+- Store Communication participant indexes as lookup fields so multiple readings can be recorded for the same patient channel on PostgreSQL.
 - Let an active patient-wide Break Glass grant discover retained monitoring across equipment owners, including devices removed from the catalogue. Keep discovery and readback bound to the incident's patient.
 - Let a patient controller or qualified clinician discover registered devices with retained readings after disassociation, within the reader's existing ownership permissions.
 - Allow a current clinical workforce member with a patient-bound treatment grant to read the requested device readings captured under their organization, including after equipment reclassification.

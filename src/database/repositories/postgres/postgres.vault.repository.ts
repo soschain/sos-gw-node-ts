@@ -52,22 +52,23 @@ function extractIndexedAttributes(document: unknown): IndexedAttribute[] {
   }
 
   const groups = Array.isArray(indexed) ? indexed : [indexed];
-  return groups.flatMap((group) => {
+  const indexes = new Map<string, IndexedAttribute>();
+  for (const group of groups) {
     const attributes = (group as { attributes?: unknown })?.attributes;
     if (!Array.isArray(attributes)) {
-      return [];
+      continue;
     }
-    return attributes
-      .filter((attribute): attribute is IndexedAttribute => {
-        const typed = attribute as IndexedAttribute;
-        return typeof typed?.name === 'string' && typeof typed?.value === 'string';
-      })
-      .map((attribute) => ({
-        name: attribute.name,
-        value: attribute.value,
-        unique: Boolean(attribute.unique),
-      }));
-  });
+    for (const attribute of attributes as IndexedAttribute[]) {
+      if (typeof attribute?.name !== 'string' || typeof attribute.value !== 'string') continue;
+      const { name, value } = attribute;
+      const key = JSON.stringify([name, value]);
+      const unique = Boolean(attribute.unique);
+      // One index row per document and attribute pair. An explicitly unique
+      // occurrence still reserves that pair across documents.
+      if (!indexes.has(key) || unique) indexes.set(key, { name, value, unique });
+    }
+  }
+  return [...indexes.values()];
 }
 
 function normalizeQuery(query: LegacyVaultQuery): { sectionId: string; conditions: Array<{ name: string; value: string }> } {

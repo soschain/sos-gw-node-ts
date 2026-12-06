@@ -162,6 +162,16 @@ node --env-file="$LOCAL_POSTGRES_PROFILE" scripts/runtime-tests/local-postgres-d
 node --env-file="$LOCAL_POSTGRES_PROFILE" scripts/runtime-tests/local-postgres-device-records-proof.mjs read "$DEVICE_PROBE_ID"
 ```
 
+Run the paired registered portal device test with `DB_PROVIDER=postgres`
+and the Gateway's `POSTGRES_*` connection settings to exercise the same UI,
+BFF and Gateway operations on PostgreSQL. Use a disposable local database
+for each care sector. The signed profile verifies device attribution, removal,
+retained history, audited Break Glass and controller withdrawal. The usual
+all-local run uses the memory adapter. The PostgreSQL run uses
+`NETWORK_MODE=test` and the local Demo implementation for at-rest envelopes.
+The signed device delivery uses the real Gateway transport. The Fabric lifecycle
+has its own acceptance run.
+
 ### PDF fingerprint on local Fabric
 
 Run the [PDF fingerprint probe](../scripts/runtime-tests/local-fabric-policy-cid-proof.mjs)

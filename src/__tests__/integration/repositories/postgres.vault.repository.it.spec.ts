@@ -84,6 +84,22 @@ describe('PostgresVaultRepository (Integration)', () => {
     expect(await readback.find(attribute, { limit: 1, after: document.id })).toEqual([]);
   });
 
+  it('indexes a repeated attribute once and keeps the strongest uniqueness requirement', async () => {
+    const attribute = { name: 'protected-card-index', value: 'protected-card-value' };
+    const document = buildExampleConfidentialStorageDoc({
+      indexed: { attributes: [attribute, { ...attribute, unique: true }, attribute] },
+    });
+    const records = createPatientDeviceAssociationPostgresRecords(repository, TENANT_VAULT_ID);
+    await records.transact(document.id, async (_current, save) => save(document));
+
+    expect(await records.find(attribute, { limit: 2 })).toEqual([document]);
+    const indexes = await pool.query(
+      'SELECT is_unique FROM "vault_test"."vault_document_indexes" WHERE document_id = $1',
+      [document.id],
+    );
+    expect(indexes.rows).toEqual([{ is_unique: true }]);
+  });
+
   it('puts a ConfidentialStorageDoc into a section and gets it back by id', async () => {
     const sectionId = getEnvSectionId('employees');
 
