@@ -157,7 +157,11 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
   async function requireObservationAuthority(request: ReadingRequest, operation: 'read-observations' | 'withdraw-observations') {
     const presenter = await authorize({ ...request, operation });
     if (!presenter) throw new ManagerError('The device observation request is not authorized.', IssueType.Forbidden);
-    if (!presenter.emergencyRead) {
+    const ownerOrganizationDid = presenter.organizationEquipmentOnly ? presenter.professionalOrganizationDid ?? undefined : undefined;
+    if (presenter.organizationEquipmentOnly && (!ownerOrganizationDid || operation !== 'read-observations')) {
+      throw new ManagerError('The clinical equipment reading request is not authorized.', IssueType.Forbidden);
+    }
+    if (!presenter.emergencyRead && !ownerOrganizationDid) {
       const inventory = await listDevices(presenter);
       const device = inventory.find(choice => choice.reference === request.deviceReference);
       if (!device || device.ownerOrganizationDid !== undefined) {
@@ -169,7 +173,8 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
     const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
     if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
     const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
-    return { vaultId, subject, actorDid, emergencyRead: presenter.emergencyRead, records: recordsIn(collection, section) };
+    return { vaultId, subject, actorDid, emergencyRead: presenter.emergencyRead, ownerOrganizationDid,
+      records: recordsIn(collection, section) };
   }
   return {
     resolveOwnerEquipmentReservations: (ownerDid: string) => resolveEquipmentReservations(ownerDid, true),
@@ -186,9 +191,9 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       },
     }),
     async listDeviceObservations({ after, ...request }: ReadingQuery) {
-      const { vaultId, subject, records, emergencyRead } = await requireObservationAuthority(request, 'read-observations');
+      const { vaultId, subject, records, emergencyRead, ownerOrganizationDid } = await requireObservationAuthority(request, 'read-observations');
       const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
-      return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after, emergencyRead);
+      return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after, { emergencyRead, ownerOrganizationDid });
     },
     async withdrawDeviceObservations(request: ReadingRequest, correction: WithdrawalRequest) {
       const { vaultId, subject, actorDid, records } = await requireObservationAuthority(request, 'withdraw-observations');

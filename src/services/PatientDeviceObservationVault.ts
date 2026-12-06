@@ -160,11 +160,11 @@ export async function readPatientDeviceObservations(
   subject: string,
   device: string,
   after?: string,
-  emergencyRead = false,
+  { emergencyRead, ownerOrganizationDid }: Readonly<{ emergencyRead?: true; ownerOrganizationDid?: string }> = {},
 ) {
   // The patient index spans owners, including historical assignments. The
   // decrypted device and subject still constrain an emergency response.
-  const [subjectIndex, deviceIndex] = await observationIndexes(protection, subject, device);
+  const [subjectIndex, deviceIndex] = await observationIndexes(protection, subject, device, ownerOrganizationDid);
   const rows = await records.find(emergencyRead ? subjectIndex : deviceIndex, { limit: observationPageSize + 1, after });
   const page = rows.slice(0, observationPageSize);
   const observations = await Promise.all(page.map(async record => {

@@ -120,7 +120,11 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
     if (clinical) {
       const professional = parseProfessionalDidIdentity(actorDid);
-      if ('deviceReference' in request || permissions[request.operation] !== clinical.permission || subjectDid !== clinical.subject
+      const permitted = 'deviceReference' in request
+        ? request.operation === 'read-observations' && clinical.permission === permissions.list
+          && purpose === HealthcareConsentPurposes.Treatment && isPatientDeviceReference(request.deviceReference)
+        : permissions[request.operation] === clinical.permission;
+      if (!permitted || subjectDid !== clinical.subject
         || !professional || acr !== professionalAssurance || claims.ledger_verified !== true
         || typeof presentation !== 'string' || !presentation || consentIdentifiers !== undefined) return undefined;
       const verification = { ...evidence, issuer: tenant.issuer, presentation, scope: tokenScope as string, purpose, consentIdentifiers: [] };

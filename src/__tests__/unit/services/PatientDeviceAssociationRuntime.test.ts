@@ -1,6 +1,7 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // The provider vault shares assignments across presenters and keeps a protected copy in the assigned patient's index.
 // A qualifying emergency responder can read a different organization's measurements for the exact patient while the incident consent is current.
+// A current clinical reader can read their organization's own attributed captures without gaining access to another owner's readings or corrections.
 import { createHmac, randomUUID } from 'node:crypto';
 import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
@@ -10,7 +11,7 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import { buildVitalSignObservation, ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
-import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { HealthcareConsentPurposes, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patient-device-association-runtime';
 import { createPatientDeviceCommunicationImport } from '../../../bootstrap/patient-device-communication-import';
 import { createPatientDeviceAssociationMemoryRecords } from '../../../adapters/patient-device-association-records';
@@ -45,6 +46,7 @@ it.each([
   let now: string = measuredAt;
   let registered = true;
   let emergencyConsentActive = true;
+  let clinicalRegistrationActive = true;
   let ownerOrganizationDid: string | undefined;
   let otherRegistered = false;
   const patientReference = `Patient/${example.resourceUuid}`;
@@ -76,11 +78,16 @@ it.each([
       resolveTenant: async route => route.tenantId === provider.tenantId && route.sector === provider.sector
         && route.jurisdiction === provider.jurisdiction ? { issuer: example.didWeb, vaultId: logicalVaultId } : undefined,
       async verify(bearer) {
-        if (bearer === 'clinical-associate') return {
-          iss: example.didWeb, aud: example.didWeb, sub: clinicianDid, client_id: example.resourceUuid,
-          scope: `organization/${ResourceTypesFhirR4.DeviceUseStatement}.c?${new URLSearchParams({ subject: target.reference })}`,
-          acr: professionalAssurance, ledger_verified: true, vp_token: 'synthetic-professional-presentation',
-        };
+        if (['clinical-associate', 'clinical-read', 'other-clinic-read'].includes(bearer)) {
+          const permission = bearer === 'clinical-associate' ? 'c' : 'r';
+          return {
+            iss: example.didWeb, aud: example.didWeb, sub: bearer === 'other-clinic-read' ? responderDid : clinicianDid,
+            client_id: example.resourceUuid,
+            scope: `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${permission}?${new URLSearchParams({ subject: target.reference })}`,
+            acr: professionalAssurance, ledger_verified: true, vp_token: 'synthetic-professional-presentation',
+            purpose: HealthcareConsentPurposes.Treatment,
+          };
+        }
         const associationScope = `organization/Composition.cru?${new URLSearchParams({ subject: target.reference, section: HealthcareCoreSections.MedicalDevices.attributeValue })}`;
         const readingScope = `organization/Observation.r?${new URLSearchParams({ subject: target.reference, device: `Device/${example.wearableUuid}` })}`;
         if (bearer === 'emergency') return {
@@ -101,7 +108,7 @@ it.each([
         };
       },
       verifyController: async () => target,
-      verifyProfessional: async () => target,
+      verifyProfessional: async evidence => evidence.actorDid === clinicianDid && !clinicalRegistrationActive ? undefined : target,
       verifyEmergency: async evidence => emergencyConsentActive && evidence.actorDid === responderDid
         && evidence.subjectDid === target.reference ? target : undefined,
     },
@@ -294,6 +301,16 @@ it.each([
   const clinicalCapture = await vaultRepository.get<ConfidentialStorageDoc>(physicalCollection, clinicObservationId,
     getIndividualSectionId(target.reference, 'patient-device-observations'));
   expect(clinicalCapture).toMatchObject({ status: 'active', sequence: 0, jwe: expect.any(Object) });
+  const clinicalReader = { ...query, bearer: 'clinical-read' };
+  const clinicReadingIds = [clinicObservationId, hash(JSON.stringify([
+    'patient-device-observations', `Device/${example.wearableUuid}`, lateReading.entryId,
+  ]), logicalVaultId)].map(id => id.replaceAll('_', '.')).sort();
+  const clinicPage = await start().listDeviceObservations(clinicalReader);
+  expect(clinicPage.observations.map(({ id }) => id).sort()).toEqual(clinicReadingIds);
+  await expect(start().listDeviceObservations({ ...query, bearer: 'other-clinic-read' })).resolves.toEqual({ observations: [] });
+  await expect(start().withdrawDeviceObservations(clinicalReader, selection)).rejects.toMatchObject({ status: '403' });
+  clinicalRegistrationActive = false;
+  await expect(start().listDeviceObservations(clinicalReader)).rejects.toMatchObject({ status: '403' });
   const emergency = { ...query, bearer: 'emergency' };
   await expect(start().listDeviceObservations(emergency)).resolves.toMatchObject({
     observations: expect.arrayContaining([expect.objectContaining({ id: clinicObservationId.replaceAll('_', '.') })]),

@@ -195,7 +195,7 @@ export function createPatientDeviceAssociationRouter(
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device:
    *   get:
    *     summary: Read stored device observations for one authorized patient and device
-   *     description: Requires current read authority for the requested patient and device. An active break-glass grant covering vital signs, medical devices or all clinical sections can also read organization-owned telemetry. Follow the Bundle next link until absent, including when an emergency page has no matching readings. Each Observation exposes its revision in meta.versionId.
+   *     description: Requires current read authority for the requested patient and device. A treatment-scoped clinical DeviceUseStatement read grant returns only the requesting professional organization's readings for that patient and device. An active break-glass grant covering vital signs, medical devices or all clinical sections can also read organization-owned telemetry. Follow the Bundle next link until absent, including when an emergency page has no matching readings. Each Observation exposes its revision in meta.versionId.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
