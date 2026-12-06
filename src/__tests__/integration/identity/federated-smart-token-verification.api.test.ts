@@ -38,6 +38,8 @@ import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smar
 import { LedgerPresentationVerifier, professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { individualMemberAssurance } from '../../../services/registered-individual-member-authority';
+import { DemoMemberConsentRoleClaims } from 'sos-data-utils-ts/demo-member-lifecycle';
+import { buildIndividualMemberDidWeb } from 'sos-data-utils-ts/hosted-did';
 import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
 import { getTenantVaultId } from '../../../utils/tenant';
 import { getIndividualSectionId } from '../../../utils/individual-sections';
@@ -73,6 +75,9 @@ describe('federated SMART token verification API', () => {
     const role = HealthcareActorRoles.Veterinarian;
     const printedCard = SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD.find(card => card.subjectKind === 'animal')!.uhcId;
     const remoteActor = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinic, role, contactKind: 'phone', contact: example.phoneE164 });
+    const caregiverRole = DemoMemberConsentRoleClaims.Caregiver;
+    const caregiverActor = buildIndividualMemberDidWeb({ individualDidWeb: indexedPatient(animal), role: caregiverRole });
+    const caregiverConsentId = `urn:uuid:${example.resourceUuid}`;
     const ehr = example.wearableUuid;
     const sign = (issuer: string, payload: Record<string, unknown>, header?: Record<string, unknown>) =>
       buildDeterministicSignedJwt({ seed: issuer, purpose: 'federated-introspection-fixture', payload, header });
@@ -91,6 +96,7 @@ describe('federated SMART token verification API', () => {
     });
     const requests: Array<{ issuer: string; holder?: string; incident?: string; assurance: string }> = [];
     let animalConsentActive = true;
+    let caregiverConsentActive = true;
     let clinicWorkforceActive = true;
     const checkWorkforce = jest.fn(async (input: { actorDid: string; clientId: string; clientAssertion?: string }) => {
       if (!clinicWorkforceActive || input.actorDid !== remoteActor) throw new Error('Workforce is inactive.');
@@ -149,14 +155,22 @@ describe('federated SMART token verification API', () => {
           createCompactJws: async (payload: Record<string, unknown>) => (await sign(issuer, payload, { typ: 'JWT' })).compactToken,
         } as any, { ...tenants(issuer, jurisdiction), findTenantVaultIdByDid: async (did: string) => did === issuer ? vaultId : undefined } as any, {
           get: async (vault: string, id: string) => animalConsentActive && vault === vaultId && id === storageId ? consent : undefined,
-          getContainersInSection: async (storedVault: string, section: string) => animalConsentActive && storedVault === vaultId
-            && section === getIndividualSectionId(printedCard, 'rules') ? [{
-            [ClaimConsent.identifier]: routineConsentId, [ClaimConsent.status]: ConsentStatuses.Active,
-            [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: printedCard,
-            [ClaimConsent.actorIdentifier]: remoteActor, [ClaimConsent.actorRole]: role,
-            [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment,
-            [ClaimConsent.action]: routineScopeFor(printedCard),
-          }] : [],
+          async getContainersInSection(storedVault: string, section: string) {
+            if (issuer !== animal || storedVault !== vaultId) return [];
+            if (section === getIndividualSectionId(patient, 'rules')) return [{
+              [ClaimConsent.identifier]: caregiverConsentId, [ClaimConsent.status]: caregiverConsentActive ? ConsentStatuses.Active : ConsentStatuses.Inactive,
+              [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: patient,
+              [ClaimConsent.actorIdentifier]: caregiverActor, [ClaimConsent.actorRole]: caregiverRole,
+              [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment, [ClaimConsent.action]: routineScope,
+            }];
+            if (animalConsentActive && section === getIndividualSectionId(printedCard, 'rules')) return [{
+              [ClaimConsent.identifier]: routineConsentId, [ClaimConsent.status]: ConsentStatuses.Active,
+              [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: printedCard,
+              [ClaimConsent.actorIdentifier]: remoteActor, [ClaimConsent.actorRole]: role,
+              [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment, [ClaimConsent.action]: routineScopeFor(printedCard),
+            }];
+            return [];
+          },
         } as any, indexClearingHouse, undefined, {
           resolveRemoteWorkforceVerifier: () => indexClearingHouse,
           resolveClinicalDevicePatient: async ({ subjectDid }) => [patient, printedCard].includes(subjectDid) && issuer === animal
@@ -177,7 +191,7 @@ describe('federated SMART token verification API', () => {
           verifier: { async verifyVpToken(request) {
             requests.push({ issuer, holder: request.authenticatedClientId,
               incident: request.emergencyGrant?.incidentId, assurance: request.acrValues[0] });
-            if (request.tokenIssuer !== issuer || (issuer === animal && !animalConsentActive && request.tokenSubject !== remoteActor)) {
+            if (request.tokenIssuer !== issuer) {
               throw new Error('This index cannot establish current consent.');
             }
             if (request.tokenSubject === remoteActor) {
@@ -187,6 +201,14 @@ describe('federated SMART token verification API', () => {
               const result = await currentIndexVerifier.verifyVpToken(request);
               expect(registeredHolderKeys).not.toHaveBeenCalled();
               return result;
+            }
+            if (request.tokenSubject === caregiverActor) {
+              // The fixture supplies the enrolled identity at the presentation boundary, then checks the actual consent policy.
+              await indexAuth.verifyCurrentConsentContext(request, {
+                actorDid: caregiverActor, acr: individualMemberAssurance, role: caregiverRole, subjectDid: patient,
+              });
+            } else if (issuer === animal && !animalConsentActive) {
+              throw new Error('This index cannot establish current consent.');
             }
             return { acr: request.acrValues[0], amr: ['openid4vp'], vpHash: digest(request.vpToken), ledgerVerified: true };
           } },
@@ -257,13 +279,15 @@ describe('federated SMART token verification API', () => {
           sections: emergency ? ['*'] : [device ? HealthcareCoreSections.MedicalDevices.attributeValue : HealthcareCoreSections.VitalSigns.attributeValue] })
           + (device ? ` organization/Observation.r?${new URLSearchParams({ subject, device: `Device/${device}` })}` : '');
         const present = example.resourceUuid;
-        const { compactToken: token } = await sign(issuer, { iss: issuer, aud: issuer, sub: workforceClinic ? remoteActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
+        const caregiver = issuer === animal && acr === individualMemberAssurance && device !== undefined;
+        const { compactToken: token } = await sign(issuer, { iss: issuer, aud: issuer,
+          sub: workforceClinic ? remoteActor : caregiver ? caregiverActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
           client_id: example.organizationScopedResources.scheduleUuid, vp_token: present, vp_hash: digest(present),
           ledger_verified: true, iat: now, exp: expiresAt, jti: randomUUID(),
           purpose: emergency ? HealthcareConsentPurposes.EmergencyTreatment : HealthcareConsentPurposes.Treatment,
           ...(emergency ? { emergency: true, emergency_consent_id: example.wearableUuid,
             break_glass_incident_id: example.resourceUuid, break_glass_authorization_id: example.organizationScopedResources.serviceUuid }
-            : { consent_ids: [`urn:uuid:${example.organizationScopedResources.serviceUuid}`] }),
+            : { consent_ids: [caregiver ? caregiverConsentId : `urn:uuid:${example.organizationScopedResources.serviceUuid}`] }),
           ...(workforceClinic && { workforce_clinic: workforceClinic }),
         });
         return { token, scope };
@@ -393,7 +417,12 @@ describe('federated SMART token verification API', () => {
       expect((await readMeasurements(responder)).status).toBe(403);
       clinicWorkforceActive = true;
       animalConsentActive = false;
-      for (const token of [doctor, caregiver, responder]) expect((await readMeasurements(token)).status).toBe(403);
+      for (const token of [doctor, responder]) expect((await readMeasurements(token)).status).toBe(403);
+      const caregiverAfterClinicWithdrawal = await readMeasurements(caregiver);
+      expect(caregiverAfterClinicWithdrawal.status).toBe(200);
+      await caregiverAfterClinicWithdrawal.arrayBuffer();
+      caregiverConsentActive = false;
+      expect((await readMeasurements(caregiver)).status).toBe(403);
       expect(queue.addJob).not.toHaveBeenCalled();
     } finally {
       clock.mockRestore();

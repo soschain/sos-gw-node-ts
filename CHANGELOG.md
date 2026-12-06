@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Recheck a registered caregiver's exact device-reading grant against current consent for the patient and device during federated verification.
 - Link authorized routine observation pages to the configured FHIR capability description of the active device.
 - Verify a manufacturer service's published FHIR model, version and observation codes in the optional four-host discovery check.
 - Include authorized active devices with declared observation codes in monitoring source discovery before their first reading.

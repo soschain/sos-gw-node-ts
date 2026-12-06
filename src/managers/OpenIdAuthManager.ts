@@ -2,7 +2,7 @@ import { getPublicApiBaseUrls } from '../utils/host-public-origin';
 import { createHash, randomUUID } from 'node:crypto';
 import { professionalAssurance, type VerifiedPresentationIdentity } from '../services/LedgerPresentationVerifier';
 import { clinicalDeviceRoleAllowed, parseClinicalDeviceAssignmentScope, parseDelegatedDeviceReadScope, requestsClinicalDeviceAssignment } from '../services/clinical-device-assignment-scope';
-import { loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
+import { individualMemberAssurance, loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { openDeviceLicenseDocument } from '../utils/device-license-storage';
 import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
 import { parseAnimalCardDidWeb } from 'sos-data-utils-ts/animal-card-interoperability';
@@ -783,7 +783,9 @@ export class OpenIdAuthManager implements IJobProcessor {
     if (did?.id !== request.tokenIssuer) throw new ManagerError('Consent issuer mismatch.', IssueType.Forbidden);
     const clinicDid = request.workforceClinic;
     if (clinicDid !== undefined && identity) throw new ManagerError('Remote workforce claims must be checked at the workforce clinic.', IssueType.Forbidden);
-    const remoteDeviceRead = clinicDid !== undefined && !request.emergencyGrant && parseDelegatedDeviceReadScope(request.tokenScope);
+    const exactDeviceRead = parseDelegatedDeviceReadScope(request.tokenScope);
+    const remoteDeviceRead = clinicDid !== undefined && !request.emergencyGrant && exactDeviceRead;
+    const individualDeviceRead = identity?.acr === individualMemberAssurance && exactDeviceRead !== undefined;
     if (clinicDid !== undefined && !request.emergencyGrant && !remoteDeviceRead) {
       throw new ManagerError('Remote workforce verification requires an emergency or patient device read grant.', IssueType.Forbidden);
     }
@@ -842,14 +844,14 @@ export class OpenIdAuthManager implements IJobProcessor {
       }
     }
     if (identity && identity.actorDid !== request.tokenSubject) throw new ManagerError('Verified actor does not match the requested authorization subject.', IssueType.Forbidden);
-    if (identity?.acr === 'urn:antifraud:acr:openid4vp:individual') {
+    if (identity?.acr === individualMemberAssurance) {
       if (identity.subjectDid !== subject) throw new ManagerError('Verified personal authority targets another individual.', IssueType.Forbidden);
       if (normalizeConsentActorRole(String(identity.role || ''), 'family') === normalizeConsentActorRole(HealthcareActorRoles.Controller, 'family')) return;
     }
     if (!request.consentIdentifiers?.length) throw new ManagerError('Current authorization requires consent identifiers.', IssueType.Required);
     const actor = parseActorFromSub(request.tokenSubject);
     const consentSubjects = remoteDeviceRead || (identity?.acr === professionalAssurance
-      && request.tokenPurpose === HealthcareConsentPurposes.Treatment && parseDelegatedDeviceReadScope(request.tokenScope))
+      && request.tokenPurpose === HealthcareConsentPurposes.Treatment && exactDeviceRead)
       ? await this.resolveDeviceConsentSubjects(vaultId, subject) : [subject];
     const rules = (await Promise.all(consentSubjects.map(consentSubject =>
       this.vaultRepository.getContainersInSection<any>(vaultId, getIndividualSectionId(consentSubject, 'rules'))))).flat();
@@ -862,9 +864,9 @@ export class OpenIdAuthManager implements IJobProcessor {
         (permission.resourceType === ResourceTypesFhirR4.Observation && permission.filters.device?.length)
         || permission.operations.some(operation => ['c', 'u', 'd'].includes(operation))));
     const jurisdiction = request.tokenIssuer.split(':').find(value => value.startsWith('cds-'))?.slice(4) || '';
-    if (identity && !remoteDeviceRead && !professionalActionScope) {
+    if (identity && !remoteDeviceRead && !professionalActionScope && !individualDeviceRead) {
       const projection = deriveGrantedSmartScopes(activeRules as ConsentRule[], { requestedScopes: request.tokenScope,
-        actor: { actorKind: identity.acr === 'urn:antifraud:acr:openid4vp:individual' ? 'related-person' : 'professional',
+        actor: { actorKind: identity.acr === individualMemberAssurance ? 'related-person' : 'professional',
           did: identity.actorDid, aliases: Array.from(identity.sameAs || []), email: identity.email, phone: identity.phone,
           organizationDid: getOrganizationDidFromIndividualDid(identity.actorDid),
           jurisdiction },
@@ -889,7 +891,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     });
     const ids = new Set(evaluation.applicableRules.map(rule => String(getClaimValue(rule, ClaimConsent.identifier) || '')).filter(Boolean));
     if (!evaluation.allowed || !request.consentIdentifiers.every(id => ids.has(id))
-      || (remoteDeviceRead && (ids.size !== new Set(request.consentIdentifiers).size
+      || ((remoteDeviceRead || individualDeviceRead) && (ids.size !== new Set(request.consentIdentifiers).size
         || evaluation.applicableRules.some(rule => !String(getClaimValue(rule, ClaimConsent.identifier) || '').trim())))) {
       throw new ManagerError('Current consent does not authorize this request.', IssueType.Forbidden);
     }

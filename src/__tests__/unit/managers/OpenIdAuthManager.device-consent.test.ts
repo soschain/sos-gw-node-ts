@@ -1,10 +1,12 @@
-// Flow contract: clinical assignment tokens require the current employee, organization and active patient of the appropriate care kind. Delegated observations still require current consent. Remote Break Glass requires a current clinic receipt and a separate active incident consent.
+// Flow contract: clinical assignment tokens require the current employee, organization and active patient of the appropriate care kind. Delegated observations require the exact device and current consent, including for registered caregivers. Remote Break Glass requires a current clinic receipt and a separate active incident consent.
 import { createHash } from 'node:crypto';
 import { buildOrganizationEmployeeDidWeb, buildStableActorIdentifier } from 'antifraud-data-utils-ts/organization-identity';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { DemoMemberConsentRoleClaims } from 'sos-data-utils-ts/demo-member-lifecycle';
+import { buildIndividualMemberDidWeb } from 'sos-data-utils-ts/hosted-did';
 import { buildUnsignedProfessionalIdentityVpJwt } from 'sos-data-utils-ts/professional-smart';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-fixtures';
@@ -14,6 +16,7 @@ import { getTenantVaultId } from '../../../utils/tenant';
 import { getIndividualSectionId } from '../../../utils/individual-sections';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
+import { individualMemberAssurance } from '../../../services/registered-individual-member-authority';
 
 const subject = example.subjectCardProviders.humanIndexDid;
 const section = HealthcareCoreSections.MedicalDevices.attributeValue;
@@ -312,6 +315,45 @@ it('revalidates a professional device reading grant and its separate correction 
   await expect(verify('u', device)).rejects.toThrow(/current consent/i);
   rule[ClaimConsent.status] = ConsentStatuses.Inactive;
   await expect(verify('r', device)).rejects.toThrow(/current consent/i);
+});
+
+it.each(['health-care', 'animal-care'])('rechecks the stored permission for an exact caregiver device read in %s', async sector => {
+  const issuer = `did:web:example.invalid:${example.tenantId}:cds-CA-BC:v1:${sector}`;
+  const patient = `${issuer}:individual:multibase:${buildStableActorIdentifier({
+    contactKind: 'phone', contact: example.firstContactPhoneE164,
+  }).slice('urn:multibase:'.length)}`;
+  const role = DemoMemberConsentRoleClaims.Caregiver;
+  const actorDid = buildIndividualMemberDidWeb({ individualDidWeb: patient, role });
+  const caregiver = { actorDid, acr: individualMemberAssurance, subjectDid: patient, role };
+  const composition = buildScopeSmartCompositionAccess({ subjectDid: patient, sections: [section] });
+  const observations = (device: string, verb = 'r') =>
+    `organization/Observation.${verb}?${new URLSearchParams({ subject: patient, device: `Device/${device}` })}`;
+  const tokenScope = `${composition} ${observations(example.wearableUuid)}`;
+  const rule = {
+    [ClaimConsent.status]: ConsentStatuses.Active as string,
+    [ClaimConsent.decision]: ConsentDecisions.Permit,
+    [ClaimConsent.identifier]: consentId,
+    [ClaimConsent.subject]: patient,
+    [ClaimConsent.actorIdentifier]: actorDid,
+    [ClaimConsent.actorRole]: role,
+    [ClaimConsent.purpose]: purpose,
+    [ClaimConsent.action]: tokenScope,
+  };
+  const manager = new OpenIdAuthManager({} as any, {
+    tenantExists: async () => true, isTenantOperational: async () => true, getDidDocument: async () => ({ id: issuer }),
+  } as any, {
+    getContainersInSection: async (_vault: string, key: string) => key === getIndividualSectionId(patient, 'rules') ? [rule] : [],
+  } as any, {} as any);
+  const request = { vpToken: example.resourceUuid, acrValues: [individualMemberAssurance], tokenIssuer: issuer,
+    tokenSubject: actorDid, tokenPurpose: purpose, consentIdentifiers: [consentId], tokenScope };
+  await expect(manager.verifyCurrentConsentContext(request, caregiver)).resolves.toBeUndefined();
+  await expect(manager.verifyCurrentConsentContext(request, { ...caregiver, subjectDid: example.didWeb })).rejects.toThrow(/another individual/i);
+  await expect(manager.verifyCurrentConsentContext({ ...request, tokenScope: `${composition} ${observations(example.resourceUuid)}` }, caregiver))
+    .rejects.toThrow(/current consent/i);
+  await expect(manager.verifyCurrentConsentContext({ ...request, tokenScope: `${composition} ${observations(example.wearableUuid, 'u')}` }, caregiver))
+    .rejects.toThrow(/current consent/i);
+  rule[ClaimConsent.status] = ConsentStatuses.Inactive;
+  await expect(manager.verifyCurrentConsentContext(request, caregiver)).rejects.toThrow(/current consent/i);
 });
 
 it.each([
