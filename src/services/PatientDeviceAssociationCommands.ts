@@ -52,8 +52,8 @@ export function createPatientDeviceAssociationCommands(options: Options) {
     return device;
   }
 
-  async function equipmentReservations(device: PatientDeviceChoice) {
-    if (!device.ownerReservationRequired) return undefined;
+  async function equipmentReservations(device: PatientDeviceChoice, presenter: Presenter) {
+    if (!device.ownerReservationRequired && !presenter.remoteWorkforce) return undefined;
     const authority = device.ownerOrganizationDid && await options.resolveEquipmentReservations?.(device.ownerOrganizationDid);
     if (!authority) throw new ManagerError('The equipment reservation authority is unavailable.', IssueType.NoStore);
     return authority;
@@ -75,7 +75,7 @@ export function createPatientDeviceAssociationCommands(options: Options) {
       const devices = await availableInventory(presenter);
       const assigned = await Promise.all(devices.map(async device => {
         if (await directory.isAssigned(device.reference)) return true;
-        return (await equipmentReservations(device))?.isReserved(device.reference);
+        return (await equipmentReservations(device, presenter))?.isReserved(device.reference);
       }));
       return devices.filter((_, index) => !assigned[index]);
     },
@@ -85,7 +85,7 @@ export function createPatientDeviceAssociationCommands(options: Options) {
       const device = await requireInventoryDevice(presenter, deviceReference);
       const directory = await options.selectDirectory(presenter.vaultId);
       const assignment = { id, deviceReference, target: presenter.target, ownerOrganizationDid: device.ownerOrganizationDid ?? null };
-      const authority = await equipmentReservations(device);
+      const authority = await equipmentReservations(device, presenter);
       await authority?.reserve(deviceReference, { indexDid: presenter.issuer, associationId: id });
       return directory.associate(assignment);
     },
@@ -93,7 +93,7 @@ export function createPatientDeviceAssociationCommands(options: Options) {
       const presenter = await requirePresenter(request, 'disassociate');
       const device = await requireInventoryDevice(presenter, intent.deviceReference);
       const directory = await options.selectDirectory(presenter.vaultId);
-      const authority = await equipmentReservations(device);
+      const authority = await equipmentReservations(device, presenter);
       const closed = await directory.disassociateOwned({ id: intent.id, deviceReference: intent.deviceReference, target: presenter.target,
         ownerOrganizationDid: device.ownerOrganizationDid ?? null });
       await authority?.release(closed.deviceReference, { indexDid: presenter.issuer, associationId: closed.id });

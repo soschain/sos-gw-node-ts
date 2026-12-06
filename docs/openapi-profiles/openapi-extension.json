@@ -2369,6 +2369,15 @@
           "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
         }
       },
+      "EquipmentReservation": {
+        "value": {
+          "nonce": "00000000-0000-4000-8000-000000000011",
+          "tenant_did": "did:web:example.invalid:example-tenant:human-index",
+          "operation": "reserve",
+          "associationId": "00000000-0000-4000-8000-000000000001",
+          "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
+        }
+      },
       "PatientDeviceObservationSubject": {
         "value": "did:web:example.invalid:example-tenant:human-index"
       },
@@ -5482,6 +5491,105 @@
           }
         },
         "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/DeviceUseStatement/_equipment-reservation": {
+      "post": {
+        "tags": [
+          "DeviceUseStatement"
+        ],
+        "summary": "Coordinate one physical unit on its owner's Gateway",
+        "description": "Signed backend operation for an authorized patient index. The owner's reservation store receives an equipment reference and an association ID. Patient identifiers and observations stay at the requesting index.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "nonce",
+                  "tenant_did",
+                  "operation",
+                  "deviceReference"
+                ],
+                "properties": {
+                  "nonce": {
+                    "type": "string"
+                  },
+                  "tenant_did": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "reserve",
+                      "release"
+                    ]
+                  },
+                  "deviceReference": {
+                    "type": "string"
+                  },
+                  "associationId": {
+                    "type": "string",
+                    "description": "Required for reserve and release."
+                  }
+                }
+              },
+              "examples": {
+                "reserve": {
+                  "$ref": "#/components/examples/EquipmentReservation"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed equipment reservation receipt.",
+            "content": {
+              "application/jwt": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid reservation request"
+          },
+          "401": {
+            "description": "Missing backend assertion"
+          },
+          "403": {
+            "description": "Untrusted requester or disallowed equipment"
+          },
+          "404": {
+            "description": "Equipment reservation does not exist"
+          },
+          "409": {
+            "description": "Equipment is already reserved or the assignment was closed"
+          },
+          "415": {
+            "description": "Expected application/json"
+          },
+          "503": {
+            "description": "Equipment reservation authority unavailable"
+          }
+        },
+        "x-profile": "core"
       }
     },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/smart/token/_verify": {

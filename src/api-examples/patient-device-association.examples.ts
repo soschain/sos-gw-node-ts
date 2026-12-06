@@ -14,3 +14,11 @@ export const PATIENT_DEVICE_OBSERVATION_WITHDRAWAL_EXAMPLE = Object.freeze({
   reason: 'incorrect-patient',
   observations: [{ id: REPOSITORY_SAFE_EXAMPLES.resourceUuid, revision: 0 }],
 });
+
+export const EQUIPMENT_RESERVATION_REQUEST_EXAMPLE = Object.freeze({
+  nonce: REPOSITORY_SAFE_EXAMPLES.organizationScopedResources.serviceUuid,
+  tenant_did: REPOSITORY_SAFE_EXAMPLES.subjectCardProviders.humanIndexDid,
+  operation: 'reserve',
+  associationId: PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.associationId,
+  deviceReference: PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.deviceReference,
+} as const);

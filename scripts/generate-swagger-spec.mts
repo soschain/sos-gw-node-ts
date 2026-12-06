@@ -112,6 +112,7 @@ swaggerDefinition.components.examples.AsyncPollPending.value = examples.ASYNC_PO
 swaggerDefinition.components.examples.AsyncPollSecureResponse.value = examples.ASYNC_POLL_SECURE_RESPONSE_FORM;
 
 swaggerDefinition.components.examples.PatientDeviceAssociation = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE };
+swaggerDefinition.components.examples.EquipmentReservation = { value: apiExamples.EQUIPMENT_RESERVATION_REQUEST_EXAMPLE };
 swaggerDefinition.components.examples.PatientDeviceObservationSubject = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.subjectDid };
 swaggerDefinition.components.examples.PatientDeviceObservationDevice = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.deviceReference };
 swaggerDefinition.components.examples.PatientDeviceObservationWithdrawal = { value: apiExamples.PATIENT_DEVICE_OBSERVATION_WITHDRAWAL_EXAMPLE };

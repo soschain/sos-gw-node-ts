@@ -3,6 +3,7 @@ import {assertBootstrapReplyKeyBinding} from '../auth/bootstrap-reply-key';
 import {isLocalDemoSecurityMode} from '../security/runtime-security-policy';
 import type { GaiaXComplianceManager } from '../managers/GaiaXComplianceManager';
 import type { TenantPresentationVerificationManager } from '../managers/TenantPresentationVerificationManager';
+import type { EquipmentReservationManager } from '../managers/EquipmentReservationManager';
 // src/routes/api.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { GatewayInternalResourceTypes } from 'sos-data-utils-ts/gateway-response-contract';
@@ -646,6 +647,7 @@ export function createApiRouter(
   legacyPublicUrls: readonly string[] = [],
   incidentDevices?: IncidentDeviceHttpRuntime,
   patientDeviceAssociations?: ReturnType<typeof createPatientDeviceAssociationRuntime>,
+  equipmentReservations?: EquipmentReservationManager,
 ): express.Router {
   const router = express.Router();
   if (incidentDevices) router.use(createIncidentDeviceRouter(incidentDevices));
@@ -858,6 +860,64 @@ export function createApiRouter(
       return res.status(200).type('application/jwt').send(compact);
     } catch {
       return res.status(403).json({ error: 'access_denied' });
+    }
+  });
+
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/DeviceUseStatement/_equipment-reservation:
+   *   post:
+   *     tags: [DeviceUseStatement]
+   *     summary: Coordinate one physical unit on its owner's Gateway
+   *     description: Signed backend operation for an authorized patient index. The owner's reservation store receives an equipment reference and an association ID. Patient identifiers and observations stay at the requesting index.
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             additionalProperties: false
+   *             required: [nonce, tenant_did, operation, deviceReference]
+   *             properties:
+   *               nonce: { type: string }
+   *               tenant_did: { type: string }
+   *               operation: { type: string, enum: [status, reserve, release] }
+   *               deviceReference: { type: string }
+   *               associationId: { type: string, description: Required for reserve and release. }
+   *           examples:
+   *             reserve:
+   *               $ref: '#/components/examples/EquipmentReservation'
+   *     responses:
+   *       '200':
+   *         description: Signed equipment reservation receipt.
+   *         content:
+   *           application/jwt:
+   *             schema: { type: string }
+   *       '400': { description: Invalid reservation request }
+   *       '401': { description: Missing backend assertion }
+   *       '403': { description: Untrusted requester or disallowed equipment }
+   *       '404': { description: Equipment reservation does not exist }
+   *       '409': { description: Equipment is already reserved or the assignment was closed }
+   *       '415': { description: Expected application/json }
+   *       '503': { description: Equipment reservation authority unavailable }
+   */
+  router.post('/:tenantId/cds-:jurisdiction/v1/:sector/organization/org.hl7.fhir.api/DeviceUseStatement/_equipment-reservation', async (req, res) => {
+    if (!equipmentReservations) return res.status(503).json({ error: 'temporarily_unavailable' });
+    if (normalizeContentType(req.headers['content-type']) !== 'application/json') return res.status(415).json({ error: 'invalid_request' });
+    const authorization = String(req.headers.authorization || '');
+    if (!/^Bearer \S+$/i.test(authorization)) return res.status(401).json({ error: 'invalid_client' });
+    try {
+      const compact = await equipmentReservations.execute({ tenantId: String(req.params.tenantId), jurisdiction: String(req.params.jurisdiction),
+        sector: String(req.params.sector), requestUrl: new URL(req.originalUrl, resolveRequestApiBaseUrl(req.headers.host, apiBaseUrl, legacyPublicUrls)).href,
+        assertion: authorization.slice(7), body: req.body });
+      return res.set('Cache-Control', 'no-store').status(200).type('application/jwt').send(compact);
+    } catch (error) {
+      const status = error instanceof ManagerError ? Number(error.status) : 403;
+      return res.status(status).json({ error: status === 403 ? 'access_denied' : 'equipment_reservation_failed' });
     }
   });
 

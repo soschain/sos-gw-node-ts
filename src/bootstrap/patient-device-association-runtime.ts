@@ -25,6 +25,7 @@ type Options = Readonly<{
   localEquipmentAssignments?: Readonly<{
     resolveActiveVaultId(organizationDid: string): Promise<string | undefined>;
     indexes(deviceReference: string): readonly string[] | undefined;
+    isLocalIndex?(indexDid: string): Promise<boolean>;
   }>;
   isObservationSender?(source: DeviceObservationSender): boolean;
   clock?: () => Date;
@@ -55,7 +56,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
     return vault;
   }
 
-  async function resolveEquipmentReservations(ownerOrganizationDid: string) {
+  async function resolveEquipmentReservations(ownerOrganizationDid: string, allowRemoteIndexes = false) {
     if (!localEquipmentAssignments) return undefined;
     const vaultId = await localEquipmentAssignments.resolveActiveVaultId(ownerOrganizationDid);
     const collection = vaultId && await resolveCollection(vaultId);
@@ -68,6 +69,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       if (!indexes?.length) throw new ManagerError('The equipment has no configured patient indexes.', IssueType.NoStore);
       const assigned = await Promise.all(indexes.map(async did => {
         const indexVault = await localEquipmentAssignments?.resolveActiveVaultId(did);
+        if (!indexVault && allowRemoteIndexes && await localEquipmentAssignments?.isLocalIndex?.(did) === false) return false;
         if (!indexVault) throw new ManagerError('A configured patient index is unavailable.', IssueType.NoStore);
         return (await selectVault(indexVault)).directory.isAssigned(reference);
       }));
@@ -168,6 +170,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
     return { vaultId, subject, actorDid, emergencyRead: presenter.emergencyRead, records: recordsIn(collection, section) };
   }
   return {
+    resolveOwnerEquipmentReservations: (ownerDid: string) => resolveEquipmentReservations(ownerDid, true),
     ...createPatientDeviceAssociationCommands({
       authorize,
       listDevices,

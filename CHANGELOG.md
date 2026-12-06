@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Add a signed equipment reservation endpoint on the owner's Gateway and require owner coordination when a remote clinician applies an assignment grant.
 - Recheck current clinic registration and role before using a remote grant to list, associate or remove organization equipment.
 - Use a trusted clinic workforce receipt when issuing a patient-bound clinical assignment grant for a remotely registered professional.
 - Verify a clinic's signed workforce receipt against the requesting patient index and both original proofs.

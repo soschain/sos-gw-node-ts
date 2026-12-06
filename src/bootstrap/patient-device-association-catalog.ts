@@ -78,6 +78,9 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     }
   }
   return {
+    allowsEquipmentReservation(ownerDid: string, indexDid: string, reference: string) {
+      return devicesByProvider.get(indexDid)?.some(entry => entry.device.reference === reference && entry.ownerOrganizationDid === ownerDid) ?? false;
+    },
     async listDevices({ issuer, target, ownerOrganizationDid }: PatientProvider): Promise<readonly PatientDeviceChoice[]> {
       return (devicesByProvider.get(issuer) ?? [])
         .filter(entry => entry.patientKinds.has(target.kind)

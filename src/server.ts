@@ -11,6 +11,8 @@ import { ProofOfAgeWalletIssuanceManager } from './managers/ProofOfAgeWalletIssu
 import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
 import { GaiaXComplianceService } from './services/GaiaXComplianceService';
 import { TenantPresentationVerificationManager } from './managers/TenantPresentationVerificationManager';
+import { EquipmentReservationManager } from './managers/EquipmentReservationManager';
+import { composeHostDidWebId } from './utils/did-backend';
 import { decodeJwt, type JSONWebKeySet } from 'jose';
 import { isLocalDemoSecurityMode, assertConfiguredRuntimeSecurityProfile } from './security/runtime-security-policy';
 const isTestEnv = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID !== undefined;
@@ -562,6 +564,11 @@ async function startServer(options?: StartServerOptions) {
     },
   });
   const gaiaXComplianceManager = new GaiaXComplianceManager(tenantManager, federatedSmartVerificationManager, gaiaXComplianceService);
+  const signTenantVerificationResult = async (vaultId: string, payload: Record<string, unknown>) => {
+    const key = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
+    if (!key?.kid) throw new Error('Verifier signing key is unavailable.');
+    return kmsService.createCompactJws(payload, key.kid, vaultId, 'comm_sig', { typ: 'JWT' });
+  };
   const tenantPresentationVerificationManager = new TenantPresentationVerificationManager({
     tenants: tenantManager, verifier: localClearingHouseVerifier, replay: replayProtectionStore, cryptography: cryptographyService,
     verifyWorkforce: async input => {
@@ -579,11 +586,7 @@ async function startServer(options?: StartServerOptions) {
       if (!Object.prototype.hasOwnProperty.call(entries, recipient) || !Object.prototype.hasOwnProperty.call(entries[recipient], requester)) throw new Error('Backend requester is not trusted.');
       return entries[recipient][requester];
     },
-    signResult: async (vaultId, payload) => {
-      const key = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
-      if (!key?.kid) throw new Error('Verifier signing key is unavailable.');
-      return kmsService.createCompactJws(payload, key.kid, vaultId, 'comm_sig', { typ: 'JWT' });
-    },
+    signResult: signTenantVerificationResult,
   });
   const incidentDeviceNamespace = process.env.INCIDENT_DEVICE_AUTHORITY_NAMESPACE;
   if (incidentDeviceNamespace?.trim() && options?.incidentDevices) {
@@ -628,6 +631,8 @@ async function startServer(options?: StartServerOptions) {
   };
   const configuredDeviceCatalog = options?.patientDeviceCatalog
     ? undefined : configurePatientDeviceAssociationCatalog(process.env.PATIENT_DEVICE_CATALOG_JSON);
+  const localEquipmentAuthorities = [composeHostDidWebId(config.apiBaseUrl, config.hostExternalDomain),
+    ...[config.apiBaseUrl, ...(config.hostLegacyPublicUrls ?? [])].map(url => composeHostDidWebId(url))];
   const deviceCatalog = options?.patientDeviceCatalog ?? configuredDeviceCatalog?.listDevices;
   if (deviceCatalog && !patientDeviceRecords) {
     throw new Error('Patient device associations require durable vault storage outside local operation.');
@@ -643,6 +648,10 @@ async function startServer(options?: StartServerOptions) {
     listDevices: deviceCatalog,
     ...(configuredDeviceCatalog && { localEquipmentAssignments: {
       indexes: configuredDeviceCatalog.equipmentIndexes,
+      async isLocalIndex(did) {
+        return localEquipmentAuthorities.some(authority => did.startsWith(`${authority}:`))
+          || Boolean(await tenantManager.findTenantVaultIdByDid?.(did));
+      },
       async resolveActiveVaultId(did) {
         const vaultId = await tenantManager.findTenantVaultIdByDid?.(did);
         if (!vaultId || (await tenantManager.getDidDocument(vaultId))?.id !== did
@@ -700,6 +709,12 @@ async function startServer(options?: StartServerOptions) {
   if (patientDeviceAssociations) {
     importDeviceCollection = createPatientDeviceCommunicationImport(patientDeviceAssociations);
   }
+  const equipmentReservations = configuredDeviceCatalog && patientDeviceAssociations && new EquipmentReservationManager({
+    authenticate: input => tenantPresentationVerificationManager.authenticateBackendRequest(input),
+    allowsReservation: configuredDeviceCatalog.allowsEquipmentReservation,
+    resolveDirectory: patientDeviceAssociations.resolveOwnerEquipmentReservations,
+    signResult: signTenantVerificationResult,
+  });
   const apiRouter = createApiRouter(
     queueAdapter,
     tenantManager,
@@ -718,6 +733,7 @@ async function startServer(options?: StartServerOptions) {
     config.hostLegacyPublicUrls,
     incidentDevices,
     patientDeviceAssociations,
+    equipmentReservations,
   );
   const networkRouter = createNetworkRouter(queueAdapter, kmsService);
   const fhirRouter = createFhirRouter(queueAdapter, authManager);

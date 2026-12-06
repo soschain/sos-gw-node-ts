@@ -12,6 +12,8 @@ export type ClearingHouseRequesterTrust = Readonly<{ jwks: JSONWebKeySet; capabi
 
 type WorkforceVerificationInput = Readonly<{ tenantDid: string; tenantVaultId: string; audience: string;
   presentationAudience: string; actorDid: string; clientId: string; clientAssertion?: string; presentation: string }>;
+export type TenantBackendRequest = Readonly<{ tenantId: string; jurisdiction: string; sector: string;
+  requestUrl: string; assertion: string; body: Record<string, unknown> }>;
 
 /** Backend-to-backend verification. Caller identity, request integrity and current state are independent gates. */
 export class TenantPresentationVerificationManager {
@@ -26,7 +28,7 @@ export class TenantPresentationVerificationManager {
     verifyWorkforce?: (input: WorkforceVerificationInput) => Promise<Readonly<{ actorDid: string; clientId: string; role: string; expiresAt: number }>>;
   }) {}
 
-  async verify(input: { tenantId: string; jurisdiction: string; sector: string; requestUrl: string; assertion: string; body: Record<string, unknown> }): Promise<string> {
+  async authenticateBackendRequest(input: TenantBackendRequest) {
     const now = this.options.now?.() ?? Math.floor(Date.now() / 1000);
     const vaultId = getTenantVaultId(input.sector, input.tenantId);
     if (!await this.options.tenants.tenantExists(vaultId) || !await this.options.tenants.isTenantOperational(vaultId)) throw new Error('Verifier tenant is not active.');
@@ -45,8 +47,14 @@ export class TenantPresentationVerificationManager {
     const requestHash = createHash('sha256').update(canonicalize(input.body)!).digest('hex');
     if (assertion.request_hash !== requestHash) throw new Error('Backend request hash mismatch.');
     if (!await this.options.replay.reserveIfNotExists(`${vaultId}:presentation-verifier:${requester}:${assertion.jti}`, assertion.exp! - now)) throw new Error('Backend assertion replay detected.');
+    const nonce = input.body.nonce;
+    if (typeof nonce !== 'string' || !nonce || nonce.length > 256) throw new Error('Verification request requires a bounded nonce.');
+    return { now, vaultId, recipient, requester, trust, nonce, requestHash };
+  }
+
+  async verify(input: TenantBackendRequest): Promise<string> {
+    const { now, vaultId, recipient, requester, trust } = await this.authenticateBackendRequest(input);
     const body = input.body;
-    if (typeof body.nonce !== 'string' || !body.nonce || body.nonce.length > 256) throw new Error('Verification request requires a bounded nonce.');
     if (typeof body.vp_token !== 'string' || !Array.isArray(body.acr_values) || !body.acr_values.length || !body.acr_values.every(value => typeof value === 'string')) throw new Error('Invalid presentation request.');
     for (const name of ['token_issuer', 'token_subject', 'token_scope', 'token_purpose', 'client_id']) if (body[name] !== undefined && typeof body[name] !== 'string') throw new Error('Invalid authorization context.');
     if (body.client_assertion !== undefined || body.workforce_recheck !== undefined) {

@@ -80,4 +80,8 @@ it('offers one clinic device across explicitly listed indexes with an owner rese
   expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid })).toBe(true);
   expect(catalogue.isObservationSender({ issuer: ownerOrganizationDid, reference, senderDid })).toBe(false);
   expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid: ownerOrganizationDid })).toBe(false);
+  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, human.issuer, reference)).toBe(true);
+  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, veterinary.issuer, reference)).toBe(true);
+  expect(catalogue.allowsEquipmentReservation(senderDid, veterinary.issuer, reference)).toBe(false);
+  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, senderDid, reference)).toBe(false);
 });

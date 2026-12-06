@@ -26,7 +26,7 @@ import { createPatientDeviceAssociationAuthorization } from '../../services/Pati
 import { professionalAssurance } from '../../services/LedgerPresentationVerifier';
 import { startServer } from '../../server';
 import {
-  PatientDeviceAssociationDirectory, type PatientDeviceAssociation,
+  EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type EquipmentAssignmentRecord, type PatientDeviceAssociation,
 } from 'sos-sdk-core-ts/patient-device-association-directory';
 
 it('shares one authorized device association across the two presenters at the HTTP boundary', async () => {
@@ -48,6 +48,12 @@ it('shares one authorized device association across the two presenters at the HT
   const remoteClinician = buildOrganizationEmployeeDidWeb({ organizationDidWeb: remoteClinic,
     role: HealthcareActorRoles.MedicalDoctors, contactKind: 'phone', contact: example.phoneE164 });
   let remoteActive = true;
+  let ownerAuthorityAvailable = false;
+  let ownerRecords: readonly EquipmentAssignmentRecord[] = [];
+  const reservationAuthority = new EquipmentAssignmentDirectory({
+    read: async () => ownerRecords,
+    transact: async (_reference, apply) => { ownerRecords = apply(ownerRecords); },
+  });
   const authorizeRemote = createPatientDeviceAssociationAuthorization({
     resolveTenant: async route => route.tenantId === example.tenantId && route.sector === 'health-care' && route.jurisdiction === 'CA-BC'
       ? { vaultId: example.tenantId, issuer: example.didWeb } : undefined,
@@ -84,6 +90,9 @@ it('shares one authorized device association across the two presenters at the HT
         target: { kind: 'person', reference: subjectDid } };
     },
     async selectDirectory() { return directory; },
+    async resolveEquipmentReservations(owner) {
+      return ownerAuthorityAvailable && owner === remoteClinic ? reservationAuthority : undefined;
+    },
     async listDevices() {
       const equipment = { reference: deviceReference, ownerOrganizationDid: registeredOwner };
       return [equipment, { reference: personalDevice }];
@@ -167,7 +176,10 @@ it('shares one authorized device association across the two presenters at the HT
     .setProtectedHeader({ alg: 'HS256' }).setIssuer(example.didWeb).setSubject(remoteClinician)
     .setAudience(example.didWeb).setExpirationTime('5m').sign(key);
   const remotelyAssigned = { ...body, associationId: example.wearableUuid };
-  await api.put(path).set('Authorization', `Bearer ${await remoteGrant('c')}`).send(remotelyAssigned).expect(200);
+  const remoteAssignment = `Bearer ${await remoteGrant('c')}`;
+  await api.put(path).set('Authorization', remoteAssignment).send(remotelyAssigned).expect(503);
+  ownerAuthorityAvailable = true;
+  await api.put(path).set('Authorization', remoteAssignment).send(remotelyAssigned).expect(200);
   const remoteRemoval = `Bearer ${await remoteGrant('u')}`;
   remoteActive = false;
   await api.delete(path).set('Authorization', remoteRemoval).send(remotelyAssigned).expect(403);

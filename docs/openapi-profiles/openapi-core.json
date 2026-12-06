@@ -2180,6 +2180,15 @@
           "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
         }
       },
+      "EquipmentReservation": {
+        "value": {
+          "nonce": "00000000-0000-4000-8000-000000000011",
+          "tenant_did": "did:web:example.invalid:example-tenant:human-index",
+          "operation": "reserve",
+          "associationId": "00000000-0000-4000-8000-000000000001",
+          "deviceReference": "urn:uuid:00000000-0000-4000-8000-000000000014"
+        }
+      },
       "PatientDeviceObservationSubject": {
         "value": "did:web:example.invalid:example-tenant:human-index"
       },

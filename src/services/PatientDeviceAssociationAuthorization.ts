@@ -31,6 +31,7 @@ export type DeviceEmergencyEvidence = ActorEvidence & Readonly<{ incidentId: str
 type Target = PatientDeviceAssociation['target'];
 type Presenter = ActorEvidence & Readonly<{
   issuer: string; target: Target; professionalOrganizationDid?: string | null; organizationEquipmentOnly?: true;
+  remoteWorkforce?: true;
   emergencyRead?: true;
 }>;
 type Options = Readonly<{
@@ -136,7 +137,8 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
         target = await options.verifyProfessional(verification);
       }
       return target?.reference === subjectDid && clinicalDeviceRoleAllowed(professional.role, target.kind) ? { ...evidence, issuer: tenant.issuer, target,
-        professionalOrganizationDid: professional.organizationDid, organizationEquipmentOnly: true } : undefined;
+        professionalOrganizationDid: professional.organizationDid, organizationEquipmentOnly: true,
+        ...(clinicDid !== undefined && { remoteWorkforce: true as const }) } : undefined;
     }
     if (clinicDid !== undefined || (typeof claims.scope === 'string' && requestsClinicalDeviceAssignment(claims.scope))) return undefined;
     const scope = 'deviceReference' in request
