@@ -99,10 +99,13 @@ ML-DSA signature use RFC 9052 and RFC 9964. [EU HCERT transport](https://github.
 
 A V29 symbol has 133 modules per side. The four-module quiet zone adds
 eight, for 141 modules across. At exactly 0.400 mm per module the result
-is 56.40 mm with the quiet zone. A 300 dpi printer needs five whole dots
-per module to meet a minimum of 0.400 mm, which gives 0.4233 mm per module
-and a V29 width of 59.69 mm. With 0.5 mm of alignment margin per side,
-the usable print width for V29 must be at least 60.69 mm.
+is 56.40 mm with the quiet zone when the vector PDF prints at actual size.
+At a true 300 dpi, 0.400 mm spans 4.72 dots, so preserving that footprint can
+produce modules of four and five dots. A uniform grid with every module at
+least 0.400 mm uses five dots per module, or 0.4233 mm. That layout gives
+59.69 mm for V29, or 60.69 mm of printable width with a separate 0.50 mm
+alignment allowance on each edge. At 600 dpi, ten dots give the same physical
+dimensions. The scaling choice belongs to the print layout and driver.
 
 | Version | Width with quiet zone at 5 dots and 300 dpi | Required usable width with alignment margins |
 | --- | --- | --- |
@@ -112,6 +115,44 @@ the usable print width for V29 must be at least 60.69 mm.
 
 Error correction changes capacity at the same QR version. The widths above
 apply to both L and M. [DENSO WAVE module counts](https://www.qrcode.com/en/about/versionPage/versionPage21_30.html) · [Printer dot sizing](https://www.qrcode.com/en/howto/cell.html)
+
+The adult Td demonstration uses two V27-L symbols at 56.30 mm per symbol
+including the quiet zone. The 57.30 mm width including alignment allowance
+fits geometrically within 58 mm of **printable** width. Both pages of the
+example PDF decoded and their ML-DSA-44 signature verified after rasterization
+at 300 dpi. Physical thermal printing and scanning are separate acceptance
+checks. The standalone Node CLI accepts PNG, SVG and PDF, returns the verified
+JSON:API flat claims, and can export the supported vaccination to FHIR R4 using
+FHIR Data Utils. Its Spanish and English HTML previews show translated names,
+dates, status, lot, terminology code and the signed claims dialog.
+[Signed vaccination PDF](https://github.com/antifraudservices/antifraud-data-utils-ts/blob/2641a9fc5ee4532bdde47135a84b9067ef7aced8/tools/pqc-card-cli/test/vaccination.pdf) · [CLI and reproduction instructions](https://github.com/antifraudservices/antifraud-data-utils-ts/tree/2641a9fc5ee4532bdde47135a84b9067ef7aced8/tools/pqc-card-cli) · [Bilingual website source](https://github.com/soschain/soschain-info/tree/a111d6ae772042beac54254bff7e6ec473bb40c2/docs)
+
+### Patient DID after a provider change
+
+PQC verification establishes the origin and integrity of the signed document.
+Import also requires proof that its signed Patient identifier belongs to the
+selected individual. Resolve a FHIR vaccination's Patient reference within the
+signed Bundle before comparing the Patient identifier. In JSON:API, resolve the
+document-local reference to the signed Patient object. The vaccination date is
+distinct from the issuer's attested credential issuance time.
+[FHIR R4 Bundle references](https://hl7.org/fhir/R4/bundle.html#references)
+
+If the signed DID differs from the selected card's current DID, show the
+signed credential and explain the mismatch. Keep the original DID intact.
+Before enabling an explicitly confirmed historical import, verify that the
+credential carries a reliable signed issuance time and that authorized index
+history binds the old and current DIDs through a continuous replacement chain
+for the same individual. Check that the old DID was valid at issuance. The
+confirmation should disclose the old and current identifiers and the migration
+evidence. Insufficient, contradictory or unavailable history leaves the
+credential readable and the import unavailable.
+
+The ledger has a provider-rotation history for **legal organization** sector
+bindings. Patient-card DID replacement still needs its own authoritative
+history, read authorization and positive and negative tests. A phone lookup
+can help locate a current card. A phone, card number or user confirmation
+alone provides insufficient evidence of continuity. Whether a card number is
+retained across providers remains an explicit migration contract question.
 
 ### JSON:API documents with flat attributes
 
