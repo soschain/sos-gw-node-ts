@@ -3,6 +3,7 @@
 - Resolve a printed human or veterinary card in an authenticated clinical device assignment request. Bind the grant to the exact active patient’s canonical index identity.
 - Check the active patient and the employee’s human or veterinary care role before issuing or revalidating a clinical device assignment grant.
 - Add `test:multi-host:discovery` to check the published Root CA, ICA and four distinct Gateway tenant routes on demand.
+- Discover each expected tenant through the ICAs published for its jurisdiction and sector. Allow an explicit ICA pin when more than one authority lists the same tenant.
 - Define four-Gateway acceptance for device catalogue discovery, manufacturer access checks and emergency grants, including the Root CA and ICA trust path.
 - Document the optional four-Gateway monitoring-service discovery profile and the current boundaries between catalogues, equipment assignments and protected readings.
 - Coordinate organization equipment shared across explicitly configured patient indexes. Reserve before opening the patient assignment and release only after closure is persisted.

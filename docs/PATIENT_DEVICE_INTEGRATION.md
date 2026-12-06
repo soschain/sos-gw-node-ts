@@ -80,7 +80,7 @@ From the SOS Gateway checkout, pass an environment-specific topology file to the
 npm run test:multi-host:discovery -- ./path/to/topology.json
 ```
 
-The file contains `rootCatalogUrl` and a `participants` array with exactly one entry per role. Copy the entry below for `human-index`, `animal-index`, `clinic`, and `manufacturer`, using the actual tenant DID and its published URL, the jurisdiction, sector, and ICA member discovery endpoint for each role. Set `rootCatalogUrl` to the environment’s Root CA DCAT catalogue URL. The four Gateway origins must be distinct. A single ICA endpoint may serve more than one participant in the same scope. More than one ICA can be advertised for the same scope, and different scopes can use different ICAs.
+The file contains `rootCatalogUrl` and a `participants` array with exactly one entry per role. Copy the entry below for `human-index`, `animal-index`, `clinic`, and `manufacturer`, using the actual tenant DID and its published URL, jurisdiction and sector. Set `rootCatalogUrl` to the environment’s Root CA DCAT catalogue URL. The four Gateway origins must be distinct. The check discovers the ICA for each expected tenant from the catalogue. A single ICA can serve multiple participants, and a scope can have several ICAs.
 
 ```json
 {
@@ -88,12 +88,11 @@ The file contains `rootCatalogUrl` and a `participants` array with exactly one e
   "jurisdiction": "ES",
   "sector": "animal-care",
   "tenantDid": "did:web:animal-index.example:animal-index:cds-ES:v1:animal-care",
-  "tenantDidUrl": "https://animal-index.example/animal-index/cds-ES/v1/animal-care/.well-known/did.json",
-  "memberDiscoveryUrl": "https://animal-ica.example/ica/cds-ES/v1/animal-care/network/members/_discover"
+  "tenantDidUrl": "https://animal-index.example/animal-index/cds-ES/v1/animal-care/.well-known/did.json"
 }
 ```
 
-The check follows the Root CA catalogue’s `dcat:dataset` entry for each jurisdiction and sector. Each scope dataset must advertise its ICA member discovery endpoints in `dcat:service` using `dcat:endpointURL`. The check reads the published ICA member response and the exact tenant DID document at the corresponding Gateway. It fails if a dataset is missing, an ICA endpoint is absent from that dataset, an ICA member refers to a different document, or two participants share a Gateway origin. It emits only the four public bindings that passed.
+The check follows the Root CA catalogue’s `dcat:dataset` entries for each jurisdiction and sector. Each scope dataset advertises its ICA member discovery endpoints in `dcat:service` using `dcat:endpointURL`. The check finds which advertised ICA lists the expected tenant and verifies the exact DID document at the corresponding Gateway. If more than one ICA lists a tenant in that scope, set the optional `memberDiscoveryUrl` to the expected published ICA endpoint. The output records the ICA endpoint and Gateway origin for each verified tenant.
 
 The current Root CA static publisher advertises the scope dataset link but does not write that dataset. A deployment must serve the ICA entries from that URL for this check to pass. The discovery check verifies published routes and their agreement. Certificate chain and revocation, patient association, manufacturer authorization, and hosted browser acceptance are separate checks in the federation profile.
 

@@ -25,8 +25,12 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
     const { role, tenantDid, jurisdiction, sector } = participant;
     if (typeof tenantDid !== 'string' || !tenantDid.startsWith('did:web:') || !/^[A-Z]{2}(?:-[A-Z0-9]+)?$/u.test(jurisdiction)
       || !/^[a-z][a-z0-9-]+$/u.test(sector)) throw new Error(`${role} requires a tenant DID, jurisdiction and sector.`);
-    return { ...participant, tenant: publicUrl(participant.tenantDidUrl, `${role} tenant DID`),
-      ica: publicUrl(participant.memberDiscoveryUrl, `${role} ICA discovery`) };
+    return {
+      ...participant,
+      tenant: publicUrl(participant.tenantDidUrl, `${role} tenant DID`),
+      pinnedIca: participant.memberDiscoveryUrl === undefined
+        ? undefined : publicUrl(participant.memberDiscoveryUrl, `${role} ICA discovery`),
+    };
   });
   if (new Set(routes.map(({ tenant }) => tenant.origin)).size !== roles.length
     || new Set(routes.map(({ tenantDid }) => tenantDid)).size !== roles.length) {
@@ -50,7 +54,7 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
   const catalogue = await get(root);
   const datasets = Array.isArray(catalogue['dcat:dataset']) ? catalogue['dcat:dataset'] : [];
   const results = [];
-  for (const { role, jurisdiction, sector, tenantDid, tenant, ica } of routes) {
+  for (const { role, jurisdiction, sector, tenantDid, tenant, pinnedIca } of routes) {
     const scope = `${jurisdiction}/${sector}`;
     const matches = datasets.filter(dataset => dataset?.spatial === jurisdiction && dataset.theme === sector);
     if (matches.length === 0) throw new Error(`Root CA must publish a catalogue dataset for ${scope}.`);
@@ -60,17 +64,28 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
       return get(scopeUrl);
     }));
     const services = scopedDatasets.flatMap(dataset => Array.isArray(dataset['dcat:service']) ? dataset['dcat:service'] : []);
-    if (!services.some(service => service?.['dcat:endpointURL'] === ica.href)) {
+    const endpointUrls = new Set(services
+      .map(service => service?.['dcat:endpointURL'])
+      .filter(endpoint => endpoint !== undefined)
+      .map(endpoint => publicUrl(endpoint, `Root CA ${scope} ICA discovery`).href));
+    if (pinnedIca && !endpointUrls.has(pinnedIca.href)) {
       throw new Error(`Root CA ${scope} dataset did not advertise the configured ICA endpoint.`);
     }
-    const [memberDiscovery, document] = await Promise.all([get(ica), get(tenant)]);
-    const members = Array.isArray(memberDiscovery.data) ? memberDiscovery.data : [];
-    const candidates = members.filter(member => member?.id === tenantDid);
-    if (candidates.length !== 1 || candidates[0].did?.document?.id !== tenantDid
-      || candidates[0].did?.meta?.sourceUrl !== tenant.href || document.id !== tenantDid) {
+    const endpoints = pinnedIca ? [pinnedIca] : [...endpointUrls].map(endpoint => new URL(endpoint));
+    const listed = await Promise.all(endpoints.map(async ica => {
+      const memberDiscovery = await get(ica);
+      if (!Array.isArray(memberDiscovery.data)) throw new Error(`Invalid ICA member listing at ${ica.href}.`);
+      return { ica, candidates: memberDiscovery.data.filter(member => member?.id === tenantDid) };
+    }));
+    const bindings = listed.filter(({ candidates }) => candidates.length > 0);
+    if (bindings.length > 1) throw new Error(`${role} is listed by more than one ICA in ${scope}. Pin the expected authority.`);
+    const binding = bindings[0];
+    if (!binding || binding.candidates.length !== 1 || binding.candidates[0].did?.document?.id !== tenantDid
+      || binding.candidates[0].did?.meta?.sourceUrl !== tenant.href || (await get(tenant)).id !== tenantDid) {
       throw new Error(`${role} does not have an exact ICA member binding to the configured Gateway DID document.`);
     }
-    results.push({ role, tenantDid, gatewayOrigin: tenant.origin, scope, icaOrigin: ica.origin });
+    results.push({ role, tenantDid, gatewayOrigin: tenant.origin, scope, icaOrigin: binding.ica.origin,
+      memberDiscoveryUrl: binding.ica.href });
   }
   return results;
 }

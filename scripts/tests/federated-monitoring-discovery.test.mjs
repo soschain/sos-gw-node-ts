@@ -57,6 +57,29 @@ test('checks four participant origins using two ICA scopes', async () => {
   assert.equal(network.requested.length, 9);
 });
 
+test('discovers the ICA that lists each tenant when two ICAs serve the same scope', async () => {
+  const secondaryIca = 'https://secondary-ica.example/members';
+  const members = participants.map(participant => participant.role === 'clinic'
+    ? { ...participant, memberDiscoveryUrl: secondaryIca } : participant);
+  const network = fixture({ members });
+  const dataset = network.replies.get(root)['dcat:dataset'].find(entry => entry.theme === 'health-care');
+  network.replies.get(dataset.id)['dcat:service'].push({ 'dcat:endpointURL': secondaryIca });
+  const topology = members.map(({ memberDiscoveryUrl, ...participant }) => participant);
+
+  const results = await runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: topology }, network.fetch);
+  assert.deepEqual(results.map(result => result.icaOrigin), [
+    'https://ica-es.example', 'https://ica-ca.example', 'https://secondary-ica.example', 'https://ica-es.example',
+  ]);
+  const clinic = members.find(participant => participant.role === 'clinic');
+  network.replies.get(participants[0].memberDiscoveryUrl).data.push(
+    { id: clinic.tenantDid, did: { document: { id: clinic.tenantDid }, meta: { sourceUrl: clinic.tenantDidUrl } } },
+  );
+  await assert.rejects(
+    runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: topology }, network.fetch),
+    /clinic.*more than one ICA/,
+  );
+});
+
 test('rejects one Gateway reused for two participants before making requests', async () => {
   const network = fixture();
   const duplicate = participants.map((participant, i) => i === 3 ? { ...participant, tenantDidUrl: participants[0].tenantDidUrl } : participant);
@@ -102,7 +125,8 @@ test('runs the opt-in CLI against separate HTTP origins', async t => {
   const directory = await mkdtemp(join('test-results', 'discovery-contract-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const manifest = join(directory, 'topology.json');
-  await writeFile(manifest, JSON.stringify({ rootCatalogUrl: catalogueUrl, participants: members }));
+  const topology = members.map(({ memberDiscoveryUrl, ...participant }) => participant);
+  await writeFile(manifest, JSON.stringify({ rootCatalogUrl: catalogueUrl, participants: topology }));
   const { stdout } = await promisify(execFile)('npm', ['run', '--silent', 'test:multi-host:discovery', '--', manifest]);
   assert.deepEqual(JSON.parse(stdout).participants.map(({ role }) => role), roles);
 });
