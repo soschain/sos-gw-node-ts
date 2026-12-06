@@ -12,6 +12,7 @@ import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
 import { GaiaXComplianceService } from './services/GaiaXComplianceService';
 import { TenantPresentationVerificationManager } from './managers/TenantPresentationVerificationManager';
 import { EquipmentReservationManager } from './managers/EquipmentReservationManager';
+import { configuredEquipmentTrust } from './services/tenant-clearing-house-trust';
 import { composeHostDidWebId } from './utils/did-backend';
 import { decodeJwt, type JSONWebKeySet } from 'jose';
 import { isLocalDemoSecurityMode, assertConfiguredRuntimeSecurityProfile } from './security/runtime-security-policy';
@@ -648,7 +649,7 @@ async function startServer(options?: StartServerOptions) {
     listDevices: deviceCatalog,
     ...(configuredDeviceCatalog && { localEquipmentAssignments: {
       indexes: configuredDeviceCatalog.equipmentIndexes,
-      async isLocalIndex(did) {
+      async isLocalTenant(did) {
         return localEquipmentAuthorities.some(authority => did.startsWith(`${authority}:`))
           || Boolean(await tenantManager.findTenantVaultIdByDid?.(did));
       },
@@ -659,6 +660,10 @@ async function startServer(options?: StartServerOptions) {
         return vaultId;
       },
     } }),
+    async remoteEquipmentAssignments(ownerDid, { issuer, vaultId }) {
+      return configuredEquipmentTrust(issuer, ownerDid)
+        ? clearingHouseService.equipmentReservations({ tenantDid: issuer, tenantVaultId: vaultId, ownerDid }) : undefined;
+    },
     isObservationSender: configuredDeviceCatalog?.isObservationSender,
     authorization: {
       resolveTenant: resolveSmartTenant,

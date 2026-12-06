@@ -6,7 +6,10 @@ import { invokeExpress } from '../helpers/invokeExpress';
 import type { FederatedSmartVerificationManager } from '../../../managers/FederatedSmartVerificationManager';
 import { TenantPresentationVerificationManager } from '../../../managers/TenantPresentationVerificationManager';
 import { EquipmentReservationManager } from '../../../managers/EquipmentReservationManager';
-import { EquipmentAssignmentDirectory, type EquipmentAssignmentRecord } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type EquipmentAssignmentRecord,
+  type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { ClearingHouseService } from '../../../services/ClearingHouseService';
+import { createPatientDeviceAssociationCommands } from '../../../services/PatientDeviceAssociationCommands';
 import { buildDeterministicSignedJwt } from '../../utils/deterministic-jwt-fixtures';
 import { canonicalRequestDigest, verifyPinnedJwt } from 'antifraud-data-utils-ts/clearing-house';
 import { ReplayProtectionStoreMem } from '../../../adapters/replay-protection-store';
@@ -70,7 +73,60 @@ describe('federated SMART token verification API', () => {
     await expect(reserved()).resolves.toBe(false);
     expect((await call(did, 'release', id)).status).toBe(200);
     expect((await call(did, 'reserve', id)).status).toBe(409);
-    expect((await call(assignments[1 - winner].did, 'reserve', assignments[1 - winner].id)).status).toBe(200);
+    const other = assignments[1 - winner];
+    expect((await call(other.did, 'reserve', other.id)).status).toBe(200);
+    expect((await call(other.did, 'release', other.id)).status).toBe(200);
+
+    let dropReply = 'reserve';
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      expect(String(url)).toBe(audience);
+      const body = JSON.parse(String(init?.body));
+      const headers = new Headers(init?.headers);
+      const response = await invokeExpress(app, { method: 'POST', url: path, headers: { host: 'owner.example',
+        'content-type': 'application/json', authorization: headers.get('authorization')! }, body });
+      if (response.status === 200 && body.operation === dropReply) {
+        dropReply = '';
+        throw new Error('The owner committed before the response was lost.');
+      }
+      return new Response(response.text, { status: response.status });
+    });
+    try {
+      const client = new ClearingHouseService({ now: () => now,
+        resolveEquipmentTrust: () => ({ homeTenantReference: did, issuer: owner, audience: did, jwks: ownerKey,
+          sourceTenant: { tenantReference: owner, endpoint: audience, capabilities: ['verifier'] }, trustedFederatedTenantReferences: [owner] }),
+        signClientAssertion: async ({ tenantDid, audience, requestHash }) => (await signFor(tenantDid, {
+          iss: tenantDid, sub: tenantDid, aud: audience, iat: now, exp: now + 60, jti: `${example.resourceUuid}-${++sequence}`, request_hash: requestHash,
+        })).compactToken,
+      });
+      const authority = client.equipmentReservations({ tenantDid: did, tenantVaultId: example.tenantId, ownerDid: owner });
+      const target = { kind: 'person', reference: example.subjectCardProviders.humanIndexDid } as const;
+      let links: readonly PatientDeviceAssociation[] = [];
+      const patientDirectory = new PatientDeviceAssociationDirectory({ read: async () => links, findActive: async () => links,
+        transact: async (_reference, update) => { const change = update(links); links = change.state; return change.result; } });
+      const commands = createPatientDeviceAssociationCommands({
+        authorize: async ({ bearer: _bearer, ...input }) => ({ ...input, issuer: did, vaultId: example.tenantId, target,
+          actorDid: `${owner}:employee:${example.resourceUuid}`, clientId: example.wearableUuid, professionalOrganizationDid: owner,
+          organizationEquipmentOnly: true, remoteWorkforce: true }),
+        selectDirectory: async () => patientDirectory,
+        listDevices: async () => [{ reference: reservation.deviceReference, ownerOrganizationDid: owner }],
+        resolveEquipmentReservations: async () => authority,
+      });
+      const patientRequest = { tenantId: example.tenantId, sector: 'health-care', jurisdiction: 'ES', bearer: 'test-grant', subjectDid: target.reference };
+      const intent = { id: example.organizationScopedResources.serviceUuid, deviceReference: reservation.deviceReference };
+      await expect(commands.associate(patientRequest, intent)).rejects.toThrow(/receipt/u);
+      expect(links).toEqual([]);
+      await expect(authority.isReserved(intent.deviceReference)).resolves.toBe(true);
+      await expect(commands.associate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
+      expect(links).toHaveLength(1);
+      dropReply = 'release';
+      await expect(commands.disassociate(patientRequest, intent)).rejects.toThrow(/receipt/u);
+      expect(links[0].effectiveUntil).toBeDefined();
+      expect((await call(other.did, 'reserve', example.wearableUuid)).status).toBe(200);
+      await expect(commands.disassociate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
+      expect(records.at(-1)).toEqual({ indexDid: other.did, associationId: example.wearableUuid });
+    } finally {
+      fetch.mockRestore();
+    }
     expect(queue.addJob).not.toHaveBeenCalled();
   });
 

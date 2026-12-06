@@ -8,8 +8,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isLocalDemoSecurityMode } from '../security/runtime-security-policy';
 import type { TrustRegistryVerificationResult } from '../adapters/trust-registry.adapter';
 import { assertTenantClearingHouseTrust, resolveConfiguredClearingHouseTrust, resolveConfiguredWorkforceTrust,
-  type TenantClearingHouseTrust } from './tenant-clearing-house-trust';
+  configuredEquipmentTrust, type TenantClearingHouseTrust } from './tenant-clearing-house-trust';
 import { professionalAssurance } from './LedgerPresentationVerifier';
+import type { EquipmentAssignmentDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 
 export type ClearingHouseVerificationRequest = {
   tenantDid?: string;
@@ -60,6 +63,7 @@ export class ClearingHouseService implements IClearingHouseService {
   constructor(private readonly options: {
     resolveTrust?: (tenantDid: string) => TenantClearingHouseTrust | Promise<TenantClearingHouseTrust>;
     resolveWorkforceTrust?: (tenantDid: string, clinicDid: string) => TenantClearingHouseTrust | Promise<TenantClearingHouseTrust>;
+    resolveEquipmentTrust?: (tenantDid: string, ownerDid: string) => TenantClearingHouseTrust | undefined | Promise<TenantClearingHouseTrust | undefined>;
     now?: () => number;
     cryptography?: ICryptography;
     allowLocalTestEndpoint?: boolean;
@@ -129,7 +133,49 @@ export class ClearingHouseService implements IClearingHouseService {
     return { role, expiresAt: exp };
   }
 
-  private async postSignedVerification(body: string, trust: TenantClearingHouseTrust, tenantDid: string, tenantVaultId?: string) {
+  equipmentReservations(
+    { tenantDid, tenantVaultId, ownerDid }: Readonly<{ tenantDid: string; tenantVaultId: string; ownerDid: string }>,
+  ): Pick<EquipmentAssignmentDirectory, 'isReserved' | 'reserve' | 'release'> {
+    const send = async (operation: 'status' | 'reserve' | 'release', deviceReference: string, associationId?: string) => {
+      const trust = await (this.options.resolveEquipmentTrust || configuredEquipmentTrust)(tenantDid, ownerDid);
+      if (!trust || trust.issuer !== ownerDid || ownerDid === tenantDid) {
+        throw new ManagerError('The equipment reservation authority is unavailable.', IssueType.NoStore);
+      }
+      const nonce = randomUUID();
+      const request = { nonce, tenant_did: tenantDid, operation, deviceReference, ...(associationId !== undefined && { associationId }) };
+      try {
+        const receipt = await this.postSignedVerification(JSON.stringify(request), trust, tenantDid, tenantVaultId, status => {
+          if (status === 409) throw new ManagerError('The equipment is already reserved or the assignment was closed.', IssueType.Conflict);
+          if (status === 403) throw new ManagerError('The patient index is not authorized for this equipment.', IssueType.Forbidden);
+          if (status === 404) throw new ManagerError('The equipment reservation does not exist.', IssueType.NotFound);
+          throw new ManagerError('The equipment reservation authority is unavailable.', IssueType.NoStore);
+        });
+        assertSignedReceiptBinding(receipt, { nonce, requestDigest: canonicalRequestDigest(request), requiredClaims: {
+          operation, deviceReference, ...(associationId !== undefined && { associationId }),
+        } });
+        return receipt;
+      } catch (error) {
+        if (error instanceof ManagerError) throw error;
+        throw new ManagerError('The equipment reservation authority did not return a valid receipt.', IssueType.NoStore);
+      }
+    };
+    const mutate = async (operation: 'reserve' | 'release', reference: string, assignment: Parameters<EquipmentAssignmentDirectory['reserve']>[1]) => {
+      if (assignment.indexDid !== tenantDid) throw new ManagerError('The reservation does not belong to this patient index.', IssueType.Forbidden);
+      await send(operation, reference, assignment.associationId);
+    };
+    return {
+      async isReserved(reference) {
+        const { reserved } = await send('status', reference);
+        if (typeof reserved !== 'boolean') throw new ManagerError('The equipment reservation receipt has no status.', IssueType.NoStore);
+        return reserved;
+      },
+      reserve: (reference, assignment) => mutate('reserve', reference, assignment),
+      release: (reference, assignment) => mutate('release', reference, assignment),
+    };
+  }
+
+  private async postSignedVerification(body: string, trust: TenantClearingHouseTrust, tenantDid: string, tenantVaultId?: string,
+    rejectStatus?: (status: number) => never) {
     const endpoint = assertTenantClearingHouseTrust(trust, tenantDid, this.options.allowLocalTestEndpoint);
     if (!this.options.signClientAssertion) throw new Error('Signed Clearing House request authentication is not configured.');
     const assertion = await this.options.signClientAssertion({ tenantDid, tenantVaultId, audience: endpoint.href,
@@ -138,7 +184,10 @@ export class ClearingHouseService implements IClearingHouseService {
       method: HttpRequestMethods.Post, redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { 'content-type': 'application/json', accept: 'application/jwt', authorization: `Bearer ${assertion}` }, body,
     });
-    if (!response.ok) throw new Error(`Clearing House verification failed (${response.status}).`);
+    if (!response.ok) {
+      if (rejectStatus) rejectStatus(response.status);
+      throw new Error(`Clearing House verification failed (${response.status}).`);
+    }
     const compact = (await response.text()).trim();
     if (compact.length > 1_048_576 || compact.split('.').length !== 3) throw new Error('Clearing House requires a signed JWT response.');
     return verifyPinnedJwt(compact, trust.jwks, trust.issuer, this.options.now?.() ?? Math.floor(Date.now() / 1000), {

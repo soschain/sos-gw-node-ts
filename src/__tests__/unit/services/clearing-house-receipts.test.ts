@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { generateKeyPair, exportJWK, SignJWT, type KeyLike, type JWTPayload } from 'jose';
 import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/repository-privacy';
 import { ClearingHouseService } from '../../../services/ClearingHouseService';
+import { canonicalRequestDigest } from 'antifraud-data-utils-ts/clearing-house';
 
 describe('Clearing House signed receipts', () => {
   const saved = { ...process.env };
@@ -63,6 +64,33 @@ describe('Clearing House signed receipts', () => {
   it('rejects an unrecognized federated verifier before making a request', async () => {
     await expect(verifier(true).verifyVpToken(request)).rejects.toThrow(/trust/i);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('accepts only a signed equipment receipt for the same unit, action and assignment ID', async () => {
+    const owner = examples.subjectCardProviders.humanIndexDid;
+    const equipment = { tenantDid: examples.didWeb, tenantVaultId: examples.tenantId, ownerDid: owner };
+    const deviceReference = `urn:uuid:${examples.wearableUuid}`;
+    const service = new ClearingHouseService({ now: () => now, signClientAssertion: async () => 'signed.index.assertion',
+      resolveEquipmentTrust: () => ({ homeTenantReference: examples.didWeb, issuer: owner, audience: examples.didWeb,
+        sourceTenant: { tenantReference: owner, endpoint: `${examples.httpsBaseUrl}/_equipment-reservation`, capabilities: ['verifier'] },
+        trustedFederatedTenantReferences: [owner], jwks: { keys: [publicJwk] } }) });
+    let substituteAssignment = false;
+    fetchSpy.mockImplementation(async (_url, init) => {
+      const wire = JSON.parse(String(init?.body));
+      expect(wire).not.toHaveProperty('subjectDid');
+      return new Response(await sign({ iss: owner, aud: examples.didWeb, iat: now, exp: now + 60, jti: examples.resourceUuid,
+        nonce: wire.nonce, request_hash: canonicalRequestDigest(wire), operation: wire.operation,
+        deviceReference: wire.deviceReference, associationId: substituteAssignment ? examples.wearableUuid : wire.associationId,
+        ...(wire.operation === 'status' && { reserved: false }) }));
+    });
+    const directory = service.equipmentReservations(equipment);
+    const assignment = { indexDid: examples.didWeb, associationId: examples.resourceUuid };
+    await expect(directory.isReserved(deviceReference)).resolves.toBe(false);
+    await expect(directory.reserve(deviceReference, assignment)).resolves.toBeUndefined();
+    substituteAssignment = true;
+    await expect(directory.release(deviceReference, assignment)).rejects.toThrow(/assignment|authority|receipt/i);
+    await expect(directory.reserve(deviceReference, { ...assignment, indexDid: owner })).rejects.toThrow(/index/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 
   it('accepts workforce evidence only from the configured clinic for the same client assertion and presentation', async () => {

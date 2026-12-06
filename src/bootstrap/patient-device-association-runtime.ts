@@ -25,8 +25,9 @@ type Options = Readonly<{
   localEquipmentAssignments?: Readonly<{
     resolveActiveVaultId(organizationDid: string): Promise<string | undefined>;
     indexes(deviceReference: string): readonly string[] | undefined;
-    isLocalIndex?(indexDid: string): Promise<boolean>;
+    isLocalTenant?(tenantDid: string): Promise<boolean>;
   }>;
+  remoteEquipmentAssignments?: Parameters<typeof createPatientDeviceAssociationCommands>[0]['resolveEquipmentReservations'];
   isObservationSender?(source: DeviceObservationSender): boolean;
   clock?: () => Date;
 }>;
@@ -42,7 +43,8 @@ type RegisteredReadingSource = ProviderRoute & Readonly<{
 type ImportedReading = VitalSignDeviceReading & Readonly<{ status?: VitalSignObservationStatus }>;
 
 /** Both presenters use one directory in the verified patient's provider vault. */
-export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveCollection, resolvePatientReference, authorization, listDevices, localEquipmentAssignments, isObservationSender, clock }: Options) {
+export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveCollection, resolvePatientReference, authorization, listDevices,
+  localEquipmentAssignments, remoteEquipmentAssignments, isObservationSender, clock }: Options) {
   const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory }>();
 
   async function selectVault(vaultId: string) {
@@ -69,7 +71,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       if (!indexes?.length) throw new ManagerError('The equipment has no configured patient indexes.', IssueType.NoStore);
       const assigned = await Promise.all(indexes.map(async did => {
         const indexVault = await localEquipmentAssignments?.resolveActiveVaultId(did);
-        if (!indexVault && allowRemoteIndexes && await localEquipmentAssignments?.isLocalIndex?.(did) === false) return false;
+        if (!indexVault && allowRemoteIndexes && await localEquipmentAssignments?.isLocalTenant?.(did) === false) return false;
         if (!indexVault) throw new ManagerError('A configured patient index is unavailable.', IssueType.NoStore);
         return (await selectVault(indexVault)).directory.isAssigned(reference);
       }));
@@ -175,7 +177,13 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       authorize,
       listDevices,
       selectDirectory: async vaultId => (await selectVault(vaultId)).directory,
-      resolveEquipmentReservations,
+      async resolveEquipmentReservations(ownerDid, index) {
+        // An unavailable local owner must not be replaced by a different authority.
+        if (remoteEquipmentAssignments && await localEquipmentAssignments?.isLocalTenant?.(ownerDid) === false) {
+          return remoteEquipmentAssignments(ownerDid, index);
+        }
+        return resolveEquipmentReservations(ownerDid, Boolean(remoteEquipmentAssignments));
+      },
     }),
     async listDeviceObservations({ after, ...request }: ReadingQuery) {
       const { vaultId, subject, records, emergencyRead } = await requireObservationAuthority(request, 'read-observations');

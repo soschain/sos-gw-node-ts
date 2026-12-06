@@ -240,6 +240,14 @@ clinic. On the clinic Gateway, the corresponding requesting index entry
 specifies `smartTokenAudience` with the exact SMART token endpoint to which
 the professional signs the original client assertion.
 
+For remote equipment reservations, the patient index's entry in
+`CLEARING_HOUSE_TENANTS_JSON` can include `equipmentSources`, keyed by the
+equipment owner's exact tenant DID. Each entry uses the same trust shape as a
+workforce source, with the owner's `_equipment-reservation` endpoint. The owner
+checks the signed index request against its trusted requesters and its device
+catalogue. The request contains an equipment reference and, for reserve and
+release, the assignment ID. Patient identities and observations stay at the index.
+
 `GXDCH_TENANTS_JSON` selects each tenant's standard-compliance service. Its value
 is a map from the exact tenant DID to `endpoint`, `issuer`, `jwks` and
 `rulesVersion`. The gateway sends the tenant-signed presentation with

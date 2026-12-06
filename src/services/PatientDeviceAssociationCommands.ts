@@ -21,7 +21,7 @@ type Options = Readonly<{
   authorize: Authorize;
   selectDirectory(vaultId: string): Promise<PatientDeviceAssociationDirectory>;
   listDevices(provider: Pick<Presenter, 'issuer' | 'target'>): Promise<readonly PatientDeviceChoice[]>;
-  resolveEquipmentReservations?(ownerOrganizationDid: string): Promise<EquipmentReservations | undefined>;
+  resolveEquipmentReservations?(ownerOrganizationDid: string, index: Pick<Presenter, 'issuer' | 'vaultId'>): Promise<EquipmentReservations | undefined>;
 }>;
 
 /** The controller and workforce adapters share these commands and the patient provider's directory. */
@@ -54,7 +54,9 @@ export function createPatientDeviceAssociationCommands(options: Options) {
 
   async function equipmentReservations(device: PatientDeviceChoice, presenter: Presenter) {
     if (!device.ownerReservationRequired && !presenter.remoteWorkforce) return undefined;
-    const authority = device.ownerOrganizationDid && await options.resolveEquipmentReservations?.(device.ownerOrganizationDid);
+    const authority = device.ownerOrganizationDid && await options.resolveEquipmentReservations?.(device.ownerOrganizationDid, {
+      issuer: presenter.issuer, vaultId: presenter.vaultId,
+    });
     if (!authority) throw new ManagerError('The equipment reservation authority is unavailable.', IssueType.NoStore);
     return authority;
   }
