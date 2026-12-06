@@ -76,6 +76,20 @@ it('does not treat an arbitrary DID prefix or a bearer organization claim as equ
   await expect(authorize(request)).resolves.toMatchObject({ target, professionalOrganizationDid: null });
 });
 
+it('uses standalone clinical assignment authority for exactly one patient and action', async () => {
+  const { authorize, verify, verifyProfessional } = fixture();
+  const scope = `organization/DeviceUseStatement.c?${new URLSearchParams({ subject: subjectDid })}`;
+  const clinical = { ...verified, scope, consent_ids: undefined };
+  verify.mockResolvedValue(clinical);
+  await expect(authorize(request)).resolves.toMatchObject({ target, professionalOrganizationDid, organizationEquipmentOnly: true });
+  await expect(authorize({ ...request, operation: 'disassociate' })).resolves.toBeUndefined();
+  await expect(authorize({ ...request, operation: 'read-observations', deviceReference: `urn:uuid:${example.wearableUuid}` })).resolves.toBeUndefined();
+  expect(verifyProfessional).toHaveBeenCalledTimes(1);
+  expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({ scope, consentIdentifiers: [] }));
+  verify.mockResolvedValueOnce({ ...clinical, scope: `${scope} ${scopeFor('r')}` });
+  await expect(authorize(request)).resolves.toBeUndefined();
+});
+
 it('uses registered controller authority for a Personal session and keeps it separate from professional Consent', async () => {
   const { authorize, verify, verifyProfessional, verifyController } = fixture();
   const controller = {

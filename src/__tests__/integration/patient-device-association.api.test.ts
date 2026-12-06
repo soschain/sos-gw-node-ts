@@ -8,6 +8,7 @@
 //    Once a unit is associated, its previous availability reveals no other patient.
 // 7. Read observations through an authenticated, bounded route for the exact patient and device.
 // 8. Keep a professional's device operations within their organization's inventory even with patient access.
+// 9. Clinical authority can associate or stop its organization's equipment and cannot assign personal equipment.
 import express from 'express';
 import request from 'supertest';
 import { SignJWT, jwtVerify } from 'jose';
@@ -23,7 +24,7 @@ import {
 
 it('shares one authorized device association across the two presenters at the HTTP boundary', async () => {
   const key = new Uint8Array(32).fill(7);
-  const signed = (did: string) => new SignJWT({ client_id: example.resourceUuid })
+  const signed = (did: string, clinical = false) => new SignJWT({ client_id: example.resourceUuid, clinical })
     .setProtectedHeader({ alg: 'HS256' }).setIssuer(example.didWeb).setSubject(did)
     .setAudience(example.didWeb).setExpirationTime('5m').sign(key);
   const controller = `${example.didWeb}:controller`;
@@ -34,14 +35,15 @@ it('shares one authorized device association across the two presenters at the HT
   const readOnlyClinician = `${example.didWeb}:read-only-professional`;
   const body = PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE;
   const { subjectDid, deviceReference, associationId } = body;
+  const personalDevice = `urn:uuid:${example.resourceUuid}`;
 
-  let state: readonly PatientDeviceAssociation[] = [];
+  const devices = new Map<string, readonly PatientDeviceAssociation[]>();
   const directory = new PatientDeviceAssociationDirectory({
-    async read() { return state; },
-    async findActive() { return state; },
-    async transact(_reference, apply) {
-      const change = apply(state);
-      state = change.state;
+    async read(reference) { return devices.get(reference) ?? []; },
+    async findActive() { return [...devices.values()].flat(); },
+    async transact(reference, apply) {
+      const change = apply(devices.get(reference) ?? []);
+      devices.set(reference, change.state);
       return change.result;
     },
   }, () => new Date(example.organizationScopedResources.slotStart));
@@ -56,12 +58,13 @@ it('shares one authorized device association across the two presenters at the HT
       }
       return { ...input, actorDid, issuer: example.didWeb, vaultId: example.tenantId, clientId: example.resourceUuid,
         ...(actorDid !== controller && { professionalOrganizationDid: actorDid === foreignClinician ? otherClinic : clinic }),
+        ...(jwt?.payload.clinical === true && { organizationEquipmentOnly: true as const }),
         target: { kind: 'person', reference: subjectDid } };
     },
     async selectDirectory() { return directory; },
     async listDevices() {
       const equipment = { reference: deviceReference, ownerOrganizationDid: clinic };
-      return [equipment];
+      return [equipment, { reference: personalDevice }];
     },
   });
   const gateway = express();
@@ -74,19 +77,20 @@ it('shares one authorized device association across the two presenters at the HT
   const path = `/${example.tenantId}/cds-CA-BC/v1/health-care/individual/org.hl7.fhir.api/DeviceUseStatement/_association`;
   const personalToken = await signed(controller);
   const professionalToken = await signed(clinician);
+  const clinicalToken = await signed(clinician, true);
   const foreignProfessionalToken = await signed(foreignClinician);
   const readOnlyToken = await signed(readOnlyClinician);
   const available = { subjectDid, available: 'true' };
   await api.get(path).query({ ...available, available: 'false' }).set('Authorization', `Bearer ${professionalToken}`).expect(400);
   await api.get(path).query(available).set('Authorization', `Bearer ${readOnlyToken}`).expect(403);
   const choices = await api.get(path).query(available).set('Authorization', `Bearer ${professionalToken}`).expect(200);
-  expect(choices.body.entry).toEqual([{ resource: {
+  expect(choices.body.entry[0]).toEqual({ resource: {
     resourceType: 'Device', id: example.wearableUuid,
     meta: { claims: { [DeviceClaim.Identifier]: deviceReference, [DeviceClaim.Organization]: clinic } },
-  } }]);
+  } });
   const foreignAuthorization = `Bearer ${foreignProfessionalToken}`;
   const foreignChoices = await api.get(path).query(available).set('Authorization', foreignAuthorization).expect(200);
-  expect(foreignChoices.body.entry).toEqual([]);
+  expect(foreignChoices.body.entry.map(({ resource }: any) => resource.meta.claims[DeviceClaim.Identifier])).toEqual([personalDevice]);
   await api.put(path).set('Authorization', foreignAuthorization).send(body).expect(403);
   await api.put(path).send(body).expect(401);
   await api.put(path).set('Authorization', `Bearer ${professionalToken}`).send({
@@ -95,7 +99,7 @@ it('shares one authorized device association across the two presenters at the HT
   await api.put(path).set('Authorization', `Bearer ${personalToken}`).send({ ...body, actorDid: clinician }).expect(400);
   await api.put(path).set('Authorization', `Bearer ${personalToken}`).send(body).expect(200).expect('Cache-Control', 'no-store');
   const unavailable = await api.get(path).query(available).set('Authorization', `Bearer ${personalToken}`).expect(200);
-  expect(unavailable.body.entry).toEqual([]);
+  expect(unavailable.body.entry.map(({ resource }: any) => resource.meta.claims[DeviceClaim.Identifier])).toEqual([personalDevice]);
 
   const before = await api.get(path).query({ subjectDid }).set('Authorization', `Bearer ${professionalToken}`).expect(200);
   expect(before.body.entry).toEqual([{ resource: {
@@ -112,10 +116,14 @@ it('shares one authorized device association across the two presenters at the HT
   expect(after.body.entry).toEqual([]);
 
   const replacement = { ...body, associationId: example.organizationScopedResources.scheduleUuid };
-  await api.put(path).set('Authorization', `Bearer ${professionalToken}`).send(replacement).expect(200);
+  const clinicalAuthorization = `Bearer ${clinicalToken}`;
+  const clinicalChoices = await api.get(path).query(available).set('Authorization', clinicalAuthorization).expect(200);
+  expect(clinicalChoices.body.entry).toEqual([choices.body.entry[0]]);
+  await api.put(path).set('Authorization', clinicalAuthorization).send({ ...replacement, deviceReference: personalDevice }).expect(403);
+  await api.put(path).set('Authorization', clinicalAuthorization).send(replacement).expect(200);
   const associatedByProfessional = await api.get(path).query({ subjectDid }).set('Authorization', `Bearer ${personalToken}`).expect(200);
   expect(associatedByProfessional.body.entry[0].resource.id).toBe(replacement.associationId);
-  await api.delete(path).set('Authorization', `Bearer ${personalToken}`).send(replacement).expect(200);
+  await api.delete(path).set('Authorization', clinicalAuthorization).send(replacement).expect(200);
 
   const observationPath = path.replace('DeviceUseStatement/_association', 'Observation/_patient-device');
   const query = { subjectDid, deviceReference };

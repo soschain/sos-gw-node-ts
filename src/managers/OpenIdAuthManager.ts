@@ -1,6 +1,7 @@
 import { getPublicApiBaseUrls } from '../utils/host-public-origin';
 import { createHash, randomUUID } from 'node:crypto';
 import { professionalAssurance, type VerifiedPresentationIdentity } from '../services/LedgerPresentationVerifier';
+import { clinicalDeviceRoleAllowed, parseClinicalDeviceAssignmentScope, requestsClinicalDeviceAssignment } from '../services/clinical-device-assignment-scope';
 import { loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { openDeviceLicenseDocument } from '../utils/device-license-storage';
 import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
@@ -135,7 +136,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     private readonly vaultRepository: IVaultRepository,
     private readonly clearingHouseService: IClearingHouseService,
     private readonly breakGlassAuthorizer?: BreakGlassAuthorizer,
-    private readonly securityOptions: { cryptography?: ICryptography; replayProtectionStore?: IReplayProtectionStore; apiBaseUrl?: string; legacyPublicUrls?: readonly string[]; resolveClientRegistrationVault?: (actorDid: string, requestedVaultId: string) => Promise<string> } = {},
+    private readonly securityOptions: { cryptography?: ICryptography; replayProtectionStore?: IReplayProtectionStore; apiBaseUrl?: string; legacyPublicUrls?: readonly string[]; resolveClientRegistrationVault?: (actorDid: string, requestedVaultId: string) => Promise<string>; clinicalDeviceVerifier?: IClearingHouseService } = {},
   ) { this.assertionReplay = securityOptions.replayProtectionStore || new ReplayProtectionStoreMem(); }
 
   public async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
@@ -168,11 +169,15 @@ export class OpenIdAuthManager implements IJobProcessor {
     }
 
     // --- Gateway SMART Scope Extension: Context Pinning ---
-    // Require a root scope item of the form:
+  // Delegated requests require a root scope item of the form:
     //   organization/Composition.<cruds>?subject=<did:web:...:individual:<id>>[&section=*|<code>[,<code>...]]
     // An omitted section means the backend's default permitted set for that subject.
-    const requestedPermissions = this.parseRequestedScopePermissions(scope);
-    const { subject, study } = this.extractPinnedSubjectAndSections(scope);
+    const clinicalDevice = parseClinicalDeviceAssignmentScope(scope);
+    if (!clinicalDevice && requestsClinicalDeviceAssignment(scope)) {
+      throw new ManagerError('Invalid standalone clinical device assignment scope.', IssueType.Forbidden);
+    }
+    const requestedPermissions = clinicalDevice ? [] : this.parseRequestedScopePermissions(scope);
+    const { subject, study } = clinicalDevice ? { subject: clinicalDevice.subject, study: undefined } : this.extractPinnedSubjectAndSections(scope);
     const tenantVaultId = getTenantVaultId(job.sector, job.tenantId);
     const tenantExists = await this.tenantsCacheManager.tenantExists(tenantVaultId);
     if (!tenantExists) throw new ManagerError(`Tenant vault not found: ${tenantVaultId}`, IssueType.NotFound);
@@ -189,10 +194,10 @@ export class OpenIdAuthManager implements IJobProcessor {
       tenantVaultId,
       requestUrl: this.securityOptions.apiBaseUrl ? new URL(`/${job.tenantId}/cds-${job.jurisdiction}/v1/${job.sector}/identity/openid/smart/token`, this.securityOptions.apiBaseUrl).href : undefined,
     });
-    if (study) {
+    if (study || clinicalDevice) {
       const tenantJurisdiction = String(await this.tenantsCacheManager.getTenantJurisdiction?.(tenantVaultId) || '').trim();
       if (!tenantJurisdiction || tenantJurisdiction.toUpperCase() !== String(job.jurisdiction).trim().toUpperCase()) {
-        throw new ManagerError('ResearchStudy SMART route jurisdiction does not match the tenant jurisdiction.', IssueType.Forbidden);
+        throw new ManagerError(`${study ? 'ResearchStudy' : 'Clinical device'} SMART route jurisdiction does not match the tenant jurisdiction.`, IssueType.Forbidden);
       }
     }
 
@@ -233,6 +238,10 @@ export class OpenIdAuthManager implements IJobProcessor {
       || capability === ServiceCapability.DigitalTwinProvider
     );
     const vpToken = body.vp_token?.trim();
+    if (clinicalDevice && (!this.securityOptions.clinicalDeviceVerifier || !registeredDeviceProfile?.clientId
+      || !vpToken || body.break_glass || purpose !== HealthcareConsentPurposes.Treatment)) {
+      throw new ManagerError('A registered professional presentation for treatment is required for clinical device assignment.', IssueType.Forbidden);
+    }
     const accessProof = await this.resolveAccessProof({
       acrValues,
       tenantVaultId,
@@ -248,6 +257,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       subjectDid: subject,
       authenticatedSubject: String((job.content as any)?.meta?.bearer?.jwt?.payload?.sub || '').trim(),
       authenticatedActorIdentifiers: getAuthenticatedJobActorIdentifiers(job),
+      clinicalDeviceScope: clinicalDevice ? scope : undefined,
     });
 
     // Inter-tenant research contract gate:
@@ -342,7 +352,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       }
       memberCredential?.sameAs.forEach((alias) => actorSubjectAliases.add(alias));
     }
-    const rules = study
+    const rules = study || clinicalDevice
       ? []
       : subject === '*' && isInterTenantResearchAccess && isSameTenantProfessional
         ? await this.getSubjectSpecificResearchRules(tenantVaultId)
@@ -430,12 +440,10 @@ export class OpenIdAuthManager implements IJobProcessor {
           missingResourceTypes: [] as string[],
           applicableRules: [studyAuthorization],
         }
-      : controllerCredential || accessProof.mode === 'registered_individual_controller'
+      : clinicalDevice || controllerCredential || accessProof.mode === 'registered_individual_controller'
       ? {
-          // A verified controller VC is first-party authority for this exact
-          // subject. It does not create authority for any other animal because
-          // actor, subject, relationship and issuer were matched above and all
-          // requested root scopes are already pinned to that single subject.
+          // Proof verification already applies the standalone equipment policy
+          // or establishes current first-party authority for the exact subject.
           allowed: true,
           missingSections: [] as string[],
           missingResourceTypes: [] as string[],
@@ -525,7 +533,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     }
 
     const requestedLifetimeSeconds = breakGlassAuthorization?.lifetimeSeconds
-      ?? Math.max(1, Math.min(3600, body.expires_in || 300));
+      ?? Math.max(1, Math.min(clinicalDevice ? 300 : 3600, body.expires_in || 300));
     const tokenType = body.token_type || 'Bearer';
 
     const issuerVaultId = job.tenantId === 'host' ? 'host' : getTenantVaultId(job.sector, job.tenantId);
@@ -630,6 +638,24 @@ export class OpenIdAuthManager implements IJobProcessor {
     if (!await this.tenantsCacheManager.tenantExists(vaultId) || !await this.tenantsCacheManager.isTenantOperational(vaultId)) throw new ManagerError('Authoritative consent tenant is unavailable.', IssueType.Forbidden);
     const did = await this.tenantsCacheManager.getDidDocument(vaultId);
     if (did?.id !== request.tokenIssuer) throw new ManagerError('Consent issuer mismatch.', IssueType.Forbidden);
+    if (requestsClinicalDeviceAssignment(request.tokenScope)) {
+      const scope = parseClinicalDeviceAssignmentScope(request.tokenScope);
+      const clinician = parseProfessionalDidIdentity(request.tokenSubject);
+      const role = normalizeConsentActorRole(identity?.role || '', 'professional');
+      if (!scope || !scope.subject.startsWith(`${request.tokenIssuer}:individual:multibase:`) || !clinician
+        || !request.authenticatedClientId || request.tokenPurpose !== HealthcareConsentPurposes.Treatment
+        || request.consentIdentifiers?.length || identity?.acr !== professionalAssurance || !identity.employeeId
+        || identity.actorDid !== request.tokenSubject || role !== normalizeConsentActorRole(clinician.role, 'professional')
+        || !clinicalDeviceRoleAllowed(role)) {
+        throw new ManagerError('Current registered clinical device assignment authority is required.', IssueType.Forbidden);
+      }
+      const home = await this.tenantsCacheManager.findTenantVaultIdByDid?.(clinician.organizationDid);
+      if (!home || !await this.tenantsCacheManager.isTenantOperational(home)
+        || (await this.tenantsCacheManager.getDidDocument(home))?.id !== clinician.organizationDid) {
+        throw new ManagerError('The clinical device organization is not active.', IssueType.Forbidden);
+      }
+      return;
+    }
     const { subject } = this.extractPinnedSubjectAndSections(request.tokenScope);
     if (identity && identity.actorDid !== request.tokenSubject) throw new ManagerError('Verified actor does not match the requested authorization subject.', IssueType.Forbidden);
     if (identity?.acr === 'urn:antifraud:acr:openid4vp:individual') {
@@ -690,9 +716,12 @@ export class OpenIdAuthManager implements IJobProcessor {
     subjectDid: string;
     authenticatedSubject?: string;
     authenticatedActorIdentifiers: string[];
+    clinicalDeviceScope?: string;
   }): Promise<AccessProofResult> {
     if (params.vpToken) {
-      const clearingResult = await this.clearingHouseService.verifyVpToken({
+      const verifier = params.clinicalDeviceScope ? this.securityOptions.clinicalDeviceVerifier : this.clearingHouseService;
+      if (!verifier) throw new ManagerError('The clinical device assignment verifier is unavailable.', IssueType.Forbidden);
+      const clearingResult = await verifier.verifyVpToken({
         tenantDid: params.issuerDid,
         tenantVaultId: params.tenantVaultId,
         tokenSubject: params.actorDid,
@@ -701,9 +730,13 @@ export class OpenIdAuthManager implements IJobProcessor {
         vpToken: params.vpToken,
         presentationSubmission: params.presentationSubmission,
         acrValues: params.acrValues,
+        ...(params.clinicalDeviceScope && {
+          tokenIssuer: params.issuerDid, tokenScope: params.clinicalDeviceScope, tokenPurpose: params.purpose,
+        }),
       });
 
-      if (clearingResult.ledgerVerified !== true || clearingResult.vpHash !== createHash('sha256').update(params.vpToken).digest('hex') || !params.acrValues.includes(clearingResult.acr)) {
+      if (clearingResult.ledgerVerified !== true || clearingResult.vpHash !== createHash('sha256').update(params.vpToken).digest('hex') || !params.acrValues.includes(clearingResult.acr)
+        || (params.clinicalDeviceScope && clearingResult.acr !== professionalAssurance)) {
         throw new ManagerError('Clearing House returned an unexpected acr value.', IssueType.Forbidden);
       }
 

@@ -38,6 +38,7 @@ import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-devic
 import { configurePatientDeviceAssociationCatalog } from './bootstrap/patient-device-association-catalog';
 import { createPatientDeviceAssociationSubjectResolver } from './bootstrap/patient-device-association-subject';
 import { professionalAssurance } from './services/LedgerPresentationVerifier';
+import { parseClinicalDeviceAssignmentScope } from './services/clinical-device-assignment-scope';
 import { loadRegisteredIndividualMemberAuthority } from './services/registered-individual-member-authority';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { normalizeConsentActorRole } from './utils/consent';
@@ -642,7 +643,9 @@ async function startServer(options?: StartServerOptions) {
         return (await resolvePatient({ vaultId, subjectDid, licensedId: licence.subjectId }))?.target;
       },
       async verifyProfessional({ actorDid, clientId, vaultId, subjectDid, issuer, presentation, scope, purpose, consentIdentifiers }) {
-        const proof = await clearingHouseService.verifyVpToken({
+        const clinical = parseClinicalDeviceAssignmentScope(scope);
+        const verifier = clinical ? localClearingHouseVerifier : clearingHouseService;
+        const proof = await verifier.verifyVpToken({
           tenantDid: issuer,
           tenantVaultId: vaultId,
           authenticatedClientId: clientId,

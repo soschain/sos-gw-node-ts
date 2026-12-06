@@ -4537,9 +4537,13 @@ export function createApiRouter(
    *       - 2.2 SMART Token
    *     summary: Request a SMART access_token (async)
    *     description: |
-  *       Requests a SMART access token. The request MUST include the gateway context-pinning scope item:
+  *       Requests a SMART access token. Delegated requests use the gateway context-pinning scope item:
   *       `organization/Composition.<cruds>?subject=<did:web:...:individual:<id>>[&section=*|<code>[,<code>...]]`.
   *       Omitting `section` is allowed and means the backend's default permitted set for that subject.
+   *       For clinical equipment, a DCR-registered professional presenting current workforce evidence
+   *       can request a standalone `organization/DeviceUseStatement.<operation>?subject=<individual-did>`
+   *       scope for Treatment, using exactly `r`, `c` or `u`. This scope is usable only for the clinical
+   *       equipment association workflow and does not grant access to observations or compositions.
    *       A same-tenant ResearchStudy professional instead requests exactly
    *       `organization/ResearchSubject.crus?study=ResearchStudy/<id>`. That
    *       profile requires the professional VP, the exact private_key_jwt and

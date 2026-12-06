@@ -4,6 +4,7 @@ import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
 import { parseProfessionalDidIdentity } from '../utils/professional-did-identity';
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
+import { clinicalDeviceRoleAllowed, parseClinicalDeviceAssignmentScope, requestsClinicalDeviceAssignment } from './clinical-device-assignment-scope';
 
 type TenantRoute = Readonly<{ tenantId: string; sector: string; jurisdiction: string }>;
 type AssociationOperation = 'list' | 'associate' | 'disassociate';
@@ -25,7 +26,9 @@ type ProfessionalEvidence = ActorEvidence & Readonly<{
   consentIdentifiers: readonly string[];
 }>;
 type Target = PatientDeviceAssociation['target'];
-type Presenter = ActorEvidence & Readonly<{ issuer: string; target: Target; professionalOrganizationDid?: string | null }>;
+type Presenter = ActorEvidence & Readonly<{
+  issuer: string; target: Target; professionalOrganizationDid?: string | null; organizationEquipmentOnly?: true;
+}>;
 type Options = Readonly<{
   resolveTenant(route: TenantRoute): Promise<Readonly<{ vaultId: string; issuer: string }> | undefined>;
   verify(bearer: string, vaultId: string): Promise<Readonly<Record<string, unknown>>>;
@@ -80,22 +83,34 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     if (iss !== tenant.issuer || aud !== tenant.issuer || claims.emergency === true
       || claims.break_glass_incident_id !== undefined || typeof actorDid !== 'string' || !actorDid.startsWith('did:web:')
       || typeof clientId !== 'string' || !clientId.trim()) return undefined;
+    const clinical = parseClinicalDeviceAssignmentScope(claims.scope);
+    const evidence = { ...route, vaultId: tenant.vaultId, actorDid, clientId, subjectDid, operation };
+    const presentation = claims.vp_token;
+    const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
+    if (clinical) {
+      const professional = parseProfessionalDidIdentity(actorDid);
+      if ('deviceReference' in request || permissions[request.operation] !== clinical.permission || subjectDid !== clinical.subject
+        || !professional || acr !== professionalAssurance || claims.ledger_verified !== true
+        || typeof presentation !== 'string' || !presentation || consentIdentifiers !== undefined) return undefined;
+      const target = await options.verifyProfessional({ ...evidence, issuer: tenant.issuer, presentation,
+        scope: claims.scope as string, purpose, consentIdentifiers: [] });
+      return target?.reference === subjectDid && clinicalDeviceRoleAllowed(professional.role, target.kind) ? { ...evidence, issuer: tenant.issuer, target,
+        professionalOrganizationDid: professional.organizationDid, organizationEquipmentOnly: true } : undefined;
+    }
+    if (typeof claims.scope === 'string' && requestsClinicalDeviceAssignment(claims.scope)) return undefined;
     const scope = 'deviceReference' in request
       ? exactObservationScope(claims.scope, subjectDid, request.deviceReference, request.operation === 'read-observations' ? 'r' : 'u')
       : exactDeviceScope(claims.scope, subjectDid, request.operation);
     if (!scope) return undefined;
 
-    const evidence = { ...route, vaultId: tenant.vaultId, actorDid, clientId, subjectDid, operation };
     if (acr === individualMemberAssurance) {
       if (!Array.isArray(amr) || !registeredIndividualControllerMethods.every(method => amr.includes(method))) return undefined;
       const target = await options.verifyController(evidence);
       return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target } : undefined;
     }
-    const presentation = claims.vp_token;
     if (acr !== professionalAssurance || claims.ledger_verified !== true || typeof presentation !== 'string'
       || !presentation || !Array.isArray(consentIdentifiers) || !consentIdentifiers.length
       || !consentIdentifiers.every(id => typeof id === 'string' && id.trim())) return undefined;
-    const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
     const target = await options.verifyProfessional({
       ...evidence, issuer: tenant.issuer, presentation, scope, purpose, consentIdentifiers,
     });

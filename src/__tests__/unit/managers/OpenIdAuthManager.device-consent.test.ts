@@ -9,6 +9,7 @@ import { buildUnsignedProfessionalIdentityVpJwt } from 'sos-data-utils-ts/profes
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { professionalAssurance, type VerifiedPresentationIdentity } from '../../../services/LedgerPresentationVerifier';
 import { OpenIdAuthManager } from '../../../managers/OpenIdAuthManager';
+import { getTenantVaultId } from '../../../utils/tenant';
 
 const subject = example.subjectCardProviders.humanIndexDid;
 const section = HealthcareCoreSections.MedicalDevices.attributeValue;
@@ -20,6 +21,50 @@ const identity: VerifiedPresentationIdentity = {
 };
 const purpose = HealthcareConsentPurposes.Treatment;
 const scope = (action: string) => `organization/Composition.${action}?${new URLSearchParams({ subject, section })}`;
+
+it('rechecks clinical assignment for a verified employee of an active organization without a patient grant', async () => {
+  const organization = `${example.didWeb}:cds-CA-BC:v1:health-care`;
+  const providerVault = getTenantVaultId('health-care', example.tenantId);
+  const role = HealthcareActorRoles.NursingProfessional;
+  const actorDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: organization, role, contactKind: 'phone', contact: example.phoneE164 });
+  const clientId = example.resourceUuid;
+  const holder = { actorDid, acr: professionalAssurance, role, employeeId: example.resourceUuid };
+  const boundSubject = `${example.didWeb}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.firstContactPhoneE164 }).slice('urn:multibase:'.length)}`;
+  const tokenScope = `organization/DeviceUseStatement.c?${new URLSearchParams({ subject: boundSubject })}`;
+  let organizationActive = true;
+  const createCompactJws = jest.fn().mockResolvedValue(example.organizationScopedResources.serviceUuid);
+  const manager: OpenIdAuthManager = new OpenIdAuthManager({
+    getPublicVerificationKey: async () => ({ kid: clientId }), createCompactJws,
+  } as any, {
+    findTenantVaultIdByDid: async (did: string) => did === organization ? 'workforce-vault' : providerVault,
+    tenantExists: async () => true,
+    isTenantOperational: async (vault: string) => vault === providerVault || organizationActive,
+    getDidDocument: async (vault: string) => ({ id: vault === providerVault ? example.didWeb : organization }),
+    getTenantJurisdiction: async () => 'CA-BC',
+  } as any, {} as any, {} as any, undefined, { clinicalDeviceVerifier: {
+    async verifyVpToken(request) {
+      await manager.verifyCurrentConsentContext(request, holder);
+      return { acr: professionalAssurance, ledgerVerified: true, vpHash: createHash('sha256').update(request.vpToken).digest('hex') };
+    },
+  } });
+  const request = { tokenScope, tokenSubject: actorDid, tokenIssuer: example.didWeb, authenticatedClientId: clientId,
+    tokenPurpose: purpose, vpToken: '', acrValues: [professionalAssurance] };
+  await expect(manager.verifyCurrentConsentContext(request, holder)).resolves.toBeUndefined();
+  const verifyClient = jest.spyOn(manager as any, 'validateClientAssertion').mockResolvedValueOnce({ clientId });
+  await expect(manager.process({
+    id: clientId, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
+    tenantId: example.tenantId, sector: 'health-care', jurisdiction: 'CA-BC', section: 'identity', format: 'openid',
+    resourceType: 'smart', action: 'token', content: { thid: clientId, iss: actorDid, aud: example.didWeb,
+      body: { sub: actorDid, scope: tokenScope, purpose, acr_values: professionalAssurance, vp_token: 'fixture-vp' } },
+  } as JobRequest)).resolves.toMatchObject({ body: { scope: tokenScope, subject: boundSubject } });
+  expect(createCompactJws.mock.calls[0][0]).toMatchObject({ scope: tokenScope, consent_ids: undefined, client_id: clientId });
+  verifyClient.mockRestore();
+  await expect(manager.verifyCurrentConsentContext(request, { ...holder, employeeId: undefined })).rejects.toThrow(/clinical device/u);
+  await expect(manager.verifyCurrentConsentContext(request, { ...holder, role: HealthcareActorRoles.MedicalSecretary })).rejects.toThrow(/clinical device/u);
+  await expect(manager.verifyCurrentConsentContext({ ...request, tokenScope: `${tokenScope} ${scope('r')}` }, holder)).rejects.toThrow(/clinical device/u);
+  organizationActive = false;
+  await expect(manager.verifyCurrentConsentContext(request, holder)).rejects.toThrow(/clinical device/u);
+});
 
 it('rechecks write Consent and the current rule identity for clinical devices', async () => {
   const rule: Record<string, string | undefined> = {

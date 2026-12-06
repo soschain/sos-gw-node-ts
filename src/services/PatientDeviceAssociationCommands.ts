@@ -28,6 +28,9 @@ export function createPatientDeviceAssociationCommands(options: Options) {
 
   async function availableInventory(presenter: Presenter) {
     const devices = await options.listDevices(presenter);
+    if (presenter.organizationEquipmentOnly) {
+      return devices.filter(device => device.ownerOrganizationDid && device.ownerOrganizationDid === presenter.professionalOrganizationDid);
+    }
     return devices.filter(device => presenter.professionalOrganizationDid === undefined
       || device.ownerOrganizationDid === undefined || device.ownerOrganizationDid === presenter.professionalOrganizationDid);
   }
@@ -43,7 +46,10 @@ export function createPatientDeviceAssociationCommands(options: Options) {
     async list(request: PresenterRequest) {
       const presenter = await requirePresenter(request, 'list');
       const directory = await options.selectDirectory(presenter.vaultId);
-      return directory.listActive(presenter.target);
+      const active = await directory.listActive(presenter.target);
+      if (!presenter.organizationEquipmentOnly) return active;
+      const references = new Set((await availableInventory(presenter)).map(device => device.reference));
+      return active.filter(link => references.has(link.deviceReference));
     },
     async listAvailable(request: PresenterRequest) {
       const presenter = await requirePresenter(request, 'associate');

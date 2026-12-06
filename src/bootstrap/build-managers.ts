@@ -317,6 +317,7 @@ export function buildManagers(options: {
     clearingHouseService,
     buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository),
     { cryptography: cryptographyService, replayProtectionStore, apiBaseUrl: config.apiBaseUrl, legacyPublicUrls: config.hostLegacyPublicUrls,
+      clinicalDeviceVerifier: localClearingHouseVerifier,
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );
   const medicationStatementManager = new MedicationStatementManager(vaultRepository, tenantManager, blockchainAdapter);
