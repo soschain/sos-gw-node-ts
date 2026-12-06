@@ -16,6 +16,14 @@ The professional who assigns the organization’s equipment should be able to vi
 
 Implantable equipment can use the same inventory and identity model, with a clinical procedure for implantation or removal. Removing a pacemaker can end its association with the patient. Marking it available for reassignment, returning it or disposing of it is a separate inventory decision based on the applicable arrangements and rules. For the emergency workflow, the demonstration can use a reusable monitor and show registration by an authorized inventory user, assignment by a qualified professional, device-attributed readings and the close of the assignment. The same sequence applies in Demo and Test Network.
 
+## Patient indexes and care organizations on separate hosts
+
+An individual’s index is authoritative for their device associations and the clinical data it receives. Human and animal indexes can be hosted separately. A hospital, veterinary practice or emergency organization can be registered with another host, including in a different jurisdiction. Its home host remains authoritative for its workforce and equipment. A measurement platform can publish a collection or supply a link to the patient’s index under the corresponding grant.
+
+In a federated assignment, Professional must resolve the selected card’s provider from trusted server configuration. The patient’s index must verify the professional’s current organization and role with the trusted issuing authority, then apply its patient, equipment and care policy before recording the association. Break Glass follows the same host boundaries. The patient’s index authorizes and audits emergency access for that patient. A card DID identifies the index and the patient, while network trust and authority come from the verified providers and credentials.
+
+The current registered Professional device client limits the index to the enrollment host. A single-host test covers the assignment lifecycle within that boundary. Federated acceptance requires a separate organization host and separate human and animal index hosts, with a qualified professional able to assign and remove owned equipment at each applicable index. It must also prove patient-bound emergency reads and denials for the wrong patient, an untrusted provider and a revoked professional registration. The patient records must stay on their respective index hosts.
+
 ## Accessing measurements held by Laika
 
 Laika keeps measurements in its existing platform and serves them through its API. An animal’s health index can receive a link to a collection held by Laika. When someone opens the link from veterinary software, Laika checks their permission before returning the data. The notification can also include the collection itself when the controller has authorized delivery to that recipient.
