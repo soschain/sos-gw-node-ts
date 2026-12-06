@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { buildClientAssertionFixture } from 'antifraud-sdk-node-ts/examples/client-assertion';
-import { EXAMPLE_DEVICE_CLIENT_ID, EXAMPLE_SUBJECT_DID } from 'sos-data-utils-ts/gateway-flow-examples';
+import { EXAMPLE_DEVICE_CLIENT_ID, EXAMPLE_EMPLOYEE_DEVICE_CLIENT_ID_PRIMARY, EXAMPLE_SUBJECT_DID } from 'sos-data-utils-ts/gateway-flow-examples';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
@@ -53,6 +53,7 @@ describe('FederatedSmartVerificationManager', () => {
         sub: PROFESSIONAL_DID,
         scope,
         purpose: HealthcareConsentPurposes.Treatment,
+        client_id: EXAMPLE_EMPLOYEE_DEVICE_CLIENT_ID_PRIMARY,
         iat: FIXED_NOW_SECONDS,
         nbf: FIXED_NOW_SECONDS,
         exp: FIXED_NOW_SECONDS + 300,
@@ -139,6 +140,9 @@ describe('FederatedSmartVerificationManager', () => {
     });
     expect(outer.token_introspection.exp).toBeLessThanOrEqual(FIXED_NOW_SECONDS + 300);
     expect(clearingHouseService.verifyVpToken).toHaveBeenCalledWith(expect.objectContaining({
+      tenantDid: CUSTODIAN_TENANT_DID,
+      tenantVaultId: 'health-care_custodian',
+      authenticatedClientId: EXAMPLE_EMPLOYEE_DEVICE_CLIENT_ID_PRIMARY,
       vpToken: PROFESSIONAL_PRESENTATION,
       tokenIssuer: INDEX_PROVIDER_DID,
       tokenSubject: PROFESSIONAL_DID,

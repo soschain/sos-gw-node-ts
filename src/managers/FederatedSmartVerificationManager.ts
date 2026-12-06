@@ -147,7 +147,7 @@ export class FederatedSmartVerificationManager {
 
     try {
       const verifiedToken = await this.verifyIndexToken(input.token);
-      await this.verifyProfessionalEvidence(verifiedToken);
+      await this.verifyCurrentEvidence(verifiedToken, tenantDid, tenantVaultId);
       const tokenIntrospection = {
         active: true,
         iss: verifiedToken.issuer,
@@ -338,9 +338,14 @@ export class FederatedSmartVerificationManager {
     };
   }
 
-  private async verifyProfessionalEvidence(token: VerifiedIndexToken): Promise<void> {
+  private async verifyCurrentEvidence(token: VerifiedIndexToken, tenantDid: string, tenantVaultId: string): Promise<void> {
     const acr = String(token.payload.acr || '').trim();
+    const holderClientId = token.payload.client_id;
     const result = await this.dependencies.clearingHouseService.verifyVpToken({
+      tenantDid,
+      tenantVaultId,
+      // This is the holder from the verified index token, not the receiving EHR client.
+      authenticatedClientId: typeof holderClientId === 'string' && holderClientId.trim() ? holderClientId : undefined,
       vpToken: token.presentation,
       acrValues: acr ? [acr] : [],
       tokenIssuer: token.issuer,
@@ -350,7 +355,7 @@ export class FederatedSmartVerificationManager {
       consentIdentifiers: token.consentIdentifiers,
     });
     if (result.ledgerVerified !== true || result.vpHash !== token.presentationHash) {
-      throw new ManagerError('Clearing House could not verify current professional and consent evidence.', IssueType.Forbidden);
+      throw new ManagerError('Clearing House could not verify current presentation and consent evidence.', IssueType.Forbidden);
     }
     if (acr && result.acr !== acr) {
       throw new ManagerError('Clearing House returned a different assurance context.', IssueType.Forbidden);
