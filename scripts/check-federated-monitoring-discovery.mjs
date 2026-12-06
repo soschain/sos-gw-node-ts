@@ -77,16 +77,23 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
     const scope = `${jurisdiction}/${sector}`;
     const matches = datasets.filter(dataset => dataset?.spatial === jurisdiction && dataset.theme === sector);
     if (matches.length === 0) throw new Error(`Root CA must publish a catalogue dataset for ${scope}.`);
-    const scopedDatasets = await Promise.all(matches.map(({ id }) => {
+    const scopedDatasets = await Promise.all(matches.map(async ({ id }) => {
       const scopeUrl = publicUrl(id, `Root CA ${scope} dataset`);
       if (scopeUrl.origin !== root.origin) throw new Error(`Root CA ${scope} dataset must share its catalogue origin.`);
-      return get(scopeUrl);
+      try {
+        return await get(scopeUrl);
+      } catch (error) {
+        throw new Error(`Root CA dataset for ${scope} is unavailable. ${error.message}`, { cause: error });
+      }
     }));
     const services = scopedDatasets.flatMap(dataset => Array.isArray(dataset['dcat:service']) ? dataset['dcat:service'] : []);
     const endpointUrls = new Set(services
       .map(service => service?.['dcat:endpointURL'])
       .filter(endpoint => endpoint !== undefined)
       .map(endpoint => publicUrl(endpoint, `Root CA ${scope} ICA discovery`).href));
+    if (endpointUrls.size === 0) {
+      throw new Error(`Root CA dataset for ${scope} did not advertise any ICA member discovery endpoints.`);
+    }
     if (pinnedIca && !endpointUrls.has(pinnedIca.href)) {
       throw new Error(`Root CA ${scope} dataset did not advertise the configured ICA endpoint.`);
     }

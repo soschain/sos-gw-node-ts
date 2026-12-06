@@ -132,6 +132,26 @@ test('requires the Root CA scope to advertise the configured ICA discovery endpo
   await assert.rejects(runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants: changed }, network.fetch), /CA\/animal-care.*ICA endpoint/);
 });
 
+test('reports whether the Root CA omitted the linked dataset or published it without ICA endpoints', async () => {
+  const scopeUrl = 'https://root.example/catalog/icas/ES/health-care.json';
+  const topology = participants.map(({ memberDiscoveryUrl, ...participant }) => participant);
+  const config = { rootCatalogUrl: root, participants: topology };
+
+  const missing = fixture();
+  missing.replies.delete(scopeUrl);
+  await assert.rejects(runFederatedMonitoringDiscovery(config, missing.fetch), {
+    message: `Root CA dataset for ES/health-care is unavailable. Discovery returned HTTP 404 at ${scopeUrl}.`,
+  });
+  assert.deepEqual(missing.requested, [root, scopeUrl]);
+
+  const empty = fixture();
+  empty.replies.set(scopeUrl, { 'dcat:service': [] });
+  await assert.rejects(runFederatedMonitoringDiscovery(config, empty.fetch), {
+    message: 'Root CA dataset for ES/health-care did not advertise any ICA member discovery endpoints.',
+  });
+  assert.deepEqual(empty.requested, [root, scopeUrl]);
+});
+
 test('runs the documented topology against four HTTP Gateway origins and discovers the correct ICA in each scope', async t => {
   let replies;
   async function openOrigin() {
