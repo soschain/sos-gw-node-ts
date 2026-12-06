@@ -54,16 +54,16 @@ export interface GroupManagerDeps {
 }
 
 /**
- * Maintains claims-first FHIR R5 Group descriptions for professional research
- * teams and frozen person/animal campaign cohorts.
+ * Maintains claims-first FHIR R5 Groups for organization workflows, research
+ * teams and person or animal cohorts. Operational Groups are used alongside
+ * an explicit Consent grant for workflows such as scheduling and encounters.
  *
  * Only `resource.meta.claims` crosses or is retained by this boundary. Native
  * FHIR JSON is rejected and historical nested records require an explicit,
  * recoverable migration; a future versioned export may materialize FHIR from
- * these canonical claims. Group
- * membership remains descriptive and every write requires the tenant DID
+ * these canonical claims. Group membership remains descriptive and every write requires the tenant DID
  * controller. Each member is stored as a separate deterministic projection:
- * research-team members are PractitionerRole references and person/animal
+ * operational and research team members are PractitionerRole references and person/animal
  * cohort members are Patient references. Membership is never authorization.
  * DELETE with member claims removes only that deterministic projection.
  *

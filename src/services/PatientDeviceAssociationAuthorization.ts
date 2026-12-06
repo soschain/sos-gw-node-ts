@@ -1,7 +1,7 @@
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
-import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
 import { professionalAssurance } from './LedgerPresentationVerifier';
 import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
+import { parseProfessionalDidIdentity } from '../utils/professional-did-identity';
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
 
@@ -100,7 +100,7 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
       ...evidence, issuer: tenant.issuer, presentation, scope, purpose, consentIdentifiers,
     });
     if (target?.reference !== subjectDid) return undefined;
-    const organization = getOrganizationDidFromIndividualDid(actorDid);
-    return { ...evidence, issuer: tenant.issuer, target, professionalOrganizationDid: organization === actorDid ? null : organization };
+    const organization = parseProfessionalDidIdentity(actorDid)?.organizationDid;
+    return { ...evidence, issuer: tenant.issuer, target, professionalOrganizationDid: organization ?? null };
   };
 }

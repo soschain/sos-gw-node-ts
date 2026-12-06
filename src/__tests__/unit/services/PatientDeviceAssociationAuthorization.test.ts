@@ -1,7 +1,9 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // A signed controller and a consented professional can act on the same patient through their respective current authority.
 import { jest } from '@jest/globals';
+import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
@@ -19,8 +21,11 @@ const request = {
   tenantId: example.tenantId, jurisdiction: 'CA-BC', sector: 'health-care',
   subjectDid, bearer: 'synthetic-signed-smart-token', operation: 'associate' as const,
 };
+const professionalOrganizationDid = `${example.didWeb}:cds-${request.jurisdiction}:v1:${request.sector}`;
 const verified = {
-  iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:employee:${example.resourceUuid}`,
+  iss: example.didWeb, aud: example.didWeb,
+  sub: buildOrganizationEmployeeDidWeb({ organizationDidWeb: professionalOrganizationDid,
+    role: HealthcareActorRoles.MedicalDoctors, contactKind: 'phone', contact: example.phoneE164 }),
   client_id: example.resourceUuid, scope: scopeFor('cru'), ledger_verified: true,
   acr: professionalAssurance,
   vp_token: 'synthetic-professional-presentation',
@@ -40,7 +45,7 @@ function fixture() {
 
 it('requires a currently authorized professional for the precise patient, section and action', async () => {
   const { authorize, verify, verifyProfessional, verifyController } = fixture();
-  await expect(authorize(request)).resolves.toMatchObject({ target, actorDid: verified.sub, professionalOrganizationDid: example.didWeb });
+  await expect(authorize(request)).resolves.toMatchObject({ target, actorDid: verified.sub, professionalOrganizationDid });
   expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({
     subjectDid, clientId: verified.client_id, consentIdentifiers: verified.consent_ids,
     presentation: verified.vp_token,
@@ -62,6 +67,13 @@ it('requires a currently authorized professional for the precise patient, sectio
     await expect(authorize(request)).resolves.toBeUndefined();
   }
   expect(verifyProfessional).toHaveBeenCalledTimes(2);
+});
+
+it('does not treat an arbitrary DID prefix or a bearer organization claim as equipment authority', async () => {
+  const { authorize, verify } = fixture();
+  verify.mockResolvedValueOnce({ ...verified, sub: `${professionalOrganizationDid}:employee:${example.resourceUuid}`,
+    professionalOrganizationDid });
+  await expect(authorize(request)).resolves.toMatchObject({ target, professionalOrganizationDid: null });
 });
 
 it('uses registered controller authority for a Personal session and keeps it separate from professional Consent', async () => {
