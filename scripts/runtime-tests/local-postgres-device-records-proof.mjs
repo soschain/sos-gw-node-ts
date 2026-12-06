@@ -1,15 +1,16 @@
-// Flow contract: PostgreSQL serializes writes and equipment reservations; a fresh process reads committed records and can complete an authorized handover.
+// Flow contract: PostgreSQL commits device assignments with their monitoring Communications; a fresh process decrypts the notices and completes an authorized handover.
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import pg from 'pg';
 import { CompactEncrypt, compactDecrypt } from 'jose';
 import { buildExampleConfidentialStorageDoc } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
-import { EquipmentAssignmentDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { CommunicationClaim } from 'fhir-data-utils-ts/claims';
 import { createPatientDeviceAssociationPostgresRecords } from '../../build/adapters/patient-device-association-records.js';
 import { PostgresVaultRepository } from '../../build/database/repositories/postgres/postgres.vault.repository.js';
 import { ensurePostgresVaultSchema } from '../../build/database/repositories/postgres/postgres.schema.js';
-import { createEquipmentAssignmentVault, equipmentAssignmentReservationSection } from '../../build/services/PatientDeviceAssociationVault.js';
+import { createEquipmentAssignmentVault, createPatientDeviceAssociationVault, equipmentAssignmentReservationSection } from '../../build/services/PatientDeviceAssociationVault.js';
 
 const [action, fixtureId] = process.argv.slice(2);
 assert.ok(['write', 'read'].includes(action) && /^[a-f0-9]{32}$/u.test(fixtureId ?? ''), 'Select write or read and a unique 32-hex fixture identifier.');
@@ -37,6 +38,11 @@ const equipmentKms = {
   async getHmacBase64Url(value, scope) {
     return createHmac('sha256', fixtureKey).update(JSON.stringify([scope, value])).digest('base64url');
   },
+  async protectAttributesNameAndValue(attributes, scope) {
+    return Promise.all(attributes.map(async ({ name, value }) => ({
+      name: await this.getHmacBase64Url(name, scope), value: await this.getHmacBase64Url(value, scope),
+    })));
+  },
   async protectConfidentialData({ content, ...row }) {
     const compact = await new CompactEncrypt(Buffer.from(JSON.stringify(content)))
       .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' }).encrypt(fixtureKey);
@@ -57,6 +63,29 @@ const assignments = [
   { indexDid: example.subjectCardProviders.humanIndexDid, associationId: example.resourceUuid },
   { indexDid: example.subjectCardProviders.animalIndexDid, associationId: example.organizationScopedResources.scheduleUuid },
 ];
+const patient = { kind: 'person', reference: example.subjectCardProviders.humanIndexDid };
+const clinicalAssignment = {
+  id: example.organizationScopedResources.serviceUuid, target: patient, deviceReference: equipmentReference,
+  ownerOrganizationDid: example.didWeb,
+};
+const monitoringStore = database => createPatientDeviceAssociationVault(database, { vaultId: schema, kms: equipmentKms });
+const readMonitoring = async () => {
+  const store = monitoringStore(concurrent);
+  const { notices, next } = await store.findMonitoringNotices(patient.reference);
+  assert.equal(next, undefined);
+  assert.equal(notices.length, 2);
+  assert.equal(new Set(notices.map(notice => notice.id)).size, 2);
+  for (const notice of notices) {
+    const { claims } = notice.meta;
+    assert.equal(claims[CommunicationClaim.Subject], patient.reference);
+    assert.equal(claims[CommunicationClaim.Sender], clinicalAssignment.ownerOrganizationDid);
+    assert.equal(claims[CommunicationClaim.About], `DeviceUseStatement/${clinicalAssignment.id},Device/${example.wearableUuid}`);
+    assert.equal(claims[CommunicationClaim.ContentAttachmentData], undefined);
+  }
+  assert.deepEqual(notices.map(notice => notice.meta.claims[CommunicationClaim.Sent]).sort(),
+    [example.organizationScopedResources.slotStart, example.organizationScopedResources.slotEnd].map(value => new Date(value).toISOString()));
+  assert.deepEqual((await store.findMonitoringNotices(example.subjectCardProviders.animalIndexDid)).notices, []);
+};
 const indexed = { attributes: buildExampleConfidentialStorageDoc().indexed.attributes.filter(attribute => !attribute.unique) };
 const device = buildExampleConfidentialStorageDoc({ indexed });
 const withdrawal = buildExampleConfidentialStorageDoc({ indexed, id: example.resourceUuid });
@@ -85,6 +114,25 @@ try {
     ]);
     assert.deepEqual(reservations.map(result => result.status).sort(), ['fulfilled', 'rejected']);
     assert.equal(reservations.find(result => result.status === 'rejected').reason.code, 'conflict');
+
+    const rejectingStore = monitoringStore({
+      ...records,
+      transactRecords: (ids, operation) => records.transactRecords(ids, async transaction => {
+        await operation(transaction);
+        throw abort;
+      }),
+    });
+    const startsAt = () => new Date(example.organizationScopedResources.slotStart);
+    await assert.rejects(new PatientDeviceAssociationDirectory(rejectingStore, startsAt).associate(clinicalAssignment),
+      error => error === abort);
+    assert.deepEqual(await monitoringStore(concurrent).read(equipmentReference), []);
+    assert.deepEqual((await monitoringStore(concurrent).findMonitoringNotices(patient.reference)).notices, []);
+    const start = new PatientDeviceAssociationDirectory(monitoringStore(records), startsAt);
+    const opened = await start.associate(clinicalAssignment);
+    assert.deepEqual(await start.associate(clinicalAssignment), opened);
+    const stop = new PatientDeviceAssociationDirectory(monitoringStore(concurrent), () => new Date(example.organizationScopedResources.slotEnd));
+    const closed = await stop.disassociateOwned(clinicalAssignment);
+    assert.deepEqual(await stop.disassociateOwned(clinicalAssignment), closed);
   }
 
   assert.deepEqual(await concurrent.read(device.id), { ...device, sequence: 2 });
@@ -99,6 +147,7 @@ try {
   assert.ok(assignments.some(assignment => assignment.indexDid === winningIndex.indexDid
     && assignment.associationId === winningIndex.associationId));
   assert.equal(await humanIndex.isReserved(equipmentReference), true);
+  await readMonitoring();
   if (action === 'read') {
     const otherIndex = assignments.find(assignment => assignment.indexDid !== winningIndex.indexDid);
     await assert.rejects(animalIndex.reserve(equipmentReference, otherIndex), { code: 'conflict' });
@@ -107,7 +156,8 @@ try {
     await humanIndex.release(equipmentReference, winningIndex);
     assert.deepEqual(await equipmentVault(peer).read(equipmentReference), [{ ...winningIndex, released: true }, otherIndex]);
   }
-  console.log(JSON.stringify({ action, sequence: 2, records: 2, rolledBack: true, equipmentReservation: action === 'read' ? 'handed-over' : 'committed' }));
+  console.log(JSON.stringify({ action, sequence: 2, records: 2, rolledBack: true, monitoringNotices: 2,
+    equipmentReservation: action === 'read' ? 'handed-over' : 'committed' }));
 } finally {
   if (action === 'read') await primary.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
   await Promise.all([primary.end(), peer.end()]);

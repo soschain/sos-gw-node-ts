@@ -153,8 +153,13 @@ Portal acceptance additionally exercises the normal authenticated browser flow.
 
 With a compiled Gateway and the private loopback PostgreSQL profile, run the
 device records probe in two separate processes. It checks concurrent writes,
-rollback and paged index lookup. The second process reads and removes the
-probe's isolated schema.
+rollback and paged index lookup. The first process checks that a failed
+transaction leaves both the clinic assignment and its notice absent. It then
+commits one start notice and one end notice, including retries. The second
+process decrypts both notices and removes the probe's isolated schema.
+Restart the disposable PostgreSQL instance between the commands to verify
+durability across a database restart. If the container uses a dynamically
+assigned host port, refresh the loopback connection profile before the read.
 
 ```bash
 DEVICE_PROBE_ID=$(node -p "require('node:crypto').randomBytes(16).toString('hex')")
