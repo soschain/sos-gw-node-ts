@@ -100,17 +100,27 @@ export class ClearingHouseService implements IClearingHouseService {
   }
 
   /** Read current workforce evidence from the configured clinic without sending a patient scope. */
-  async verifyRegisteredWorkforce(request: RegisteredWorkforceVerification): Promise<Readonly<{ role: string; expiresAt: number }>> {
-    const { tenantDid, tenantVaultId, clinicDid, actorDid, clientId, clientAssertion, presentation } = request;
+  verifyRegisteredWorkforce(request: RegisteredWorkforceVerification) {
+    return this.readWorkforceReceipt(request, request.clientAssertion);
+  }
+
+  recheckRegisteredWorkforce(request: Omit<RegisteredWorkforceVerification, 'clientAssertion'>) {
+    return this.readWorkforceReceipt(request);
+  }
+
+  private async readWorkforceReceipt(request: Omit<RegisteredWorkforceVerification, 'clientAssertion'>, clientAssertion?: string) {
+    const { tenantDid, tenantVaultId, clinicDid, actorDid, clientId, presentation } = request;
     const trust = await (this.options.resolveWorkforceTrust || resolveConfiguredWorkforceTrust)(tenantDid, clinicDid);
     if (clinicDid === tenantDid || trust.issuer !== clinicDid) throw new Error('Workforce receipt issuer must be the configured clinic.');
     const nonce = randomUUID();
+    const proof = clientAssertion === undefined ? { workforce_recheck: true } : { client_assertion: clientAssertion };
     const body = JSON.stringify({ nonce, tenant_did: tenantDid, vp_token: presentation, acr_values: [professionalAssurance],
-      token_issuer: tenantDid, token_subject: actorDid, client_id: clientId, client_assertion: clientAssertion });
+      token_issuer: tenantDid, token_subject: actorDid, client_id: clientId, ...proof });
     const receipt = await this.postSignedVerification(body, trust, tenantDid, tenantVaultId);
     assertSignedReceiptBinding(receipt, { nonce, requiredClaims: { ledger_verified: true, acr: professionalAssurance,
       vp_hash: createHash('sha256').update(presentation).digest('hex'),
-      client_assertion_hash: createHash('sha256').update(clientAssertion).digest('hex'),
+      ...(clientAssertion === undefined ? { workforce_recheck: true }
+        : { client_assertion_hash: createHash('sha256').update(clientAssertion).digest('hex') }),
       token_issuer: tenantDid, token_subject: actorDid, client_id: clientId } });
     const { workforce_role: role, iat, exp } = receipt;
     if (typeof role !== 'string' || !role.trim() || typeof iat !== 'number' || typeof exp !== 'number' || exp <= iat || exp - iat > 60) {

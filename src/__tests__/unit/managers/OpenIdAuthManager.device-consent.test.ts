@@ -161,7 +161,8 @@ it.each([
   } as JobRequest);
   await expect(issue()).resolves.toMatchObject({ body: { scope: tokenScope, subject: patient } });
   expect(createCompactJws).toHaveBeenCalledWith(expect.objectContaining({ iss: issuer, sub: actorDid, client_id: clientId,
-    scope: tokenScope, exp: expiresAt, ledger_verified: true, consent_ids: undefined }), expect.any(String), expect.any(String), 'comm_sig', { typ: 'JWT' });
+    scope: tokenScope, exp: expiresAt, workforce_clinic: clinicDid, ledger_verified: true, consent_ids: undefined }),
+    expect.any(String), expect.any(String), 'comm_sig', { typ: 'JWT' });
   expect(verifyRegisteredWorkforce).toHaveBeenCalledWith(expect.objectContaining({ tenantDid: issuer, clinicDid, actorDid,
     clientId, clientAssertion: body.client_assertion, presentation: vpToken }));
   patientActive = false;

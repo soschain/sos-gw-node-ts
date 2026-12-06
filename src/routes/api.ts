@@ -835,7 +835,9 @@ export function createApiRouter(
    *       For a Break Glass check, the signed request and result bind the incident and emergency consent identifiers.
    *       For workforce verification, an explicitly configured patient index sends the original client assertion
    *       and professional presentation. The clinic verifies the current registration and licence and signs
-   *       a result bound to those inputs. Workforce verification carries no patient scope or consent.
+   *       a result bound to those inputs. For each subsequent use of the grant, the index can request a
+   *       fresh workforce check with the original presentation and a new signed backend assertion.
+   *       Workforce verification carries no patient scope or consent.
    *     responses:
    *       '200': { description: Tenant-signed verification JWT }
    *       '401': { description: Missing backend assertion }

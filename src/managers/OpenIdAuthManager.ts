@@ -681,6 +681,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       amr: accessProof.amr,
       vp_token: accessProof.mode === 'vp_token' ? vpToken : undefined,
       client_id: remoteWorkforce ? clientId : registeredDeviceProfile?.clientId,
+      workforce_clinic: remoteWorkforce ? clinicDid : undefined,
       vp_hash: accessProof.vpHash,
       consent_ids: consentIdentifiers.length > 0 ? consentIdentifiers : undefined,
       ledger_verified: accessProof.ledgerVerified,

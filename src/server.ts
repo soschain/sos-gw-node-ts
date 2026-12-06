@@ -565,12 +565,14 @@ async function startServer(options?: StartServerOptions) {
   const tenantPresentationVerificationManager = new TenantPresentationVerificationManager({
     tenants: tenantManager, verifier: localClearingHouseVerifier, replay: replayProtectionStore, cryptography: cryptographyService,
     verifyWorkforce: async input => {
-      const clientId = await federatedSmartVerificationManager.verifyRegisteredClientAssertion({ compact: input.clientAssertion,
-        requestUrl: input.audience, tenantDid: input.tenantDid, tenantVaultId: input.tenantVaultId });
-      if (clientId !== input.clientId) throw new Error('Workforce client does not match its registered assertion.');
+      if (input.clientAssertion !== undefined) {
+        const clientId = await federatedSmartVerificationManager.verifyRegisteredClientAssertion({ compact: input.clientAssertion,
+          requestUrl: input.audience, tenantDid: input.tenantDid, tenantVaultId: input.tenantVaultId });
+        if (clientId !== input.clientId) throw new Error('Workforce client does not match its registered assertion.');
+      }
       const proof = await localClearingHouseVerifier.verifyProfessionalWalletEligibility({ tenantDid: input.tenantDid,
-        tenantVaultId: input.tenantVaultId, authorizationAudience: input.presentationAudience, presentation: input.presentation, clientId });
-      return { ...proof, expiresAt: Math.min(proof.expiresAt, decodeJwt(input.clientAssertion).exp ?? 0) };
+        tenantVaultId: input.tenantVaultId, authorizationAudience: input.presentationAudience, presentation: input.presentation, clientId: input.clientId });
+      return input.clientAssertion === undefined ? proof : { ...proof, expiresAt: Math.min(proof.expiresAt, decodeJwt(input.clientAssertion).exp ?? 0) };
     },
     resolveRequester: (recipient, requester) => {
       const entries = JSON.parse(process.env.CLEARING_HOUSE_REQUESTERS_JSON || '{}');
@@ -681,6 +683,17 @@ async function startServer(options?: StartServerOptions) {
         });
         if (proof.acr !== professionalAssurance || !proof.ledgerVerified) return undefined;
         return (await resolvePatient({ vaultId, subjectDid }))?.target;
+      },
+      async verifyRemoteProfessional({ actorDid, clientId, vaultId, subjectDid, issuer, clinicDid, presentation }) {
+        const patient = await resolvePatient({ vaultId, subjectDid });
+        if (!patient) return undefined;
+        try {
+          const proof = await clearingHouseService.recheckRegisteredWorkforce({ tenantDid: issuer, tenantVaultId: vaultId,
+            clinicDid, actorDid, clientId, presentation });
+          return { target: patient.target, role: proof.role };
+        } catch {
+          return undefined;
+        }
       },
     },
   });

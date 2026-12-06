@@ -10,14 +10,20 @@
 // 8. Keep a professional's device operations within their organization's inventory even with patient access.
 // 9. Clinical authority can associate or stop its organization's equipment and cannot assign personal equipment.
 // 10. Personal can manage its own equipment, including readback across presenters. It cannot end a clinic assignment after a catalogue change.
+// 11. A remote grant requires a current clinic registration at each use. A denied removal leaves the committed assignment open.
 import express from 'express';
 import request from 'supertest';
 import { SignJWT, jwtVerify } from 'jose';
 import { DeviceClaim, DeviceUseStatementClaim } from 'fhir-data-utils-ts/claims';
+import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE } from '../../api-examples/patient-device-association.examples';
 import { createPatientDeviceAssociationRouter } from '../../routes/patient-device-association';
 import { createPatientDeviceAssociationCommands } from '../../services/PatientDeviceAssociationCommands';
+import { createPatientDeviceAssociationAuthorization } from '../../services/PatientDeviceAssociationAuthorization';
+import { professionalAssurance } from '../../services/LedgerPresentationVerifier';
 import { startServer } from '../../server';
 import {
   PatientDeviceAssociationDirectory, type PatientDeviceAssociation,
@@ -38,6 +44,19 @@ it('shares one authorized device association across the two presenters at the HT
   const { subjectDid, deviceReference, associationId } = body;
   const personalDevice = `urn:uuid:${example.resourceUuid}`;
   let registeredOwner: string | undefined = clinic;
+  const remoteClinic = 'did:web:remote-clinic.example:clinic:cds-CA-BC:v1:health-care';
+  const remoteClinician = buildOrganizationEmployeeDidWeb({ organizationDidWeb: remoteClinic,
+    role: HealthcareActorRoles.MedicalDoctors, contactKind: 'phone', contact: example.phoneE164 });
+  let remoteActive = true;
+  const authorizeRemote = createPatientDeviceAssociationAuthorization({
+    resolveTenant: async route => route.tenantId === example.tenantId && route.sector === 'health-care' && route.jurisdiction === 'CA-BC'
+      ? { vaultId: example.tenantId, issuer: example.didWeb } : undefined,
+    verify: async bearer => (await jwtVerify(bearer, key, { issuer: example.didWeb, audience: example.didWeb, algorithms: ['HS256'] })).payload,
+    verifyController: async () => undefined,
+    verifyProfessional: async () => undefined,
+    verifyRemoteProfessional: async evidence => remoteActive && evidence.clinicDid === remoteClinic && evidence.subjectDid === subjectDid
+      ? { target: { kind: 'person', reference: subjectDid }, role: HealthcareActorRoles.MedicalDoctors } : undefined,
+  });
 
   const devices = new Map<string, readonly PatientDeviceAssociation[]>();
   const directory = new PatientDeviceAssociationDirectory({
@@ -52,6 +71,7 @@ it('shares one authorized device association across the two presenters at the HT
   const commands = createPatientDeviceAssociationCommands({
     async authorize(input) {
       const jwt = await jwtVerify(input.bearer, key, { issuer: example.didWeb, audience: example.didWeb, algorithms: ['HS256'] }).catch(() => undefined);
+      if (jwt?.payload.workforce_clinic) return authorizeRemote(input);
       const actorDid = jwt?.payload.sub;
       if (!actorDid || ![controller, clinician, foreignClinician, readOnlyClinician].includes(actorDid)
         || (actorDid === readOnlyClinician && input.operation !== 'list')
@@ -139,6 +159,24 @@ it('shares one authorized device association across the two presenters at the HT
   const sharedPersonal = await api.get(path).query({ subjectDid }).set('Authorization', `Bearer ${professionalToken}`).expect(200);
   expect(sharedPersonal.body.entry[0].resource.meta.claims[DeviceUseStatementClaim.Device]).toBe(personalDevice);
   await api.delete(path).set('Authorization', personalAuthorization).send(personalAssignment).expect(200);
+
+  registeredOwner = remoteClinic;
+  const remoteGrant = (verb: 'c' | 'u') => new SignJWT({ client_id: example.resourceUuid, workforce_clinic: remoteClinic,
+    scope: `organization/DeviceUseStatement.${verb}?${new URLSearchParams({ subject: subjectDid })}`,
+    purpose: HealthcareConsentPurposes.Treatment, acr: professionalAssurance, ledger_verified: true, vp_token: 'synthetic-professional-presentation' })
+    .setProtectedHeader({ alg: 'HS256' }).setIssuer(example.didWeb).setSubject(remoteClinician)
+    .setAudience(example.didWeb).setExpirationTime('5m').sign(key);
+  const remotelyAssigned = { ...body, associationId: example.wearableUuid };
+  await api.put(path).set('Authorization', `Bearer ${await remoteGrant('c')}`).send(remotelyAssigned).expect(200);
+  const remoteRemoval = `Bearer ${await remoteGrant('u')}`;
+  remoteActive = false;
+  await api.delete(path).set('Authorization', remoteRemoval).send(remotelyAssigned).expect(403);
+  const activeAfterDenial = await api.get(path).query({ subjectDid }).set('Authorization', personalAuthorization).expect(200);
+  expect(activeAfterDenial.body.entry[0].resource.id).toBe(remotelyAssigned.associationId);
+  remoteActive = true;
+  await api.delete(path).set('Authorization', remoteRemoval).send(remotelyAssigned).expect(200);
+  const afterRemoteRemoval = await api.get(path).query({ subjectDid }).set('Authorization', personalAuthorization).expect(200);
+  expect(afterRemoteRemoval.body.entry).toEqual([]);
 
   const observationPath = path.replace('DeviceUseStatement/_association', 'Observation/_patient-device');
   const query = { subjectDid, deviceReference };

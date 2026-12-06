@@ -5463,7 +5463,7 @@
           "2.2 SMART Token"
         ],
         "summary": "Verify a presentation for an explicitly trusted tenant backend",
-        "description": "Gateway extension. Requires an active verifier tenant at its registered jurisdiction\nand a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash.\nFor a Break Glass check, the signed request and result bind the incident and emergency consent identifiers.\nFor workforce verification, an explicitly configured patient index sends the original client assertion\nand professional presentation. The clinic verifies the current registration and licence and signs\na result bound to those inputs. Workforce verification carries no patient scope or consent.\n",
+        "description": "Gateway extension. Requires an active verifier tenant at its registered jurisdiction\nand a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash.\nFor a Break Glass check, the signed request and result bind the incident and emergency consent identifiers.\nFor workforce verification, an explicitly configured patient index sends the original client assertion\nand professional presentation. The clinic verifies the current registration and licence and signs\na result bound to those inputs. For each subsequent use of the grant, the index can request a\nfresh workforce check with the original presentation and a new signed backend assertion.\nWorkforce verification carries no patient scope or consent.\n",
         "responses": {
           "200": {
             "description": "Tenant-signed verification JWT"

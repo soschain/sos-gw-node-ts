@@ -157,6 +157,12 @@ describe('authenticated tenant presentation verifier', () => {
       await expect(service.verifyRegisteredWorkforce({ tenantDid: requester, clinicDid: recipient, actorDid, clientId,
         clientAssertion: 'original.signed.client-assertion', presentation: body.vp_token }))
         .resolves.toEqual({ role: 'doctor', expiresAt: now + 30 });
+      const recheck = { tenantDid: requester, clinicDid: recipient, actorDid, clientId, presentation: body.vp_token };
+      f.verifyWorkforce.mockResolvedValueOnce({ actorDid, clientId, role: 'doctor', expiresAt: now + 30 });
+      await expect(service.recheckRegisteredWorkforce(recheck)).resolves.toEqual({ role: 'doctor', expiresAt: now + 30 });
+      expect(f.verifyWorkforce).toHaveBeenLastCalledWith(expect.objectContaining({ clientAssertion: undefined, actorDid, clientId }));
+      f.verifyWorkforce.mockRejectedValueOnce(new Error('Inactive workforce registration'));
+      await expect(service.recheckRegisteredWorkforce(recheck)).rejects.toThrow(/403/u);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       if (priorMode === undefined) delete process.env.CLEARING_HOUSE_MODE;

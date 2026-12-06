@@ -5,6 +5,8 @@ import { parseProfessionalDidIdentity } from '../utils/professional-did-identity
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
 import { clinicalDeviceRoleAllowed, parseClinicalDeviceAssignmentScope, requestsClinicalDeviceAssignment } from './clinical-device-assignment-scope';
+import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { normalizeConsentActorRole } from '../utils/consent';
 
 type TenantRoute = Readonly<{ tenantId: string; sector: string; jurisdiction: string }>;
 type AssociationOperation = 'list' | 'associate' | 'disassociate';
@@ -36,6 +38,7 @@ type Options = Readonly<{
   verify(bearer: string, vaultId: string): Promise<Readonly<Record<string, unknown>>>;
   verifyController(evidence: ActorEvidence): Promise<Target | undefined>;
   verifyProfessional(evidence: ProfessionalEvidence): Promise<Target | undefined>;
+  verifyRemoteProfessional?(evidence: ProfessionalEvidence & { clinicDid: string }): Promise<Readonly<{ target: Target; role: string }> | undefined>;
   verifyEmergency?(evidence: DeviceEmergencyEvidence): Promise<Target | undefined>;
 }>;
 
@@ -102,16 +105,16 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
       || typeof clientId !== 'string' || !clientId.trim()) return undefined;
     const evidence = { ...route, vaultId: tenant.vaultId, actorDid, clientId, subjectDid, operation };
     const { emergency, scope: tokenScope, break_glass_incident_id: incidentId,
-      emergency_consent_id: consentId, break_glass_authorization_id: authorizationId } = claims;
+      emergency_consent_id: consentId, break_glass_authorization_id: authorizationId, workforce_clinic: clinicDid } = claims;
+    const clinical = parseClinicalDeviceAssignmentScope(tokenScope);
     if (emergency === true || incidentId !== undefined || consentId !== undefined || authorizationId !== undefined) {
-      if (emergency !== true || acr !== professionalAssurance || claims.ledger_verified !== true
+      if (clinicDid !== undefined || emergency !== true || acr !== professionalAssurance || claims.ledger_verified !== true
         || typeof incidentId !== 'string' || !incidentId.trim() || typeof consentId !== 'string' || !consentId.trim()
         || typeof authorizationId !== 'string' || !authorizationId.trim()
         || !emergencyDeviceScope(tokenScope, request)) return undefined;
       const target = await options.verifyEmergency?.({ ...evidence, scope: tokenScope, incidentId, consentId });
       return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target, emergencyRead: true } : undefined;
     }
-    const clinical = parseClinicalDeviceAssignmentScope(claims.scope);
     const presentation = claims.vp_token;
     const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
     if (clinical) {
@@ -119,12 +122,23 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
       if ('deviceReference' in request || permissions[request.operation] !== clinical.permission || subjectDid !== clinical.subject
         || !professional || acr !== professionalAssurance || claims.ledger_verified !== true
         || typeof presentation !== 'string' || !presentation || consentIdentifiers !== undefined) return undefined;
-      const target = await options.verifyProfessional({ ...evidence, issuer: tenant.issuer, presentation,
-        scope: claims.scope as string, purpose, consentIdentifiers: [] });
+      const verification = { ...evidence, issuer: tenant.issuer, presentation, scope: tokenScope as string, purpose, consentIdentifiers: [] };
+      let target: Target | undefined;
+      if (clinicDid !== undefined) {
+        const expiresAt = claims.exp;
+        if (clinicDid !== professional.organizationDid || clinicDid === tenant.issuer || purpose !== HealthcareConsentPurposes.Treatment
+          || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= Date.now() / 1000) return undefined;
+        const current = await options.verifyRemoteProfessional?.({ ...verification, clinicDid });
+        if (!current || expiresAt <= Date.now() / 1000
+          || normalizeConsentActorRole(current.role, 'professional') !== normalizeConsentActorRole(professional.role, 'professional')) return undefined;
+        target = current.target;
+      } else {
+        target = await options.verifyProfessional(verification);
+      }
       return target?.reference === subjectDid && clinicalDeviceRoleAllowed(professional.role, target.kind) ? { ...evidence, issuer: tenant.issuer, target,
         professionalOrganizationDid: professional.organizationDid, organizationEquipmentOnly: true } : undefined;
     }
-    if (typeof claims.scope === 'string' && requestsClinicalDeviceAssignment(claims.scope)) return undefined;
+    if (clinicDid !== undefined || (typeof claims.scope === 'string' && requestsClinicalDeviceAssignment(claims.scope))) return undefined;
     const scope = 'deviceReference' in request
       ? exactObservationScope(claims.scope, subjectDid, request.deviceReference, request.operation === 'read-observations' ? 'r' : 'u')
       : exactDeviceScope(claims.scope, subjectDid, request.operation);

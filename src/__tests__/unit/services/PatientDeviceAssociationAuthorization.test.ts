@@ -6,6 +6,7 @@ import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
+import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import {
   individualMemberAssurance, registeredIndividualControllerMethods,
@@ -37,12 +38,38 @@ function fixture() {
   const verifyProfessional = jest.fn<() => Promise<{ kind: 'person' | 'animal'; reference: string } | undefined>>().mockResolvedValue(target);
   const verifyController = jest.fn(async () => target);
   const verifyEmergency = jest.fn(async () => target);
+  const verifyRemoteProfessional = jest.fn<() => Promise<{ target: typeof target; role: string } | undefined>>()
+    .mockResolvedValue({ target, role: HealthcareActorRoles.MedicalDoctors });
   const authorize = createPatientDeviceAssociationAuthorization({
     resolveTenant: async () => ({ issuer: example.didWeb, vaultId: example.tenantId }),
     verify, verifyProfessional, verifyController, verifyEmergency,
+    verifyRemoteProfessional,
   });
-  return { authorize, verify, verifyProfessional, verifyController };
+  return { authorize, verify, verifyProfessional, verifyRemoteProfessional, verifyController };
 }
+
+it('rechecks remote workforce before assignment and removal and denies a revoked or changed role', async () => {
+  const { authorize, verify, verifyProfessional, verifyRemoteProfessional } = fixture();
+  const assignment = { ...verified, workforce_clinic: professionalOrganizationDid, consent_ids: undefined, exp: Math.floor(Date.now() / 1000) + 30,
+    purpose: HealthcareConsentPurposes.Treatment, scope: `organization/DeviceUseStatement.c?${new URLSearchParams({ subject: subjectDid })}` };
+  verify.mockResolvedValue(assignment);
+  await expect(authorize(request)).resolves.toMatchObject({ target, professionalOrganizationDid, organizationEquipmentOnly: true });
+  expect(verifyRemoteProfessional).toHaveBeenCalledWith(expect.objectContaining({ clinicDid: professionalOrganizationDid, subjectDid,
+    actorDid: verified.sub, presentation: verified.vp_token, clientId: verified.client_id }));
+  const removal = { ...assignment, scope: assignment.scope.replace('.c?', '.u?') };
+  verify.mockResolvedValue(removal);
+  await expect(authorize({ ...request, operation: 'disassociate' })).resolves.toMatchObject({ target });
+  verifyRemoteProfessional.mockResolvedValueOnce(undefined);
+  await expect(authorize({ ...request, operation: 'disassociate' })).resolves.toBeUndefined();
+  verifyRemoteProfessional.mockResolvedValueOnce({ target, role: HealthcareActorRoles.MedicalSecretary });
+  await expect(authorize({ ...request, operation: 'disassociate' })).resolves.toBeUndefined();
+  for (const bad of [{ workforce_clinic: 'did:web:wrong-clinic.example' }, { scope: scopeFor('r') }, { purpose: HealthcareConsentPurposes.Research }]) {
+    verify.mockResolvedValue({ ...removal, ...bad });
+    await expect(authorize({ ...request, operation: 'disassociate' })).resolves.toBeUndefined();
+  }
+  expect(verifyRemoteProfessional).toHaveBeenCalledTimes(4);
+  expect(verifyProfessional).not.toHaveBeenCalled();
+});
 
 it('requires a currently authorized professional for the precise patient, section and action', async () => {
   const { authorize, verify, verifyProfessional, verifyController } = fixture();
