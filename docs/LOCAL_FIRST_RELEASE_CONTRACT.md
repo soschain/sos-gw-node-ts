@@ -102,9 +102,24 @@ Run the [Break Glass audit probe](../scripts/runtime-tests/local-fabric-break-gl
 with a compiled Gateway and the enrolled identity for the owned local peer.
 Set `NETWORK_MODE=local-network` and select the same data channel in
 `LEDGER_DATA_CHANNEL_DEFAULT` and `HLF_DATA_CHANNEL_NAME`.
+When restarting the local stack, wait until the orderer accepts requests as
+Raft leader on that data channel. The peer can accept connections and endorse
+proposals before the orderer can commit transactions.
 
 ```bash
 node --env-file="$LOCAL_FABRIC_PROFILE" scripts/runtime-tests/local-fabric-break-glass-proof.mjs
+```
+
+When the profile uses the peer's Docker DNS name, run the probe from the
+owned Docker network so the hostname matches the peer's TLS certificate.
+Export `NETWORK_MODE` and `LEDGER_DATA_CHANNEL_DEFAULT` before starting the
+container. Use a profile path relative to the repository.
+
+```bash
+docker run --rm --pull=never --network "$LOCAL_FABRIC_DOCKER_NETWORK" \
+  --volume "$PWD:/workspace:ro" --workdir /workspace \
+  -e NETWORK_MODE -e LEDGER_DATA_CHANNEL_DEFAULT node:26.13.0-alpine \
+  node --env-file="$LOCAL_FABRIC_PROFILE" scripts/runtime-tests/local-fabric-break-glass-proof.mjs
 ```
 
 The probe issues one synthetic human grant and one synthetic veterinary grant.
