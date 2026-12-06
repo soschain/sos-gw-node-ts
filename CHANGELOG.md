@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Use the shared SOS SDK Break Glass consent lifecycle, require an accepted audit write before issuing access, and validate the stored incident and controller acknowledgement before readback.
+
 - Allow verified break-glass responders, including registered paramedics in human care, to read the authorized patient's device list and monitoring records across equipment owners for the life of the emergency grant.
 - Apply the shared human and veterinary care occupation rules to clinical equipment assignments, including supervised health care assistants.
 - Index the patient-device security policy and document the two auditable paths for emergency record access and controller notification.

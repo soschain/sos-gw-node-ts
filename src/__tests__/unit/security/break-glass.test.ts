@@ -143,7 +143,7 @@ describe('break-glass audit and controller notice', () => {
     const secureIdTypeIndividual = SecureIdTypesIndividual.Uuid;
     const hostedSubject = buildIndividualDidWeb({ providerDidWeb: input.tokenAudience, secureIdTypeIndividual,
       secureIdValueIndividual: buildSecureIdValueIndividual({ secureIdTypeIndividual, privateIdValueIndividual: example.resourceUuid }) });
-    const resolveHostedPatient = jest.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce('animal');
+    const resolveHostedPatient = jest.fn().mockResolvedValue('animal').mockResolvedValueOnce(undefined);
     const hosted = new BreakGlassService(
       { discoverDidsByHashes: jest.fn(), registerArtifactBundle }, vaultRepository, { notify }, () => now,
       { consentLifetimeSeconds: 86_400, ...{ resolveHostedPatient } },
@@ -154,6 +154,8 @@ describe('break-glass audit and controller notice', () => {
     expect(registerArtifactBundle).toHaveBeenCalledTimes(4);
     await expect(hosted.authorize(hostedInput)).resolves.toMatchObject({ lifetimeSeconds: 900 });
     expect(resolveHostedPatient).toHaveBeenCalledWith({ vaultId: evidence.vaultId, subjectDid: hostedSubject });
+    registerArtifactBundle.mockResolvedValueOnce({ accepted: 0 });
+    await expect(hosted.authorize(hostedInput)).rejects.toThrow('emergency_audit_write_failed');
     if (previousDataChannel === undefined) delete process.env.LEDGER_DATA_CHANNEL_DEFAULT;
     else process.env.LEDGER_DATA_CHANNEL_DEFAULT = previousDataChannel;
   });
