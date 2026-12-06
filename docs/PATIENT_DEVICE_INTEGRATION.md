@@ -28,6 +28,18 @@ The equipment reservation store serializes requests for each physical device. It
 
 The current registered Professional device client limits the index to the enrollment host. A single-host test covers the assignment lifecycle within that boundary. Federated acceptance requires a separate organization host and separate human and animal index hosts, with a qualified professional able to assign and remove owned equipment at each applicable index. It must also prove patient-bound emergency reads and denials for the wrong patient, an untrusted provider, a revoked professional registration and competing assignments for one device. The patient records must stay on their respective index hosts.
 
+The normal Demo and paired browser tests can run against one Gateway. Use separate hosts as an optional federation acceptance profile. In the Gateway device catalogue, `additionalIndexProviderDids` lets one organization-owned unit serve explicitly listed indexes. The current reservation resolver uses active tenants registered in the same Gateway, with separate vaults for the equipment owner and each participating index.
+
+## Portal and Gateway key configuration
+
+Personal's `CARD_HMAC_KEY_BASE64URL` and Professional's `VETCHAIN_CARD_HMAC_KEY_BASE64URL` are existing server-only settings for animal card issuance. Both BFFs call `issueVetChainAnimalCard`. The helper uses a 32-byte-or-longer secret, the provider code, species and internal subject UUID to derive the numeric portion of the public card identity. Professional's veterinarian-led flow also creates a pending controller invitation. Accepting the invitation is a separate action using the controller's account and wallet.
+
+The BFFs currently select an issuance secret at deployment level. Personal selects its index route and card metadata through the provider catalogue, with configuration for `PERSONAL_GATEWAYS` and `ANIMAL_GATEWAYS`. Professional's veterinarian-led issuance reads its card metadata and secret from its VetChain settings. When multiple index tenants issue cards through one deployment, move selection of the issuance key to the verified index provider. The BFF should use that provider's issuance authority. Preserve the issued card identifier in the signed directory during that change.
+
+Personal protects wallet profiles with `PROFILE_KMS_KEY_NAME`, `PROFILE_RUNTIME_KEK_CIPHERTEXT` and `PROFILE_RUNTIME_KEK_ID` in hosted network custody. Professional uses `PROFESSIONAL_PROFILE_RECOVERY_KMS_KEY`. Their local profile settings are `PROFILE_DEV_KEK` and `PROFESSIONAL_LOCAL_PROFILE_KEK_BASE64URL`, respectively. The Personal local-staging launcher can derive a distinct issuance secret from `PROFILE_DEV_KEK` when the issuance setting is absent. The paired local veterinary browser runner instead supplies a fresh test-only issuance secret to Personal.
+
+The Gateway creates its own HMAC key per vault in `KmsService.provisionKeys`. It protects searchable attribute names and values with that vault's key and stores the key material wrapped with the Gateway's envelope adapter. Card-number derivation, wallet keys and the Gateway's tenant indexing therefore have independent custody. The normal Demo doesn't require the three-host settings or the registered animal issuance secret.
+
 ## Accessing measurements held by Laika
 
 Laika keeps measurements in its existing platform and serves them through its API. An animal’s health index can receive a link to a collection held by Laika. When someone opens the link from veterinary software, Laika checks their permission before returning the data. The notification can also include the collection itself when the controller has authorized delivery to that recipient.

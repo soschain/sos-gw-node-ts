@@ -628,6 +628,15 @@ async function startServer(options?: StartServerOptions) {
       return patient?.target.kind === kind ? patient.patientReference : undefined;
     },
     listDevices: deviceCatalog,
+    ...(configuredDeviceCatalog && { localEquipmentAssignments: {
+      indexes: configuredDeviceCatalog.equipmentIndexes,
+      async resolveActiveVaultId(did) {
+        const vaultId = await tenantManager.findTenantVaultIdByDid?.(did);
+        if (!vaultId || (await tenantManager.getDidDocument(vaultId))?.id !== did
+          || !await tenantManager.isTenantOperational(vaultId)) return undefined;
+        return vaultId;
+      },
+    } }),
     isObservationSender: configuredDeviceCatalog?.isObservationSender,
     authorization: {
       resolveTenant: resolveSmartTenant,

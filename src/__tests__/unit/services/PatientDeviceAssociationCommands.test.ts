@@ -4,7 +4,7 @@ import { jest } from '@jest/globals';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { createPatientDeviceAssociationCommands } from '../../../services/PatientDeviceAssociationCommands';
 import {
-  PatientDeviceAssociationDirectory, type PatientDeviceAssociation,
+  EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type EquipmentAssignmentRecord, type PatientDeviceAssociation,
 } from 'sos-sdk-core-ts/patient-device-association-directory';
 
 const deviceReference = `urn:uuid:${example.wearableUuid}`;
@@ -52,4 +52,81 @@ it('shows a Personal association to Professional, and a Professional disassociat
   expect(selectDirectory).toHaveBeenCalledWith(example.tenantId);
   await commands.disassociate(professional, command);
   await expect(commands.list(personal)).resolves.toEqual([]);
+});
+
+it('keeps a shared clinic device reserved across interrupted commands on independent indexes', async () => {
+  const clinic = example.didWeb;
+  const humanIndex = example.subjectCardProviders.humanIndexDid;
+  const animalIndex = example.subjectCardProviders.animalIndexDid;
+  const animal = { ...professional, subjectDid: animalIndex };
+  const next = { ...command, id: example.organizationScopedResources.scheduleUuid };
+  const newIndex = () => {
+    let state: readonly PatientDeviceAssociation[] = [];
+    return new PatientDeviceAssociationDirectory({
+      async read() { return state; },
+      async findActive() { return state; },
+      async transact(_reference, apply) {
+        const change = apply(state);
+        state = change.state;
+        return change.result;
+      },
+    }, () => new Date(example.organizationScopedResources.slotStart));
+  };
+  const indexes = new Map<string, PatientDeviceAssociationDirectory>([[humanIndex, newIndex()], [animalIndex, newIndex()]]);
+  let reserved: readonly EquipmentAssignmentRecord[] = [];
+  const ownerDirectory = new EquipmentAssignmentDirectory({
+    async read() { return reserved; },
+    async transact(_reference, apply) { reserved = apply(reserved); },
+  });
+  let loseReserveResponse = true;
+  let unavailableOnRelease = true;
+  const options: Parameters<typeof createPatientDeviceAssociationCommands>[0] = {
+    async authorize(request) {
+      const indexDid = request.subjectDid;
+      if (request.bearer !== professional.bearer || !indexes.has(indexDid)) return undefined;
+      return { ...request, issuer: indexDid, vaultId: indexDid,
+        target: { kind: indexDid === humanIndex ? 'person' : 'animal', reference: request.subjectDid },
+        actorDid: clinic, clientId: example.resourceUuid, organizationEquipmentOnly: true, professionalOrganizationDid: clinic };
+    },
+    async selectDirectory(id) { return indexes.get(id)!; },
+    async listDevices() { return [{ reference: deviceReference, ownerOrganizationDid: clinic, ownerReservationRequired: true }]; },
+    async resolveEquipmentReservations(owner) {
+      expect(owner).toBe(clinic);
+      return {
+        isReserved: ownerDirectory.isReserved.bind(ownerDirectory),
+        async reserve(reference: string, assignment: EquipmentAssignmentRecord) {
+          await ownerDirectory.reserve(reference, assignment);
+          if (loseReserveResponse) {
+            loseReserveResponse = false;
+            throw new Error('Reservation reply lost');
+          }
+        },
+        async release(reference: string, assignment: EquipmentAssignmentRecord) {
+          if (unavailableOnRelease) {
+            unavailableOnRelease = false;
+            throw new Error('Owner unavailable');
+          }
+          await ownerDirectory.release(reference, assignment);
+        },
+      };
+    },
+  };
+  const open = () => createPatientDeviceAssociationCommands(options);
+  await expect(open().associate(professional, command)).rejects.toThrow('Reservation reply lost');
+  await expect(open().list(professional)).resolves.toEqual([]);
+  await expect(open().listAvailable(animal)).resolves.toEqual([]);
+  await expect(open().associate(animal, next)).rejects.toMatchObject({ code: 'conflict' });
+  const link = await open().associate(professional, command);
+  await expect(open().list(professional)).resolves.toEqual([link]);
+  await expect(open().disassociate(professional, command)).rejects.toThrow('Owner unavailable');
+  await expect(open().list(professional)).resolves.toEqual([]);
+  await expect(open().listAvailable(animal)).resolves.toEqual([]);
+  await open().disassociate(professional, command);
+  const animalLink = await open().associate(animal, next);
+  await open().disassociate(professional, command);
+  await expect(open().list(animal)).resolves.toEqual([animalLink]);
+  expect(reserved).toEqual([
+    { indexDid: humanIndex, associationId: command.id, released: true },
+    { indexDid: animalIndex, associationId: next.id },
+  ]);
 });

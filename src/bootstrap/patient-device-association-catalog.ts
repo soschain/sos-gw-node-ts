@@ -15,7 +15,7 @@ function validKind(value: unknown): value is PatientKind {
   return value === 'person' || value === 'animal';
 }
 
-/** The host authorizes each physical device under one current provider and its supported patient types. */
+/** Each physical device has one registration, with explicit indexes and supported patient types. */
 export function configurePatientDeviceAssociationCatalog(config: string | undefined) {
   if (!config?.trim()) return undefined;
   const key = 'PATIENT_DEVICE_CATALOG_JSON';
@@ -29,10 +29,11 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   if (!input.length) return undefined;
   const references = new Set<string>();
   const devicesByProvider = new Map<string, DeviceRegistration[]>();
-  const observationSenders = new Map<string, { issuer: string; senderDid: string }>();
+  const indexesByDevice = new Map<string, readonly string[]>();
+  const observationSenders = new Map<string, string>();
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
-    const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid } = item as Record<string, unknown>;
+    const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid, additionalIndexProviderDids } = item as Record<string, unknown>;
     if (typeof issuer !== 'string' || !didWeb.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
       || !patientKinds.every(validKind) || references.has(reference)) {
@@ -46,21 +47,35 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       && (typeof ownerOrganizationDid !== 'string' || !didWeb.test(ownerOrganizationDid))) {
       throw new Error(`${key} requires ownerOrganizationDid to be a did:web.`);
     }
+    const indexDids = [issuer];
+    if (additionalIndexProviderDids !== undefined) {
+      if (!ownerOrganizationDid) throw new Error(`${key} requires ownerOrganizationDid for equipment shared across indexes.`);
+      if (!Array.isArray(additionalIndexProviderDids) || !additionalIndexProviderDids.length
+        || additionalIndexProviderDids.some(did => typeof did !== 'string' || !didWeb.test(did) || did === issuer)
+        || new Set(additionalIndexProviderDids).size !== additionalIndexProviderDids.length) {
+        throw new Error(`${key} requires distinct additionalIndexProviderDids.`);
+      }
+      indexDids.push(...additionalIndexProviderDids);
+    }
+    indexesByDevice.set(reference, indexDids);
     if (observationSenderDid !== undefined) {
       if (typeof observationSenderDid !== 'string' || !didWeb.test(observationSenderDid)) {
         throw new Error(`${key} requires observationSenderDid to be a did:web.`);
       }
-      observationSenders.set(reference, { issuer, senderDid: observationSenderDid });
+      observationSenders.set(reference, observationSenderDid);
     }
     references.add(reference);
-    const devices = devicesByProvider.get(issuer) ?? [];
-    devices.push({
+    const registration: DeviceRegistration = {
       device: { reference, ...(typeof name === 'string' && { name: name.trim() }), ...(typeof type === 'string' && { type }),
-        ...(ownerOrganizationDid && { ownerOrganizationDid }) },
+        ...(ownerOrganizationDid && { ownerOrganizationDid }), ...(indexDids.length > 1 && { ownerReservationRequired: true }) },
       patientKinds: new Set(patientKinds),
       ownerOrganizationDid,
-    });
-    devicesByProvider.set(issuer, devices);
+    };
+    for (const indexDid of indexDids) {
+      const devices = devicesByProvider.get(indexDid) ?? [];
+      devices.push(registration);
+      devicesByProvider.set(indexDid, devices);
+    }
   }
   return {
     async listDevices({ issuer, target, ownerOrganizationDid }: PatientProvider): Promise<readonly PatientDeviceChoice[]> {
@@ -70,8 +85,8 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
         .map(entry => entry.device);
     },
     isObservationSender({ issuer, reference, senderDid }: DeviceObservationSender) {
-      const registration = observationSenders.get(reference);
-      return registration?.issuer === issuer && registration.senderDid === senderDid;
+      return indexesByDevice.get(reference)?.includes(issuer) === true && observationSenders.get(reference) === senderDid;
     },
+    equipmentIndexes: (reference: string) => indexesByDevice.get(reference),
   };
 }

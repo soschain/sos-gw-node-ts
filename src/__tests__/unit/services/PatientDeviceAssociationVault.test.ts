@@ -7,6 +7,12 @@ import { VaultMemRepository } from '../../../database/repositories/vault/vault.m
 import { createPatientDeviceAssociationMemoryRecords } from '../../../adapters/patient-device-association-records';
 import * as associationVault from '../../../services/PatientDeviceAssociationVault';
 import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patient-device-association-runtime';
+import { configurePatientDeviceAssociationCatalog } from '../../../bootstrap/patient-device-association-catalog';
+import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
+import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 
 function protectedMemory() {
   const vault = new VaultMemRepository();
@@ -92,4 +98,81 @@ it('stores equipment reservations in the owner vault with no cleartext index, de
   }
   await vault.put(example.tenantId, [{ ...protectedRecord, sequence: protectedRecord.sequence + 1, content: [winning] }], section);
   await expect(open().read(device)).rejects.toThrow('Invalid protected equipment reservation');
+});
+
+it('shares one device across separate active tenant vaults on a single host and accounts for older assignments', async () => {
+  const { vault, options } = protectedMemory();
+  const humanIndex = example.subjectCardProviders.humanIndexDid;
+  const animalIndex = example.subjectCardProviders.animalIndexDid;
+  const clinic = `${example.didWeb}:cds-CA-BC:v1:animal-care`;
+  const reference = 'urn:uuid:' + example.wearableUuid;
+  const ownerCollection = example.tenantId;
+  const collections = new Map<string, string>([
+    [clinic, ownerCollection],
+    [humanIndex, example.demoOrganizationUuids.healthCare],
+    [animalIndex, example.demoOrganizationUuids.animalCare],
+  ]);
+  const legacyCatalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([
+    { issuer: animalIndex, ownerOrganizationDid: clinic, reference, patientKinds: ['animal'] },
+  ]))!;
+  const coordinatedCatalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([
+    { issuer: animalIndex, ownerOrganizationDid: clinic, reference, patientKinds: ['animal', 'person'],
+      additionalIndexProviderDids: [humanIndex] },
+  ]))!;
+  const people = { tenantId: example.demoOrganizationUuids.healthCare, sector: 'health-care',
+    jurisdiction: 'CA-BC', subjectDid: humanIndex };
+  const animals = { tenantId: example.demoOrganizationUuids.animalCare, sector: 'animal-care',
+    jurisdiction: 'CA-BC', subjectDid: animalIndex };
+  const open = (catalogue = coordinatedCatalogue) => createPatientDeviceAssociationRuntime({
+    recordsIn: (collection, section) => createPatientDeviceAssociationMemoryRecords(vault, collection, section),
+    kms: options.kms,
+    clock: () => new Date(example.organizationScopedResources.slotStart),
+    resolveCollection: async id => collections.get(id),
+    resolvePatientReference: async () => 'Patient/' + example.wearableUuid,
+    listDevices: catalogue.listDevices,
+    localEquipmentAssignments: {
+      indexes: catalogue.equipmentIndexes,
+      async resolveActiveVaultId(did) { return collections.has(did) ? did : undefined; },
+    },
+    authorization: {
+      async resolveTenant(route) {
+        const index = [people, animals].find(item => item.tenantId === route.tenantId && item.sector === route.sector
+          && item.jurisdiction === route.jurisdiction);
+        return index && { issuer: index.subjectDid, vaultId: index.subjectDid };
+      },
+      async verify(permission, indexDid) {
+        const actor = buildOrganizationEmployeeDidWeb({
+          organizationDidWeb: clinic, contact: example.phoneE164, contactKind: 'phone',
+          role: indexDid === humanIndex ? HealthcareActorRoles.NursingProfessional : HealthcareActorRoles.Veterinarian,
+        });
+        return { iss: indexDid, aud: indexDid, sub: actor, client_id: example.resourceUuid,
+          scope: 'organization/' + ResourceTypesFhirR4.DeviceUseStatement + '.' + permission
+            + '?' + new URLSearchParams({ subject: indexDid }),
+          acr: professionalAssurance, ledger_verified: true, vp_token: 'synthetic-professional-presentation' };
+      },
+      async verifyProfessional(request) {
+        return request.subjectDid === request.vaultId
+          ? { kind: request.subjectDid === humanIndex ? 'person' : 'animal', reference: request.subjectDid }
+          : undefined;
+      },
+      async verifyController() { return undefined; },
+    },
+  });
+  const animalAssignment = { id: example.resourceUuid, deviceReference: reference };
+  const humanAssignment = { id: example.organizationScopedResources.scheduleUuid, deviceReference: reference };
+  await open(legacyCatalogue).associate({ ...animals, bearer: 'c' }, animalAssignment);
+  await expect(open().listAvailable({ ...people, bearer: 'c' })).resolves.toEqual([]);
+  await expect(open().associate({ ...people, bearer: 'c' }, humanAssignment)).rejects.toMatchObject({ code: 'conflict' });
+  await open().disassociate({ ...animals, bearer: 'u' }, animalAssignment);
+  await open().associate({ ...people, bearer: 'c' }, humanAssignment);
+  await expect(open().list({ ...animals, bearer: 'r' })).resolves.toEqual([]);
+  await expect(open().list({ ...people, bearer: 'r' })).resolves.toEqual([expect.objectContaining({ id: humanAssignment.id })]);
+  const [reservationSection] = await vault.getAllSections(ownerCollection);
+  const reserved = await vault.getContainersInSection<ConfidentialStorageDoc>(ownerCollection, reservationSection);
+  expect(reserved).toEqual([expect.objectContaining({ jwe: expect.any(Object) })]);
+  expect(reserved[0].content).toBeUndefined();
+  await open().disassociate({ ...people, bearer: 'u' }, humanAssignment);
+  await expect(open().listAvailable({ ...animals, bearer: 'c' })).resolves.toEqual([
+    expect.objectContaining({ reference, ownerOrganizationDid: clinic }),
+  ]);
 });

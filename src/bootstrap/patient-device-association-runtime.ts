@@ -4,9 +4,9 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { PatientDeviceObservationWithdrawalRequest } from 'sos-sdk-core-ts/patient-device-observation-withdrawal';
 import { createPatientDeviceAssociationAuthorization } from '../services/PatientDeviceAssociationAuthorization';
 import { createPatientDeviceAssociationCommands } from '../services/PatientDeviceAssociationCommands';
-import { PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget } from 'sos-sdk-core-ts/patient-device-association-directory';
+import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
-import { createPatientDeviceAssociationVault, type PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
+import { createEquipmentAssignmentVault, createPatientDeviceAssociationVault, equipmentAssignmentReservationSection, type PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
 import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../services/PatientDeviceObservationVault';
 import { getIndividualSectionId } from '../utils/individual-sections';
 import type { DeviceObservationSender } from './patient-device-association-catalog';
@@ -22,6 +22,10 @@ type Options = Readonly<{
   }): Promise<string | undefined>;
   authorization: Parameters<typeof createPatientDeviceAssociationAuthorization>[0];
   listDevices: Parameters<typeof createPatientDeviceAssociationCommands>[0]['listDevices'];
+  localEquipmentAssignments?: Readonly<{
+    resolveActiveVaultId(organizationDid: string): Promise<string | undefined>;
+    indexes(deviceReference: string): readonly string[] | undefined;
+  }>;
   isObservationSender?(source: DeviceObservationSender): boolean;
   clock?: () => Date;
 }>;
@@ -37,7 +41,7 @@ type RegisteredReadingSource = ProviderRoute & Readonly<{
 type ImportedReading = VitalSignDeviceReading & Readonly<{ status?: VitalSignObservationStatus }>;
 
 /** Both presenters use one directory in the verified patient's provider vault. */
-export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveCollection, resolvePatientReference, authorization, listDevices, isObservationSender, clock }: Options) {
+export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveCollection, resolvePatientReference, authorization, listDevices, localEquipmentAssignments, isObservationSender, clock }: Options) {
   const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory }>();
 
   async function selectVault(vaultId: string) {
@@ -49,6 +53,46 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
     const vault = { collection, directory };
     directories.set(vaultId, vault);
     return vault;
+  }
+
+  async function resolveEquipmentReservations(ownerOrganizationDid: string) {
+    if (!localEquipmentAssignments) return undefined;
+    const vaultId = await localEquipmentAssignments.resolveActiveVaultId(ownerOrganizationDid);
+    const collection = vaultId && await resolveCollection(vaultId);
+    if (!vaultId || !collection) return undefined;
+    const directory = new EquipmentAssignmentDirectory(createEquipmentAssignmentVault(
+      recordsIn(collection, equipmentAssignmentReservationSection), { kms, vaultId },
+    ));
+    async function existingIndexAssignment(reference: string) {
+      const indexes = localEquipmentAssignments?.indexes(reference);
+      if (!indexes?.length) throw new ManagerError('The equipment has no configured patient indexes.', IssueType.NoStore);
+      const assigned = await Promise.all(indexes.map(async did => {
+        const indexVault = await localEquipmentAssignments?.resolveActiveVaultId(did);
+        if (!indexVault) throw new ManagerError('A configured patient index is unavailable.', IssueType.NoStore);
+        return (await selectVault(indexVault)).directory.isAssigned(reference);
+      }));
+      return assigned.some(Boolean);
+    }
+    return {
+      async isReserved(reference: string) {
+        return await directory.isReserved(reference) || await existingIndexAssignment(reference);
+      },
+      async reserve(reference: string, assignment: Parameters<EquipmentAssignmentDirectory['reserve']>[1]) {
+        // An earlier assignment can already exist in the index when coordination is enabled.
+        if (!await directory.isReserved(reference) && await existingIndexAssignment(reference)) {
+          throw new ManagerError('The device already has an assignment in a patient index.', IssueType.Conflict);
+        }
+        await directory.reserve(reference, assignment);
+      },
+      async release(reference: string, assignment: Parameters<EquipmentAssignmentDirectory['release']>[1]) {
+        try {
+          await directory.release(reference, assignment);
+        } catch (error) {
+          // An assignment begun before coordination can close without an owner reservation.
+          if (!(error instanceof ManagerError) || error.code !== IssueType.NotFound) throw error;
+        }
+      },
+    };
   }
 
   async function recordReadings(
@@ -128,6 +172,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       authorize,
       listDevices,
       selectDirectory: async vaultId => (await selectVault(vaultId)).directory,
+      resolveEquipmentReservations,
     }),
     async listDeviceObservations({ after, ...request }: ReadingQuery) {
       const { vaultId, subject, records, emergencyRead } = await requireObservationAuthority(request, 'read-observations');

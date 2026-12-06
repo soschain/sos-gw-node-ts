@@ -65,3 +65,19 @@ it('identifies equipment registered to the professional’s organization separat
   await expect(catalogue.listDevices(differentProvider)).resolves.toEqual([]);
   await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, ownerOrganizationDid }, { reference: legacyReference }]);
 });
+
+it('offers one clinic device across explicitly listed indexes with an owner reservation and approved sender', async () => {
+  const ownerOrganizationDid = `${example.didWeb}:clinical-organization`;
+  const entry = { issuer: human.issuer, reference, patientKinds: ['person', 'animal'],
+    additionalIndexProviderDids: [veterinary.issuer], observationSenderDid: senderDid };
+  expect(() => configurePatientDeviceAssociationCatalog(JSON.stringify([entry]))).toThrow(/ownerOrganizationDid/u);
+  expect(() => configurePatientDeviceAssociationCatalog(JSON.stringify([
+    { ...entry, ownerOrganizationDid, additionalIndexProviderDids: [human.issuer] },
+  ]))).toThrow(/additionalIndexProviderDids/u);
+  const catalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([{ ...entry, ownerOrganizationDid }]))!;
+  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, ownerOrganizationDid, ownerReservationRequired: true }]);
+  await expect(catalogue.listDevices(veterinary)).resolves.toEqual([{ reference, ownerOrganizationDid, ownerReservationRequired: true }]);
+  expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid })).toBe(true);
+  expect(catalogue.isObservationSender({ issuer: ownerOrganizationDid, reference, senderDid })).toBe(false);
+  expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid: ownerOrganizationDid })).toBe(false);
+});

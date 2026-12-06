@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Coordinate organization equipment shared across explicitly configured patient indexes. Reserve before opening the patient assignment and release only after closure is persisted.
 - Add protected owner-side storage for equipment reservations by patient index. Test concurrent reservation, restart readback and handover in PostgreSQL.
 - Quote zero CAD for workforce seats when the host has selected only the virtual test payment method. Reject virtual confirmation for an Offer with a nonzero or invalid price.
 - Store the stable actor alias on new phone-based organization controllers. During client registration, accept a historical phone alias only when it matches the current controller's licensed phone exactly.
