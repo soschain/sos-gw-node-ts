@@ -2,6 +2,7 @@
 // Over four local HTTP origins, the manufacturer routes two indexes' SMART grants to the issuing index. A remote emergency read also requires the clinic's current workforce receipt.
 // The equipment owner refuses new reservations for a retired unit and accepts a signed release only for the index holding the reservation.
 // A real owner HTTP connection can close after a signed mutation commits. The patient index recovers with the same assignment ID and preserves ownership on retry.
+// Human and veterinary patient routes run on separate origins. Each verifies its own signed grant and persists only its own assignment.
 // The manufacturer accepts a routine remote professional read only while the exact device consent and clinic registration are current.
 
 import express from 'express';
@@ -10,6 +11,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { importJWK, jwtVerify } from 'jose';
 import { createApiRouter } from '../../../routes/api';
+import { createPatientDeviceAssociationRouter } from '../../../routes/patient-device-association';
 import { invokeExpress } from '../helpers/invokeExpress';
 import { FederatedSmartVerificationManager } from '../../../managers/FederatedSmartVerificationManager';
 import { OpenIdAuthManager } from '../../../managers/OpenIdAuthManager';
@@ -20,6 +22,8 @@ import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type E
   type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { ClearingHouseService } from '../../../services/ClearingHouseService';
 import { createPatientDeviceAssociationCommands } from '../../../services/PatientDeviceAssociationCommands';
+import { createPatientDeviceAssociationAuthorization } from '../../../services/PatientDeviceAssociationAuthorization';
+import { createPatientDeviceAssociationClient } from 'sos-sdk-core-ts/patient-device-association-client';
 import { buildDeterministicSignedJwt } from '../../utils/deterministic-jwt-fixtures';
 import { canonicalRequestDigest, verifyPinnedJwt } from 'antifraud-data-utils-ts/clearing-house';
 import { buildOrganizationEmployeeDidWeb, buildStableActorIdentifier } from 'antifraud-data-utils-ts/organization-identity';
@@ -47,6 +51,10 @@ async function listenLoopback(app: ReturnType<typeof express>) {
   return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
+const indexedPatient = (issuer: string) => `${issuer}:individual:multibase:${buildStableActorIdentifier({
+  contactKind: 'phone', contact: example.firstContactPhoneE164,
+}).slice('urn:multibase:'.length)}`;
+
 describe('federated SMART token verification API', () => {
   it('verifies human and animal grants through the issuing index from one custodian', async () => {
     const oldEnvironment = process.env;
@@ -61,9 +69,6 @@ describe('federated SMART token verification API', () => {
     const role = HealthcareActorRoles.Veterinarian;
     const printedCard = SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD.find(card => card.subjectKind === 'animal')!.uhcId;
     const remoteActor = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinic, role, contactKind: 'phone', contact: example.phoneE164 });
-    const indexedPatient = (issuer: string) => `${issuer}:individual:multibase:${buildStableActorIdentifier({
-      contactKind: 'phone', contact: example.firstContactPhoneE164,
-    }).slice('urn:multibase:'.length)}`;
     const ehr = example.wearableUuid;
     const sign = (issuer: string, payload: Record<string, unknown>, header?: Record<string, unknown>) =>
       buildDeterministicSignedJwt({ seed: issuer, purpose: 'federated-introspection-fixture', payload, header });
@@ -359,6 +364,7 @@ describe('federated SMART token verification API', () => {
       next();
     });
     const { server, origin } = await listenLoopback(app);
+    const indexServers: Server[] = [];
     const endpoint = `${origin}${path}`;
     try {
       app.use(createApiRouter(queue, {} as any, {} as any, {} as any, {} as any, {} as any, origin,
@@ -397,55 +403,99 @@ describe('federated SMART token verification API', () => {
       expect((await call(other.did, 'release', other.id)).status).toBe(200);
 
       dropReply = 'reserve';
-      const client = new ClearingHouseService({ now: () => now, allowLocalTestEndpoint: true,
-        resolveEquipmentTrust: () => ({ homeTenantReference: did, issuer: owner, audience: did, jwks: ownerKey,
-          sourceTenant: { tenantReference: owner, endpoint, capabilities: ['verifier'] }, trustedFederatedTenantReferences: [owner] }),
+      const clearingHouse = new ClearingHouseService({ now: () => now, allowLocalTestEndpoint: true,
+        resolveEquipmentTrust: (indexDid, ownerDid) => ownerDid === owner && (indexDid === human || indexDid === animal)
+          ? { homeTenantReference: indexDid, issuer: owner, audience: indexDid, jwks: ownerKey,
+            sourceTenant: { tenantReference: owner, endpoint, capabilities: ['verifier'] }, trustedFederatedTenantReferences: [owner] } : undefined,
         signClientAssertion: async ({ tenantDid, audience, requestHash }) => (await signFor(tenantDid, {
           iss: tenantDid, sub: tenantDid, aud: audience, iat: now, exp: now + 60, jti: `${example.resourceUuid}-${++sequence}`, request_hash: requestHash,
         })).compactToken,
       });
-      const authority = client.equipmentReservations({ tenantDid: did, tenantVaultId: example.tenantId, ownerDid: owner });
-      const target = did === animal
-        ? { kind: 'animal', reference: example.subjectCardProviders.animalIndexDid } as const
-        : { kind: 'person', reference: example.subjectCardProviders.humanIndexDid } as const;
-      let links: readonly PatientDeviceAssociation[] = [];
-      const patientDirectory = new PatientDeviceAssociationDirectory({ read: async () => links, findActive: async () => links,
-        transact: async (_reference, update) => { const change = update(links); links = change.state; return change.result; } });
-      const commands = createPatientDeviceAssociationCommands({
-        authorize: async ({ bearer: _bearer, ...input }) => ({ ...input, issuer: did, vaultId: example.tenantId, target,
-          actorDid: `${owner}:employee:${example.resourceUuid}`, clientId: example.wearableUuid, professionalOrganizationDid: owner,
-          organizationEquipmentOnly: true, remoteWorkforce: true }),
-        selectDirectory: async () => patientDirectory,
-        listDevices: async () => inventory.listDevices({ issuer: did, target }),
-        resolveEquipmentReservations: async () => authority,
-      });
-      const patientRequest = { tenantId: example.tenantId, sector: target.kind === 'animal' ? 'animal-care' : 'health-care',
-        jurisdiction: 'ES', bearer: 'test-grant', subjectDid: target.reference };
-      const intent = { id: example.organizationScopedResources.serviceUuid, deviceReference: reservation.deviceReference };
-      await expect(commands.associate(patientRequest, intent)).rejects.toThrow(/receipt/u);
-      expect(links).toEqual([]);
-      await expect(authority.isReserved(intent.deviceReference)).resolves.toBe(true);
-      await expect(commands.associate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
-      expect(links).toHaveLength(1);
+      async function startPatientIndex(issuer: string) {
+        const veterinary = issuer === animal;
+        const target = { kind: veterinary ? 'animal' : 'person', reference: indexedPatient(issuer) } as const;
+        const sector = veterinary ? 'animal-care' : 'health-care';
+        const jurisdiction = veterinary ? 'CA-BC' : 'ES';
+        const tenantId = example.tenantId;
+        const role = veterinary ? HealthcareActorRoles.Veterinarian : HealthcareActorRoles.MedicalDoctors;
+        const actorDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: owner, role, contactKind: 'phone', contact: example.phoneE164 });
+        const authority = clearingHouse.equipmentReservations({ tenantDid: issuer, tenantVaultId: tenantId, ownerDid: owner });
+        const signingKey = { keys: [(await signFor(issuer, {})).publicJwk] };
+        let links: readonly PatientDeviceAssociation[] = [];
+        let workforceActive = true;
+        const directory = new PatientDeviceAssociationDirectory({
+          read: async () => links, findActive: async () => links,
+          transact: async (_reference, update) => { const change = update(links); links = change.state; return change.result; },
+        });
+        const authorize = createPatientDeviceAssociationAuthorization({
+          resolveTenant: async route => route.tenantId === tenantId && route.sector === sector && route.jurisdiction === jurisdiction
+            ? { issuer, vaultId: tenantId } : undefined,
+          verify: bearer => verifyPinnedJwt(bearer, signingKey, issuer, now, { audience: issuer }),
+          verifyController: async () => undefined,
+          verifyProfessional: async () => undefined,
+          verifyRemoteProfessional: async evidence => workforceActive && evidence.actorDid === actorDid && evidence.subjectDid === target.reference
+            && evidence.clinicDid === owner ? { target, role } : undefined,
+        });
+        const commands = createPatientDeviceAssociationCommands({ authorize, selectDirectory: async () => directory,
+          listDevices: async () => inventory.listDevices({ issuer, target }),
+          resolveEquipmentReservations: async ownerDid => ownerDid === owner ? authority : undefined });
+        const app = express();
+        app.use(express.json(), createPatientDeviceAssociationRouter(commands));
+        const { server, origin } = await listenLoopback(app);
+        indexServers.push(server);
+        const client = createPatientDeviceAssociationClient({ tenantId, sector, jurisdiction, subjectDid: target.reference },
+          async (path, { method, body }) => {
+            const permission = method === 'PUT' || path.includes('available=true') ? 'c' : method === 'DELETE' ? 'u' : 'r';
+            const { compactToken } = await signFor(issuer, {
+              iss: issuer, sub: actorDid, aud: issuer, iat: now, exp: now + 120, jti: randomUUID(),
+              client_id: example.wearableUuid,
+              scope: `organization/DeviceUseStatement.${permission}?${new URLSearchParams({ subject: target.reference })}`,
+              acr: professionalAssurance, workforce_clinic: owner, vp_token: example.resourceUuid,
+              ledger_verified: true, purpose: HealthcareConsentPurposes.Treatment,
+            });
+            return fetch(`${origin}${path}`, { method, redirect: 'error', signal: AbortSignal.timeout(5000),
+              headers: { 'content-type': 'application/json', authorization: `Bearer ${compactToken}` },
+              ...(body && { body: JSON.stringify(body) }) });
+          });
+        return { client, origin, authority, currentLinks: () => links, setWorkforceActive: (active: boolean) => { workforceActive = active; } };
+      }
+      const winnerIndex = await startPatientIndex(did);
+      const nextIndex = await startPatientIndex(other.did);
+      expect(new Set([winnerIndex.origin, nextIndex.origin, origin]).size).toBe(3);
+      const intent = { associationId: example.organizationScopedResources.serviceUuid, deviceReference: reservation.deviceReference };
+      const nextIntent = { ...intent, associationId: example.wearableUuid };
+      await expect(winnerIndex.client.associate(intent)).rejects.toMatchObject({ status: 503 });
+      expect(winnerIndex.currentLinks()).toEqual([]);
+      await expect(winnerIndex.authority.isReserved(intent.deviceReference)).resolves.toBe(true);
+      await expect(nextIndex.client.associate(nextIntent)).rejects.toMatchObject({ status: 409 });
+      await expect(winnerIndex.client.associate(intent)).resolves.toMatchObject({ associationId: intent.associationId });
+      expect(winnerIndex.currentLinks()).toHaveLength(1);
+      await expect(nextIndex.client.list()).resolves.toEqual([]);
+      winnerIndex.setWorkforceActive(false);
+      await expect(winnerIndex.client.disassociate(intent)).rejects.toMatchObject({ status: 403 });
+      await expect(winnerIndex.authority.isReserved(intent.deviceReference)).resolves.toBe(true);
+      winnerIndex.setWorkforceActive(true);
       inventory = catalog(true);
-      await expect(commands.list(patientRequest)).resolves.toHaveLength(1);
-      await expect(commands.listAvailable(patientRequest)).resolves.toEqual([]);
-      expect((await call(other.did, 'release', intent.id)).status).toBe(403);
+      await expect(winnerIndex.client.list()).resolves.toHaveLength(1);
+      await expect(winnerIndex.client.listAvailable()).resolves.toEqual([]);
+      expect((await call(other.did, 'release', intent.associationId)).status).toBe(403);
       dropReply = 'release';
-      await expect(commands.disassociate(patientRequest, intent)).rejects.toThrow(/receipt/u);
-      expect(links[0].effectiveUntil).toBeDefined();
+      await expect(winnerIndex.client.disassociate(intent)).rejects.toMatchObject({ status: 503 });
+      expect(winnerIndex.currentLinks()[0].effectiveUntil).toBeDefined();
       expect((await call(other.did, 'reserve', example.wearableUuid)).status).toBe(403);
-      await expect(commands.disassociate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
-      await expect(authority.isReserved(intent.deviceReference)).resolves.toBe(false);
+      await expect(winnerIndex.client.disassociate(intent)).resolves.toMatchObject({ associationId: intent.associationId, status: 'stopped' });
+      await expect(winnerIndex.authority.isReserved(intent.deviceReference)).resolves.toBe(false);
       inventory = catalog(false);
-      expect((await call(other.did, 'reserve', example.wearableUuid)).status).toBe(200);
-      await expect(commands.disassociate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
+      await expect(nextIndex.client.associate(nextIntent)).resolves.toMatchObject({ associationId: nextIntent.associationId, status: 'active' });
+      await expect(winnerIndex.client.disassociate(intent)).resolves.toMatchObject({ associationId: intent.associationId });
       expect(records.at(-1)).toEqual({ indexDid: other.did, associationId: example.wearableUuid });
+      await expect(winnerIndex.client.list()).resolves.toEqual([]);
+      await expect(nextIndex.client.list()).resolves.toMatchObject([{ associationId: nextIntent.associationId }]);
       expect(droppedReplies).toEqual(['reserve', 'release']);
       const reservationFields = ['associationId', 'deviceReference', 'nonce', 'operation', 'tenant_did'];
       expect(mutationFields).toEqual([reservationFields, reservationFields]);
     } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await Promise.all([server, ...indexServers].map(listener => new Promise<void>(resolve => listener.close(() => resolve()))));
     }
     expect(queue.addJob).not.toHaveBeenCalled();
   });

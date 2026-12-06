@@ -121,9 +121,13 @@ denies verification. The fixtures provide the registered clients and stored cons
 The same command exercises the patient index's Break Glass grant and read
 authorization with clinic workforce fixtures for human and animal care.
 The equipment owner test drops signed reserve and release responses over a real
-loopback HTTP connection after the owner has committed. The index retries with
-the same assignment ID. The test checks that the requests contain no patient
-identifier and that a repeated release leaves the next index's reservation in place.
+loopback HTTP connection after the owner has committed. Separate human and
+veterinary patient routes accept their own signed clinical grants and use
+independent assignment stores. The test checks that the losing index receives
+a conflict, a revoked workforce fixture cannot remove the assignment, and the
+next index can assign the unit after release. The reservation requests contain
+no patient identifier, and a repeated release preserves the next index's
+reservation.
 Run the four-Gateway acceptance for the deployed authorities and manufacturer API.
 
 ## Portal and Gateway key configuration
