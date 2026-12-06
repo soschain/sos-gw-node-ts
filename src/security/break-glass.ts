@@ -4,7 +4,8 @@ import { ClaimConsent, ConsentDecisions } from 'fhir-data-utils-ts';
 import type { RecordBase } from 'sos-data-utils-ts/confidential-storage';
 import { parseAnimalCardDidWeb } from 'sos-data-utils-ts/animal-card-interoperability';
 import { AnimalEmergencyProfile } from 'sos-data-utils-ts/gateway-profile-values';
-import { HealthcareActorRoleCodes } from 'sos-data-utils-ts/healthcare-roles';
+import { evaluateBreakGlassPolicy, type BreakGlassReasonCode, type BreakGlassRequest,
+  type BreakGlassSubjectKind } from 'sos-data-utils-ts/emergency-clinical-access';
 import type { IBlockchainAdapter } from '../adapters/IBlockchainAdapter';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { getIndividualSectionId } from '../utils/individual-sections';
@@ -12,80 +13,15 @@ import { getTenantVaultId } from '../utils/tenant';
 import { canonicalize } from '../utils/json-canon';
 import { resolveDataChannel } from '../utils/ledger';
 
-export type BreakGlassSubjectKind = 'human' | 'animal';
-export type BreakGlassReasonCode =
-  | 'life-threatening'
-  | 'serious-imminent-harm'
-  | 'unconscious-or-incapacitated'
-  | 'animal-emergency';
-
-export type BreakGlassRequest = Readonly<{
-  incidentId: string;
-  subjectKind: BreakGlassSubjectKind;
-  reasonCode: BreakGlassReasonCode;
-  justification: string;
-}>;
-
-export type BreakGlassPolicyInput = Readonly<{
-  routeSector: string;
-  subjectKind: BreakGlassSubjectKind;
-  professionalRole: string;
-  requestedScope: string;
-  reasonCode: BreakGlassReasonCode;
-}>;
-
-export type BreakGlassPolicyDecision =
-  | Readonly<{ allowed: true; maxLifetimeSeconds: number }>
-  | Readonly<{ allowed: false; reason: string }>;
-
-const HUMAN_EMERGENCY_ROLES = /^221(?:\d)?$/;
-const RESEARCH_SECTORS = new Set(['health-research', 'animal-research', 'onehealth-research']);
-
-function occupationCode(value: string): string {
-  const normalized = String(value || '').trim();
-  return (normalized.includes('|') ? normalized.slice(normalized.lastIndexOf('|') + 1) : normalized)
-    .replace(/[^0-9]/g, '');
-}
-
-function isReadOnlyScope(scope: string): boolean {
-  const tokens = String(scope || '').split(/\s+/).filter(Boolean);
-  return tokens.length > 0 && tokens.every((token) => {
-    const head = token.split('?', 1)[0] || '';
-    const permission = head.slice(head.lastIndexOf('.') + 1).toLowerCase();
-    return permission === 'r' || permission === 'rs';
-  });
-}
+export { evaluateBreakGlassPolicy } from 'sos-data-utils-ts/emergency-clinical-access';
+export type { BreakGlassPolicyDecision, BreakGlassPolicyInput, BreakGlassReasonCode, BreakGlassRequest,
+  BreakGlassSubjectKind } from 'sos-data-utils-ts/emergency-clinical-access';
 
 function subjectDidMatchesKind(subjectDid: string, subjectKind: BreakGlassSubjectKind): boolean {
   const normalized = String(subjectDid || '').trim().toLowerCase();
   return subjectKind === 'human'
     ? normalized.includes(':individual:')
     : Boolean(parseAnimalCardDidWeb(subjectDid));
-}
-
-/**
- * Product-neutral, sector-first emergency policy. Organization membership,
- * employment and research authority never imply exceptional access.
- */
-export function evaluateBreakGlassPolicy(input: BreakGlassPolicyInput): BreakGlassPolicyDecision {
-  const routeSector = String(input.routeSector || '').trim().toLowerCase();
-  if (RESEARCH_SECTORS.has(routeSector)) return { allowed: false, reason: 'research_sector_forbidden' };
-  if (!isReadOnlyScope(input.requestedScope)) return { allowed: false, reason: 'read_only_scope_required' };
-
-  const role = occupationCode(input.professionalRole);
-  if (input.subjectKind === 'human') {
-    if (routeSector !== 'health-care') return { allowed: false, reason: 'human_sector_mismatch' };
-    if (!HUMAN_EMERGENCY_ROLES.test(role) && role !== HealthcareActorRoleCodes.Paramedic) {
-      return { allowed: false, reason: 'professional_role_not_authorized' };
-    }
-    if (input.reasonCode === 'animal-emergency') return { allowed: false, reason: 'reason_subject_mismatch' };
-    return { allowed: true, maxLifetimeSeconds: 900 };
-  }
-
-  if (routeSector !== 'animal-care') return { allowed: false, reason: 'animal_sector_mismatch' };
-  if (role !== HealthcareActorRoleCodes.Veterinarian) return { allowed: false, reason: 'professional_role_not_authorized' };
-  if (input.reasonCode !== AnimalEmergencyProfile.ReasonCode) return { allowed: false, reason: 'reason_subject_mismatch' };
-  return { allowed: true, maxLifetimeSeconds: AnimalEmergencyProfile.MaxLifetimeSeconds };
 }
 
 export type BreakGlassAuthorizationInput = Readonly<{
