@@ -11,7 +11,7 @@ import { ProofOfAgeWalletIssuanceManager } from './managers/ProofOfAgeWalletIssu
 import { GaiaXComplianceManager } from './managers/GaiaXComplianceManager';
 import { GaiaXComplianceService } from './services/GaiaXComplianceService';
 import { TenantPresentationVerificationManager } from './managers/TenantPresentationVerificationManager';
-import type { JSONWebKeySet } from 'jose';
+import { decodeJwt, type JSONWebKeySet } from 'jose';
 import { isLocalDemoSecurityMode, assertConfiguredRuntimeSecurityProfile } from './security/runtime-security-policy';
 const isTestEnv = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID !== undefined;
 
@@ -564,6 +564,14 @@ async function startServer(options?: StartServerOptions) {
   const gaiaXComplianceManager = new GaiaXComplianceManager(tenantManager, federatedSmartVerificationManager, gaiaXComplianceService);
   const tenantPresentationVerificationManager = new TenantPresentationVerificationManager({
     tenants: tenantManager, verifier: localClearingHouseVerifier, replay: replayProtectionStore, cryptography: cryptographyService,
+    verifyWorkforce: async input => {
+      const clientId = await federatedSmartVerificationManager.verifyRegisteredClientAssertion({ compact: input.clientAssertion,
+        requestUrl: input.audience, tenantDid: input.tenantDid, tenantVaultId: input.tenantVaultId });
+      if (clientId !== input.clientId) throw new Error('Workforce client does not match its registered assertion.');
+      const proof = await localClearingHouseVerifier.verifyProfessionalWalletEligibility({ tenantDid: input.tenantDid,
+        tenantVaultId: input.tenantVaultId, authorizationAudience: input.presentationAudience, presentation: input.presentation, clientId });
+      return { ...proof, expiresAt: Math.min(proof.expiresAt, decodeJwt(input.clientAssertion).exp ?? 0) };
+    },
     resolveRequester: (recipient, requester) => {
       const entries = JSON.parse(process.env.CLEARING_HOUSE_REQUESTERS_JSON || '{}');
       if (!Object.prototype.hasOwnProperty.call(entries, recipient) || !Object.prototype.hasOwnProperty.call(entries[recipient], requester)) throw new Error('Backend requester is not trusted.');

@@ -6,8 +6,12 @@ import type { ITenantsManager } from './ITenantsManager';
 import type { IReplayProtectionStore } from '../adapters/replay-protection-store';
 import { verifyPinnedJwt, type IClearingHouseService } from '../services/ClearingHouseService';
 import { getTenantVaultId } from '../utils/tenant';
+import { professionalAssurance } from '../services/LedgerPresentationVerifier';
 
-export type ClearingHouseRequesterTrust = Readonly<{ jwks: JSONWebKeySet; capabilities: readonly string[] }>;
+export type ClearingHouseRequesterTrust = Readonly<{ jwks: JSONWebKeySet; capabilities: readonly string[]; smartTokenAudience?: string }>;
+
+type WorkforceVerificationInput = Readonly<{ tenantDid: string; tenantVaultId: string; audience: string;
+  presentationAudience: string; actorDid: string; clientId: string; clientAssertion: string; presentation: string }>;
 
 /** Backend-to-backend verification. Caller identity, request integrity and current state are independent gates. */
 export class TenantPresentationVerificationManager {
@@ -19,6 +23,7 @@ export class TenantPresentationVerificationManager {
     now?: () => number;
     resolveRequester: (recipient: string, requester: string) => ClearingHouseRequesterTrust | Promise<ClearingHouseRequesterTrust>;
     signResult: (vaultId: string, payload: Record<string, unknown>) => Promise<string>;
+    verifyWorkforce?: (input: WorkforceVerificationInput) => Promise<Readonly<{ actorDid: string; clientId: string; role: string; expiresAt: number }>>;
   }) {}
 
   async verify(input: { tenantId: string; jurisdiction: string; sector: string; requestUrl: string; assertion: string; body: Record<string, unknown> }): Promise<string> {
@@ -44,6 +49,7 @@ export class TenantPresentationVerificationManager {
     if (typeof body.nonce !== 'string' || !body.nonce || body.nonce.length > 256) throw new Error('Verification request requires a bounded nonce.');
     if (typeof body.vp_token !== 'string' || !Array.isArray(body.acr_values) || !body.acr_values.length || !body.acr_values.every(value => typeof value === 'string')) throw new Error('Invalid presentation request.');
     for (const name of ['token_issuer', 'token_subject', 'token_scope', 'token_purpose', 'client_id']) if (body[name] !== undefined && typeof body[name] !== 'string') throw new Error('Invalid authorization context.');
+    if (body.client_assertion !== undefined) return this.verifyWorkforce(body, trust, recipient, requester, vaultId, now);
     if (body.consent_identifiers !== undefined && (!Array.isArray(body.consent_identifiers) || !body.consent_identifiers.every(value => typeof value === 'string'))) throw new Error('Invalid consent identifiers.');
     const { break_glass_incident_id: incidentId, emergency_consent_id: consentId } = body;
     const emergency = incidentId !== undefined || consentId !== undefined;
@@ -66,5 +72,29 @@ export class TenantPresentationVerificationManager {
       token_purpose: body.token_purpose, consent_identifiers: body.consent_identifiers,
       ...(emergency && { break_glass_incident_id: incidentId, emergency_consent_id: consentId }),
     });
+  }
+
+  /** The clinic verifies its workforce. The requester applies patient policy at its own index. */
+  private async verifyWorkforce(body: Record<string, unknown>, trust: ClearingHouseRequesterTrust,
+    recipient: string, requester: string, vaultId: string, now: number): Promise<string> {
+    const { client_assertion: clientAssertion, client_id: clientId, token_subject: actorDid, vp_token: presentation } = body;
+    if (!this.options.verifyWorkforce || !trust.smartTokenAudience || body.token_issuer !== requester || requester === recipient
+      || typeof clientAssertion !== 'string' || !clientAssertion.trim() || clientAssertion.length > 32_768
+      || typeof clientId !== 'string' || !clientId.trim() || typeof actorDid !== 'string' || !actorDid.startsWith('did:web:')
+      || typeof presentation !== 'string' || !Array.isArray(body.acr_values) || body.acr_values.length !== 1 || body.acr_values[0] !== professionalAssurance
+      || ['token_scope', 'token_purpose', 'consent_identifiers', 'break_glass_incident_id', 'emergency_consent_id'].some(name => Object.hasOwn(body, name))) {
+      throw new Error('Invalid workforce verification request.');
+    }
+    const proof = await this.options.verifyWorkforce({ tenantDid: recipient, tenantVaultId: vaultId, audience: trust.smartTokenAudience,
+      presentationAudience: requester, actorDid, clientId, clientAssertion, presentation });
+    if (proof.actorDid !== actorDid || proof.clientId !== clientId || !proof.role.trim()
+      || !Number.isSafeInteger(proof.expiresAt) || proof.expiresAt <= (this.options.now?.() ?? Math.floor(Date.now() / 1000))) {
+      throw new Error('Workforce verification has no current identity binding.');
+    }
+    return this.options.signResult(vaultId, { iss: recipient, aud: requester, iat: now, exp: Math.min(now + 60, proof.expiresAt), jti: randomUUID(),
+      nonce: body.nonce, acr: professionalAssurance, ledger_verified: true,
+      vp_hash: createHash('sha256').update(presentation).digest('hex'),
+      client_assertion_hash: createHash('sha256').update(clientAssertion).digest('hex'),
+      token_issuer: requester, token_subject: proof.actorDid, client_id: proof.clientId, workforce_role: proof.role });
   }
 }

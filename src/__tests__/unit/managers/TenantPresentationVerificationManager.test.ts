@@ -14,6 +14,7 @@ describe('authenticated tenant presentation verifier', () => {
   const now = Math.floor(Date.now() / 1000);
   const requester = 'did:web:requester.example';
   const recipient = 'did:web:verifier.example';
+  const requesterAudience = 'https://requester.example/index/cds-ES/v1/health-care/identity/openid/smart/token';
   const url = 'https://verifier.example/hospital/cds-ES/v1/health-care/identity/openid/presentation/_verify';
   const body = { nonce: 'verification-request-nonce', tenant_did: requester, vp_token: 'original.professional.presentation', acr_values: ['employee'], token_scope: 'original-scope' };
   async function fixture(overrides: Record<string, unknown> = {}, requestBody: Record<string, unknown> = body) {
@@ -23,17 +24,20 @@ describe('authenticated tenant presentation verifier', () => {
     } });
     const verifier = { verifyVpToken: jest.fn().mockResolvedValue({ acr: 'employee', amr: ['vc'], vpHash: createHash('sha256').update(body.vp_token).digest('hex'), ledgerVerified: true }) };
     let operational = true;
+    const verifyWorkforce = jest.fn().mockResolvedValue({ actorDid: requestBody.token_subject, clientId: requestBody.client_id,
+      role: 'doctor', expiresAt: now + 30 });
     const manager = new TenantPresentationVerificationManager({
       tenants: { tenantExists: async () => true, isTenantOperational: async () => operational,
         getTenantJurisdiction: async () => 'ES', getDidDocument: async () => ({ id: recipient }) } as any,
       verifier, replay: new ReplayProtectionStoreMem(), now: () => now,
+      verifyWorkforce,
       resolveRequester: async (tenant, caller) => {
         if (tenant !== recipient || caller !== requester) throw new Error('Requester is not trusted.');
-        return { jwks: { keys: [assertion.publicJwk] }, capabilities: ['verifier'] };
+        return { jwks: { keys: [assertion.publicJwk] }, capabilities: ['verifier'], smartTokenAudience: requesterAudience };
       },
       signResult: async (_vault, payload) => (await buildDeterministicSignedJwt({ seed: recipient, purpose: 'backend-verifier-result', payload })).compactToken,
     });
-    return { manager, verifier, disable: () => { operational = false; }, input: { tenantId: 'hospital', jurisdiction: 'ES',
+    return { manager, verifier, verifyWorkforce, disable: () => { operational = false; }, input: { tenantId: 'hospital', jurisdiction: 'ES',
       sector: 'health-care', requestUrl: url, assertion: assertion.compactToken, body: requestBody } };
   }
   it('authenticates and binds the caller before performing current-state verification', async () => {
@@ -43,6 +47,30 @@ describe('authenticated tenant presentation verifier', () => {
     expect(f.verifier.verifyVpToken).toHaveBeenCalledWith(expect.objectContaining({ tenantDid: recipient, vpToken: body.vp_token }));
   });
   it('rejects a disabled tenant before any presentation verification', async () => { const f = await fixture(); f.disable(); await expect(f.manager.verify(f.input)).rejects.toThrow(/active|disabled/i); expect(f.verifier.verifyVpToken).not.toHaveBeenCalled(); });
+
+  it('binds the registered workforce proof to the requesting patient index and original client assertion', async () => {
+    const workforce = { nonce: body.nonce, tenant_did: requester, vp_token: body.vp_token,
+      acr_values: ['urn:antifraud:acr:openid4vp:employee'], token_issuer: requester,
+      token_subject: `${recipient}:employee:${example.resourceUuid}`, client_id: example.wearableUuid,
+      client_assertion: 'original.signed.client-assertion' };
+    const f = await fixture({}, workforce);
+    const receipt = decodeJwt(await f.manager.verify(f.input));
+    expect(receipt).toMatchObject({ iss: recipient, aud: requester, token_issuer: requester,
+      token_subject: workforce.token_subject, client_id: workforce.client_id, workforce_role: 'doctor', exp: now + 30,
+      client_assertion_hash: createHash('sha256').update(workforce.client_assertion).digest('hex') });
+    expect(f.verifyWorkforce).toHaveBeenCalledWith(expect.objectContaining({ tenantDid: recipient, tenantVaultId: 'health-care_hospital',
+      audience: requesterAudience, presentationAudience: requester, actorDid: workforce.token_subject,
+      clientId: workforce.client_id, clientAssertion: workforce.client_assertion, presentation: workforce.vp_token }));
+    expect(f.verifier.verifyVpToken).not.toHaveBeenCalled();
+    for (const invalid of [{ token_issuer: 'did:web:other-index.example' }, { token_scope: body.token_scope }]) {
+      const denied = await fixture({}, { ...workforce, ...invalid });
+      await expect(denied.manager.verify(denied.input)).rejects.toThrow(/workforce/i);
+      expect(denied.verifyWorkforce).not.toHaveBeenCalled();
+    }
+    const revoked = await fixture({}, workforce);
+    revoked.verifyWorkforce.mockRejectedValue(new Error('Workforce device registration is inactive.'));
+    await expect(revoked.manager.verify(revoked.input)).rejects.toThrow(/inactive/i);
+  });
   it('rejects the wrong jurisdiction before checking the presentation', async () => {
     const f = await fixture();
     const wrongRoute = { ...f.input, jurisdiction: 'CA' };

@@ -829,7 +829,13 @@ export function createApiRouter(
    *   post:
    *     tags: [2.2 SMART Token]
    *     summary: Verify a presentation for an explicitly trusted tenant backend
-   *     description: Gateway extension. Requires an active verifier tenant at its registered jurisdiction and a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration. For a Break Glass check, the signed request and result bind both the incident and emergency consent identifiers.
+   *     description: |
+   *       Gateway extension. Requires an active verifier tenant at its registered jurisdiction
+   *       and a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash.
+   *       For a Break Glass check, the signed request and result bind the incident and emergency consent identifiers.
+   *       For workforce verification, an explicitly configured patient index sends the original client assertion
+   *       and professional presentation. The clinic verifies the current registration and licence and signs
+   *       a result bound to those inputs. Workforce verification carries no patient scope or consent.
    *     responses:
    *       '200': { description: Tenant-signed verification JWT }
    *       '401': { description: Missing backend assertion }
