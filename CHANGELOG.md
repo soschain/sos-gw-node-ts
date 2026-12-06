@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Verify expected manufacturer products and services from the opt-in four-host discovery command through the tenant's public catalogue.
 - Commit all new observations from a signed device collection together and roll back the import if a reading identifier conflicts.
 - Honor routine device permissions saved under the currently verified printed card while issuing and verifying grants for the indexed patient.
 - Deactivate consent from its readback projection using the original stored evidence.

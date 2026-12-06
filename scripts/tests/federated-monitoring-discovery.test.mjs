@@ -1,4 +1,4 @@
-// Flow contract: the opt-in discovery check requires four distinct Gateway origins, published Root CA scopes and exact ICA member bindings.
+// Flow contract: resolve four Gateway origins through scoped ICAs and verify expected products and services through the manufacturer's published tenant catalogue.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { buildGatewayDataspaceCatalogArtifactPath, buildGatewayDataspaceOfferingCatalogPath } from 'sos-data-utils-ts/gateway-dataspace-routing';
 import { runFederatedMonitoringDiscovery } from '../check-federated-monitoring-discovery.mjs';
 
 const root = 'https://root.example/.well-known/dcat3/catalog.json';
@@ -56,6 +57,42 @@ test('checks four participant origins using two ICA scopes', async () => {
   const results = await runFederatedMonitoringDiscovery({ rootCatalogUrl: root, participants }, network.fetch);
   assert.deepEqual(results.map(result => result.role), roles);
   assert.equal(network.requested.length, 9);
+});
+
+function seedManufacturer(replies, manufacturer, manufacturerOfferings) {
+  const route = { tenantId: 'tenant', jurisdiction: manufacturer.jurisdiction, sector: manufacturer.sector, version: 'v1' };
+  const catalogUrl = new URL(buildGatewayDataspaceCatalogArtifactPath(route), manufacturer.tenantDidUrl).href;
+  const offeringUrl = new URL(buildGatewayDataspaceOfferingCatalogPath(route), manufacturer.tenantDidUrl).href;
+  const service = { '@type': 'dcat:DataService', 'dcterms:publisher': { '@id': manufacturer.tenantDid }, 'dcat:endpointURL': offeringUrl };
+  const offerings = manufacturerOfferings.map(offering => ({ ...offering,
+    category: 'monitoring', sector: manufacturer.sector, name: offering.id, description: 'Fixture monitoring',
+    publisher: { id: manufacturer.tenantDid, name: 'Example manufacturer' }, demo: false, offers: [],
+  }));
+  replies.set(catalogUrl, { 'dcat:service': [service] });
+  replies.set(offeringUrl, offerings);
+  return { catalogUrl, offeringUrl, service, offerings };
+}
+
+test('discovers expected products and services through the verified manufacturer tenant', async () => {
+  const network = fixture();
+  const manufacturer = participants.find(({ role }) => role === 'manufacturer');
+  const manufacturerOfferings = [
+    { id: 'fixture-monitor', type: 'Product' },
+    { id: 'fixture-monitoring', type: 'Service' },
+  ];
+  const { catalogUrl, offeringUrl, service, offerings } = seedManufacturer(network.replies, manufacturer, manufacturerOfferings);
+  const topology = { rootCatalogUrl: root, participants, manufacturerOfferings };
+  const results = await runFederatedMonitoringDiscovery(topology, network.fetch);
+  assert.deepEqual(results.find(({ role }) => role === 'manufacturer').publishedOfferings, { url: offeringUrl, entries: manufacturerOfferings });
+  assert.ok(network.requested.indexOf(manufacturer.tenantDidUrl) < network.requested.indexOf(catalogUrl));
+  assert.ok(network.requested.indexOf(catalogUrl) < network.requested.indexOf(offeringUrl));
+
+  network.replies.set(offeringUrl, [offerings[0], { ...offerings[1], publisher: { ...offerings[1].publisher, id: participants[0].tenantDid } }]);
+  await assert.rejects(runFederatedMonitoringDiscovery(topology, network.fetch), /manufacturer.*Service.*fixture-monitoring/);
+
+  network.replies.set(catalogUrl, { 'dcat:service': [{ ...service, 'dcat:endpointURL': offeringUrl.replace('manufacturer.example', 'other.example') }] });
+  await assert.rejects(runFederatedMonitoringDiscovery(topology, network.fetch), /manufacturer.*offering catalogue/);
+  assert.ok(!network.requested.some(url => url.includes('other.example')));
 });
 
 test('discovers the ICA that lists each tenant when two ICAs serve the same scope', async () => {
@@ -180,16 +217,19 @@ test('runs the documented topology against four HTTP Gateway origins and discove
       memberDiscoveryUrl: `${ica}/ica/${jurisdiction}/${version}/${sector}/network/members/_discover` };
   }));
   ({ replies } = fixture({ catalogueUrl, members }));
+  const { manufacturerOfferings } = example;
+  const { offeringUrl } = seedManufacturer(replies, members.find(({ role }) => role === 'manufacturer'), manufacturerOfferings);
   await mkdir('test-results', { recursive: true });
   const directory = await mkdtemp(join('test-results', 'discovery-contract-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const manifest = join(directory, 'topology.json');
   const topology = members.map(({ memberDiscoveryUrl, tenantDidUrl, ...participant }) => participant);
-  await writeFile(manifest, JSON.stringify({ rootCatalogUrl: catalogueUrl, participants: topology }));
+  await writeFile(manifest, JSON.stringify({ rootCatalogUrl: catalogueUrl, participants: topology, manufacturerOfferings }));
   const { stdout } = await promisify(execFile)('npm', ['run', '--silent', 'test:multi-host:discovery', '--', manifest]);
   const results = JSON.parse(stdout).participants;
   assert.deepEqual(results.map(({ role }) => role), roles);
   assert.deepEqual(results.map(({ icaOrigin }) => icaOrigin), [icaEs, icaCa, clinicIca, icaCa]);
   assert.deepEqual(results.map(({ scope }) => scope), ['ES/health-care', 'CA/animal-care', 'ES/health-care', 'CA/health-care']);
   assert.deepEqual(results.map(({ tenantDidDocumentUrl }) => tenantDidDocumentUrl), members.map(({ tenantDidUrl }) => tenantDidUrl));
+  assert.deepEqual(results.find(({ role }) => role === 'manufacturer').publishedOfferings, { url: offeringUrl, entries: manufacturerOfferings });
 });

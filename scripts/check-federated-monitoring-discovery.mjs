@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildAuthorityDidWeb } from 'antifraud-data-utils-ts/organization-identity';
+import { publicOfferingResourceKey, readPublicOfferingCatalog } from 'antifraud-data-utils-ts/public-offering-catalog';
+import { buildGatewayDataspaceCatalogArtifactPath, buildGatewayDataspaceOfferingCatalogPath } from 'sos-data-utils-ts/gateway-dataspace-routing';
 import { createHostedDidWeb } from 'sos-data-utils-ts/hosted-did';
 
 const roles = ['human-index', 'animal-index', 'clinic', 'manufacturer'];
@@ -30,15 +32,42 @@ function resolveParticipantTenant({ role, tenantDid, tenantDidUrl, jurisdiction,
   const canonical = new URL(`${path}/did.json`, authority);
   const aliases = [canonical.href, new URL(`${path}/.well-known/did.json`, authority).href];
   if (configured && !aliases.includes(configured.href)) throw new Error(`${role} tenant DID URL does not resolve its tenant DID.`);
-  return { canonical, publishedUrls: configured ? [configured.href] : aliases };
+  return { canonical, publishedUrls: configured ? [configured.href] : aliases, tenantId };
+}
+
+async function verifyManufacturerOfferings(route, expected, get) {
+  const { tenantId, tenantDid, jurisdiction, sector, canonical } = route;
+  const tenantRoute = { tenantId, jurisdiction, sector, version: 'v1' };
+  const catalog = await get(new URL(buildGatewayDataspaceCatalogArtifactPath(tenantRoute), canonical));
+  const offeringUrl = new URL(buildGatewayDataspaceOfferingCatalogPath(tenantRoute), canonical);
+  const services = Array.isArray(catalog?.['dcat:service']) ? catalog['dcat:service'] : [];
+  if (!services.some(service => service?.['@type'] === 'dcat:DataService'
+    && service['dcterms:publisher']?.['@id'] === tenantDid && service['dcat:endpointURL'] === offeringUrl.href)) {
+    throw new Error('The manufacturer tenant did not advertise its own offering catalogue.');
+  }
+  const offerings = readPublicOfferingCatalog(await get(offeringUrl));
+  const published = new Set(offerings.filter(item => item.publisher.id === tenantDid && item.sector === sector)
+    .map(publicOfferingResourceKey));
+  for (const { id, type } of expected) {
+    if (!published.has(publicOfferingResourceKey({ id, type }))) {
+      throw new Error(`The manufacturer tenant has no published ${type} with ID ${id} in ${jurisdiction}/${sector}.`);
+    }
+  }
+  return { url: offeringUrl.href, entries: expected.map(({ id, type }) => ({ id, type })) };
 }
 
 export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch) {
   const root = publicUrl(config.rootCatalogUrl, 'Root CA catalogue');
-  const participants = config.participants;
+  const { participants, manufacturerOfferings } = config;
   if (!Array.isArray(participants) || participants.length !== roles.length
     || !roles.every(role => participants.filter(participant => participant?.role === role).length === 1)) {
     throw new Error(`Configure exactly one participant for each role: ${roles.join(', ')}.`);
+  }
+  if (manufacturerOfferings !== undefined && (!Array.isArray(manufacturerOfferings) || !manufacturerOfferings.length
+    || manufacturerOfferings.some(offering => !offering || typeof offering.id !== 'string' || !offering.id.trim()
+      || (offering.type !== 'Product' && offering.type !== 'Service'))
+    || new Set(manufacturerOfferings.map(publicOfferingResourceKey)).size !== manufacturerOfferings.length)) {
+    throw new Error('manufacturerOfferings requires distinct Product or Service identifiers.');
   }
   const routes = participants.map(participant => {
     const { role, tenantDid, jurisdiction, sector } = participant;
@@ -73,7 +102,8 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
   const catalogue = await get(root);
   const datasets = Array.isArray(catalogue['dcat:dataset']) ? catalogue['dcat:dataset'] : [];
   const results = [];
-  for (const { role, jurisdiction, sector, tenantDid, canonical, publishedUrls, pinnedIca } of routes) {
+  for (const route of routes) {
+    const { role, jurisdiction, sector, tenantDid, canonical, publishedUrls, pinnedIca } = route;
     const scope = `${jurisdiction}/${sector}`;
     const matches = datasets.filter(dataset => dataset?.spatial === jurisdiction && dataset.theme === sector);
     if (matches.length === 0) throw new Error(`Root CA must publish a catalogue dataset for ${scope}.`);
@@ -110,8 +140,10 @@ export async function runFederatedMonitoringDiscovery(config, fetchImpl = fetch)
       || !publishedUrls.includes(binding.candidates[0].did?.meta?.sourceUrl) || (await get(canonical)).id !== tenantDid) {
       throw new Error(`${role} does not have an exact ICA member binding to the configured Gateway DID document.`);
     }
+    const publishedOfferings = role === 'manufacturer' && manufacturerOfferings
+      ? await verifyManufacturerOfferings(route, manufacturerOfferings, get) : undefined;
     results.push({ role, tenantDid, tenantDidDocumentUrl: canonical.href, gatewayOrigin: canonical.origin, scope, icaOrigin: binding.ica.origin,
-      memberDiscoveryUrl: binding.ica.href });
+      memberDiscoveryUrl: binding.ica.href, ...(publishedOfferings && { publishedOfferings }) });
   }
   return results;
 }
