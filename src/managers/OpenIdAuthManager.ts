@@ -26,7 +26,7 @@ import { getClaimValue } from '../utils/claims';
 import { parseActorFromSub } from 'sos-data-utils-ts/actor-identity';
 import { getServiceControllerCredentialFromVpToken } from 'sos-data-utils-ts/vp-token';
 import { getIndividualSectionId } from '../utils/individual-sections';
-import { verifyPinnedJwt, type IClearingHouseService, type ClearingHouseVerificationRequest } from '../services/ClearingHouseService';
+import { verifyPinnedJwt, type ClearingHouseService, type IClearingHouseService, type ClearingHouseVerificationRequest } from '../services/ClearingHouseService';
 import type { ICryptography } from 'antifraud-data-utils-ts/cryptography';
 import { ReplayProtectionStoreMem, type IReplayProtectionStore } from '../adapters/replay-protection-store';
 import { tryGetJwkThumbprint } from '../utils/ledger-organization-registration-helpers';
@@ -121,6 +121,7 @@ type OpenIdAuthSecurityOptions = {
   legacyPublicUrls?: readonly string[];
   resolveClientRegistrationVault?: (actorDid: string, requestedVaultId: string) => Promise<string>;
   clinicalDeviceVerifier?: IClearingHouseService;
+  resolveRemoteWorkforceVerifier?: (tenantDid: string, clinicDid: string) => Pick<ClearingHouseService, 'verifyRegisteredWorkforce'> | undefined;
   resolveClinicalDevicePatient?: (input: Readonly<{ vaultId: string; subjectDid: string }>) => Promise<Readonly<{
     kind: 'person' | 'animal'; reference: string;
   }> | undefined>;
@@ -219,7 +220,14 @@ export class OpenIdAuthManager implements IJobProcessor {
       throw new ManagerError('Could not resolve token issuer DID.', IssueType.Exception);
     }
 
-    const registeredDeviceProfile = await this.validateClientAssertion({
+    const actor = parseActorFromSub(sub);
+    const professionalDidIdentity = parseProfessionalDidIdentity(actor.sub);
+    const clinicDid = professionalDidIdentity?.organizationDid;
+    const configuredRemoteVerifier = clinicalDevice && clinicDid && clinicDid !== issuerDid && this.tenantsCacheManager.findTenantVaultIdByDid
+      ? this.securityOptions.resolveRemoteWorkforceVerifier?.(issuerDid, clinicDid) : undefined;
+    const remoteVerifier = configuredRemoteVerifier && clinicDid && !await this.tenantsCacheManager.findTenantVaultIdByDid?.(clinicDid)
+      ? configuredRemoteVerifier : undefined;
+    const registeredDeviceProfile = remoteVerifier ? undefined : await this.validateClientAssertion({
       body,
       clientId,
       issuerDid,
@@ -239,7 +247,6 @@ export class OpenIdAuthManager implements IJobProcessor {
     // - verify the request signature and bind `sub` to a registered employee/practitioner identity,
     // - parse all scope items and map to rule semantics (resource-level + section-level),
     // - apply deny-overrides and purpose logic.
-    const actor = parseActorFromSub(sub);
     const tenantControllerDids = Array.isArray(issuerDidDoc?.controller)
       ? issuerDidDoc.controller
       : issuerDidDoc?.controller ? [issuerDidDoc.controller] : [];
@@ -251,7 +258,6 @@ export class OpenIdAuthManager implements IJobProcessor {
       && !isCurrentTenantController) {
       throw new ManagerError('ResearchStudy create scope requires a current tenant controller.', IssueType.Forbidden);
     }
-    const professionalDidIdentity = parseProfessionalDidIdentity(actor.sub);
     const tenantIdentifierUrn = await this.tenantsCacheManager.getTenantIdentifierUrn?.(tenantVaultId);
     const routeTenantIdentifiers = new Set([
       job.tenantId,
@@ -270,11 +276,42 @@ export class OpenIdAuthManager implements IJobProcessor {
       || capability === ServiceCapability.DigitalTwinProvider
     );
     const vpToken = body.vp_token?.trim();
-    if (clinicalDevice && (!this.securityOptions.clinicalDeviceVerifier || !registeredDeviceProfile?.clientId
+    if (clinicalDevice && ((!remoteVerifier && (!this.securityOptions.clinicalDeviceVerifier || !registeredDeviceProfile?.clientId))
       || !vpToken || body.break_glass || purpose !== HealthcareConsentPurposes.Treatment)) {
       throw new ManagerError('A registered professional presentation for treatment is required for clinical device assignment.', IssueType.Forbidden);
     }
-    const accessProof = await this.resolveAccessProof({
+    let remoteWorkforce: Awaited<ReturnType<ClearingHouseService['verifyRegisteredWorkforce']>> | undefined;
+    if (remoteVerifier && clinicalDevice && professionalDidIdentity && clinicDid) {
+      if (!await this.tenantsCacheManager.isTenantOperational(tenantVaultId)) {
+        throw new ManagerError('The patient index is inactive.', IssueType.Forbidden);
+      }
+      const presentation = vpToken;
+      const clientAssertion = body.client_assertion?.trim();
+      if (!clientId || !clientAssertion || !presentation || actor.sub !== sub
+        || !this.isSupportedClientAssertionType(body.client_assertion_type?.trim() || '')
+        || acrValues.length !== 1 || acrValues[0] !== professionalAssurance) {
+        throw new ManagerError('Remote clinical assignment requires a registered workforce assertion and presentation.', IssueType.Forbidden);
+      }
+      const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
+      if (!patient?.reference.startsWith(`${issuerDid}:individual:multibase:`)
+        || !clinicalDeviceRoleAllowed(professionalDidIdentity.role, patient.kind)) {
+        throw new ManagerError('Clinical device assignment requires an active patient at the issuing index.', IssueType.Forbidden);
+      }
+      try {
+        remoteWorkforce = await remoteVerifier.verifyRegisteredWorkforce({ tenantDid: issuerDid, tenantVaultId, clinicDid,
+          actorDid: actor.sub, clientId, clientAssertion, presentation });
+      } catch {
+        throw new ManagerError('The clinic could not verify the current workforce registration.', IssueType.Forbidden);
+      }
+      if (normalizeConsentActorRole(remoteWorkforce.role, 'professional') !== normalizeConsentActorRole(professionalDidIdentity.role, 'professional')) {
+        throw new ManagerError('The verified workforce role does not match the clinical assignment role.', IssueType.Forbidden);
+      }
+      subject = patient.reference;
+      scope = `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${clinicalDevice.permission}?${new URLSearchParams({ subject })}`;
+    }
+    const accessProof: AccessProofResult = remoteWorkforce ? { mode: 'vp_token', acr: professionalAssurance,
+      amr: ['openid4vp', 'vc'], ledgerVerified: true, vpHash: createHash('sha256').update(vpToken!).digest('hex') }
+      : await this.resolveAccessProof({
       acrValues,
       tenantVaultId,
       actorOrganizationDid: actor.organization,
@@ -618,7 +655,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       : Math.min(now + requestedLifetimeSeconds, Math.floor(consentPeriodEnd / 1000));
     const tokenExpiration = breakGlassAuthorization
       ? Math.min(ordinaryTokenExpiration, Math.floor(Date.parse(breakGlassAuthorization.expiresAt) / 1000))
-      : ordinaryTokenExpiration;
+      : Math.min(ordinaryTokenExpiration, remoteWorkforce?.expiresAt ?? ordinaryTokenExpiration);
     if (tokenExpiration <= now) {
       throw new ManagerError('The matching consent rule expired before the access token could be issued.', IssueType.Forbidden);
     }
@@ -643,7 +680,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       acr: accessProof.acr,
       amr: accessProof.amr,
       vp_token: accessProof.mode === 'vp_token' ? vpToken : undefined,
-      client_id: registeredDeviceProfile?.clientId,
+      client_id: remoteWorkforce ? clientId : registeredDeviceProfile?.clientId,
       vp_hash: accessProof.vpHash,
       consent_ids: consentIdentifiers.length > 0 ? consentIdentifiers : undefined,
       ledger_verified: accessProof.ledgerVerified,

@@ -53,6 +53,7 @@ import { GroupManager } from '../managers/GroupManager';
 import { ConsentManager } from '../managers/ConsentManager';
 import { DiscoveryService } from '../services/DiscoveryService';
 import { ClearingHouseService, signTenantBackendAssertion } from '../services/ClearingHouseService';
+import { configuredWorkforceTrust } from '../services/tenant-clearing-house-trust';
 import { buildLocalClearingHouseVerifier } from './build-clearing-house-verifier';
 import { buildActivationClearingHouse } from './build-activation-clearing-house';
 import { resolveProfessionalHomeVault } from './resolve-professional-home-vault';
@@ -320,6 +321,7 @@ export function buildManagers(options: {
     buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository, options.resolveEmergencyPatient),
     { cryptography: cryptographyService, replayProtectionStore, apiBaseUrl: config.apiBaseUrl, legacyPublicUrls: config.hostLegacyPublicUrls,
       clinicalDeviceVerifier: localClearingHouseVerifier,
+      resolveRemoteWorkforceVerifier: (tenantDid, clinicDid) => configuredWorkforceTrust(tenantDid, clinicDid) ? clearingHouseService : undefined,
       resolveClinicalDevicePatient: options.resolveClinicalDevicePatient,
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );

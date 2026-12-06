@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Use a trusted clinic workforce receipt when issuing a patient-bound clinical assignment grant for a remotely registered professional.
 - Verify a clinic's signed workforce receipt against the requesting patient index and both original proofs.
 - Let a trusted patient index request a signed verification of a clinic's registered client and current workforce credential.
 - Resolve each Gateway origin in the optional federation check from the participant's hosted DID and require the DID's jurisdiction and sector to match the topology.

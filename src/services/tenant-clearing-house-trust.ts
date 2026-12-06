@@ -3,19 +3,27 @@ export type { TenantClearingHouseTrust } from 'antifraud-data-utils-ts/clearing-
 
 /** Deployment-owned trust selection; callers never supply endpoints or keys. */
 export function resolveConfiguredClearingHouseTrust(tenantDid: string): TenantClearingHouseTrust {
-  const entries = JSON.parse(process.env.CLEARING_HOUSE_TENANTS_JSON || '{}');
-  const trust = Object.prototype.hasOwnProperty.call(entries, tenantDid) ? entries[tenantDid] : undefined;
+  const trust = configuredTrust(tenantDid);
   if (!trust) throw new Error('No Clearing House trust configured for this tenant.');
   return trust;
 }
 
+function configuredTrust(tenantDid: string): (TenantClearingHouseTrust & {
+  workforceSources?: Record<string, TenantClearingHouseTrust>;
+}) | undefined {
+  const entries = JSON.parse(process.env.CLEARING_HOUSE_TENANTS_JSON || '{}');
+  return Object.hasOwn(entries, tenantDid) ? entries[tenantDid] : undefined;
+}
+
+export function configuredWorkforceTrust(tenantDid: string, clinicDid: string): TenantClearingHouseTrust | undefined {
+  const sources = configuredTrust(tenantDid)?.workforceSources;
+  return sources && Object.hasOwn(sources, clinicDid) ? sources[clinicDid] : undefined;
+}
+
 export function resolveConfiguredWorkforceTrust(tenantDid: string, clinicDid: string): TenantClearingHouseTrust {
-  const tenant = resolveConfiguredClearingHouseTrust(tenantDid) as TenantClearingHouseTrust & {
-    workforceSources?: Record<string, TenantClearingHouseTrust>;
-  };
-  const sources = tenant.workforceSources;
-  if (!sources || !Object.hasOwn(sources, clinicDid)) throw new Error('No workforce verifier is configured for this clinic.');
-  return sources[clinicDid];
+  const trust = configuredWorkforceTrust(tenantDid, clinicDid);
+  if (!trust) throw new Error('No workforce verifier is configured for this clinic.');
+  return trust;
 }
 
 /** Loopback HTTP is available only to an explicitly opted-in local test. */
