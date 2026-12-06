@@ -117,6 +117,13 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
   async function requireObservationAuthority(request: ReadingRequest, operation: 'read-observations' | 'withdraw-observations') {
     const presenter = await authorize({ ...request, operation });
     if (!presenter) throw new ManagerError('The device observation request is not authorized.', IssueType.Forbidden);
+    const inventory = await listDevices(presenter);
+    const device = inventory.find(choice => choice.reference === request.deviceReference);
+    // Patient grants cannot authorize an organization's clinical telemetry. An
+    // absent registration also cannot establish that the device is personal.
+    if (!device || device.ownerOrganizationDid !== undefined) {
+      throw new ManagerError('The device does not have a current patient-controlled reading authority.', IssueType.Forbidden);
+    }
     const { vaultId, target, actorDid } = presenter;
     const { collection } = await selectVault(vaultId);
     const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });

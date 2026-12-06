@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Deny reads and withdrawals of organization-equipment observations under patient-delegated or controller grants. Reject observation access when the device registration is unavailable.
 - Issue and recheck standalone clinical device assignment SMART scopes for registered, eligible professionals. The association routes accept one patient and one operation and restrict this authority to the professional's organization equipment.
 - Allow a device registration to identify the organization that operates the device independently of the patient's index provider and the service that sends readings. A catalogue lookup scoped to that organization returns only its explicitly registered devices.
 - Check a verified professional's organization before offering, associating or disassociating equipment registered to an organization. Return the equipment's registered organization with authorized device choices.

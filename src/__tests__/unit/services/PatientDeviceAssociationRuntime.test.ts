@@ -33,6 +33,7 @@ it.each([
   const unlinkedAt = example.organizationScopedResources.slotEnd;
   let now: string = measuredAt;
   let registered = true;
+  let ownerOrganizationDid: string | undefined;
   let otherRegistered = false;
   const patientReference = `Patient/${example.resourceUuid}`;
   const { subjectDid: _subjectDid, ...provider } = presenter;
@@ -78,7 +79,7 @@ it.each([
       verifyProfessional: async () => target,
     },
     listDevices: async () => [
-      ...(registered ? [{ reference }] : []),
+      ...(registered ? [{ reference, ...(ownerOrganizationDid && { ownerOrganizationDid }) }] : []),
       ...(otherRegistered ? [{ reference: otherDevice }] : []),
     ],
     ...(configureSender && { isObservationSender: (input: { issuer: string; reference: string; senderDid: string }) =>
@@ -128,6 +129,13 @@ it.each([
     meta: { versionId: '0', claims: observation.primary.claims } }]);
   expect(page.next).toBeUndefined();
   await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).resolves.toEqual(page);
+  ownerOrganizationDid = `${example.didWeb}:clinical-organization`;
+  await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).rejects.toMatchObject({ status: '403' });
+  await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings' })).rejects.toMatchObject({ status: '403' });
+  registered = false;
+  await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).rejects.toMatchObject({ status: '403' });
+  registered = true;
+  ownerOrganizationDid = undefined;
   await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings', after: stored[0].id }))
     .resolves.toEqual({ observations: [], next: undefined });
   await expect(start().recordDeviceReading(source, { ...reading, measuredAt: unlinkedAt })).rejects.toThrow(/no active patient association/i);

@@ -164,10 +164,12 @@ journey with ledger readback.
 
 ### Patient device assignments
 
+Key rules for [access requests and break-glass](docs/PATIENT_DEVICE_INTEGRATION.md#access-requests-and-emergency-access), [monitoring notices and access to readings](docs/PATIENT_DEVICE_INTEGRATION.md#monitoring-notices-and-access-to-readings), and [ledger and clinical traceability](docs/PATIENT_DEVICE_INTEGRATION.md#ledger-and-clinical-traceability) are in the device integration guide. It also identifies which workflows still need implementation or acceptance.
+
 The patient's provider stores the assignment history for human and veterinary
-care. A registered controller or a professional with current patient consent
-can list, associate or disassociate a device. The professional's Medical
-Devices scope must include the action and the exact patient. A device can
+care. Existing patient-delegated operations require the exact patient and
+action. The Gateway also supports a standalone clinical permission for an
+eligible professional to manage their organization's equipment. A device can
 have one active patient assignment within its provider. Disassociation
 closes the assignment and preserves its history.
 
@@ -192,8 +194,9 @@ patient index. The provider serves the measurements through its own API.
 
 When the Gateway imports a reading, it resolves the device assignment at
 capture time and records the encrypted Observation in that patient's own
-index section. Authorized presenters read it from the same patient index.
-Routine device readings stay off-chain.
+index section. Patient-controlled grants can read registered personal devices.
+Organization monitoring requires separate authority from the equipment's
+organization. Routine device readings stay off-chain.
 
 To withdraw an incorrectly assigned reading from device history, use the
 current revision returned by `Observation/_patient-device`. The withdrawal
