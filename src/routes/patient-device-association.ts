@@ -15,9 +15,11 @@ type Commands = ReturnType<typeof createPatientDeviceAssociationCommands>;
 type Action = Exclude<keyof Commands, 'listAvailable'>;
 type ReadObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['listDeviceObservations'];
 type ListObservationSources = ReturnType<typeof createPatientDeviceAssociationRuntime>['listObservationSources'];
+type ListMonitoringNotices = ReturnType<typeof createPatientDeviceAssociationRuntime>['listMonitoringNotices'];
 type WithdrawObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['withdrawDeviceObservations'];
 type WithdrawalCommand = Parameters<WithdrawObservations>[1] & { subjectDid: string; deviceReference: string };
 const observationPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Observation}/_patient-device`;
+const monitoringPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Communication}/_patient-device-monitoring`;
 
 const subjectPattern = /^did:web:[^\s/?#]{1,1015}$/u;
 const writeKeys = ['subjectDid', 'associationId', 'deviceReference'];
@@ -73,6 +75,7 @@ export function createPatientDeviceAssociationRouter(
   readObservations?: ReadObservations,
   withdrawObservations?: WithdrawObservations,
   listObservationSources?: ListObservationSources,
+  listMonitoringNotices?: ListMonitoringNotices,
 ): Router {
   const router = Router();
 
@@ -268,6 +271,55 @@ export function createPatientDeviceAssociationRouter(
    *       '415': { description: Content type unsupported }
    *       '503': { description: Observation service unavailable }
    */
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_patient-device-monitoring:
+   *   get:
+   *     summary: Read clinical monitoring Communications as the patient controller
+   *     description: Returns the start and end events for clinic-owned external equipment. The patient controller presents a subject-bound medical-device read grant.
+   *     parameters:
+   *       - { name: tenantId, in: path, required: true, schema: { type: string } }
+   *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
+   *       - { name: sector, in: path, required: true, schema: { type: string } }
+   *       - name: subjectDid
+   *         in: query
+   *         required: true
+   *         schema: { type: string }
+   *         examples:
+   *           patient: { $ref: '#/components/examples/PatientDeviceMonitoringSubject' }
+   *       - { name: after, in: query, schema: { type: string }, description: Opaque cursor from the next link }
+   *     responses:
+   *       '200': { description: Claims-first Communication searchset }
+   *       '400': { description: Invalid query }
+   *       '401': { description: Authentication required }
+   *       '403': { description: Controller authority or subject denied }
+   *       '503': { description: Notice storage unavailable }
+   */
+  if (listMonitoringNotices) router.get(monitoringPath, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const bearer = /^Bearer (\S+)$/iu.exec(req.get('authorization') ?? '')?.[1];
+    if (!bearer) return error(res, 401, IssueType.Security, 'Authentication is required.');
+    const { subjectDid, after } = req.query;
+    if (typeof subjectDid !== 'string' || !subjectPattern.test(subjectDid)
+      || (after !== undefined && (typeof after !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(after)))
+      || Object.keys(req.query).length !== (after === undefined ? 1 : 2)) {
+      return error(res, 400, IssueType.Invalid, 'Invalid monitoring Communication query.');
+    }
+    const { tenantId, sector, jurisdiction } = req.params;
+    try {
+      const { notices, next } = await listMonitoringNotices({ tenantId, sector, jurisdiction, subjectDid, bearer, after });
+      const route = monitoringPath.replace(':tenantId', encodeURIComponent(tenantId))
+        .replace(':jurisdiction', encodeURIComponent(jurisdiction)).replace(':sector', encodeURIComponent(sector));
+      const link = next && [{ relation: 'next', url: `${route}?${new URLSearchParams({ subjectDid, after: next })}` }];
+      return res.json({ resourceType: ResourceTypesFhirR4.Bundle, type: 'searchset',
+        entry: notices.map(resource => ({ resource })), ...(link && { link }) });
+    } catch (reason) {
+      if (reason instanceof ManagerError && Number(reason.status) === 403) {
+        return error(res, 403, reason.code, 'The monitoring Communication request was denied.');
+      }
+      return error(res, 503, IssueType.Exception, 'The monitoring Communication service is unavailable.');
+    }
+  });
   if (readObservations) router.get(observationPath, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const bearer = /^Bearer (\S+)$/iu.exec(req.get('authorization') ?? '')?.[1];

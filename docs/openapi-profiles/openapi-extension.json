@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-06T11:26:20.769Z",
+    "x-profile-generated-at": "2026-12-06T11:42:55.602Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2381,6 +2381,9 @@
       "PatientDeviceObservationSubject": {
         "value": "did:web:example.invalid:example-tenant:human-index"
       },
+      "PatientDeviceMonitoringSubject": {
+        "value": "did:web:example.invalid:example-tenant:human-index"
+      },
       "PatientDeviceObservationDevice": {
         "value": "urn:uuid:00000000-0000-4000-8000-000000000014"
       },
@@ -3792,6 +3795,77 @@
           },
           "503": {
             "description": "Observation service unavailable"
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_patient-device-monitoring": {
+      "get": {
+        "summary": "Read clinical monitoring Communications as the patient controller",
+        "description": "Returns the start and end events for clinic-owned external equipment. The patient controller presents a subject-bound medical-device read grant.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subjectDid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "examples": {
+              "patient": {
+                "$ref": "#/components/examples/PatientDeviceMonitoringSubject"
+              }
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from the next link"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Claims-first Communication searchset"
+          },
+          "400": {
+            "description": "Invalid query"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Controller authority or subject denied"
+          },
+          "503": {
+            "description": "Notice storage unavailable"
           }
         },
         "x-profile": "extension"

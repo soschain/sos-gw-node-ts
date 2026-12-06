@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Commit protected clinic monitoring start and end Communications with the device assignment and expose them to the authorized patient controller.
+
 - Bind the responder’s clinic to federated Break Glass verification from a manufacturer and require active clinic workforce and incident consent at the patient index.
 
 - Verify remote clinic workforce at the patient index when issuing a patient-wide Break Glass grant and when the responder lists or reads monitoring.

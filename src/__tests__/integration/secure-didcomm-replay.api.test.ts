@@ -4,6 +4,7 @@
 // Clinic access: verify that an authorized member of the equipment owner can read the signed measurement with a clinical grant without patient consent, then close the assignment. The same grant cannot withdraw it and a different clinic cannot read it.
 // Retained history: after closure discover the device from signed measurements under current clinic authority or audited patient-specific Break Glass. A different clinic, a revoked presenter and an expired emergency grant cannot discover it. Emergency discovery follows retained observations even after equipment leaves the catalogue.
 // URL delivery: persist a signed manufacturer's collection link as a patient-scoped DocumentReference. Keep it as a locator and require the manufacturer to authorize any later read.
+// Monitoring notices: the patient controller can read the two clinic monitoring events after assignment and closure. Retries keep one Communication per transition. Routine professionals and other patients cannot read these notices.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
@@ -195,13 +196,15 @@ it.each([
   const server = express();
   server.use(express.urlencoded({ extended: true }));
   server.use(express.json());
-  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations, runtime.listObservationSources));
+  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations,
+    runtime.listObservationSources, runtime.listMonitoringNotices));
   server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
     e.httpsBaseUrl, auth as any, new ReplayProtectionStoreMem()));
   const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
   const endpoint = `${base}/Communication/_batch`;
   const associationEndpoint = `${base}/DeviceUseStatement/_association`;
   const observationEndpoint = `${base}/Observation/_patient-device`;
+  const monitoringEndpoint = `${base}/Communication/_patient-device-monitoring`;
   const observation = projectVitalSignObservationR4(buildVitalSignObservation({
     entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
     subjectReference: patientReference, deviceReference, value: 38,
@@ -299,6 +302,9 @@ it.each([
     const correctedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
       .query(observationQuery).expect(200);
     expect(correctedHistory.body.entry).toEqual([]);
+    const monitoring = (grant: string, patient = subjectDid) => request(server).get(monitoringEndpoint)
+      .set('Authorization', `Bearer ${grant}`).query({ subjectDid: patient });
+    expect((await monitoring(controllerGrant).expect(200)).body.entry).toEqual([]);
 
     equipmentOwner = clinicalOrganization;
     const clinicalAuthority = {
@@ -313,6 +319,22 @@ it.each([
     const clinicalAssignment = { ...association, associationId: e.organizationScopedResources.serviceUuid };
     await request(server).put(associationEndpoint).set('Authorization', `Bearer ${professionalGrant}`)
       .send(clinicalAssignment).expect(200);
+    await request(server).put(associationEndpoint).set('Authorization', `Bearer ${professionalGrant}`)
+      .send(clinicalAssignment).expect(200);
+    const started = (await monitoring(controllerGrant).expect(200)).body.entry;
+    expect(started).toEqual([{ resource: {
+      resourceType: ResourceTypesFhirR4.Communication, id: expect.any(String),
+      meta: { claims: {
+        [CommunicationClaim.Identifier]: expect.any(String), [CommunicationClaim.Status]: 'completed',
+        [CommunicationClaim.Subject]: subjectDid, [CommunicationClaim.Sender]: clinicalOrganization,
+        [CommunicationClaim.Topic]: HealthcareCoreSections.MedicalDevices.attributeValue,
+        [CommunicationClaim.Sent]: clock.toISOString(),
+        [CommunicationClaim.About]: `DeviceUseStatement/${clinicalAssignment.associationId},${deviceReference}`,
+        [CommunicationClaim.ContentString]: 'Clinical monitoring started.',
+      } },
+    } }]);
+    await monitoring(clinicalReadGrant).expect(403);
+    await monitoring(controllerGrant, `${subjectDid}-different`).expect(403);
     await deliver({ ...collection, entry: [{ resource: {
       ...observation, id: e.organizationScopedResources.scheduleUuid, effectiveDateTime: clock.toISOString(),
     } }] }, '200');
@@ -339,6 +361,16 @@ it.each([
     clock = new Date(clock.getTime() + 1_000);
     await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${clinicalRemovalGrant}`)
       .send(clinicalAssignment).expect(200);
+    await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${clinicalRemovalGrant}`)
+      .send(clinicalAssignment).expect(200);
+    const events = (await monitoring(controllerGrant).expect(200)).body.entry;
+    expect(events).toHaveLength(2);
+    expect(events).toContainEqual(started[0]);
+    expect(events).toContainEqual({ resource: {
+      ...started[0].resource, id: expect.not.stringMatching(started[0].resource.id),
+      meta: { claims: { ...started[0].resource.meta.claims, [CommunicationClaim.Identifier]: expect.any(String),
+        [CommunicationClaim.Sent]: clock.toISOString(), [CommunicationClaim.ContentString]: 'Clinical monitoring ended.' } },
+    } });
     expect((await clinicHistory().expect(200)).body.entry).toEqual(clinicReading);
     equipmentOwner = emergencyOrganization;
     const listSources = (grant: string, patient = subjectDid) =>

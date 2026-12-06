@@ -46,15 +46,16 @@ type ImportedReading = VitalSignDeviceReading & Readonly<{ status?: VitalSignObs
 /** Both presenters use one directory in the verified patient's provider vault. */
 export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveCollection, resolvePatientReference, authorization, listDevices,
   localEquipmentAssignments, remoteEquipmentAssignments, isObservationSender, clock }: Options) {
-  const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory }>();
+  const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory;
+    store: ReturnType<typeof createPatientDeviceAssociationVault> }>();
 
   async function selectVault(vaultId: string) {
     const collection = await resolveCollection(vaultId);
     if (!collection) throw new ManagerError('The patient provider vault is unavailable.', IssueType.NoStore);
     const cached = directories.get(vaultId);
     if (cached?.collection === collection) return cached;
-    const directory = new PatientDeviceAssociationDirectory(createPatientDeviceAssociationVault(recordsIn(collection), { kms, vaultId }), clock);
-    const vault = { collection, directory };
+    const store = createPatientDeviceAssociationVault(recordsIn(collection), { kms, vaultId });
+    const vault = { collection, store, directory: new PatientDeviceAssociationDirectory(store, clock) };
     directories.set(vaultId, vault);
     return vault;
   }
@@ -196,6 +197,12 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       const { vaultId, subject, records, emergencyRead, ownerOrganizationDid } = await requireObservationAuthority(request, 'read-observations');
       const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
       return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after, { emergencyRead, ownerOrganizationDid });
+    },
+    async listMonitoringNotices({ after, ...request }: SourceQuery) {
+      const presenter = await authorize({ ...request, operation: 'list-monitoring-notices' });
+      if (!presenter) throw new ManagerError('Controller authority is required for monitoring notices.', IssueType.Forbidden);
+      const { store } = await selectVault(presenter.vaultId);
+      return store.findMonitoringNotices(presenter.target.reference, after);
     },
     async listObservationSources({ after, ...request }: SourceQuery) {
       const presenter = await authorize({ ...request, operation: 'list-observation-sources' });

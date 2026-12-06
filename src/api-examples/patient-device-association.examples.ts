@@ -15,6 +15,10 @@ export const PATIENT_DEVICE_OBSERVATION_WITHDRAWAL_EXAMPLE = Object.freeze({
   observations: [{ id: REPOSITORY_SAFE_EXAMPLES.resourceUuid, revision: 0 }],
 });
 
+export const PATIENT_DEVICE_MONITORING_QUERY_EXAMPLE = Object.freeze({
+  subjectDid: PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.subjectDid,
+});
+
 export const EQUIPMENT_RESERVATION_REQUEST_EXAMPLE = Object.freeze({
   nonce: REPOSITORY_SAFE_EXAMPLES.organizationScopedResources.serviceUuid,
   tenant_did: REPOSITORY_SAFE_EXAMPLES.subjectCardProviders.humanIndexDid,

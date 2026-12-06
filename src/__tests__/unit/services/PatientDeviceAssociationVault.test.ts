@@ -1,6 +1,7 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // One provider vault serializes competing assignments and keeps signed-in screens from needing their own association state.
 // Emergency discovery traverses a patient's protected captures and pages distinct devices by UUID across equipment owners.
+// A failed notice write leaves the association unchanged, and retry commits one protected notice for that transition.
 import { createHmac } from 'node:crypto';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -99,6 +100,33 @@ it('commits one protected association across concurrent writers and reads the wi
   await expect(personal.listActive(link!.target)).resolves.toEqual([]);
   expect(row.content).toBeUndefined();
   expect(JSON.stringify(row)).not.toContain(link?.target.reference);
+});
+
+it('does not publish an assignment when its monitoring Communication cannot be built', async () => {
+  const { vault, options } = protectedMemory();
+  const records = createPatientDeviceAssociationMemoryRecords(vault, example.tenantId);
+  let rejectNotice = true;
+  const open = () => associationVault.createPatientDeviceAssociationVault(records, {
+    ...options,
+    kms: {
+      ...options.kms,
+      async protectConfidentialData(record, vaultId) {
+        if (rejectNotice && record.contentType === ResourceTypesFhirR4.Communication) throw new Error('Notice protection unavailable');
+        return options.kms.protectConfidentialData(record, vaultId);
+      },
+    },
+  });
+  const directory = new PatientDeviceAssociationDirectory(open(), () => new Date(example.organizationScopedResources.slotStart));
+  const target = { kind: 'person', reference: example.subjectCardProviders.humanIndexDid } as const;
+  const intent = { id: example.resourceUuid, deviceReference: `urn:uuid:${example.wearableUuid}`, target, ownerOrganizationDid: example.didWeb };
+  await expect(directory.associate(intent)).rejects.toThrow('Notice protection unavailable');
+  await expect(directory.listActive(target)).resolves.toEqual([]);
+  await expect(open().findMonitoringNotices(target.reference)).resolves.toMatchObject({ notices: [] });
+  rejectNotice = false;
+  const active = await directory.associate(intent);
+  await expect(directory.associate(intent)).resolves.toEqual(active);
+  await expect(directory.listActive(target)).resolves.toEqual([active]);
+  expect((await open().findMonitoringNotices(target.reference)).notices).toHaveLength(1);
 });
 
 it('stores equipment reservations in the owner vault with no cleartext index, device, or assignment identifiers', async () => {
