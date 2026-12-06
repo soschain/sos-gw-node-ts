@@ -1,5 +1,6 @@
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import type { PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
+import type { EquipmentReservationOperation } from '../managers/EquipmentReservationManager';
 
 type PatientKind = PatientDeviceAssociation['target']['kind'];
 type PatientProvider = Readonly<{ issuer: string; target: { kind: PatientKind }; ownerOrganizationDid?: string }>;
@@ -33,7 +34,8 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   const observationSenders = new Map<string, string>();
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
-    const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid, additionalIndexProviderDids } = item as Record<string, unknown>;
+    const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid, additionalIndexProviderDids,
+      retired } = item as Record<string, unknown>;
     if (typeof issuer !== 'string' || !didWeb.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
       || !patientKinds.every(validKind) || references.has(reference)) {
@@ -47,6 +49,7 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       && (typeof ownerOrganizationDid !== 'string' || !didWeb.test(ownerOrganizationDid))) {
       throw new Error(`${key} requires ownerOrganizationDid to be a did:web.`);
     }
+    if (retired !== undefined && typeof retired !== 'boolean') throw new Error(`${key} requires retired to be a boolean.`);
     const indexDids = [issuer];
     if (additionalIndexProviderDids !== undefined) {
       if (!ownerOrganizationDid) throw new Error(`${key} requires ownerOrganizationDid for equipment shared across indexes.`);
@@ -67,7 +70,8 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     references.add(reference);
     const registration: DeviceRegistration = {
       device: { reference, ...(typeof name === 'string' && { name: name.trim() }), ...(typeof type === 'string' && { type }),
-        ...(ownerOrganizationDid && { ownerOrganizationDid }), ...(indexDids.length > 1 && { ownerReservationRequired: true }) },
+        ...(ownerOrganizationDid && { ownerOrganizationDid }), ...(indexDids.length > 1 && { ownerReservationRequired: true }),
+        ...(retired === true && { retired: true }) },
       patientKinds: new Set(patientKinds),
       ownerOrganizationDid,
     };
@@ -78,8 +82,9 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     }
   }
   return {
-    allowsEquipmentReservation(ownerDid: string, indexDid: string, reference: string) {
-      return devicesByProvider.get(indexDid)?.some(entry => entry.device.reference === reference && entry.ownerOrganizationDid === ownerDid) ?? false;
+    allowsEquipmentReservation(ownerDid: string, indexDid: string, reference: string, operation: EquipmentReservationOperation) {
+      return devicesByProvider.get(indexDid)?.some(entry => entry.device.reference === reference && entry.ownerOrganizationDid === ownerDid
+        && (operation !== 'reserve' || !entry.device.retired)) ?? false;
     },
     async listDevices({ issuer, target, ownerOrganizationDid }: PatientProvider): Promise<readonly PatientDeviceChoice[]> {
       return (devicesByProvider.get(issuer) ?? [])

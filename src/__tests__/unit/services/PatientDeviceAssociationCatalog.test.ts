@@ -41,6 +41,7 @@ it('leaves the feature disabled without a catalogue and rejects invalid or dupli
     JSON.stringify([{ ...entry, type: 'uncoded' }]),
     JSON.stringify([{ ...entry, observationSenderDid: 'invalid' }]),
     JSON.stringify([{ ...entry, ownerOrganizationDid: 'invalid' }]),
+    JSON.stringify([{ ...entry, retired: 'true' }]),
     JSON.stringify([entry, { ...entry, issuer: otherProvider }]),
   ]) {
     expect(() => configurePatientDeviceAssociationCatalog(input)).toThrow(/PATIENT_DEVICE_CATALOG_JSON/u);
@@ -80,8 +81,8 @@ it('offers one clinic device across explicitly listed indexes with an owner rese
   expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid })).toBe(true);
   expect(catalogue.isObservationSender({ issuer: ownerOrganizationDid, reference, senderDid })).toBe(false);
   expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid: ownerOrganizationDid })).toBe(false);
-  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, human.issuer, reference)).toBe(true);
-  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, veterinary.issuer, reference)).toBe(true);
-  expect(catalogue.allowsEquipmentReservation(senderDid, veterinary.issuer, reference)).toBe(false);
-  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, senderDid, reference)).toBe(false);
+  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, human.issuer, reference, 'reserve')).toBe(true);
+  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, veterinary.issuer, reference, 'reserve')).toBe(true);
+  expect(catalogue.allowsEquipmentReservation(senderDid, veterinary.issuer, reference, 'reserve')).toBe(false);
+  expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, senderDid, reference, 'reserve')).toBe(false);
 });

@@ -872,7 +872,7 @@ export function createApiRouter(
    *   post:
    *     tags: [DeviceUseStatement]
    *     summary: Coordinate one physical unit on its owner's Gateway
-   *     description: Signed backend operation for an authorized patient index. The owner's reservation store receives an equipment reference and an association ID. Patient identifiers and observations stay at the requesting index.
+   *     description: Signed backend operation for an authorized patient index. The owner's reservation store receives an equipment reference and an association ID. Patient identifiers and observations stay at the requesting index. A retired unit accepts status and release requests from its authorized indexes.
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'

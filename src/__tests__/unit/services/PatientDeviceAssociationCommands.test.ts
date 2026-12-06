@@ -80,6 +80,7 @@ it('keeps a shared clinic device reserved across interrupted commands on indepen
   });
   let loseReserveResponse = true;
   let unavailableOnRelease = true;
+  let retired = false;
   const options: Parameters<typeof createPatientDeviceAssociationCommands>[0] = {
     async authorize(request) {
       const indexDid = request.subjectDid;
@@ -89,7 +90,8 @@ it('keeps a shared clinic device reserved across interrupted commands on indepen
         actorDid: clinic, clientId: example.resourceUuid, organizationEquipmentOnly: true, professionalOrganizationDid: clinic };
     },
     async selectDirectory(id) { return indexes.get(id)!; },
-    async listDevices() { return [{ reference: deviceReference, ownerOrganizationDid: clinic, ownerReservationRequired: true }]; },
+    async listDevices() { return [{ reference: deviceReference, ownerOrganizationDid: clinic, ownerReservationRequired: true,
+      ...(retired && { retired: true }) }]; },
     async resolveEquipmentReservations(owner) {
       expect(owner).toBe(clinic);
       return {
@@ -117,11 +119,15 @@ it('keeps a shared clinic device reserved across interrupted commands on indepen
   await expect(open().listAvailable(animal)).resolves.toEqual([]);
   await expect(open().associate(animal, next)).rejects.toMatchObject({ code: 'conflict' });
   const link = await open().associate(professional, command);
+  retired = true;
   await expect(open().list(professional)).resolves.toEqual([link]);
   await expect(open().disassociate(professional, command)).rejects.toThrow('Owner unavailable');
   await expect(open().list(professional)).resolves.toEqual([]);
   await expect(open().listAvailable(animal)).resolves.toEqual([]);
   await open().disassociate(professional, command);
+  await expect(open().listAvailable(animal)).resolves.toEqual([]);
+  await expect(open().associate(animal, next)).rejects.toMatchObject({ code: 'forbidden' });
+  retired = false;
   const animalLink = await open().associate(animal, next);
   await open().disassociate(professional, command);
   await expect(open().list(animal)).resolves.toEqual([animalLink]);

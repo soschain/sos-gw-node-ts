@@ -4,11 +4,13 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { isPatientDeviceAssociationId, isPatientDeviceReference, type EquipmentAssignmentDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import type { TenantBackendRequest, TenantPresentationVerificationManager } from './TenantPresentationVerificationManager';
 
+export type EquipmentReservationOperation = 'status' | 'reserve' | 'release';
+
 /** Coordinate organization equipment on its owner's Gateway without storing patient identifiers. */
 export class EquipmentReservationManager {
   constructor(private readonly options: Readonly<{
     authenticate: TenantPresentationVerificationManager['authenticateBackendRequest'];
-    allowsReservation(ownerDid: string, indexDid: string, reference: string): boolean;
+    allowsReservation(ownerDid: string, indexDid: string, reference: string, operation: EquipmentReservationOperation): boolean;
     resolveDirectory(ownerDid: string): Promise<Pick<EquipmentAssignmentDirectory, 'isReserved' | 'reserve' | 'release'> | undefined>;
     signResult(vaultId: string, payload: Record<string, unknown>): Promise<string>;
   }>) {}
@@ -21,7 +23,7 @@ export class EquipmentReservationManager {
       || (operation === 'status' ? Object.hasOwn(input.body, 'associationId') : !isPatientDeviceAssociationId(associationId))) {
       throw new ManagerError('Invalid equipment reservation request.', IssueType.Invalid);
     }
-    if (!this.options.allowsReservation(recipient, requester, deviceReference)) {
+    if (!this.options.allowsReservation(recipient, requester, deviceReference, operation)) {
       throw new ManagerError('The patient index is not authorized for this equipment.', IssueType.Forbidden);
     }
     const directory = await this.options.resolveDirectory(recipient);

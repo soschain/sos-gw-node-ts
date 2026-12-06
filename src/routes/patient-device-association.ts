@@ -139,7 +139,7 @@ export function createPatientDeviceAssociationRouter(
    *       - { name: subjectDid, in: query, required: true, schema: { type: string } }
    *       - name: available
    *         in: query
-   *         description: Request unassigned devices for this patient. Personal presenters can select personal devices. Organization equipment is offered to eligible Professional presenters from its registered organization.
+   *         description: Request unassigned, non-retired devices for this patient. Personal presenters can select personal devices. Organization equipment is offered to eligible Professional presenters from its registered organization.
    *         schema: { type: string, enum: ['true'] }
    *     responses:
    *       '200': { description: Claims-first DeviceUseStatement collection or Device collection when available is true }
@@ -162,7 +162,7 @@ export function createPatientDeviceAssociationRouter(
    *       '503': { description: Association service unavailable }
    *   delete:
    *     summary: End this patient device association and preserve its history
-   *     description: Only a Professional presenter from the organization's current registration and saved assignment can end an organization equipment assignment.
+   *     description: Only a Professional presenter from the organization's current registration and saved assignment can end an organization equipment assignment. An active assignment remains closable when the device is marked retired.
    *     requestBody:
    *       $ref: '#/components/requestBodies/PatientDeviceAssociationCommand'
    *     responses:

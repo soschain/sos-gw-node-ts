@@ -1,5 +1,6 @@
 // Flow contract: an EHR registered with one custodian authenticates its verification request, receives only a signed RFC 9701 result, and never submits this OAuth exchange through the generic DIDComm job route.
 // Over four local HTTP origins, the manufacturer routes two indexes' SMART grants to the issuing index. A remote emergency read also requires the clinic's current workforce receipt.
+// The equipment owner refuses new reservations for a retired unit and accepts a signed release only for the index holding the reservation.
 
 import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,6 +13,7 @@ import { FederatedSmartVerificationManager } from '../../../managers/FederatedSm
 import { OpenIdAuthManager } from '../../../managers/OpenIdAuthManager';
 import { TenantPresentationVerificationManager } from '../../../managers/TenantPresentationVerificationManager';
 import { EquipmentReservationManager } from '../../../managers/EquipmentReservationManager';
+import { configurePatientDeviceAssociationCatalog } from '../../../bootstrap/patient-device-association-catalog';
 import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type EquipmentAssignmentRecord,
   type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { ClearingHouseService } from '../../../services/ClearingHouseService';
@@ -267,10 +269,14 @@ describe('federated SMART token verification API', () => {
       signResult,
     });
     let records: readonly EquipmentAssignmentRecord[] = [];
+    const catalog = (retired: boolean) => configurePatientDeviceAssociationCatalog(JSON.stringify([{
+      issuer: human, additionalIndexProviderDids: [animal], reference: reservation.deviceReference,
+      patientKinds: ['person', 'animal'], ownerOrganizationDid: owner, retired,
+    }]))!;
+    let inventory = catalog(false);
     const equipment = new EquipmentReservationManager({
       authenticate: input => verifier.authenticateBackendRequest(input), signResult,
-      allowsReservation: (recipient, requester, reference) => recipient === owner && (requester === human || requester === animal)
-        && reference === reservation.deviceReference,
+      allowsReservation: (...input) => inventory.allowsEquipmentReservation(...input),
       resolveDirectory: async () => new EquipmentAssignmentDirectory({ read: async () => records,
         transact: async (_reference, update) => { records = update(records); } }),
     });
@@ -340,7 +346,7 @@ describe('federated SMART token verification API', () => {
           actorDid: `${owner}:employee:${example.resourceUuid}`, clientId: example.wearableUuid, professionalOrganizationDid: owner,
           organizationEquipmentOnly: true, remoteWorkforce: true }),
         selectDirectory: async () => patientDirectory,
-        listDevices: async () => [{ reference: reservation.deviceReference, ownerOrganizationDid: owner }],
+        listDevices: async () => inventory.listDevices({ issuer: did, target }),
         resolveEquipmentReservations: async () => authority,
       });
       const patientRequest = { tenantId: example.tenantId, sector: 'health-care', jurisdiction: 'ES', bearer: 'test-grant', subjectDid: target.reference };
@@ -350,9 +356,17 @@ describe('federated SMART token verification API', () => {
       await expect(authority.isReserved(intent.deviceReference)).resolves.toBe(true);
       await expect(commands.associate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
       expect(links).toHaveLength(1);
+      inventory = catalog(true);
+      await expect(commands.list(patientRequest)).resolves.toHaveLength(1);
+      await expect(commands.listAvailable(patientRequest)).resolves.toEqual([]);
+      expect((await call(other.did, 'release', intent.id)).status).toBe(403);
       dropReply = 'release';
       await expect(commands.disassociate(patientRequest, intent)).rejects.toThrow(/receipt/u);
       expect(links[0].effectiveUntil).toBeDefined();
+      expect((await call(other.did, 'reserve', example.wearableUuid)).status).toBe(403);
+      await expect(commands.disassociate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
+      await expect(authority.isReserved(intent.deviceReference)).resolves.toBe(false);
+      inventory = catalog(false);
       expect((await call(other.did, 'reserve', example.wearableUuid)).status).toBe(200);
       await expect(commands.disassociate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
       expect(records.at(-1)).toEqual({ indexDid: other.did, associationId: example.wearableUuid });

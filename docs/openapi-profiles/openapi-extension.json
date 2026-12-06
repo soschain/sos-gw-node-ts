@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-06T11:42:55.602Z",
+    "x-profile-generated-at": "2026-12-06T12:29:44.495Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -3487,7 +3487,7 @@
           {
             "name": "available",
             "in": "query",
-            "description": "Request unassigned devices for this patient. Personal presenters can select personal devices. Organization equipment is offered to eligible Professional presenters from its registered organization.",
+            "description": "Request unassigned, non-retired devices for this patient. Personal presenters can select personal devices. Organization equipment is offered to eligible Professional presenters from its registered organization.",
             "schema": {
               "type": "string",
               "enum": [
@@ -3548,7 +3548,7 @@
       },
       "delete": {
         "summary": "End this patient device association and preserve its history",
-        "description": "Only a Professional presenter from the organization's current registration and saved assignment can end an organization equipment assignment.",
+        "description": "Only a Professional presenter from the organization's current registration and saved assignment can end an organization equipment assignment. An active assignment remains closable when the device is marked retired.",
         "requestBody": {
           "$ref": "#/components/requestBodies/PatientDeviceAssociationCommand"
         },
@@ -5584,7 +5584,7 @@
           "DeviceUseStatement"
         ],
         "summary": "Coordinate one physical unit on its owner's Gateway",
-        "description": "Signed backend operation for an authorized patient index. The owner's reservation store receives an equipment reference and an association ID. Patient identifiers and observations stay at the requesting index.",
+        "description": "Signed backend operation for an authorized patient index. The owner's reservation store receives an equipment reference and an association ID. Patient identifiers and observations stay at the requesting index. A retired unit accepts status and release requests from its authorized indexes.",
         "parameters": [
           {
             "$ref": "#/components/parameters/TenantId"
