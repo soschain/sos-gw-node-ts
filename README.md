@@ -198,9 +198,10 @@ patient index. The provider serves the measurements through its own API.
 When the Gateway imports a reading, it resolves the device assignment at
 capture time and records the encrypted Observation in that patient's own
 index section. Patient-controlled grants can read registered personal devices.
-Routine access to organization monitoring requires the equipment owner's
-authority. A valid break-glass grant can give a responder temporary access to
-the patient's monitoring history. Routine device readings stay off-chain.
+The equipment owner authorizes routine access to its measurements. A valid
+Break Glass grant authorizes temporary read access to the patient's monitoring
+history, including readings from equipment owned by another organization.
+Routine device readings stay off-chain.
 
 To withdraw an incorrectly assigned reading from device history, use the
 current revision returned by `Observation/_patient-device`. The withdrawal
