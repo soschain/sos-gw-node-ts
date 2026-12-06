@@ -80,6 +80,8 @@ describe('FederatedSmartVerificationManager', () => {
     } as unknown as jest.Mocked<IKmsService>;
     const tenantsManager = {
       tenantExists: jest.fn().mockResolvedValue(true),
+      isTenantOperational: jest.fn().mockResolvedValue(true),
+      getTenantJurisdiction: jest.fn().mockResolvedValue('ES'),
       getDidDocument: jest.fn().mockResolvedValue({ id: CUSTODIAN_TENANT_DID }),
     } as unknown as jest.Mocked<ITenantsManager>;
     const vaultRepository = {
@@ -124,6 +126,11 @@ describe('FederatedSmartVerificationManager', () => {
       clientAssertion: clientAssertionFixture.compactToken,
       requestUrl: verifyAudience,
     };
+    await expect(manager.verify({ ...input, jurisdiction: 'CA' })).rejects.toThrow(/jurisdiction/i);
+    tenantsManager.isTenantOperational.mockResolvedValueOnce(false);
+    await expect(manager.verify(input)).rejects.toThrow(/inactive|operational/i);
+    expect(vaultRepository.get).not.toHaveBeenCalled();
+    expect(clearingHouseService.verifyVpToken).not.toHaveBeenCalled();
     const result = await manager.verify(input);
 
     expect(result.active).toBe(true);

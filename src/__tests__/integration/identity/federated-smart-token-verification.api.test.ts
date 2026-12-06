@@ -4,8 +4,27 @@ import express from 'express';
 import { createApiRouter } from '../../../routes/api';
 import { invokeExpress } from '../helpers/invokeExpress';
 import type { FederatedSmartVerificationManager } from '../../../managers/FederatedSmartVerificationManager';
+import type { TenantPresentationVerificationManager } from '../../../managers/TenantPresentationVerificationManager';
 
 describe('federated SMART token verification API', () => {
+  it('passes the routed jurisdiction and signed request to the tenant presentation verifier', async () => {
+    const verify = jest.fn().mockResolvedValue('header.payload.signature');
+    const verifier = { verify } as unknown as TenantPresentationVerificationManager;
+    const queue = { addJob: jest.fn() } as any;
+    const app = express();
+    app.use(express.json());
+    app.use(createApiRouter(queue, {} as any, {} as any, {} as any, {} as any, {} as any, 'https://custodian.example',
+      undefined, undefined, undefined, undefined, false, undefined, verifier));
+    const url = '/hospital/cds-CA-BC/v1/health-care/identity/openid/presentation/_verify';
+    const body = { nonce: 'signed-request-nonce' };
+    const response = await invokeExpress(app, { method: 'POST', url, body,
+      headers: { host: 'custodian.example', 'content-type': 'application/json', authorization: 'Bearer backend.assertion.signature' } });
+    expect(response.status).toBe(200);
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'hospital', jurisdiction: 'CA-BC',
+      sector: 'health-care', assertion: 'backend.assertion.signature', body }));
+    expect(queue.addJob).not.toHaveBeenCalled();
+  });
+
   it('passes the standard form fields to the custodian verifier and returns its signed JWT', async () => {
     const compactResponse = 'header.payload.signature';
     const verifier = {

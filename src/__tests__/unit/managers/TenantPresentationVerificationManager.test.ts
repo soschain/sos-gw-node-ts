@@ -24,7 +24,8 @@ describe('authenticated tenant presentation verifier', () => {
     const verifier = { verifyVpToken: jest.fn().mockResolvedValue({ acr: 'employee', amr: ['vc'], vpHash: createHash('sha256').update(body.vp_token).digest('hex'), ledgerVerified: true }) };
     let operational = true;
     const manager = new TenantPresentationVerificationManager({
-      tenants: { tenantExists: async () => true, isTenantOperational: async () => operational, getDidDocument: async () => ({ id: recipient }) } as any,
+      tenants: { tenantExists: async () => true, isTenantOperational: async () => operational,
+        getTenantJurisdiction: async () => 'ES', getDidDocument: async () => ({ id: recipient }) } as any,
       verifier, replay: new ReplayProtectionStoreMem(), now: () => now,
       resolveRequester: async (tenant, caller) => {
         if (tenant !== recipient || caller !== requester) throw new Error('Requester is not trusted.');
@@ -32,7 +33,8 @@ describe('authenticated tenant presentation verifier', () => {
       },
       signResult: async (_vault, payload) => (await buildDeterministicSignedJwt({ seed: recipient, purpose: 'backend-verifier-result', payload })).compactToken,
     });
-    return { manager, verifier, disable: () => { operational = false; }, input: { tenantId: 'hospital', sector: 'health-care', requestUrl: url, assertion: assertion.compactToken, body: requestBody } };
+    return { manager, verifier, disable: () => { operational = false; }, input: { tenantId: 'hospital', jurisdiction: 'ES',
+      sector: 'health-care', requestUrl: url, assertion: assertion.compactToken, body: requestBody } };
   }
   it('authenticates and binds the caller before performing current-state verification', async () => {
     const f = await fixture();
@@ -41,6 +43,12 @@ describe('authenticated tenant presentation verifier', () => {
     expect(f.verifier.verifyVpToken).toHaveBeenCalledWith(expect.objectContaining({ tenantDid: recipient, vpToken: body.vp_token }));
   });
   it('rejects a disabled tenant before any presentation verification', async () => { const f = await fixture(); f.disable(); await expect(f.manager.verify(f.input)).rejects.toThrow(/active|disabled/i); expect(f.verifier.verifyVpToken).not.toHaveBeenCalled(); });
+  it('rejects the wrong jurisdiction before checking the presentation', async () => {
+    const f = await fixture();
+    const wrongRoute = { ...f.input, jurisdiction: 'CA' };
+    await expect(f.manager.verify(wrongRoute)).rejects.toThrow(/jurisdiction/i);
+    expect(f.verifier.verifyVpToken).not.toHaveBeenCalled();
+  });
   it('rejects a replay before running the verifier again', async () => {
     const f = await fixture(); await f.manager.verify(f.input);
     await expect(f.manager.verify(f.input)).rejects.toThrow(/replay/i);

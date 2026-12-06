@@ -21,10 +21,12 @@ export class TenantPresentationVerificationManager {
     signResult: (vaultId: string, payload: Record<string, unknown>) => Promise<string>;
   }) {}
 
-  async verify(input: { tenantId: string; sector: string; requestUrl: string; assertion: string; body: Record<string, unknown> }): Promise<string> {
+  async verify(input: { tenantId: string; jurisdiction: string; sector: string; requestUrl: string; assertion: string; body: Record<string, unknown> }): Promise<string> {
     const now = this.options.now?.() ?? Math.floor(Date.now() / 1000);
     const vaultId = getTenantVaultId(input.sector, input.tenantId);
     if (!await this.options.tenants.tenantExists(vaultId) || !await this.options.tenants.isTenantOperational(vaultId)) throw new Error('Verifier tenant is not active.');
+    const jurisdiction = await this.options.tenants.getTenantJurisdiction(vaultId);
+    if (jurisdiction?.toUpperCase() !== input.jurisdiction.toUpperCase()) throw new Error('Verifier jurisdiction does not match the verification route.');
     const recipient = (await this.options.tenants.getDidDocument(vaultId))?.id;
     if (!recipient) throw new Error('Verifier tenant identity is unavailable.');
     const requester = decodeJwt(input.assertion).iss;

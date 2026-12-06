@@ -829,7 +829,7 @@ export function createApiRouter(
    *   post:
    *     tags: [2.2 SMART Token]
    *     summary: Verify a presentation for an explicitly trusted tenant backend
-   *     description: Gateway extension. Requires a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration. For a Break Glass check, the signed request and result bind both the incident and emergency consent identifiers.
+   *     description: Gateway extension. Requires an active verifier tenant at its registered jurisdiction and a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration. For a Break Glass check, the signed request and result bind both the incident and emergency consent identifiers.
    *     responses:
    *       '200': { description: Tenant-signed verification JWT }
    *       '401': { description: Missing backend assertion }
@@ -843,7 +843,8 @@ export function createApiRouter(
     const authorization = String(req.headers.authorization || '');
     if (!/^Bearer \S+$/i.test(authorization)) return res.status(401).json({ error: 'invalid_client' });
     try {
-      const compact = await tenantPresentationVerificationManager.verify({ tenantId: String(req.params.tenantId), sector: String(req.params.sector),
+      const compact = await tenantPresentationVerificationManager.verify({ tenantId: String(req.params.tenantId),
+        jurisdiction: String(req.params.jurisdiction), sector: String(req.params.sector),
         requestUrl: new URL(req.originalUrl, resolveRequestApiBaseUrl(req.headers.host, apiBaseUrl, legacyPublicUrls)).href, assertion: authorization.slice(7), body: req.body });
       res.set('Cache-Control', 'no-store');
       return res.status(200).type('application/jwt').send(compact);
@@ -862,7 +863,8 @@ export function createApiRouter(
    *       - 2.2 SMART Token
    *     summary: Verify a foreign index-provider SMART token for one registered custodian EHR
    *     description: |
-   *       The EHR authenticates with its DCR-registered private key. The custodian validates the
+   *       The EHR authenticates with its DCR-registered private key at the active custodian's
+   *       registered jurisdiction. The custodian validates the
    *       index-provider signature, the original professional presentation and the referenced
    *       consent evidence. The signed result preserves the original subject, purpose, scope and
    *       expiration and cannot increase the authorization granted by the index provider.

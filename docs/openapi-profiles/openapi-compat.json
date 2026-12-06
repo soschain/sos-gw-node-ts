@@ -4656,7 +4656,7 @@
           "2.2 SMART Token"
         ],
         "summary": "Verify a presentation for an explicitly trusted tenant backend",
-        "description": "Gateway extension. Requires a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration. For a Break Glass check, the signed request and result bind both the incident and emergency consent identifiers.",
+        "description": "Gateway extension. Requires an active verifier tenant at its registered jurisdiction and a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration. For a Break Glass check, the signed request and result bind both the incident and emergency consent identifiers.",
         "responses": {
           "200": {
             "description": "Tenant-signed verification JWT"
@@ -4683,7 +4683,7 @@
           "2.2 SMART Token"
         ],
         "summary": "Verify a foreign index-provider SMART token for one registered custodian EHR",
-        "description": "The EHR authenticates with its DCR-registered private key. The custodian validates the\nindex-provider signature, the original professional presentation and the referenced\nconsent evidence. The signed result preserves the original subject, purpose, scope and\nexpiration and cannot increase the authorization granted by the index provider.\nFor Break Glass, the index rechecks the current incident-bound emergency consent and\nthe result retains the original emergency authorization identifiers.\n",
+        "description": "The EHR authenticates with its DCR-registered private key at the active custodian's\nregistered jurisdiction. The custodian validates the\nindex-provider signature, the original professional presentation and the referenced\nconsent evidence. The signed result preserves the original subject, purpose, scope and\nexpiration and cannot increase the authorization granted by the index provider.\nFor Break Glass, the index rechecks the current incident-bound emergency consent and\nthe result retains the original emergency authorization identifiers.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/TenantId"

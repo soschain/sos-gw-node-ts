@@ -135,6 +135,13 @@ export class FederatedSmartVerificationManager {
     if (!await this.dependencies.tenantsManager.tenantExists(tenantVaultId)) {
       throw new ManagerError('Custodian tenant does not exist.', IssueType.NotFound);
     }
+    if (!await this.dependencies.tenantsManager.isTenantOperational(tenantVaultId)) {
+      throw new ManagerError('Custodian tenant is inactive.', IssueType.Forbidden);
+    }
+    const jurisdiction = await this.dependencies.tenantsManager.getTenantJurisdiction(tenantVaultId);
+    if (jurisdiction?.toUpperCase() !== input.jurisdiction.toUpperCase()) {
+      throw new ManagerError('Custodian jurisdiction does not match the verification route.', IssueType.Forbidden);
+    }
     const tenantDidDocument = await this.dependencies.tenantsManager.getDidDocument(tenantVaultId);
     const tenantDid = String(tenantDidDocument?.id || '').trim();
     if (!tenantDid) {
