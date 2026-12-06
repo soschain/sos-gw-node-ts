@@ -1,28 +1,18 @@
-import type { Firestore } from 'firebase-admin/firestore';
 import { IssueType } from 'fhir-data-utils-ts';
 import { buildVitalSignObservation, ObservationClaim, type VitalSignDeviceReading, type VitalSignKind, type VitalSignObservationStatus } from 'fhir-data-utils-ts/vital-sign-observations';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { PatientDeviceObservationWithdrawalRequest } from 'sos-sdk-core-ts/patient-device-observation-withdrawal';
-import {
-  createPatientDeviceAssociationFirestoreRecords,
-  createPatientDeviceAssociationMemoryRecords,
-} from '../adapters/patient-device-association-records';
-import type { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
 import { createPatientDeviceAssociationAuthorization } from '../services/PatientDeviceAssociationAuthorization';
 import { createPatientDeviceAssociationCommands } from '../services/PatientDeviceAssociationCommands';
 import { PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
-import { createPatientDeviceAssociationVault } from '../services/PatientDeviceAssociationVault';
+import { createPatientDeviceAssociationVault, type PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
 import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../services/PatientDeviceObservationVault';
 import { getIndividualSectionId } from '../utils/individual-sections';
 import type { DeviceObservationSender } from './patient-device-association-catalog';
 
-type Storage =
-  | Readonly<{ kind: 'memory'; repository: VaultMemRepository }>
-  | Readonly<{ kind: 'firestore'; firestore: Pick<Firestore, 'collection' | 'runTransaction'> }>;
-
 type Options = Readonly<{
-  storage: Storage;
+  recordsIn(collection: string, section?: string): PatientDeviceAssociationRecords;
   kms: Parameters<typeof createPatientDeviceAssociationVault>[1]['kms'];
   resolveCollection(vaultId: string): Promise<string | undefined>;
   resolvePatientReference(input: {
@@ -47,13 +37,8 @@ type RegisteredReadingSource = ProviderRoute & Readonly<{
 type ImportedReading = VitalSignDeviceReading & Readonly<{ status?: VitalSignObservationStatus }>;
 
 /** Both presenters use one directory in the verified patient's provider vault. */
-export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCollection, resolvePatientReference, authorization, listDevices, isObservationSender, clock }: Options) {
+export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveCollection, resolvePatientReference, authorization, listDevices, isObservationSender, clock }: Options) {
   const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory }>();
-  function recordsIn(collection: string, section?: string) {
-    return storage.kind === 'memory'
-      ? createPatientDeviceAssociationMemoryRecords(storage.repository, collection, section)
-      : createPatientDeviceAssociationFirestoreRecords(storage.firestore, collection, section);
-  }
 
   async function selectVault(vaultId: string) {
     const collection = await resolveCollection(vaultId);

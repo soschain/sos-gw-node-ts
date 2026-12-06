@@ -99,7 +99,6 @@ it.each([
   const reference = `urn:uuid:${e.wearableUuid}`;
   const time = new Date(e.organizationScopedResources.slotStart);
   let clock = time;
-  const storage = { kind: 'memory' as const, repository: vault };
   const protection = { kms, vaultId };
   const registeredPatient = await kms.protectConfidentialData({
     id: e.resourceUuid, status: 'active', sequence: 0, content: { claims: {
@@ -140,7 +139,8 @@ it.each([
   const withdrawalGrant = await issueGrant(`${associationScope} ${observationScope.replace('Observation.r?', 'Observation.u?')}`);
 
   const runtime = createPatientDeviceAssociationRuntime({
-    storage, kms, clock: () => clock,
+    recordsIn: (collection, section) => createPatientDeviceAssociationMemoryRecords(vault, collection, section),
+    kms, clock: () => clock,
     resolveCollection: async id => id === vaultId ? vaultId : undefined,
     async resolvePatientReference(input) {
       const patient = await resolvePatient(input);

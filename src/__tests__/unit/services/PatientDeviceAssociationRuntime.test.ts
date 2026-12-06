@@ -13,6 +13,7 @@ import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patient-device-association-runtime';
 import { createPatientDeviceCommunicationImport } from '../../../bootstrap/patient-device-communication-import';
+import { createPatientDeviceAssociationMemoryRecords } from '../../../adapters/patient-device-association-records';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
@@ -52,7 +53,7 @@ it.each([
   const source = { ...provider, issuer: example.didWeb, reference, permittedKinds: ['temperature'] as const, senderDid };
   const reading = { kind: 'temperature' as const, entryId: example.resourceUuid, measuredAt, value: 38 };
   const start = (configureSender = true) => createPatientDeviceAssociationRuntime({
-    storage: { kind: 'memory', repository: vaultRepository },
+    recordsIn: (collection, section) => createPatientDeviceAssociationMemoryRecords(vaultRepository, collection, section),
     resolveCollection: async vaultId => vaultId === logicalVaultId ? physicalCollection : undefined,
     clock: () => new Date(now),
     resolvePatientReference: async ({ vaultId, subjectDid, kind }) =>

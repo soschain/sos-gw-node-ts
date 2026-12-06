@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Persist patient device assignments, observations and withdrawal records through the configured PostgreSQL vault during local Fabric operation.
 - Preserve the Break Glass event type and hashed audit evidence in the Fabric artifact fields used for committed readback.
 - Use the shared SOS SDK Break Glass consent lifecycle, require an accepted audit write before issuing access, and validate the stored incident and controller acknowledgement before readback.
 

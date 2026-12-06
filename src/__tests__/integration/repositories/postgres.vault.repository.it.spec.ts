@@ -1,3 +1,4 @@
+// Flow contract: PostgreSQL preserves confidential vault records, indexed lookup, and patient-device transactions across repository instances.
 import { newDb } from 'pg-mem';
 import type { Pool } from 'pg';
 import { buildExampleConfidentialJwe, buildExampleConfidentialStorageDoc } from 'sos-data-utils-ts/gateway-resource-flow-examples';
@@ -8,6 +9,7 @@ import type { IConfidentialBlobStore } from '../../../database/storage/IConfiden
 import { StorageAdapterConfidentialBlobStore } from '../../../database/storage/storage-adapter-confidential-blob.store';
 import { IpfsStorageAdapter } from '../../../database/storage/ipfs.storage.adapter';
 import { CONFIDENTIAL_JWE_INLINE_MAX_BYTES_ENV } from '../../../database/repositories/vault/confidential-storage-persistence';
+import { createPatientDeviceAssociationPostgresRecords } from '../../../adapters/patient-device-association-records';
 
 const HOST_COLLECTION = 'host-system-eu_vat_esx0000000x_system';
 const TENANT_VAULT_ID = 'health-care_acme';
@@ -64,6 +66,22 @@ describe('PostgresVaultRepository (Integration)', () => {
 
   afterEach(async () => {
     await pool.end();
+  });
+
+  it('reads a committed device record and its protected index through another repository instance', async () => {
+    const records = createPatientDeviceAssociationPostgresRecords(repository, TENANT_VAULT_ID);
+    const attribute = { name: 'protected-name', value: 'protected-value' };
+    const document = buildExampleConfidentialStorageDoc({ indexed: { attributes: [attribute] } });
+    await records.transact(document.id, async (current, save) => {
+      expect(current).toBeUndefined();
+      await save(document);
+    });
+
+    const reopened = new PostgresVaultRepository(pool, HOST_COLLECTION, 'vault_test', blobStore);
+    const readback = createPatientDeviceAssociationPostgresRecords(reopened, TENANT_VAULT_ID);
+    expect(await readback.read(document.id)).toEqual(document);
+    expect(await readback.find(attribute, { limit: 1 })).toEqual([document]);
+    expect(await readback.find(attribute, { limit: 1, after: document.id })).toEqual([]);
   });
 
   it('puts a ConfidentialStorageDoc into a section and gets it back by id', async () => {

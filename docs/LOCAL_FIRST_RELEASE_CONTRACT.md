@@ -75,6 +75,8 @@ Fabric lane uses `NETWORK_MODE=local-network`. The local Fabric ledger and
 the gateway vault have independent lifetimes. A memory vault loses its state
 when the gateway stops. Use a configured PostgreSQL vault and retain the
 same Fabric volumes and key custody when testing restart and recovery.
+With a device catalog configured, the PostgreSQL vault retains the protected
+assignment history, attributed readings and corrections across Gateway restarts.
 
 With an already prepared and running gateway, check the selected profile
 without bootstrapping or resetting the network:
@@ -110,6 +112,19 @@ It reads the consent, controller notice and token authorization artifacts from
 Fabric, verifies their hashes and prints the committed transaction IDs. The
 probe exercises the Gateway audit writer with a local controller-notice fixture.
 Portal acceptance additionally exercises the normal authenticated browser flow.
+
+### Patient device records on local PostgreSQL
+
+With a compiled Gateway and the private loopback PostgreSQL profile, run the
+device records probe in two separate processes. It checks concurrent writes,
+rollback and paged index lookup. The second process reads and removes the
+probe's isolated schema.
+
+```bash
+DEVICE_PROBE_ID=$(node -p "require('node:crypto').randomBytes(16).toString('hex')")
+node --env-file="$LOCAL_POSTGRES_PROFILE" scripts/runtime-tests/local-postgres-device-records-proof.mjs write "$DEVICE_PROBE_ID"
+node --env-file="$LOCAL_POSTGRES_PROFILE" scripts/runtime-tests/local-postgres-device-records-proof.mjs read "$DEVICE_PROBE_ID"
+```
 
 ### PDF fingerprint on local Fabric
 

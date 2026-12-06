@@ -1,6 +1,7 @@
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
+import type { PostgresVaultRepository } from '../database/repositories/postgres/postgres.vault.repository';
 import { patientDeviceAssociationSection, type PatientDeviceAssociationRecords, type PatientDeviceRecordsTransaction } from '../services/PatientDeviceAssociationVault';
 import { getEnvSectionId } from '../utils/section-env';
 
@@ -83,6 +84,27 @@ export function createPatientDeviceAssociationFirestoreRecords(
       const result = await query.get();
       return result.docs.map(doc => doc.data() as ConfidentialStorageDoc);
     },
+    transact(id, operation) {
+      return transactRecords([id], async transaction => operation(await transaction.read(id), record => transaction.commit([record])));
+    },
+    transactRecords,
+  };
+}
+
+/** PostgreSQL owns the transaction across all records in an assignment or correction. */
+export function createPatientDeviceAssociationPostgresRecords(
+  repository: PostgresVaultRepository,
+  collection: string,
+  sectionName = patientDeviceAssociationSection,
+): PatientDeviceAssociationRecords {
+  const section = getEnvSectionId(sectionName);
+  function transactRecords<T>(_ids: readonly string[], operation: (transaction: PatientDeviceRecordsTransaction) => Promise<T>) {
+    return repository.transactDocuments<ConfidentialStorageDoc, T>(collection, section, ({ read, write }) =>
+      operation({ read, commit: write }));
+  }
+  return {
+    read: id => repository.get<ConfidentialStorageDoc>(collection, id, section),
+    find: (attribute, page) => repository.query<ConfidentialStorageDoc>(collection, { sectionId: section, where: [attribute] }, { page }),
     transact(id, operation) {
       return transactRecords([id], async transaction => operation(await transaction.read(id), record => transaction.commit([record])));
     },

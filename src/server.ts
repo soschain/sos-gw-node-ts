@@ -42,7 +42,6 @@ import { parseClinicalDeviceAssignmentScope } from './services/clinical-device-a
 import { loadRegisteredIndividualMemberAuthority } from './services/registered-individual-member-authority';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { normalizeConsentActorRole } from './utils/consent';
-import { VaultMemRepository } from './database/repositories/vault/vault.mem.repository';
 import { getTenantVaultId } from './utils/tenant';
 import { hasCurrentBreakGlassConsent } from './security/break-glass';
 import { createDiscoveryRouter } from './routes/discovery';
@@ -285,6 +284,7 @@ async function startServer(options?: StartServerOptions) {
   }
   const {
     vaultRepository,
+    patientDeviceRecords,
     storageAdapter,
     cryptographyService,
     logger,
@@ -616,18 +616,11 @@ async function startServer(options?: StartServerOptions) {
   const configuredDeviceCatalog = options?.patientDeviceCatalog
     ? undefined : configurePatientDeviceAssociationCatalog(process.env.PATIENT_DEVICE_CATALOG_JSON);
   const deviceCatalog = options?.patientDeviceCatalog ?? configuredDeviceCatalog?.listDevices;
-  let patientDeviceStorage: Parameters<typeof createPatientDeviceAssociationRuntime>[0]['storage'] | undefined;
-  if (deviceCatalog) {
-    if (config.dbProvider === 'firestore') {
-      patientDeviceStorage = { kind: 'firestore', firestore: getFirestore() };
-    } else if (vaultRepository instanceof VaultMemRepository && ['test', 'local-network'].includes(config.networkMode)) {
-      patientDeviceStorage = { kind: 'memory', repository: vaultRepository };
-    } else {
-      throw new Error('Patient device associations require Firestore outside local tests and local network operation.');
-    }
+  if (deviceCatalog && !patientDeviceRecords) {
+    throw new Error('Patient device associations require durable vault storage outside local operation.');
   }
-  const patientDeviceAssociations = deviceCatalog && patientDeviceStorage && createPatientDeviceAssociationRuntime({
-    storage: patientDeviceStorage,
+  const patientDeviceAssociations = deviceCatalog && patientDeviceRecords && createPatientDeviceAssociationRuntime({
+    recordsIn: patientDeviceRecords,
     kms: kmsService,
     resolveCollection: vaultId => tenantManager.getCollectionName(vaultId),
     async resolvePatientReference({ vaultId, subjectDid, kind }) {
