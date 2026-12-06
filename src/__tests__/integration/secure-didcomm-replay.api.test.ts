@@ -2,7 +2,7 @@
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
 // Emergency access: 7) record a clinic-owned reading and keep it protected from routine controller readback; 8) verify a signed read-only token with the current persisted emergency Consent and acknowledged controller notice; 9) deny another patient's request, mutation and readback after the emergency Consent expires.
 // Clinic access: verify that an authorized member of the equipment owner can read the signed measurement with a clinical grant without patient consent, then close the assignment. The same grant cannot withdraw it and a different clinic cannot read it.
-// Retained history: after closure discover the device from signed measurements under current clinic authority. A different clinic and a revoked presenter cannot discover that source.
+// Retained history: after closure discover the device from signed measurements under current clinic authority or audited patient-specific Break Glass. A different clinic, a revoked presenter and an expired emergency grant cannot discover it. Emergency discovery follows retained observations even after equipment leaves the catalogue.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
@@ -122,6 +122,7 @@ it.each([
   const responderDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: emergencyOrganization, role: emergencyRole,
     contactKind: 'phone', contact: e.firstContactPhoneE164 });
   let equipmentOwner: string | undefined;
+  let registeredEquipment = true;
   let clinicWorkforceActive = true;
   const grantKey = await importJWK(wallet.publicJwk as any, 'ES384');
   const associationScope = `organization/Composition.cru?${new URLSearchParams({
@@ -149,7 +150,7 @@ it.each([
       const patient = await resolvePatient(input);
       return patient?.target.kind === input.kind ? patient.patientReference : undefined;
     },
-    listDevices: async () => [{ reference, ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }) }],
+    listDevices: async () => registeredEquipment ? [{ reference, ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }) }] : [],
     isObservationSender: input => input.issuer === providerDid && input.reference === reference && input.senderDid === e.didWeb,
     authorization: {
       resolveTenant: async input => input.tenantId === e.tenantId && input.sector === sector && input.jurisdiction === jurisdiction
@@ -360,6 +361,18 @@ it.each([
       break_glass_incident_id: emergencyRequest.incidentId, break_glass_authorization_id: emergency.authorizationId,
       emergency_consent_id: emergency.emergencyConsentId,
     });
+    registeredEquipment = false;
+    expect((await listSources(emergencyGrant).expect(200)).body.entry).toEqual(sources.body.entry);
+    await listSources(emergencyGrant, `${subjectDid}-unrelated`).expect(403);
+    const restrictedGrant = await issueGrant(
+      `${emergencyScope} organization/Observation.r?${new URLSearchParams({ subject: subjectDid, device: `Device/${e.resourceUuid}` })}`,
+      {
+        sub: responderDid, acr: professionalAssurance, ledger_verified: true, emergency: true,
+        break_glass_incident_id: emergencyRequest.incidentId, break_glass_authorization_id: emergency.authorizationId,
+        emergency_consent_id: emergency.emergencyConsentId,
+      },
+    );
+    await listSources(restrictedGrant).expect(403);
     const emergencyRead = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`)
       .query(observationQuery).expect(200);
     expect(emergencyRead.body.entry).toMatchObject([{ resource: { meta: { claims: {
@@ -370,6 +383,7 @@ it.each([
       .query({ ...observationQuery, subjectDid: `${subjectDid}-unrelated` }).expect(403);
     await request(server).delete(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`).send(withdrawal).expect(403);
     clock = new Date(emergency.consentExpiresAt);
+    await listSources(emergencyGrant).expect(403);
     await request(server).get(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`)
       .query(observationQuery).expect(403);
   } finally {

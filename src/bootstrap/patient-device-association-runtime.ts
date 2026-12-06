@@ -7,7 +7,7 @@ import { createPatientDeviceAssociationCommands } from '../services/PatientDevic
 import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
 import { createEquipmentAssignmentVault, createPatientDeviceAssociationVault, equipmentAssignmentReservationSection, type PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
-import { hasPatientDeviceObservations, patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../services/PatientDeviceObservationVault';
+import { hasPatientDeviceObservations, listEmergencyDeviceObservationSources, patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../services/PatientDeviceObservationVault';
 import { getIndividualSectionId } from '../utils/individual-sections';
 import type { DeviceObservationSender } from './patient-device-association-catalog';
 
@@ -204,6 +204,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       }
       const owner = presenter.organizationEquipmentOnly ? presenter.professionalOrganizationDid ?? undefined : undefined;
       const { vaultId, subject, records } = await observationIndex(presenter);
+      if (presenter.emergencyRead) return listEmergencyDeviceObservationSources(records, { vaultId, kms }, subject, after);
       const catalogue = await listDevices(presenter);
       // Query existing owner-specific indexes. An organization's page and cursor must never reveal other owners' observations.
       const references = catalogue.filter(device => owner || !device.ownerOrganizationDid)

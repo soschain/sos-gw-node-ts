@@ -216,7 +216,7 @@ export function createPatientDeviceAssociationRouter(
    *           device: { $ref: '#/components/examples/PatientDeviceObservationDevice' }
    *       - name: sources
    *         in: query
-   *         description: Return catalogue devices with retained readings under current controller or clinical treatment authority. Clinical discovery uses the recorded organization for those readings.
+   *         description: Return devices with retained readings. Controller and clinical treatment discovery use the catalogue and existing ownership rules. Active patient-wide Break Glass can discover retained monitoring across equipment owners, including devices removed from the catalogue. An emergency grant scoped to specific Observation devices allows only direct reads of those devices.
    *         schema: { type: string, enum: ['true'] }
    *       - { name: after, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }, description: Cursor from the previous response }
    *     responses:

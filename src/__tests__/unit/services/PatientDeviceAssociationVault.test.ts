@@ -1,5 +1,6 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // One provider vault serializes competing assignments and keeps signed-in screens from needing their own association state.
+// Emergency discovery traverses a patient's protected captures and pages distinct devices by UUID across equipment owners.
 import { createHmac } from 'node:crypto';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -13,6 +14,10 @@ import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patien
 import { configurePatientDeviceAssociationCatalog } from '../../../bootstrap/patient-device-association-catalog';
 import { professionalAssurance } from '../../../services/LedgerPresentationVerifier';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { buildVitalSignObservation } from 'fhir-data-utils-ts/vital-sign-observations';
+import {
+  listEmergencyDeviceObservationSources, patientDeviceObservationSection, recordPatientDeviceObservation,
+} from '../../../services/PatientDeviceObservationVault';
 
 function protectedMemory() {
   const vault = new VaultMemRepository();
@@ -37,6 +42,28 @@ function protectedMemory() {
   };
   return { vault, options };
 }
+
+it('pages distinct emergency sources across storage batches without repeating a device or crossing subjects', async () => {
+  const { vault, options } = protectedMemory();
+  const records = createPatientDeviceAssociationMemoryRecords(vault, example.tenantId, patientDeviceObservationSection);
+  const subject = `Patient/${example.resourceUuid}`;
+  const ids = Array.from({ length: 102 }, (_, index) => example.wearableUuid.slice(0, -4) + index.toString(16).padStart(4, '0'));
+  const record = (id: string, subjectReference: string, entryId: string, owner?: string) =>
+    recordPatientDeviceObservation(records, options, buildVitalSignObservation({
+      entryId, subjectReference, deviceReference: `Device/${id}`, kind: 'temperature',
+      value: 38, status: 'final', measuredAt: example.organizationScopedResources.slotStart,
+    }), owner);
+  for (const [index, id] of ids.slice(0, 101).entries()) {
+    await record(id, subject, example.resourceUuid, index % 2 ? example.didWeb : undefined);
+  }
+  await record(ids[0], subject, example.wearableUuid);
+  await record(ids[101], `Patient/${example.wearableUuid}`, example.resourceUuid, example.didWeb);
+
+  const first = await listEmergencyDeviceObservationSources(records, options, subject);
+  expect(first).toEqual({ devices: ids.slice(0, 100).map(id => ({ reference: `urn:uuid:${id}` })), next: ids[99] });
+  const second = await listEmergencyDeviceObservationSources(records, options, subject, first.next);
+  expect(second).toEqual({ devices: [{ reference: `urn:uuid:${ids[100]}` }], next: undefined });
+});
 
 it('commits one protected association across concurrent writers and reads the winner from another directory', async () => {
   const { vault, options } = protectedMemory();

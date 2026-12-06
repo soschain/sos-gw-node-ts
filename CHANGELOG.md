@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Let an active patient-wide Break Glass grant discover retained monitoring across equipment owners, including devices removed from the catalogue. Keep discovery and readback bound to the incident's patient.
 - Let a patient controller or qualified clinician discover registered devices with retained readings after disassociation, within the reader's existing ownership permissions.
 - Allow a current clinical workforce member with a patient-bound treatment grant to read the requested device readings captured under their organization, including after equipment reclassification.
 - Call the configured owner Gateway when listing available equipment, reserving before assignment and releasing after closure. Verify signed receipts before accepting each result.

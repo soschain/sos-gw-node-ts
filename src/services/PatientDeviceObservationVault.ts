@@ -10,6 +10,7 @@ import {
   type PatientDeviceObservationWithdrawalRequest,
 } from 'sos-sdk-core-ts/patient-device-observation-withdrawal';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { isPatientDeviceAssociationId } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import type { createPatientDeviceAssociationVault, PatientDeviceAssociationRecords } from './PatientDeviceAssociationVault';
 
@@ -17,14 +18,17 @@ export const patientDeviceObservationSection = 'patient-device-observations';
 const observationPageSize = 100;
 type Protection = Parameters<typeof createPatientDeviceAssociationVault>[1];
 
-async function observationIndexes({ kms, vaultId }: Protection, subject: string, device: string, ownerOrganizationDid?: string) {
-  // Keep organization telemetry outside the patient-controlled device index,
-  // while retaining a single storage ID for idempotent ingestion across owners.
-  const attributes = await kms.protectAttributesNameAndValue([
+async function observationIndexes({ kms, vaultId }: Protection, subject: string, device?: string, ownerOrganizationDid?: string) {
+  // The subject index spans owners. The device index keeps each organization's
+  // readings outside the patient-controlled partition.
+  const attributesToProtect: Parameters<Protection['kms']['protectAttributesNameAndValue']>[0] = [
     { name: ObservationClaim.Subject, value: subject, type: 'string' },
+  ];
+  if (device !== undefined) attributesToProtect.push(
     { name: ObservationClaim.Device, value: ownerOrganizationDid ? JSON.stringify([device, ownerOrganizationDid]) : device, type: 'string' },
-  ], vaultId);
-  if (attributes.length !== 2 || attributes.some(({ name, value }) => !name || !value)) {
+  );
+  const attributes = await kms.protectAttributesNameAndValue(attributesToProtect, vaultId);
+  if (attributes.length !== attributesToProtect.length || attributes.some(({ name, value }) => !name || !value)) {
     throw new Error('The patient device observation could not be indexed.');
   }
   return attributes;
@@ -171,6 +175,38 @@ export async function hasPatientDeviceObservations(records: PatientDeviceAssocia
     throw new Error('Patient device observation does not match its protected index.');
   }
   return true;
+}
+
+/** Read the patient's retained sources across owners, including devices no longer in the catalogue. */
+export async function listEmergencyDeviceObservationSources(records: PatientDeviceAssociationRecords, protection: Protection,
+  subject: string, after?: string) {
+  const [subjectIndex] = await observationIndexes(protection, subject);
+  const batchSize = observationPageSize;
+  let rowCursor: string | undefined;
+  let deviceIds: string[] = [];
+  for (;;) {
+    const rows = await records.find(subjectIndex, { limit: batchSize, after: rowCursor });
+    const candidates = await Promise.all(rows.map(async row => {
+      const claims = await readActiveObservationClaims(protection, row);
+      const device = claims?.[ObservationClaim.Device];
+      const id = device?.slice('Device/'.length);
+      if (claims?.[ObservationClaim.Subject] !== subject || !device?.startsWith('Device/') || !isPatientDeviceAssociationId(id)) {
+        throw new Error('Patient device observation does not match its protected source index.');
+      }
+      return id;
+    }));
+    // The public cursor is a device UUID. Retain only the next page's smallest
+    // distinct IDs while traversing the existing observation records.
+    deviceIds = [...new Set([...deviceIds, ...candidates.filter(id => !after || id > after)])]
+      .sort().slice(0, observationPageSize + 1);
+    if (rows.length < batchSize) break;
+    rowCursor = rows.at(-1)!.id;
+  }
+  const result = deviceIds.slice(0, observationPageSize);
+  return {
+    devices: result.map(id => ({ reference: `urn:uuid:${id}` })),
+    next: deviceIds.length > observationPageSize ? result.at(-1) : undefined,
+  };
 }
 
 /** Callers authorize the exact patient and device before reading a bounded protected page. */

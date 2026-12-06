@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-06T09:26:41.393Z",
+    "x-profile-generated-at": "2026-12-06T10:01:01.687Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -3637,7 +3637,7 @@
           {
             "name": "sources",
             "in": "query",
-            "description": "Return catalogue devices with retained readings under current controller or clinical treatment authority. Clinical discovery uses the recorded organization for those readings.",
+            "description": "Return devices with retained readings. Controller and clinical treatment discovery use the catalogue and existing ownership rules. Active patient-wide Break Glass can discover retained monitoring across equipment owners, including devices removed from the catalogue. An emergency grant scoped to specific Observation devices allows only direct reads of those devices.",
             "schema": {
               "type": "string",
               "enum": [

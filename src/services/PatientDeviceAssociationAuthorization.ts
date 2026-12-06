@@ -89,8 +89,9 @@ function exactObservationScope(scope: unknown, subjectDid: string, deviceReferen
 function emergencyDeviceScope(scope: unknown, request: Request): scope is string {
   if (typeof scope !== 'string' || !exactDeviceScope(scope, request.subjectDid, 'list', true)) return false;
   if (request.operation === 'list') return true;
-  if (request.operation !== 'read-observations' || !isPatientDeviceReference(request.deviceReference)) return false;
   const limitsObservationDevices = scope.split(/\s+/u).some(token => /^organization\/Observation\./iu.test(token));
+  if (request.operation === 'list-observation-sources') return !limitsObservationDevices;
+  if (request.operation !== 'read-observations' || !isPatientDeviceReference(request.deviceReference)) return false;
   return !limitsObservationDevices || Boolean(exactObservationScope(scope, request.subjectDid, request.deviceReference, 'r', true));
 }
 

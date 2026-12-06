@@ -118,6 +118,8 @@ The organization responsible for the equipment decides who may routinely read th
 
 After disassociation, the controller or clinician can discover registered devices with retained readings through `Observation/_patient-device` with `subjectDid` and `sources=true`. Discovery uses the existing protected reading indexes. The controller sees personal devices with retained readings. A clinician sees devices with readings recorded under the clinician’s current organization, including equipment that has since changed owners. The result includes device identifiers and a continuation when further matching devices exist. Reading or correcting an individual measurement still requires the applicable patient and device grant.
 
+A responder using patient-wide Break Glass can find the devices that produced the patient’s retained monitoring, including equipment that has left the catalogue. The Gateway checks the current emergency consent on each discovery and read request. An emergency grant limited to specific devices can read those devices directly. Professional opens the retained readings in read-only mode.
+
 ## Access requests and emergency access
 
 A professional who needs other sections of the patient's record can request the specific sections and purpose from the controller. The request is an auditable Communication and the controller can review and approve or refuse it. Approval creates a separate, time- and scope-bound grant.
