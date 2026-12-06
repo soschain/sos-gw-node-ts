@@ -319,6 +319,10 @@ export function buildManagers(options: {
     buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository, options.resolveEmergencyPatient),
     { cryptography: cryptographyService, replayProtectionStore, apiBaseUrl: config.apiBaseUrl, legacyPublicUrls: config.hostLegacyPublicUrls,
       clinicalDeviceVerifier: localClearingHouseVerifier,
+      async resolveClinicalDevicePatient(input) {
+        const kind = await options.resolveEmergencyPatient?.(input);
+        return kind === 'human' ? 'person' : kind;
+      },
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );
   const medicationStatementManager = new MedicationStatementManager(vaultRepository, tenantManager, blockchainAdapter);

@@ -110,6 +110,16 @@ type ParsedPermission = {
   filters: Record<string, string[]>;
 };
 
+type OpenIdAuthSecurityOptions = {
+  cryptography?: ICryptography;
+  replayProtectionStore?: IReplayProtectionStore;
+  apiBaseUrl?: string;
+  legacyPublicUrls?: readonly string[];
+  resolveClientRegistrationVault?: (actorDid: string, requestedVaultId: string) => Promise<string>;
+  clinicalDeviceVerifier?: IClearingHouseService;
+  resolveClinicalDevicePatient?: (input: Readonly<{ vaultId: string; subjectDid: string }>) => Promise<'person' | 'animal' | undefined>;
+};
+
 const medicalDevicesSection = normalizeCodeSystemAndValue(HealthcareCoreSections.MedicalDevices.attributeValue);
 
 function patientDeviceProfessionalContact(
@@ -136,7 +146,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     private readonly vaultRepository: IVaultRepository,
     private readonly clearingHouseService: IClearingHouseService,
     private readonly breakGlassAuthorizer?: BreakGlassAuthorizer,
-    private readonly securityOptions: { cryptography?: ICryptography; replayProtectionStore?: IReplayProtectionStore; apiBaseUrl?: string; legacyPublicUrls?: readonly string[]; resolveClientRegistrationVault?: (actorDid: string, requestedVaultId: string) => Promise<string>; clinicalDeviceVerifier?: IClearingHouseService } = {},
+    private readonly securityOptions: OpenIdAuthSecurityOptions = {},
   ) { this.assertionReplay = securityOptions.replayProtectionStore || new ReplayProtectionStoreMem(); }
 
   public async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
@@ -653,6 +663,10 @@ export class OpenIdAuthManager implements IJobProcessor {
       if (!home || !await this.tenantsCacheManager.isTenantOperational(home)
         || (await this.tenantsCacheManager.getDidDocument(home))?.id !== clinician.organizationDid) {
         throw new ManagerError('The clinical device organization is not active.', IssueType.Forbidden);
+      }
+      const patientKind = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId, subjectDid: scope.subject });
+      if (!patientKind || !clinicalDeviceRoleAllowed(role, patientKind)) {
+        throw new ManagerError('Clinical device assignment requires an active patient in the professional’s care sector.', IssueType.Forbidden);
       }
       return;
     }

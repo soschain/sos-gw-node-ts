@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: clinical assignment tokens require the current employee, organization and active patient of the appropriate care kind. Delegated observations still require current consent.
 import { createHash } from 'node:crypto';
 import { buildOrganizationEmployeeDidWeb, buildStableActorIdentifier } from 'antifraud-data-utils-ts/organization-identity';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
@@ -32,6 +32,11 @@ it('rechecks clinical assignment for a verified employee of an active organizati
   const boundSubject = `${example.didWeb}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.firstContactPhoneE164 }).slice('urn:multibase:'.length)}`;
   const tokenScope = `organization/DeviceUseStatement.c?${new URLSearchParams({ subject: boundSubject })}`;
   let organizationActive = true;
+  let patientKind: 'person' | 'animal' | undefined = 'person';
+  const patientResolver = {
+    resolveClinicalDevicePatient: async ({ vaultId, subjectDid }: { vaultId: string; subjectDid: string }) =>
+      vaultId === providerVault && subjectDid === boundSubject ? patientKind : undefined,
+  };
   const createCompactJws = jest.fn().mockResolvedValue(example.organizationScopedResources.serviceUuid);
   const manager: OpenIdAuthManager = new OpenIdAuthManager({
     getPublicVerificationKey: async () => ({ kid: clientId }), createCompactJws,
@@ -41,7 +46,9 @@ it('rechecks clinical assignment for a verified employee of an active organizati
     isTenantOperational: async (vault: string) => vault === providerVault || organizationActive,
     getDidDocument: async (vault: string) => ({ id: vault === providerVault ? example.didWeb : organization }),
     getTenantJurisdiction: async () => 'CA-BC',
-  } as any, {} as any, {} as any, undefined, { clinicalDeviceVerifier: {
+  } as any, {} as any, {} as any, undefined, {
+    ...patientResolver,
+    clinicalDeviceVerifier: {
     async verifyVpToken(request) {
       await manager.verifyCurrentConsentContext(request, holder);
       return { acr: professionalAssurance, ledgerVerified: true, vpHash: createHash('sha256').update(request.vpToken).digest('hex') };
@@ -50,18 +57,26 @@ it('rechecks clinical assignment for a verified employee of an active organizati
   const request = { tokenScope, tokenSubject: actorDid, tokenIssuer: example.didWeb, authenticatedClientId: clientId,
     tokenPurpose: purpose, vpToken: '', acrValues: [professionalAssurance] };
   await expect(manager.verifyCurrentConsentContext(request, holder)).resolves.toBeUndefined();
-  const verifyClient = jest.spyOn(manager as any, 'validateClientAssertion').mockResolvedValueOnce({ clientId });
-  await expect(manager.process({
+  const verifyClient = jest.spyOn(manager as any, 'validateClientAssertion').mockResolvedValue({ clientId });
+  const assignmentJob = {
     id: clientId, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
     tenantId: example.tenantId, sector: 'health-care', jurisdiction: 'CA-BC', section: 'identity', format: 'openid',
     resourceType: 'smart', action: 'token', content: { thid: clientId, iss: actorDid, aud: example.didWeb,
       body: { sub: actorDid, scope: tokenScope, purpose, acr_values: professionalAssurance, vp_token: 'fixture-vp' } },
-  } as JobRequest)).resolves.toMatchObject({ body: { scope: tokenScope, subject: boundSubject } });
+  } as JobRequest;
+  await expect(manager.process(assignmentJob)).resolves.toMatchObject({ body: { scope: tokenScope, subject: boundSubject } });
   expect(createCompactJws.mock.calls[0][0]).toMatchObject({ scope: tokenScope, consent_ids: undefined, client_id: clientId });
-  verifyClient.mockRestore();
   await expect(manager.verifyCurrentConsentContext(request, { ...holder, employeeId: undefined })).rejects.toThrow(/clinical device/u);
   await expect(manager.verifyCurrentConsentContext(request, { ...holder, role: HealthcareActorRoles.MedicalSecretary })).rejects.toThrow(/clinical device/u);
   await expect(manager.verifyCurrentConsentContext({ ...request, tokenScope: `${tokenScope} ${scope('r')}` }, holder)).rejects.toThrow(/clinical device/u);
+  patientKind = 'animal';
+  await expect(manager.verifyCurrentConsentContext(request, holder)).rejects.toThrow(/active patient/u);
+  patientKind = undefined;
+  await expect(manager.verifyCurrentConsentContext(request, holder)).rejects.toThrow(/active patient/u);
+  await expect(manager.process(assignmentJob)).rejects.toThrow(/active patient/u);
+  expect(createCompactJws).toHaveBeenCalledTimes(1);
+  verifyClient.mockRestore();
+  patientKind = 'person';
   organizationActive = false;
   await expect(manager.verifyCurrentConsentContext(request, holder)).rejects.toThrow(/clinical device/u);
 });
