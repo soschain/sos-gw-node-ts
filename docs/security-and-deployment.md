@@ -231,6 +231,17 @@ context. `CLEARING_HOUSE_REQUESTERS_JSON` maps each recipient tenant DID to the
 requesting tenant DIDs, their pinned public `jwks` and `capabilities` containing
 `verifier`. Request bodies cannot select trusted keys or the verifier endpoint.
 
+A manufacturer serving several patient indexes can set `indexSources` on its
+tenant entry in `CLEARING_HOUSE_TENANTS_JSON`. In remote Clearing House mode,
+the verified foreign SMART issuer selects the entry keyed by its exact index
+DID. Both the source tenant and receipt issuer must match that DID. The trust
+entry pins the index verifier endpoint and keys, and names the manufacturer as
+the home tenant and receipt audience. At each index, authorize that manufacturer
+as a requester under `CLEARING_HOUSE_REQUESTERS_JSON`. A foreign issuer absent
+from a configured `indexSources` map is refused before contacting a verifier.
+Tenants using a single configured verifier can continue using the existing
+top-level trust entry.
+
 For workforce verification, the patient index's entry in
 `CLEARING_HOUSE_TENANTS_JSON` can include `workforceSources`, keyed by exact
 clinic tenant DID. Each entry uses the existing Clearing House trust shape.

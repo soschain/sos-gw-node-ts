@@ -1,14 +1,23 @@
 import { assertTenantClearingHouseTrust as assertPinnedTenantTrust, type TenantClearingHouseTrust } from 'antifraud-data-utils-ts/clearing-house';
 export type { TenantClearingHouseTrust } from 'antifraud-data-utils-ts/clearing-house';
 
-/** Deployment-owned trust selection; callers never supply endpoints or keys. */
-export function resolveConfiguredClearingHouseTrust(tenantDid: string): TenantClearingHouseTrust {
+/** Deployment-owned trust selection; a verified token issuer selects only its configured index. */
+export function resolveConfiguredClearingHouseTrust(tenantDid: string, tokenIssuer?: string): TenantClearingHouseTrust {
   const trust = configuredTrust(tenantDid);
   if (!trust) throw new Error('No Clearing House trust configured for this tenant.');
+  if (tokenIssuer && tokenIssuer !== tenantDid && trust.indexSources !== undefined) {
+    const sources = trust.indexSources;
+    const selected = sources && Object.hasOwn(sources, tokenIssuer) ? sources[tokenIssuer] : undefined;
+    if (!selected || selected.issuer !== tokenIssuer || selected.sourceTenant?.tenantReference !== tokenIssuer) {
+      throw new Error('No Clearing House verifier is configured for this index issuer.');
+    }
+    return selected;
+  }
   return trust;
 }
 
 function configuredTrust(tenantDid: string): (TenantClearingHouseTrust & {
+  indexSources?: Record<string, TenantClearingHouseTrust>;
   workforceSources?: Record<string, TenantClearingHouseTrust>;
   equipmentSources?: Record<string, TenantClearingHouseTrust>;
 }) | undefined {

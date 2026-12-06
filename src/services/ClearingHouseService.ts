@@ -61,7 +61,7 @@ export async function signTenantBackendAssertion(
 
 export class ClearingHouseService implements IClearingHouseService {
   constructor(private readonly options: {
-    resolveTrust?: (tenantDid: string) => TenantClearingHouseTrust | Promise<TenantClearingHouseTrust>;
+    resolveTrust?: (tenantDid: string, tokenIssuer?: string) => TenantClearingHouseTrust | Promise<TenantClearingHouseTrust>;
     resolveWorkforceTrust?: (tenantDid: string, clinicDid: string) => TenantClearingHouseTrust | Promise<TenantClearingHouseTrust>;
     resolveEquipmentTrust?: (tenantDid: string, ownerDid: string) => TenantClearingHouseTrust | undefined | Promise<TenantClearingHouseTrust | undefined>;
     now?: () => number;
@@ -84,7 +84,7 @@ export class ClearingHouseService implements IClearingHouseService {
     }
     if (mode !== 'remote') throw new Error('Unsupported Clearing House mode: simulation is restricted to explicit local demo.');
     const tenantDid = String(request.tenantDid || '').trim();
-    const trust = await (this.options.resolveTrust || resolveConfiguredClearingHouseTrust)(tenantDid);
+    const trust = await (this.options.resolveTrust || resolveConfiguredClearingHouseTrust)(tenantDid, request.tokenIssuer);
     const nonce = randomUUID();
     const emergency = request.emergencyGrant ? { break_glass_incident_id: request.emergencyGrant.incidentId,
       emergency_consent_id: request.emergencyGrant.consentId } : {};

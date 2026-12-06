@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Route federated SMART verification from one custodian to the configured verifier for each human or animal index issuer. Reject a foreign issuer absent from the custodian’s index trust map.
 - Store each protected index entry once per PostgreSQL document, while preserving any uniqueness requirement across documents. Human and veterinary card enrollment can write repeated index entries.
 - Store Communication participant indexes as lookup fields so multiple readings can be recorded for the same patient channel on PostgreSQL.
 - Let an active patient-wide Break Glass grant discover retained monitoring across equipment owners, including devices removed from the catalogue. Keep discovery and readback bound to the incident's patient.

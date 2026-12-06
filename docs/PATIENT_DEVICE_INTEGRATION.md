@@ -90,6 +90,14 @@ The current Root CA static publisher advertises the scope dataset link but does 
 
 Run `npm run test:multi-host:discovery:local` to exercise the CLI with local HTTP fixtures for the Root CA, three ICAs and four Gateway origins. The fixture includes two ICAs in the same jurisdiction and sector, as well as participants in another jurisdiction. The single-Gateway Demo uses its existing test command.
 
+Run `npm run test:multi-host:verification:local` to exercise the manufacturer’s
+Gateway verification endpoint against separate human and animal index origins.
+The test uses signed SMART tokens and signed Clearing House requests and receipts.
+It verifies that an active grant reaches its own index, an unconfigured issuer
+cannot select a verifier, and revoked emergency authority yields an inactive
+result. The index test fixtures stand in for enrollment and current consent.
+Run the four-Gateway acceptance for the deployed authorities and manufacturer API.
+
 ## Portal and Gateway key configuration
 
 Personal's `CARD_HMAC_KEY_BASE64URL` and Professional's `VETCHAIN_CARD_HMAC_KEY_BASE64URL` are existing server-only settings for animal card issuance. Both BFFs call `issueVetChainAnimalCard`. The helper uses a 32-byte-or-longer secret, the provider code, species and internal subject UUID to derive the numeric portion of the public card identity. Professional's veterinarian-led flow also creates a pending controller invitation. Accepting the invitation is a separate action using the controller's account and wallet.
