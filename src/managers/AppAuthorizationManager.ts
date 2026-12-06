@@ -22,6 +22,7 @@ import { DEFAULT_LICENSE_DEVICE_ALLOWANCE } from '../constants/domain';
 import { EntityConfig } from '../gdc-backend-utils-node/models/entity';
 import { normalizeUuid } from 'antifraud-data-utils-ts/organization-identity';
 import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
+import { parseDelegatedDeviceReadScope } from '../services/clinical-device-assignment-scope';
 import { randomBytes } from 'node:crypto';
 import {
   LICENSE_STATUS_ACTIVE,
@@ -198,7 +199,12 @@ export class AppAuthorizationManager {
       } catch (vpError: any) {
         if (options?.acceptSmartAccessToken) {
           try {
-            return await this.verifySmartAccessToken(token, registrationContext);
+            const verified = await this.verifySmartAccessToken(token, registrationContext);
+            const claims = verified.payload;
+            if (claims?.workforce_clinic !== undefined && claims.emergency !== true && parseDelegatedDeviceReadScope(claims.scope)) {
+              throw new ManagerError('Remote routine device grants require the dedicated device verifier.', IssueType.Forbidden);
+            }
+            return verified;
           } catch (smartError: any) {
             const idMessage = idTokenError instanceof Error ? idTokenError.message : String(idTokenError || 'verification failed');
             const vpMessage = vpError instanceof Error ? vpError.message : String(vpError || 'verification failed');

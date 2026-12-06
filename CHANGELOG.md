@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Verify remote clinic workforce and current controller consent for routine, read-only grants for a single patient device.
+
 - Keep existing device assignments closable when a unit is retired. Reject new assignments and owner reservations for retired units.
 
 - Commit protected clinic monitoring start and end Communications with the device assignment and expose them to the authorized patient controller.

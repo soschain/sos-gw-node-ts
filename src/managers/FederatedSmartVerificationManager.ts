@@ -22,6 +22,7 @@ import { getEnvSectionId } from '../utils/section-env';
 import { getTenantVaultId } from '../utils/tenant';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { professionalAssurance } from '../services/LedgerPresentationVerifier';
+import { parseDelegatedDeviceReadScope } from '../services/clinical-device-assignment-scope';
 
 const JWT_BEARER_ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 const TOKEN_INTROSPECTION_JWT_TYPE = 'token-introspection+jwt';
@@ -343,8 +344,11 @@ export class FederatedSmartVerificationManager {
       emergencyGrant = { consentId, incidentId, authorizationId };
     }
     const workforceClinic = payload.workforce_clinic;
-    if (workforceClinic !== undefined && (!emergencyGrant || typeof workforceClinic !== 'string' || !workforceClinic.startsWith('did:web:'))) {
-      throw new ManagerError('A remote workforce clinic requires a federated emergency grant.', IssueType.Forbidden);
+    if (workforceClinic !== undefined && (typeof workforceClinic !== 'string' || !workforceClinic.startsWith('did:web:')
+      || (!emergencyGrant && (payload.acr !== professionalAssurance || payload.purpose !== HealthcareConsentPurposes.Treatment
+        || typeof payload.client_id !== 'string' || !payload.client_id.trim() || !consentIdentifiers.length
+        || !parseDelegatedDeviceReadScope(scope))))) {
+      throw new ManagerError('A remote workforce clinic requires an emergency or patient device read grant.', IssueType.Forbidden);
     }
     if (payload.ledger_verified !== true || (!emergencyGrant && consentIdentifiers.length === 0 && payload.acr !== 'urn:antifraud:acr:openid4vp:individual')) {
       throw new ManagerError('Federated SMART token lacks verified consent evidence.', IssueType.Forbidden);

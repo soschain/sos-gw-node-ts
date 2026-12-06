@@ -838,6 +838,8 @@ export function createApiRouter(
    *       For a Break Glass check, the signed request and result bind the incident and emergency consent identifiers.
    *       If the responder is registered at a separate clinic, the request and result also bind the
    *       `workforce_clinic` DID. The index rechecks the clinic registration separately from incident consent.
+   *       For routine device readings, this same clinic binding requires current controller consent and
+   *       an exact treatment scope for one patient and one device.
    *       For workforce verification, an explicitly configured patient index sends the original client assertion
    *       and professional presentation. The clinic verifies the current registration and licence and signs
    *       a result bound to those inputs. For each subsequent use of the grant, the index can request a
@@ -941,6 +943,8 @@ export function createApiRouter(
    *       expiration and cannot increase the authorization granted by the index provider.
    *       For Break Glass, the index rechecks the current incident-bound emergency consent and
    *       the result retains the original emergency authorization identifiers.
+   *       For a routine remote professional read, the issuing index rechecks both the clinic's current
+   *       workforce registration and the controller's consent for the requested patient and device.
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'
@@ -4619,6 +4623,9 @@ export function createApiRouter(
    *       can request a standalone `organization/DeviceUseStatement.<operation>?subject=<individual-did>`
    *       scope for Treatment, using exactly `r`, `c` or `u`. This scope is usable only for the clinical
    *       equipment association workflow and does not grant access to observations or compositions.
+   *       A professional registered at a separate clinic can request a treatment read grant with the
+   *       indexed patient DID, the Medical Devices Composition scope and a read scope for exactly one
+   *       Observation device. The index requires a signed clinic workforce result and active controller consent.
    *       A same-tenant ResearchStudy professional instead requests exactly
    *       `organization/ResearchSubject.crus?study=ResearchStudy/<id>`. That
    *       profile requires the professional VP, the exact private_key_jwt and

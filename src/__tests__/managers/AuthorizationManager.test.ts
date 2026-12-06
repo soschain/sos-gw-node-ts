@@ -3,6 +3,8 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { computeRfc7638JwkThumbprint, toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { importJWK, SignJWT } from 'jose';
+import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
+import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { AppAuthorizationManager } from '../../managers/AppAuthorizationManager';
 import { IVaultRepository } from '../../database/repositories/vault/vault.repository';
 import { ITokenVerifier } from '../../auth/ITokenVerifier';
@@ -128,6 +130,23 @@ describe('AppAuthorizationManager', () => {
   });
 
   describe('verifyBearerToken', () => {
+    it('requires the dedicated device verifier for a remote routine device grant', async () => {
+      const issuer = example.didWeb;
+      const subject = example.subjectCardProviders.animalIndexDid;
+      const scope = `organization/Composition.rs?${new URLSearchParams({ subject, section: HealthcareCoreSections.MedicalDevices.attributeValue })} organization/Observation.r?${new URLSearchParams({ subject, device: `Device/${example.wearableUuid}` })}`;
+      const fixture = await buildDeterministicSignedJwt({
+        seed: issuer, purpose: 'remote-clinic-device-read', alg: 'ES384',
+        payload: { iss: issuer, aud: issuer, sub: example.subjectCardProviders.humanIndexDid,
+          workforce_clinic: example.subjectCardProviders.humanIndexDid, scope, iat: now, nbf: now, exp: now + 300 },
+      });
+      mockTokenVerifier.verify.mockResolvedValue({ valid: false, error: 'not an id token' });
+      mockKmsService.getPublicVerificationKey.mockResolvedValue(fixture.publicJwk as any);
+      const tenant = { vaultId: example.tenantId };
+      await expect(manager.verifySmartAccessToken(fixture.compactToken, tenant)).resolves.toMatchObject({ valid: true });
+      await expect(manager.verifyBearerToken(fixture.compactToken, undefined, tenant, { acceptSmartAccessToken: true }))
+        .rejects.toThrow(/dedicated device verifier/);
+    });
+
     it('accepts a tenant-signed SMART access token only when a data route opts in', async () => {
       const fixture = await buildDeterministicSignedJwt({
         seed: 'gw-tenant-smart-es384-seed-001',

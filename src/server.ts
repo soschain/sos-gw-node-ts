@@ -680,9 +680,9 @@ async function startServer(options?: StartServerOptions) {
           || role !== normalizeConsentActorRole(HealthcareActorRoles.Controller, 'family')) return undefined;
         return (await resolvePatient({ vaultId, subjectDid, licensedId: licence.subjectId }))?.target;
       },
-      async verifyProfessional({ actorDid, clientId, vaultId, subjectDid, issuer, presentation, scope, purpose, consentIdentifiers }) {
+      async verifyProfessional({ actorDid, clientId, vaultId, subjectDid, issuer, presentation, scope, purpose, consentIdentifiers, workforceClinic }) {
         const clinical = parseClinicalDeviceAssignmentScope(scope);
-        const verifier = clinical ? localClearingHouseVerifier : clearingHouseService;
+        const verifier = clinical || workforceClinic ? localClearingHouseVerifier : clearingHouseService;
         const proof = await verifier.verifyVpToken({
           tenantDid: issuer,
           tenantVaultId: vaultId,
@@ -694,6 +694,7 @@ async function startServer(options?: StartServerOptions) {
           tokenScope: scope,
           tokenPurpose: purpose,
           consentIdentifiers: [...consentIdentifiers],
+          ...(workforceClinic && { workforceClinic }),
         });
         if (proof.acr !== professionalAssurance || !proof.ledgerVerified) return undefined;
         return (await resolvePatient({ vaultId, subjectDid }))?.target;

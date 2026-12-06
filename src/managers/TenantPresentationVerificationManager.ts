@@ -7,6 +7,8 @@ import type { IReplayProtectionStore } from '../adapters/replay-protection-store
 import { verifyPinnedJwt, type IClearingHouseService } from '../services/ClearingHouseService';
 import { getTenantVaultId } from '../utils/tenant';
 import { professionalAssurance } from '../services/LedgerPresentationVerifier';
+import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { parseDelegatedDeviceReadScope } from '../services/clinical-device-assignment-scope';
 
 export type ClearingHouseRequesterTrust = Readonly<{ jwks: JSONWebKeySet; capabilities: readonly string[]; smartTokenAudience?: string }>;
 
@@ -66,8 +68,9 @@ export class TenantPresentationVerificationManager {
     if (emergency && (typeof incidentId !== 'string' || !incidentId.trim() || typeof consentId !== 'string' || !consentId.trim())) {
       throw new Error('Emergency verification requires both incident and consent identifiers.');
     }
-    if (workforceClinic !== undefined && (!emergency || typeof workforceClinic !== 'string' || !workforceClinic.startsWith('did:web:'))) {
-      throw new Error('A remote workforce clinic requires emergency verification.');
+    if (workforceClinic !== undefined && (typeof workforceClinic !== 'string' || !workforceClinic.startsWith('did:web:')
+      || (!emergency && (body.token_purpose !== HealthcareConsentPurposes.Treatment || !parseDelegatedDeviceReadScope(body.token_scope))))) {
+      throw new Error('A remote workforce clinic requires emergency or patient device read verification.');
     }
     const result = await this.options.verifier.verifyVpToken({ tenantDid: recipient, tenantVaultId: vaultId, vpToken: body.vp_token,
       authenticatedClientId: body.client_id as string | undefined,

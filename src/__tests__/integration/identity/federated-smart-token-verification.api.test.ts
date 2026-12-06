@@ -1,6 +1,7 @@
 // Flow contract: an EHR registered with one custodian authenticates its verification request, receives only a signed RFC 9701 result, and never submits this OAuth exchange through the generic DIDComm job route.
 // Over four local HTTP origins, the manufacturer routes two indexes' SMART grants to the issuing index. A remote emergency read also requires the clinic's current workforce receipt.
 // The equipment owner refuses new reservations for a retired unit and accepts a signed release only for the index holding the reservation.
+// The manufacturer accepts a routine remote professional read only while the exact device consent and clinic registration are current.
 
 import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';
@@ -32,12 +33,14 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { individualMemberAssurance } from '../../../services/registered-individual-member-authority';
 import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
 import { getTenantVaultId } from '../../../utils/tenant';
+import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
 
 describe('federated SMART token verification API', () => {
   it('verifies human and animal grants through the issuing index from one custodian', async () => {
     const oldEnvironment = process.env;
     process.env = { ...oldEnvironment, NODE_ENV: 'test', CLEARING_HOUSE_MODE: 'remote' };
     const now = Math.floor(Date.now() / 1000);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
     const custodian = 'did:web:custodian.example:manufacturer:cds-ES:v1:health-care';
     const human = 'did:web:human.example:index:cds-ES:v1:health-care';
     const animal = 'did:web:animal.example:index:cds-CA-BC:v1:animal-care';
@@ -71,8 +74,12 @@ describe('federated SMART token verification API', () => {
     const requests: Array<{ issuer: string; holder?: string; incident?: string; assurance: string }> = [];
     let animalConsentActive = true;
     let clinicWorkforceActive = true;
-    const checkWorkforce = jest.fn(async (input: { actorDid: string; clientId: string }) => {
+    const checkWorkforce = jest.fn(async (input: { actorDid: string; clientId: string; clientAssertion?: string }) => {
       if (!clinicWorkforceActive || input.actorDid !== remoteActor) throw new Error('Workforce is inactive.');
+      if (input.clientAssertion) {
+        const [key] = (await keys(input.clientId)).keys;
+        await verifyPinnedJwt(input.clientAssertion, { keys: [key] }, input.clientId, now, { audience: example.httpsBaseUrl });
+      }
       return { actorDid: input.actorDid, clientId: input.clientId, role, expiresAt: now + 30 };
     });
     const signClientAssertion = async ({ tenantDid, audience, requestHash }: { tenantDid: string; audience: string; requestHash: string }) =>
@@ -107,6 +114,8 @@ describe('federated SMART token verification API', () => {
         const patient = indexedPatient(issuer);
         const tokenScope = buildScopeSmartCompositionAccess({ subjectDid: patient, sections: ['*'] });
         const consentId = example.wearableUuid;
+        const routineConsentId = `urn:uuid:${example.organizationScopedResources.serviceUuid}`;
+        const routineScope = `${buildScopeSmartCompositionAccess({ subjectDid: patient, sections: [HealthcareCoreSections.MedicalDevices.attributeValue] })} organization/Observation.r?${new URLSearchParams({ subject: patient, device: `Device/${example.wearableUuid}` })}`;
         const incidentId = example.resourceUuid;
         const storageId = emergencyConsentStorageId(tenantId, sector, remoteActor, patient, incidentId);
         const consent = {
@@ -116,8 +125,18 @@ describe('federated SMART token verification API', () => {
           [ClaimConsent.action]: tokenScope, [ClaimConsent.periodStart]: new Date((now - 20) * 1000).toISOString(),
           [ClaimConsent.periodEnd]: new Date((now + 90) * 1000).toISOString(), notificationIdHash: digest(example.wearableUuid),
         };
-        const indexAuth = new OpenIdAuthManager({} as any, tenants(issuer, jurisdiction) as any, {
+        const indexAuth = new OpenIdAuthManager({
+          getPublicVerificationKey: async () => (await keys(issuer)).keys[0],
+          createCompactJws: async (payload: Record<string, unknown>) => (await sign(issuer, payload, { typ: 'JWT' })).compactToken,
+        } as any, { ...tenants(issuer, jurisdiction), findTenantVaultIdByDid: async (did: string) => did === issuer ? vaultId : undefined } as any, {
           get: async (vault: string, id: string) => animalConsentActive && vault === vaultId && id === storageId ? consent : undefined,
+          getContainersInSection: async () => animalConsentActive ? [{
+            [ClaimConsent.identifier]: routineConsentId, [ClaimConsent.status]: ConsentStatuses.Active,
+            [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.subject]: patient,
+            [ClaimConsent.actorIdentifier]: remoteActor, [ClaimConsent.actorRole]: role,
+            [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment,
+            [ClaimConsent.action]: routineScope,
+          }] : [],
         } as any, indexClearingHouse, undefined, {
           resolveRemoteWorkforceVerifier: () => indexClearingHouse,
           resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient && issuer === animal
@@ -138,11 +157,11 @@ describe('federated SMART token verification API', () => {
           verifier: { async verifyVpToken(request) {
             requests.push({ issuer, holder: request.authenticatedClientId,
               incident: request.emergencyGrant?.incidentId, assurance: request.acrValues[0] });
-            if (request.tokenIssuer !== issuer || (issuer === animal && !animalConsentActive)) {
+            if (request.tokenIssuer !== issuer || (issuer === animal && !animalConsentActive && request.tokenSubject !== remoteActor)) {
               throw new Error('This index cannot establish current consent.');
             }
             if (request.tokenSubject === remoteActor) {
-              if (!request.emergencyGrant || request.workforceClinic !== clinic || !request.authenticatedClientId) {
+              if (request.workforceClinic !== clinic || !request.authenticatedClientId) {
                 throw new Error('Current remote workforce proof is required.');
               }
               const result = await currentIndexVerifier.verifyVpToken(request);
@@ -158,12 +177,30 @@ describe('federated SMART token verification API', () => {
         app.use(express.json());
         app.use(createApiRouter(queue, {} as any, {} as any, {} as any, {} as any, {} as any, origin,
           undefined, undefined, undefined, undefined, false, undefined, verifier));
-        return { homeTenantReference: custodian, issuer, audience: custodian, jwks: await keys(issuer),
+        return { trust: { homeTenantReference: custodian, issuer, audience: custodian, jwks: await keys(issuer),
           sourceTenant: { tenantReference: issuer, endpoint: `${origin}/${tenantId}/cds-${jurisdiction}/v1/${sector}/identity/openid/presentation/_verify`,
-            capabilities: ['verifier'] }, trustedFederatedTenantReferences: [issuer] };
+            capabilities: ['verifier'] }, trustedFederatedTenantReferences: [issuer] },
+          async issueRoutineRead() {
+            const clientId = example.organizationScopedResources.scheduleUuid;
+            const assertion = await sign(clientId, { iss: clientId, sub: clientId, aud: example.httpsBaseUrl,
+              iat: now, exp: now + 60, jti: randomUUID() });
+            const response = await indexAuth.process({
+              id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
+              tenantId, sector, jurisdiction, section: 'identity', format: 'openid', resourceType: 'smart', action: 'token',
+              content: { thid: example.resourceUuid, iss: remoteActor, aud: issuer, body: {
+                sub: remoteActor, scope: routineScope, purpose: HealthcareConsentPurposes.Treatment, acr_values: professionalAssurance,
+                vp_token: example.resourceUuid, client_id: clientId, client_assertion: assertion.compactToken, client_assertion_type: 'private_key_jwt',
+              } },
+            } as JobRequest);
+            const { access_token: token, scope, expires_in: expiresIn } = response.body;
+            expect(scope).toBe(routineScope);
+            expect(expiresIn).toBeGreaterThan(0);
+            return token;
+          },
+        };
       }
-      const humanTrust = await indexSource(human, 'ES', 'health-care');
-      const animalTrust = await indexSource(animal, 'CA-BC', 'animal-care');
+      const { trust: humanTrust } = await indexSource(human, 'ES', 'health-care');
+      const { trust: animalTrust, issueRoutineRead } = await indexSource(animal, 'CA-BC', 'animal-care');
       process.env.CLEARING_HOUSE_TENANTS_JSON = JSON.stringify({ [custodian]: {
         ...humanTrust, indexSources: { [human]: humanTrust, [animal]: animalTrust },
       } });
@@ -192,11 +229,13 @@ describe('federated SMART token verification API', () => {
         undefined, undefined, undefined, manager));
       const endpoint = `${await start(app)}/manufacturer/cds-ES/v1/health-care/identity/openid/smart/token/_verify`;
       const verificationKey = await importJWK(custodianKeys.keys[0], 'ES384');
-      async function introspect(issuer: string, acr: string, emergency = false, workforceClinic?: string) {
-        const scope = buildScopeSmartCompositionAccess({ subjectDid: indexedPatient(issuer),
-          sections: emergency ? ['*'] : [HealthcareCoreSections.VitalSigns.attributeValue] });
+      async function introspect(issuer: string, acr: string, emergency = false, workforceClinic?: string, device?: string, issuedToken?: string) {
+        const subject = indexedPatient(issuer);
+        const scope = buildScopeSmartCompositionAccess({ subjectDid: subject,
+          sections: emergency ? ['*'] : [device ? HealthcareCoreSections.MedicalDevices.attributeValue : HealthcareCoreSections.VitalSigns.attributeValue] })
+          + (device ? ` organization/Observation.r?${new URLSearchParams({ subject, device: `Device/${device}` })}` : '');
         const present = example.resourceUuid;
-        const token = (await sign(issuer, { iss: issuer, aud: issuer, sub: workforceClinic ? remoteActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
+        const token = issuedToken ?? (await sign(issuer, { iss: issuer, aud: issuer, sub: workforceClinic ? remoteActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
           client_id: example.organizationScopedResources.scheduleUuid, vp_token: present, vp_hash: digest(present),
           ledger_verified: true, iat: now, exp: now + 60, jti: randomUUID(),
           purpose: emergency ? HealthcareConsentPurposes.EmergencyTreatment : HealthcareConsentPurposes.Treatment,
@@ -216,7 +255,7 @@ describe('federated SMART token verification API', () => {
           issuer: custodian, audience: ehr, typ: 'token-introspection+jwt', currentDate: new Date(now * 1000),
         });
         const result = payload.token_introspection as Record<string, unknown>;
-        if (result.active) expect(result).toMatchObject({ iss: issuer, scope, token_hash: digest(token), exp: now + 60 });
+        if (result.active) expect(result).toMatchObject({ iss: issuer, scope, token_hash: digest(token), exp: now + (issuedToken ? 30 : 60) });
         return result;
       }
       expect((await introspect(human, professionalAssurance)).active).toBe(true);
@@ -235,17 +274,25 @@ describe('federated SMART token verification API', () => {
       }));
       expect(checkWorkforce.mock.calls[0][0]).not.toHaveProperty('subjectDid');
       expect(await introspect(animal, professionalAssurance, false, clinic)).toEqual({ active: false });
+      const issuedRoutineToken = await issueRoutineRead();
+      const readRoutineGrant = () => introspect(animal, professionalAssurance, false, clinic, example.wearableUuid, issuedRoutineToken);
+      expect(await readRoutineGrant()).toMatchObject({ active: true });
+      expect(await introspect(animal, professionalAssurance, false, clinic, example.resourceUuid)).toEqual({ active: false });
+      const rechecks = checkWorkforce.mock.calls.length;
       clinicWorkforceActive = false;
       expect(await introspect(animal, professionalAssurance, true, clinic)).toEqual({ active: false });
-      expect(checkWorkforce).toHaveBeenCalledTimes(2);
+      expect(await readRoutineGrant()).toEqual({ active: false });
+      expect(checkWorkforce).toHaveBeenCalledTimes(rechecks + 2);
       clinicWorkforceActive = true;
       animalConsentActive = false;
       expect(await introspect(animal, professionalAssurance, true)).toEqual({ active: false });
       expect(await introspect(animal, professionalAssurance, true, clinic)).toEqual({ active: false });
-      expect(checkWorkforce).toHaveBeenCalledTimes(2);
+      expect(await readRoutineGrant()).toEqual({ active: false });
+      expect(checkWorkforce).toHaveBeenCalledTimes(rechecks + 2);
       expect((await introspect(human, professionalAssurance)).active).toBe(true);
       expect(queue.addJob).not.toHaveBeenCalled();
     } finally {
+      clock.mockRestore();
       process.env = oldEnvironment;
       await Promise.all(servers.map(server => new Promise<void>(resolve => server.close(() => resolve()))));
     }

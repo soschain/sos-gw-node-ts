@@ -4,7 +4,7 @@ import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
 import { parseProfessionalDidIdentity } from '../utils/professional-did-identity';
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from './registered-individual-member-authority';
-import { clinicalDeviceRoleAllowed, parseClinicalDeviceAssignmentScope, requestsClinicalDeviceAssignment } from './clinical-device-assignment-scope';
+import { clinicalDeviceRoleAllowed, parseClinicalDeviceAssignmentScope, parseDelegatedDeviceReadScope, requestsClinicalDeviceAssignment } from './clinical-device-assignment-scope';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { normalizeConsentActorRole } from '../utils/consent';
 
@@ -28,6 +28,7 @@ type ProfessionalEvidence = ActorEvidence & Readonly<{
   scope: string;
   purpose?: string;
   consentIdentifiers: readonly string[];
+  workforceClinic?: string;
 }>;
 export type DeviceEmergencyEvidence = ActorEvidence & Readonly<{ incidentId: string; consentId: string; scope: string }>;
 type Target = PatientDeviceAssociation['target'];
@@ -164,12 +165,29 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
         professionalOrganizationDid: professional.organizationDid, organizationEquipmentOnly: true,
         ...(clinicDid !== undefined && { remoteWorkforce: true as const }) } : undefined;
     }
-    if (clinicDid !== undefined || (typeof claims.scope === 'string' && requestsClinicalDeviceAssignment(claims.scope))) return undefined;
+    if (typeof tokenScope === 'string' && requestsClinicalDeviceAssignment(tokenScope)) return undefined;
     const sources = operation === 'list-observation-sources';
     const scope = 'deviceReference' in request
       ? exactObservationScope(claims.scope, subjectDid, request.deviceReference, request.operation === 'read-observations' ? 'r' : 'u')
       : exactDeviceScope(claims.scope, subjectDid, sources || monitoringNotices ? 'list' : request.operation);
     if (!scope) return undefined;
+
+    if (clinicDid !== undefined) {
+      const delegated = parseDelegatedDeviceReadScope(tokenScope);
+      const professional = parseProfessionalDidIdentity(actorDid);
+      const expiresAt = claims.exp;
+      if (operation !== 'read-observations' || !delegated || delegated.subject !== subjectDid
+        || delegated.deviceReference !== request.deviceReference || !professional || clinicDid !== professional.organizationDid
+        || clinicDid === tenant.issuer || purpose !== HealthcareConsentPurposes.Treatment || acr !== professionalAssurance
+        || claims.ledger_verified !== true || typeof presentation !== 'string' || !presentation
+        || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= Date.now() / 1000
+        || !Array.isArray(consentIdentifiers) || !consentIdentifiers.length
+        || !consentIdentifiers.every(id => typeof id === 'string' && id.trim())) return undefined;
+      const target = await options.verifyProfessional({ ...evidence, issuer: tenant.issuer, presentation,
+        scope: delegated.scope, purpose, consentIdentifiers, workforceClinic: professional.organizationDid }).catch(() => undefined);
+      return target?.reference === subjectDid && expiresAt > Date.now() / 1000
+        ? { ...evidence, issuer: tenant.issuer, target, professionalOrganizationDid: professional.organizationDid } : undefined;
+    }
 
     if (acr === individualMemberAssurance) {
       if (!Array.isArray(amr) || !registeredIndividualControllerMethods.every(method => amr.includes(method))) return undefined;

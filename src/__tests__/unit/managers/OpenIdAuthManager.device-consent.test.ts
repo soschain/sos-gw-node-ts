@@ -314,6 +314,59 @@ it('revalidates a professional device reading grant and its separate correction 
 });
 
 it.each([
+  ['health-care', 'person', HealthcareActorRoles.MedicalDoctors],
+  ['animal-care', 'animal', HealthcareActorRoles.Veterinarian],
+] as const)('issues a %s routine device read only with signed workforce and active controller consent', async (sector, kind, role) => {
+  const jurisdiction = 'CA-BC';
+  const issuer = `did:web:example.invalid:${example.tenantId}:cds-${jurisdiction}:v1:${sector}`;
+  const vaultId = getTenantVaultId(sector, example.tenantId);
+  const clinicDid = `did:web:clinic.example:clinic:cds-ES:v1:${sector}`;
+  const actorDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinicDid, role, contactKind: 'phone', contact: example.phoneE164 });
+  const patient = `${issuer}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.firstContactPhoneE164 }).slice('urn:multibase:'.length)}`;
+  const tokenScope = `${buildScopeSmartCompositionAccess({ subjectDid: patient, sections: [section] })} organization/Observation.r?${new URLSearchParams({
+    subject: patient, device: `Device/${example.wearableUuid}`,
+  })}`;
+  const rule: Record<string, string> = {
+    [ClaimConsent.status]: ConsentStatuses.Active, [ClaimConsent.decision]: ConsentDecisions.Permit,
+    [ClaimConsent.identifier]: consentId, [ClaimConsent.subject]: patient, [ClaimConsent.actorIdentifier]: `tel:${example.phoneE164}`,
+    [ClaimConsent.actorRole]: role, [ClaimConsent.purpose]: purpose, [ClaimConsent.action]: tokenScope,
+  };
+  const clientId = example.resourceUuid;
+  const vpToken = buildUnsignedProfessionalIdentityVpJwt({ clientId, actorDid, role });
+  const expiresAt = Math.floor(Date.now() / 1000) + 30;
+  const verifyRegisteredWorkforce = jest.fn().mockResolvedValue({ role, expiresAt });
+  const createCompactJws = jest.fn().mockResolvedValue('signed-token');
+  const manager = new OpenIdAuthManager({
+    getPublicVerificationKey: async () => ({ kid: example.wearableUuid }), createCompactJws,
+  } as any, {
+    tenantExists: async () => true, isTenantOperational: async () => true, getTenantJurisdiction: async () => jurisdiction,
+    getDidDocument: async () => ({ id: issuer }), findTenantVaultIdByDid: async (did: string) => did === issuer ? vaultId : undefined,
+  } as any, { getContainersInSection: async () => [rule] } as any, {} as any, undefined, {
+    resolveRemoteWorkforceVerifier: (_indexDid, ownerDid) => ownerDid === clinicDid
+      ? { verifyRegisteredWorkforce, recheckRegisteredWorkforce: jest.fn() } : undefined,
+    resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient ? { reference: patient, kind } : undefined,
+  });
+  const issue = (scope = tokenScope) => manager.process({
+    id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
+    tenantId: example.tenantId, sector, jurisdiction, section: 'identity', format: 'openid', resourceType: 'smart', action: 'token',
+    content: { thid: clientId, iss: actorDid, aud: issuer, body: { sub: actorDid, scope, purpose,
+      acr_values: professionalAssurance, vp_token: vpToken, client_id: clientId,
+      client_assertion: 'original.signed.assertion', client_assertion_type: 'private_key_jwt' } },
+  } as JobRequest);
+  await expect(issue()).resolves.toMatchObject({ body: { subject: patient, scope: tokenScope } });
+  expect(verifyRegisteredWorkforce).toHaveBeenCalledWith(expect.objectContaining({ clinicDid, actorDid, clientId, presentation: vpToken }));
+  expect(createCompactJws).toHaveBeenCalledWith(expect.objectContaining({ workforce_clinic: clinicDid, consent_ids: [consentId], exp: expiresAt,
+    scope: tokenScope, client_id: clientId, sub: actorDid, iss: issuer }), expect.anything(), vaultId, 'comm_sig', { typ: 'JWT' });
+  await expect(issue(tokenScope.replace(example.wearableUuid, example.resourceUuid))).rejects.toThrow(/consent/i);
+  rule[ClaimConsent.status] = ConsentStatuses.Inactive;
+  await expect(issue()).rejects.toThrow(/consent/i);
+  rule[ClaimConsent.status] = ConsentStatuses.Active;
+  verifyRegisteredWorkforce.mockRejectedValueOnce(new Error('Workforce registration revoked'));
+  await expect(issue()).rejects.toThrow(/workforce/i);
+  expect(createCompactJws).toHaveBeenCalledTimes(1);
+});
+
+it.each([
   { contactKind: 'phone', contact: example.phoneE164, other: example.secondContactPhoneE164, sector: 'health-care', role: HealthcareActorRoles.MedicalDoctors },
   { contactKind: 'email', contact: example.individualEmail, other: example.firstContactEmail, sector: 'animal-care', role: HealthcareActorRoles.Veterinarian },
 ] as const)('issues and revalidates a device grant for an identified $sector $contactKind recipient', async ({ contactKind, contact, other, sector, role }) => {

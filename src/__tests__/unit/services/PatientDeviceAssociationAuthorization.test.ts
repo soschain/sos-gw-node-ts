@@ -97,6 +97,31 @@ it('requires a currently authorized professional for the precise patient, sectio
   expect(verifyProfessional).toHaveBeenCalledTimes(2);
 });
 
+it('sends a remote routine reading to the current consent verifier for the exact patient and device', async () => {
+  const { authorize, verify, verifyProfessional, verifyRemoteProfessional } = fixture();
+  const deviceReference = `urn:uuid:${example.wearableUuid}`;
+  const read = { ...request, operation: 'read-observations', deviceReference } as const;
+  const scope = `${scopeFor('r')} organization/Observation.r?${new URLSearchParams({ subject: subjectDid, device: `Device/${example.wearableUuid}` })}`;
+  const delegated = { ...verified, scope, purpose: HealthcareConsentPurposes.Treatment,
+    exp: Math.floor(Date.now() / 1000) + 30, workforce_clinic: professionalOrganizationDid };
+  verify.mockResolvedValue(delegated);
+  await expect(authorize(read)).resolves.toMatchObject({ target, professionalOrganizationDid });
+  expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({ workforceClinic: professionalOrganizationDid, scope }));
+  expect(verifyRemoteProfessional).not.toHaveBeenCalled();
+  await expect(authorize(request)).resolves.toBeUndefined();
+  await expect(authorize({ ...read, operation: 'withdraw-observations' })).resolves.toBeUndefined();
+  await expect(authorize({ ...read, deviceReference: `urn:uuid:${example.resourceUuid}` })).resolves.toBeUndefined();
+  for (const invalid of [{ scope: `${scope} organization/Observation.r` }, { scope: scope.replace('.r?', '.u?') },
+    { workforce_clinic: example.didWeb }, { purpose: HealthcareConsentPurposes.Research }, { consent_ids: [] }, { exp: 0 }]) {
+    verify.mockResolvedValue({ ...delegated, ...invalid });
+    await expect(authorize(read)).resolves.toBeUndefined();
+  }
+  expect(verifyProfessional).toHaveBeenCalledTimes(1);
+  verify.mockResolvedValue(delegated);
+  verifyProfessional.mockRejectedValueOnce(new Error('Current consent is unavailable'));
+  await expect(authorize(read)).resolves.toBeUndefined();
+});
+
 it('reads devices under an audited emergency grant for all sections of the exact patient', async () => {
   const { authorize, verify } = fixture();
   const scope = `organization/Composition.rs?${new URLSearchParams({ subject: subjectDid, section: '*' })}`;
