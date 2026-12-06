@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow a device registration to identify the organization that operates the device independently of the patient's index provider and the service that sends readings. A catalogue lookup scoped to that organization returns only its explicitly registered devices.
+
 - Match phone- and email-addressed patient device grants to the verified professional’s registered contact identifier during SMART issuance and current consent checks.
 
 - Revalidate professional device-reading SMART grants against the current observation consent for the selected patient and device.

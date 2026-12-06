@@ -40,8 +40,28 @@ it('leaves the feature disabled without a catalogue and rejects invalid or dupli
     JSON.stringify([{ ...entry, patientKinds: ['unknown'] }]),
     JSON.stringify([{ ...entry, type: 'uncoded' }]),
     JSON.stringify([{ ...entry, observationSenderDid: 'invalid' }]),
+    JSON.stringify([{ ...entry, ownerOrganizationDid: 'invalid' }]),
     JSON.stringify([entry, { ...entry, issuer: otherProvider }]),
   ]) {
     expect(() => configurePatientDeviceAssociationCatalog(input)).toThrow(/PATIENT_DEVICE_CATALOG_JSON/u);
   }
+});
+
+it('identifies equipment registered to the professional’s organization separately from the index provider and sender', async () => {
+  const ownerOrganizationDid = `${example.didWeb}:clinical-organization`;
+  const legacyReference = `urn:uuid:${example.resourceUuid}`;
+  const catalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([
+    { issuer: human.issuer, reference, patientKinds: ['person'], ownerOrganizationDid, observationSenderDid: senderDid },
+    { issuer: human.issuer, reference: legacyReference, patientKinds: ['person'] },
+  ]));
+  if (!catalogue) throw new Error('Expected a configured device catalogue.');
+  const owned = { ...human, ownerOrganizationDid };
+  const providerAsOwner = { ...owned, ownerOrganizationDid: human.issuer };
+  const senderAsOwner = { ...owned, ownerOrganizationDid: senderDid };
+  const differentProvider = { ...owned, ...veterinary };
+  await expect(catalogue.listDevices(owned)).resolves.toEqual([{ reference }]);
+  await expect(catalogue.listDevices(providerAsOwner)).resolves.toEqual([]);
+  await expect(catalogue.listDevices(senderAsOwner)).resolves.toEqual([]);
+  await expect(catalogue.listDevices(differentProvider)).resolves.toEqual([]);
+  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference }, { reference: legacyReference }]);
 });

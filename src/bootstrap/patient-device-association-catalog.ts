@@ -2,7 +2,12 @@ import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk
 import type { PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
 
 type PatientKind = PatientDeviceAssociation['target']['kind'];
-type PatientProvider = Readonly<{ issuer: string; target: { kind: PatientKind } }>;
+type PatientProvider = Readonly<{ issuer: string; target: { kind: PatientKind }; ownerOrganizationDid?: string }>;
+type DeviceRegistration = Readonly<{
+  device: PatientDeviceChoice;
+  patientKinds: ReadonlySet<PatientKind>;
+  ownerOrganizationDid?: string;
+}>;
 export type DeviceObservationSender = Readonly<{ issuer: string; reference: string; senderDid: string }>;
 const didWeb = /^did:web:[^\s/?#]{1,1015}$/u;
 
@@ -23,11 +28,11 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   if (!Array.isArray(input)) throw new Error(`${key} must be an array of device registrations.`);
   if (!input.length) return undefined;
   const references = new Set<string>();
-  const devicesByProvider = new Map<string, { device: PatientDeviceChoice; patientKinds: ReadonlySet<PatientKind> }[]>();
+  const devicesByProvider = new Map<string, DeviceRegistration[]>();
   const observationSenders = new Map<string, { issuer: string; senderDid: string }>();
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
-    const { issuer, reference, patientKinds, name, type, observationSenderDid } = item as Record<string, unknown>;
+    const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid } = item as Record<string, unknown>;
     if (typeof issuer !== 'string' || !didWeb.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
       || !patientKinds.every(validKind) || references.has(reference)) {
@@ -37,6 +42,10 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       || (type !== undefined && (typeof type !== 'string' || !/^[^|\s]+\|[^|\s]+$/u.test(type)))) {
       throw new Error(`${key} accepts an optional device name and a device type in system|code format.`);
     }
+    if (ownerOrganizationDid !== undefined
+      && (typeof ownerOrganizationDid !== 'string' || !didWeb.test(ownerOrganizationDid))) {
+      throw new Error(`${key} requires ownerOrganizationDid to be a did:web.`);
+    }
     if (observationSenderDid !== undefined) {
       if (typeof observationSenderDid !== 'string' || !didWeb.test(observationSenderDid)) {
         throw new Error(`${key} requires observationSenderDid to be a did:web.`);
@@ -45,13 +54,19 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     }
     references.add(reference);
     const devices = devicesByProvider.get(issuer) ?? [];
-    devices.push({ device: { reference, ...(typeof name === 'string' && { name: name.trim() }),
-      ...(typeof type === 'string' && { type }) }, patientKinds: new Set(patientKinds) });
+    devices.push({
+      device: { reference, ...(typeof name === 'string' && { name: name.trim() }), ...(typeof type === 'string' && { type }) },
+      patientKinds: new Set(patientKinds),
+      ownerOrganizationDid,
+    });
     devicesByProvider.set(issuer, devices);
   }
   return {
-    async listDevices({ issuer, target }: PatientProvider): Promise<readonly PatientDeviceChoice[]> {
-      return (devicesByProvider.get(issuer) ?? []).filter(entry => entry.patientKinds.has(target.kind)).map(entry => entry.device);
+    async listDevices({ issuer, target, ownerOrganizationDid }: PatientProvider): Promise<readonly PatientDeviceChoice[]> {
+      return (devicesByProvider.get(issuer) ?? [])
+        .filter(entry => entry.patientKinds.has(target.kind)
+          && (ownerOrganizationDid === undefined || entry.ownerOrganizationDid === ownerOrganizationDid))
+        .map(entry => entry.device);
     },
     isObservationSender({ issuer, reference, senderDid }: DeviceObservationSender) {
       const registration = observationSenders.get(reference);
