@@ -88,7 +88,7 @@ The check follows the Root CA catalogue’s `dcat:dataset` entries for each juri
 
 The current Root CA static publisher advertises the scope dataset link but does not write that dataset. A deployment must serve the ICA entries from that URL for this check to pass. The discovery check verifies published routes and their agreement. Certificate chain and revocation, patient association, manufacturer authorization, and hosted browser acceptance are separate checks in the federation profile.
 
-Run `npm run test:multi-host:discovery:local` to exercise the CLI with local HTTP fixtures for the Root CA, three ICAs and four Gateway origins. The fixture includes two ICAs in the same jurisdiction and sector, as well as participants in another jurisdiction. The single-Gateway Demo uses its existing test command.
+Run `npm run test:multi-host:local` from SOS Gateway to run both local federation suites in sequence. The single-Gateway Demo uses its existing test command. The discovery suite (`npm run test:multi-host:discovery:local`) uses local HTTP fixtures for the Root CA, three ICAs and four Gateway origins. Two ICAs share a jurisdiction and sector. Other participants use another jurisdiction.
 
 Run `npm run test:multi-host:verification:local` to exercise the manufacturer’s
 Gateway verification endpoint against separate human and animal index origins.
@@ -96,6 +96,8 @@ The test uses signed SMART tokens and signed Clearing House requests and receipt
 It verifies that an active grant reaches its own index, an unconfigured issuer
 cannot select a verifier, and revoked emergency authority yields an inactive
 result. The index test fixtures stand in for enrollment and current consent.
+The same command exercises the patient index's Break Glass grant and read
+authorization with clinic workforce fixtures for human and animal care.
 Run the four-Gateway acceptance for the deployed authorities and manufacturer API.
 
 ## Portal and Gateway key configuration
@@ -135,6 +137,8 @@ A professional who needs other sections of the patient's record can request the 
 When the situation meets the emergency policy, an eligible responder can invoke Break Glass immediately, including while an ordinary request is pending. The controller receives an auditable Communication. The responder can request read access to the patient's whole clinical record. A grant covering vital signs, medical devices or all clinical sections includes monitoring readings already held in the patient index, including readings from a device owned by another organization. The emergency grant provides the authority to read those measurements. The Gateway checks the signed token and active emergency Consent for the same patient, responder and incident on every read until the grant expires.
 
 Professional can start this whole-record request from the printed human or veterinary card. The card's DID document identifies the issuing patient index. After verifying the registered responder, that index binds the request to the active patient before signing the emergency scope and recording the controller notice. The portal keeps the linked patient reference and emergency token sealed within the responder's wallet session. The existing veterinary workflow for named sections continues to accept its section-limited read scope.
+
+When the responder is registered at a separate clinic Gateway, the index asks the configured clinic verifier to check the registered client and workforce presentation before issuing the patient-wide emergency grant. Its expiry also respects the signed clinic receipt. When the responder discovers or reads monitoring at the index, the index checks both current emergency consent and current clinic workforce registration. The clinic receives the workforce proofs without the patient identity or monitoring data.
 
 ## Ledger and clinical traceability
 

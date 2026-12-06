@@ -250,6 +250,9 @@ identify the patient index, and its trusted federated tenants include the
 clinic. On the clinic Gateway, the corresponding requesting index entry
 specifies `smartTokenAudience` with the exact SMART token endpoint to which
 the professional signs the original client assertion.
+This configuration also allows the index to verify a remote responder for a
+patient-wide Break Glass grant. The index rechecks the responder at the clinic
+and the active incident consent at the index when serving monitoring reads.
 
 For remote equipment reservations, the patient index's entry in
 `CLEARING_HOUSE_TENANTS_JSON` can include `equipmentSources`, keyed by the

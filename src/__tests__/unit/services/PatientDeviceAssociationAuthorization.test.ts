@@ -113,6 +113,30 @@ it('reads devices under an audited emergency grant for all sections of the exact
   await expect(authorize(read)).resolves.toBeUndefined();
 });
 
+it('rechecks the remote responder and incident before listing or reading monitoring', async () => {
+  const { authorize, verify, verifyRemoteProfessional } = fixture();
+  const scope = `organization/Composition.rs?${new URLSearchParams({ subject: subjectDid, section: '*' })}`;
+  const emergency = { ...verified, scope, emergency: true, purpose: HealthcareConsentPurposes.EmergencyTreatment,
+    exp: Math.floor(Date.now() / 1000) + 30, workforce_clinic: professionalOrganizationDid, consent_ids: undefined,
+    break_glass_incident_id: example.resourceUuid, break_glass_authorization_id: example.wearableUuid,
+    emergency_consent_id: example.organizationScopedResources.serviceUuid };
+  verify.mockResolvedValue(emergency);
+  const sources = { ...request, operation: 'list-observation-sources' } as const;
+  await expect(authorize(sources)).resolves.toMatchObject({ target, emergencyRead: true });
+  expect(verifyRemoteProfessional).toHaveBeenCalledWith(expect.objectContaining({
+    subjectDid, clinicDid: professionalOrganizationDid, actorDid: verified.sub, clientId: verified.client_id,
+  }));
+  verifyRemoteProfessional.mockResolvedValueOnce(undefined);
+  await expect(authorize(sources)).resolves.toBeUndefined();
+  verifyRemoteProfessional.mockResolvedValueOnce({ target, role: HealthcareActorRoles.MedicalSecretary });
+  await expect(authorize(sources)).resolves.toBeUndefined();
+  verify.mockResolvedValueOnce({ ...emergency, workforce_clinic: 'did:web:wrong-clinic.example' });
+  await expect(authorize(sources)).resolves.toBeUndefined();
+  await expect(authorize({ ...request, operation: 'withdraw-observations', deviceReference: `urn:uuid:${example.wearableUuid}` }))
+    .resolves.toBeUndefined();
+  expect(verifyRemoteProfessional).toHaveBeenCalledTimes(3);
+});
+
 it('does not treat an arbitrary DID prefix or a bearer organization claim as equipment authority', async () => {
   const { authorize, verify } = fixture();
   verify.mockResolvedValueOnce({ ...verified, sub: `${professionalOrganizationDid}:employee:${example.resourceUuid}`,

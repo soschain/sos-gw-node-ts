@@ -178,6 +178,54 @@ it.each([
   expect(createCompactJws).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  { sector: 'health-care', kind: 'person', subjectKind: 'human', reasonCode: 'life-threatening', role: HealthcareActorRoles.Paramedic },
+  { sector: 'animal-care', kind: 'animal', subjectKind: 'animal', reasonCode: 'animal-emergency', role: HealthcareActorRoles.Veterinarian },
+] as const)('issues an audited $sector Break Glass grant to an active responder at a trusted remote clinic', async ({
+  sector, kind, subjectKind, reasonCode, role,
+}) => {
+  const clinicDid = `did:web:clinic.example:clinic:cds-ES:v1:${sector}`;
+  const issuer = `did:web:index.example:${example.tenantId}:cds-CA-BC:v1:${sector}`;
+  const actorDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinicDid, role, contactKind: 'phone', contact: example.phoneE164 });
+  const clientId = example.wearableUuid;
+  const vpToken = buildUnsignedProfessionalIdentityVpJwt({ clientId, actorDid, role });
+  const patient = `${issuer}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.firstContactPhoneE164 }).slice('urn:multibase:'.length)}`;
+  const tokenScope = buildScopeSmartCompositionAccess({ subjectDid: patient, sections: ['*'] });
+  const incidentId = example.resourceUuid;
+  const expiresAt = Math.floor(Date.now() / 1000) + 30;
+  const consentExpiresAt = new Date((expiresAt + 60) * 1000).toISOString();
+  const verifyRegisteredWorkforce = jest.fn().mockResolvedValue({ role, expiresAt });
+  const authorize = jest.fn().mockResolvedValue({ authorizationId: example.organizationScopedResources.serviceUuid,
+    emergencyConsentId: consentId, expiresAt: consentExpiresAt, consentExpiresAt, lifetimeSeconds: 90 });
+  const createCompactJws = jest.fn().mockResolvedValue('signed.index.access-token');
+  const manager = new OpenIdAuthManager({ getPublicVerificationKey: async () => ({ kid: clientId }), createCompactJws } as any, {
+    tenantExists: async () => true, isTenantOperational: async () => true, getDidDocument: async () => ({ id: issuer }),
+    getTenantJurisdiction: async () => 'CA-BC', findTenantVaultIdByDid: async () => undefined,
+  } as any, { get: async () => undefined, getContainersInSection: async () => [] } as any, {} as any, { authorize }, {
+    resolveRemoteWorkforceVerifier: () => ({ verifyRegisteredWorkforce }),
+    resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient ? { reference: patient, kind } : undefined,
+  });
+  const body = { sub: actorDid, scope: tokenScope, purpose: HealthcareConsentPurposes.EmergencyTreatment,
+    acr_values: professionalAssurance, vp_token: vpToken, client_id: clientId,
+    client_assertion: 'original.signed.assertion', client_assertion_type: 'private_key_jwt',
+    break_glass: { incidentId, subjectKind, reasonCode, justification: 'Immediate access to the patient monitoring record is required.' },
+  };
+  const issue = () => manager.process({
+    id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
+    tenantId: example.tenantId, sector, jurisdiction: 'CA-BC', section: 'identity', format: 'openid', resourceType: 'smart', action: 'token',
+    content: { thid: clientId, iss: actorDid, aud: issuer, body },
+  } as JobRequest);
+  await expect(issue()).resolves.toMatchObject({ body: { scope: tokenScope, subject: patient } });
+  expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ subjectDid: patient, tokenAudience: issuer,
+    actorDid, actorOrganizationDid: clinicDid, requestingClientId: clientId, professionalRole: role }));
+  expect(createCompactJws).toHaveBeenCalledWith(expect.objectContaining({ iss: issuer, sub: actorDid, client_id: clientId,
+    scope: tokenScope, exp: expiresAt, workforce_clinic: clinicDid, ledger_verified: true, emergency: true }),
+    expect.any(String), expect.any(String), 'comm_sig', { typ: 'JWT' });
+  verifyRegisteredWorkforce.mockRejectedValueOnce(new Error('Inactive responder'));
+  await expect(issue()).rejects.toThrow(/clinic.*workforce/u);
+  expect(authorize).toHaveBeenCalledTimes(1);
+});
+
 it('rechecks write Consent and the current rule identity for clinical devices', async () => {
   const rule: Record<string, string | undefined> = {
     [ClaimConsent.status]: ConsentStatuses.Active,

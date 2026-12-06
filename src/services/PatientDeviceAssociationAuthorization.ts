@@ -109,17 +109,30 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     const evidence = { ...route, vaultId: tenant.vaultId, actorDid, clientId, subjectDid, operation };
     const { emergency, scope: tokenScope, break_glass_incident_id: incidentId,
       emergency_consent_id: consentId, break_glass_authorization_id: authorizationId, workforce_clinic: clinicDid } = claims;
+    const presentation = claims.vp_token;
+    const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
     const clinical = parseClinicalDeviceAssignmentScope(tokenScope);
     if (emergency === true || incidentId !== undefined || consentId !== undefined || authorizationId !== undefined) {
-      if (clinicDid !== undefined || emergency !== true || acr !== professionalAssurance || claims.ledger_verified !== true
+      if (emergency !== true || acr !== professionalAssurance || claims.ledger_verified !== true
         || typeof incidentId !== 'string' || !incidentId.trim() || typeof consentId !== 'string' || !consentId.trim()
         || typeof authorizationId !== 'string' || !authorizationId.trim()
         || !emergencyDeviceScope(tokenScope, request)) return undefined;
       const target = await options.verifyEmergency?.({ ...evidence, scope: tokenScope, incidentId, consentId });
-      return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target, emergencyRead: true } : undefined;
+      if (target?.reference !== subjectDid) return undefined;
+      if (clinicDid !== undefined) {
+        const professional = parseProfessionalDidIdentity(actorDid);
+        const expiresAt = claims.exp;
+        if (!professional || clinicDid !== professional.organizationDid || clinicDid === tenant.issuer
+          || purpose !== HealthcareConsentPurposes.EmergencyTreatment || typeof presentation !== 'string' || !presentation
+          || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= Date.now() / 1000) return undefined;
+        const current = await options.verifyRemoteProfessional?.({
+          ...evidence, issuer: tenant.issuer, presentation, scope: tokenScope, purpose, consentIdentifiers: [], clinicDid,
+        });
+        if (current?.target.reference !== subjectDid || expiresAt <= Date.now() / 1000
+          || normalizeConsentActorRole(current.role, 'professional') !== normalizeConsentActorRole(professional.role, 'professional')) return undefined;
+      }
+      return { ...evidence, issuer: tenant.issuer, target, emergencyRead: true };
     }
-    const presentation = claims.vp_token;
-    const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
     if (clinical) {
       const professional = parseProfessionalDidIdentity(actorDid);
       const permitted = 'deviceReference' in request

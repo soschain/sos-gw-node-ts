@@ -223,7 +223,10 @@ export class OpenIdAuthManager implements IJobProcessor {
     const actor = parseActorFromSub(sub);
     const professionalDidIdentity = parseProfessionalDidIdentity(actor.sub);
     const clinicDid = professionalDidIdentity?.organizationDid;
-    const configuredRemoteVerifier = clinicalDevice && clinicDid && clinicDid !== issuerDid && this.tenantsCacheManager.findTenantVaultIdByDid
+    const patientWideEmergency = Boolean(body.break_glass)
+      && scope === buildScopeSmartCompositionAccess({ subjectDid: subject, sections: ['*'] });
+    const configuredRemoteVerifier = (clinicalDevice || patientWideEmergency)
+      && clinicDid && clinicDid !== issuerDid && this.tenantsCacheManager.findTenantVaultIdByDid
       ? this.securityOptions.resolveRemoteWorkforceVerifier?.(issuerDid, clinicDid) : undefined;
     const remoteVerifier = configuredRemoteVerifier && clinicDid && !await this.tenantsCacheManager.findTenantVaultIdByDid?.(clinicDid)
       ? configuredRemoteVerifier : undefined;
@@ -234,10 +237,10 @@ export class OpenIdAuthManager implements IJobProcessor {
       tenantVaultId,
       requestUrl: this.securityOptions.apiBaseUrl ? new URL(`/${job.tenantId}/cds-${job.jurisdiction}/v1/${job.sector}/identity/openid/smart/token`, this.securityOptions.apiBaseUrl).href : undefined,
     });
-    if (study || clinicalDevice) {
+    if (study || clinicalDevice || (remoteVerifier && patientWideEmergency)) {
       const tenantJurisdiction = String(await this.tenantsCacheManager.getTenantJurisdiction?.(tenantVaultId) || '').trim();
       if (!tenantJurisdiction || tenantJurisdiction.toUpperCase() !== String(job.jurisdiction).trim().toUpperCase()) {
-        throw new ManagerError(`${study ? 'ResearchStudy' : 'Clinical device'} SMART route jurisdiction does not match the tenant jurisdiction.`, IssueType.Forbidden);
+        throw new ManagerError('SMART route jurisdiction does not match the tenant jurisdiction.', IssueType.Forbidden);
       }
     }
 
@@ -281,7 +284,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       throw new ManagerError('A registered professional presentation for treatment is required for clinical device assignment.', IssueType.Forbidden);
     }
     let remoteWorkforce: Awaited<ReturnType<ClearingHouseService['verifyRegisteredWorkforce']>> | undefined;
-    if (remoteVerifier && clinicalDevice && professionalDidIdentity && clinicDid) {
+    if (remoteVerifier && professionalDidIdentity && clinicDid) {
       if (!await this.tenantsCacheManager.isTenantOperational(tenantVaultId)) {
         throw new ManagerError('The patient index is inactive.', IssueType.Forbidden);
       }
@@ -290,12 +293,15 @@ export class OpenIdAuthManager implements IJobProcessor {
       if (!clientId || !clientAssertion || !presentation || actor.sub !== sub
         || !this.isSupportedClientAssertionType(body.client_assertion_type?.trim() || '')
         || acrValues.length !== 1 || acrValues[0] !== professionalAssurance) {
-        throw new ManagerError('Remote clinical assignment requires a registered workforce assertion and presentation.', IssueType.Forbidden);
+        throw new ManagerError('Remote clinical access requires a registered workforce assertion and presentation.', IssueType.Forbidden);
       }
       const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
+      const emergencyKind = job.sector === DataspaceSectors.HealthCare && body.break_glass?.subjectKind === 'human' ? 'person'
+        : job.sector === DataspaceSectors.AnimalCare && body.break_glass?.subjectKind === 'animal' ? 'animal' : undefined;
       if (!patient?.reference.startsWith(`${issuerDid}:individual:multibase:`)
-        || !clinicalDeviceRoleAllowed(professionalDidIdentity.role, patient.kind)) {
-        throw new ManagerError('Clinical device assignment requires an active patient at the issuing index.', IssueType.Forbidden);
+        || (clinicalDevice ? !clinicalDeviceRoleAllowed(professionalDidIdentity.role, patient.kind)
+          : !this.breakGlassAuthorizer || purpose !== HealthcareConsentPurposes.EmergencyTreatment || patient.kind !== emergencyKind)) {
+        throw new ManagerError('Remote clinical access requires an active patient and an allowed purpose at the issuing index.', IssueType.Forbidden);
       }
       try {
         remoteWorkforce = await remoteVerifier.verifyRegisteredWorkforce({ tenantDid: issuerDid, tenantVaultId, clinicDid,
@@ -304,10 +310,12 @@ export class OpenIdAuthManager implements IJobProcessor {
         throw new ManagerError('The clinic could not verify the current workforce registration.', IssueType.Forbidden);
       }
       if (normalizeConsentActorRole(remoteWorkforce.role, 'professional') !== normalizeConsentActorRole(professionalDidIdentity.role, 'professional')) {
-        throw new ManagerError('The verified workforce role does not match the clinical assignment role.', IssueType.Forbidden);
+        throw new ManagerError('The verified workforce role does not match the requested professional role.', IssueType.Forbidden);
       }
       subject = patient.reference;
-      scope = `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${clinicalDevice.permission}?${new URLSearchParams({ subject })}`;
+      scope = clinicalDevice
+        ? `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${clinicalDevice.permission}?${new URLSearchParams({ subject })}`
+        : buildScopeSmartCompositionAccess({ subjectDid: subject, sections: ['*'] });
     }
     const accessProof: AccessProofResult = remoteWorkforce ? { mode: 'vp_token', acr: professionalAssurance,
       amr: ['openid4vp', 'vc'], ledgerVerified: true, vpHash: createHash('sha256').update(vpToken!).digest('hex') }
@@ -653,9 +661,11 @@ export class OpenIdAuthManager implements IJobProcessor {
     const ordinaryTokenExpiration = consentPeriodEnd === undefined
       ? now + requestedLifetimeSeconds
       : Math.min(now + requestedLifetimeSeconds, Math.floor(consentPeriodEnd / 1000));
-    const tokenExpiration = breakGlassAuthorization
-      ? Math.min(ordinaryTokenExpiration, Math.floor(Date.parse(breakGlassAuthorization.expiresAt) / 1000))
-      : Math.min(ordinaryTokenExpiration, remoteWorkforce?.expiresAt ?? ordinaryTokenExpiration);
+    const tokenExpiration = Math.min(
+      ordinaryTokenExpiration,
+      remoteWorkforce?.expiresAt ?? ordinaryTokenExpiration,
+      breakGlassAuthorization ? Math.floor(Date.parse(breakGlassAuthorization.expiresAt) / 1000) : ordinaryTokenExpiration,
+    );
     if (tokenExpiration <= now) {
       throw new ManagerError('The matching consent rule expired before the access token could be issued.', IssueType.Forbidden);
     }

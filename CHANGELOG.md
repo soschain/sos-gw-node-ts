@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Verify remote clinic workforce at the patient index when issuing a patient-wide Break Glass grant and when the responder lists or reads monitoring.
+- Add an opt-in `test:multi-host:local` command for Root CA discovery and federated authorization suites.
+
 - Route federated SMART verification from one custodian to the configured verifier for each human or animal index issuer. Reject a foreign issuer absent from the custodian’s index trust map.
 - Store each protected index entry once per PostgreSQL document, while preserving any uniqueness requirement across documents. Human and veterinary card enrollment can write repeated index entries.
 - Store Communication participant indexes as lookup fields so multiple readings can be recorded for the same patient channel on PostgreSQL.
