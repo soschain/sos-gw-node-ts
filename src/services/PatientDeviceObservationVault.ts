@@ -52,41 +52,61 @@ function observationClaims(observation: VitalSignObservationGraph) {
   return entry.claims;
 }
 
-/** The same provider and device reading identifier can commit only one clinical capture. */
-export async function recordPatientDeviceObservation(
+export function recordPatientDeviceObservation(
   records: PatientDeviceAssociationRecords,
   protection: Protection,
   observation: VitalSignObservationGraph,
   ownerOrganizationDid?: string,
 ): Promise<void> {
-  const claims = observationClaims(observation);
-  const device = claims[ObservationClaim.Device];
-  const { vaultId, kms } = protection;
-  if (!device) throw new ManagerError('An attributed device is required.', IssueType.Invalid);
-  const id = await kms.getHmacBase64Url(JSON.stringify([
-    patientDeviceObservationSection, device, claims[ObservationClaim.Identifier],
-  ]), vaultId);
+  return recordPatientDeviceObservationCollection(records, protection, [{ observation, ownerOrganizationDid }]);
+}
 
-  await records.transact(id, async (current, write) => {
-    if (current) {
-      if (!current.jwe || current.content !== undefined
-        || (current.status !== EntityLifecycleStatus.Active && current.status !== EntityLifecycleStatus.EnteredInError)) {
-        throw new Error('Invalid protected patient device observation.');
+/** Commit the new captures together while preserving existing captures on an identical replay. */
+export async function recordPatientDeviceObservationCollection(
+  records: PatientDeviceAssociationRecords,
+  protection: Protection,
+  observations: readonly { observation: VitalSignObservationGraph; ownerOrganizationDid?: string }[],
+): Promise<void> {
+  const { vaultId, kms } = protection;
+  const captures = await Promise.all(observations.map(async ({ observation, ownerOrganizationDid }) => {
+    const claims = observationClaims(observation);
+    const device = claims[ObservationClaim.Device];
+    if (!device) throw new ManagerError('An attributed device is required.', IssueType.Invalid);
+    const id = await kms.getHmacBase64Url(JSON.stringify([
+      patientDeviceObservationSection, device, claims[ObservationClaim.Identifier],
+    ]), vaultId);
+    return { id, claims, device, ownerOrganizationDid };
+  }));
+  const ids = captures.map(({ id }) => id);
+  if (new Set(ids).size !== ids.length) {
+    throw new ManagerError('The collection repeats a device reading identifier.', IssueType.Invalid);
+  }
+
+  await records.transactRecords(ids, async transaction => {
+    const pending: ConfidentialStorageDoc[] = [];
+    for (const { id, claims, device, ownerOrganizationDid } of captures) {
+      const current = await transaction.read(id);
+      if (current) {
+        if (!current.jwe || current.content !== undefined
+          || (current.status !== EntityLifecycleStatus.Active && current.status !== EntityLifecycleStatus.EnteredInError)) {
+          throw new Error('Invalid protected patient device observation.');
+        }
+        const stored = await kms.unprotectConfidentialData<{ claims: Record<string, string> }>(current, vaultId);
+        if (!isDeepStrictEqual(stored.claims, claims)) {
+          throw new ManagerError('The device reading identifier has already been used.', IssueType.Conflict);
+        }
+        continue;
       }
-      const stored = await kms.unprotectConfidentialData<{ claims: Record<string, string> }>(current, vaultId);
-      if (!isDeepStrictEqual(stored.claims, claims)) {
-        throw new ManagerError('The device reading identifier has already been used.', IssueType.Conflict);
+      const attributes = await observationIndexes(protection, claims[ObservationClaim.Subject], device, ownerOrganizationDid);
+      const protectedRecord = await kms.protectConfidentialData({
+        id, status: EntityLifecycleStatus.Active, sequence: 0, content: { claims }, indexed: { attributes },
+      }, vaultId);
+      if (!protectedRecord.jwe || protectedRecord.content !== undefined) {
+        throw new Error('The patient device observation could not be protected.');
       }
-      return;
+      pending.push(protectedRecord);
     }
-    const attributes = await observationIndexes(protection, claims[ObservationClaim.Subject], device, ownerOrganizationDid);
-    const protectedRecord = await kms.protectConfidentialData({
-      id, status: EntityLifecycleStatus.Active, sequence: 0, content: { claims }, indexed: { attributes },
-    }, vaultId);
-    if (!protectedRecord.jwe || protectedRecord.content !== undefined) {
-      throw new Error('The patient device observation could not be protected.');
-    }
-    await write(protectedRecord);
+    if (pending.length) await transaction.commit(pending);
   });
 }
 

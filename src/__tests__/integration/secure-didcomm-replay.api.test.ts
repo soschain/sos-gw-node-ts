@@ -4,6 +4,7 @@
 // Clinic access: verify that an authorized member of the equipment owner can read the signed measurement with a clinical grant without patient consent, then close the assignment. The same grant cannot withdraw it and a different clinic cannot read it.
 // Retained history: after closure discover the device from signed measurements under current clinic authority or audited patient-specific Break Glass. A different clinic, a revoked presenter and an expired emergency grant cannot discover it. Emergency discovery follows retained observations even after equipment leaves the catalogue.
 // URL delivery: persist a signed manufacturer's collection link as a patient-scoped DocumentReference. Keep it as a locator and require the manufacturer to authorize any later read.
+// Collection conflict: reject a signed batch containing a new reading followed by a conflicting replacement and leave the patient's indexed readings unchanged.
 // Monitoring notices: the patient controller can read the two clinic monitoring events after assignment and closure. Retries keep one Communication per transition. Routine professionals and other patients cannot read these notices.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
@@ -264,6 +265,14 @@ it.each([
     expect(linkedHistory.body.entry).toEqual([]);
     await deliver(collection, '200');
     await deliver(collection, '200');
+    const conflictingObservation = projectVitalSignObservationR4(buildVitalSignObservation({
+      entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
+      subjectReference: patientReference, deviceReference, value: 39,
+    }));
+    await deliver({ ...collection, entry: [
+      { resource: { ...observation, id: e.wearableUuid } },
+      { resource: conflictingObservation },
+    ] }, '409');
     clock = new Date(e.organizationScopedResources.slotEnd);
     await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
     const activeDevices = await request(server).get(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`)

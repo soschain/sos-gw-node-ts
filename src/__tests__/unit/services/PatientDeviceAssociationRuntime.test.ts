@@ -2,6 +2,7 @@
 // The provider vault shares assignments across presenters and keeps a protected copy in the assigned patient's index.
 // A qualifying emergency responder can read a different organization's measurements for the exact patient while the incident consent is current.
 // A current clinical reader can read their organization's own attributed captures without gaining access to another owner's readings or corrections.
+// An authenticated collection commits together, and a conflict on a later reading leaves all earlier readings in that request uncommitted.
 import { createHmac, randomUUID } from 'node:crypto';
 import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
@@ -219,6 +220,11 @@ it.each([
     readings[0], { ...readings[1], measuredAt: unlinkedAt },
   ])).rejects.toThrow(/no active patient association/i);
   await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings' })).resolves.toEqual(page);
+
+  await expect(start().recordDeviceReadingCollection(source, target.reference, [
+    readings[0], { ...reading, value: reading.value + 1 },
+  ])).rejects.toMatchObject({ status: '409' });
+  await expect(start().listDeviceObservations({ ...query, bearer: 'personal-readings' })).resolves.toEqual(page);
 
   const mixedReadings = [readings[0], {
     kind: 'blood-pressure' as const, entryId: readings[1].entryId, measuredAt, systolic: 120, diastolic: 80,
