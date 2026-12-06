@@ -54,6 +54,14 @@ export function resolvePaymentVerificationMode(): PaymentVerificationMode {
   return PAYMENT_VERIFICATION_MODE_MOCK;
 }
 
+export function isTestNetworkVirtualPaymentEnabled(): boolean {
+  const networkMode = String(process.env.NETWORK_MODE || '').trim().toLowerCase();
+  const deploymentEnvironment = String(process.env.DEPLOYMENT_ENV || '').trim().toLowerCase();
+  const virtualStage = networkMode === 'test-network'
+    || (networkMode === 'test' && deploymentEnvironment === 'dev');
+  return virtualStage && resolvePaymentVerificationMode() === PAYMENT_VERIFICATION_MODE_MOCK;
+}
+
 function extractStripeReference(
   invoiceId: string | undefined,
   paymentUrl: string | undefined,
@@ -157,15 +165,15 @@ export async function verifyOrderPaymentConfirmation(input: {
   }
 
   if (paymentMethod === PAYMENT_METHOD_TEST_NETWORK_VIRTUAL) {
-    const networkMode = String(process.env.NETWORK_MODE || '').trim().toLowerCase();
-    const deploymentEnvironment = String(process.env.DEPLOYMENT_ENV || '').trim().toLowerCase();
-    const virtualStage = networkMode === 'test-network'
-      || (networkMode === 'test' && deploymentEnvironment === 'dev');
-    if (!virtualStage || resolvePaymentVerificationMode() !== PAYMENT_VERIFICATION_MODE_MOCK) {
+    if (!isTestNetworkVirtualPaymentEnabled()) {
       throw new ManagerError(
         'The virtual payment provider is restricted to Test Network with mock verification.',
         IssueType.Forbidden,
       );
+    }
+    const price = offerClaims[SchemaOrgOfferClaim.Price];
+    if (price !== 0 && !(typeof price === 'string' && /^0(?:\.0+)?$/.test(price.trim()))) {
+      throw new ManagerError('The virtual payment provider requires a zero-price Offer.', IssueType.Forbidden);
     }
     if (!invoiceId?.startsWith('virtual_test_network_')) {
       throw new ManagerError(

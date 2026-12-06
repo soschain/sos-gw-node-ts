@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Quote zero CAD for workforce seats when the host has selected only the virtual test payment method. Reject virtual confirmation for an Offer with a nonzero or invalid price.
+- Store the stable actor alias on new phone-based organization controllers. During client registration, accept a historical phone alias only when it matches the current controller's licensed phone exactly.
 - Persist patient device assignments, observations and withdrawal records through the configured PostgreSQL vault during local Fabric operation.
 - Preserve the Break Glass event type and hashed audit evidence in the Fabric artifact fields used for committed readback.
 - Use the shared SOS SDK Break Glass consent lifecycle, require an accepted audit write before issuing access, and validate the stored incident and controller acknowledgement before readback.

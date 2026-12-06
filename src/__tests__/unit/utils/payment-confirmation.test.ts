@@ -80,6 +80,14 @@ describe('payment-confirmation', () => {
       invoiceId: 'virtual_test_network_zero_001',
     });
 
+    await expect(verifyOrderPaymentConfirmation({
+      offerClaims: { [SchemaOrgOfferClaim.Price]: '10.00' },
+      orderClaims: {
+        [SchemaOrgOrderClaim.PaymentMethod]: PAYMENT_METHOD_TEST_NETWORK_VIRTUAL,
+        [SchemaOrgOrderClaim.PartOfInvoice]: 'virtual_test_network_nonzero_001',
+      },
+    })).rejects.toThrow('requires a zero-price Offer');
+
     process.env.NETWORK_MODE = 'network';
     await expect(verifyOrderPaymentConfirmation({
       offerClaims: { [SchemaOrgOfferClaim.Price]: '0' },

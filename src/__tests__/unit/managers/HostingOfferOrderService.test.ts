@@ -1,6 +1,7 @@
 // Flow contract: follow docs/LOCAL_FIRST_RELEASE_CONTRACT.md; host Offer search returns one primary row per response entry and never exposes the deprecated nested search list.
-import { afterAll, beforeAll } from '@jest/globals';
+import { afterAll, afterEach, beforeAll, jest } from '@jest/globals';
 import { SchemaOrgOfferClaim, SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { HostingOfferOrderService } from '../../../managers/hosting/HostingOfferOrderService';
 import { SearchResponseProfileEnvironment, SearchResponseProfiles } from '../../../utils/didcomm-response';
 
@@ -10,6 +11,7 @@ describe('HostingOfferOrderService pending bootstrap reads', () => {
     process.env[SearchResponseProfileEnvironment.Variable] = SearchResponseProfiles.PrimaryResource;
   });
   afterAll(() => { delete process.env[SearchResponseProfileEnvironment.Variable]; });
+  afterEach(() => { jest.restoreAllMocks(); });
 
   it('recovers Offer claims from a JWE-only pending tenant document', async () => {
     const encrypted = {
@@ -24,10 +26,10 @@ describe('HostingOfferOrderService pending bootstrap reads', () => {
       [SchemaOrgOfferClaim.Identifier]: 'urn:cds:CA-BC:v1:animal-care:product:org.schema:Offer:pending-fixture',
     };
     const vaultRepository = {
-      query: jest.fn()
+      query: jest.fn<() => Promise<ConfidentialStorageDoc[]>>()
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([]),
-      listContainersInSection: jest.fn()
+      listContainersInSection: jest.fn<() => Promise<ConfidentialStorageDoc[]>>()
         .mockResolvedValueOnce([encrypted])
         .mockResolvedValueOnce([]),
     } as any;
@@ -54,12 +56,15 @@ describe('HostingOfferOrderService pending bootstrap reads', () => {
     expect(vaultRepository.listContainersInSection).toHaveBeenCalledTimes(2);
   });
 
-  it('persists a host-authored professional-seat Offer for an active tenant controller', async () => {
+  it.each(['test-network', 'network'])('persists a host-authored professional-seat Offer in %s', async network => {
+    jest.replaceProperty(process, 'env', {
+      ...process.env, NETWORK_MODE: network, PAYMENT_VERIFICATION_MODE: 'mock',
+    });
     const vaultRepository = {
       put: jest.fn(async () => undefined),
     } as any;
     const kmsService = {
-      protectConfidentialData: jest.fn(async (document) => ({ ...document, jwe: { ciphertext: 'protected' } })),
+      protectConfidentialData: jest.fn(async (document: ConfidentialStorageDoc) => ({ ...document, jwe: { ciphertext: 'protected' } })),
     } as any;
     const tenantsCacheManager = {
       isTenantOperational: jest.fn(async () => true),
@@ -101,6 +106,13 @@ describe('HostingOfferOrderService pending bootstrap reads', () => {
       [SchemaOrgOfferClaim.AcceptedPaymentMethod]: 'TestNetworkVirtual',
     }));
     expect(response.resource?.meta?.claims?.[SchemaOrgOfferClaim.SerialNumber]).toBeUndefined();
+    if (network === 'test-network') {
+      expect(response.resource?.meta?.claims).toMatchObject({
+        [SchemaOrgOfferClaim.Price]: '0.00', [SchemaOrgOfferClaim.PriceCurrency]: 'CAD',
+      });
+    } else {
+      expect(response.resource?.meta?.claims?.[SchemaOrgOfferClaim.PriceCurrency]).toBe('USD');
+    }
     expect(tenantsCacheManager.isTenantOperational).toHaveBeenCalledWith(expect.stringContaining('7654321'));
     expect(vaultRepository.put).toHaveBeenCalledWith(
       'host-collection',

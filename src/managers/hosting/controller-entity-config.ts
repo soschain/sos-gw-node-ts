@@ -142,7 +142,9 @@ export async function buildControllerEntityConfig(
   if (presentedDid && !presentedDid.startsWith('did:web:')) {
     throw new ManagerError('Presented controller alias must use a did:web identifier.', IssueType.Value);
   }
-  const actorSameAs = normalizeControllerAlias(deps.explicitBinding?.sameAs || contact.contact);
+  const actorSameAs = deps.explicitBinding?.sameAs
+    ? normalizeControllerAlias(deps.explicitBinding.sameAs)
+    : buildStableActorIdentifier(contact);
   const alsoKnownAs = Array.from(new Set([
     employeeUrn,
     presentedDid && presentedDid !== didId ? presentedDid : undefined,
