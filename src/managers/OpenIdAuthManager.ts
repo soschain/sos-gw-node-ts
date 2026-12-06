@@ -5,6 +5,8 @@ import { clinicalDeviceRoleAllowed, parseClinicalDeviceAssignmentScope, requests
 import { loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { openDeviceLicenseDocument } from '../utils/device-license-storage';
 import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
+import { parseAnimalCardDidWeb } from 'sos-data-utils-ts/animal-card-interoperability';
+import { parsePrintedHumanCardLocator } from 'sos-data-utils-ts/printed-card-identity';
 // src/managers/OpenIdAuthManager.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
@@ -37,7 +39,7 @@ import { getEnvSectionId } from '../utils/section-env';
 import { ServiceCapability } from 'sos-data-utils-ts/service-capabilities';
 import { HealthcareActorRoleCodes, HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
-import { deriveGrantedSmartScopes } from 'sos-data-utils-ts/consent-smart-scopes';
+import { buildScopeSmartCompositionAccess, deriveGrantedSmartScopes } from 'sos-data-utils-ts/consent-smart-scopes';
 import type { ConsentRule } from 'fhir-data-utils-ts';
 import { ClaimConsent, ConsentDecisions, ConsentStatuses } from 'fhir-data-utils-ts';
 import { getMatchingIndividualMemberCredentialFromVpToken } from 'sos-data-utils-ts/individual-smart';
@@ -273,6 +275,9 @@ export class OpenIdAuthManager implements IJobProcessor {
       authenticatedActorIdentifiers: getAuthenticatedJobActorIdentifiers(job),
       clinicalDeviceScope: clinicalDevice ? scope : undefined,
     });
+    const professionalCredential = accessProof.mode === 'vp_token' && vpToken && actor.role
+      ? getMatchingProfessionalCredentialFromVpToken(vpToken, { actorDid: actor.sub, role: actor.role })
+      : undefined;
     if (clinicalDevice && !subject.startsWith(`${issuerDid}:individual:multibase:`)) {
       const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
       if (!patient?.reference.startsWith(`${issuerDid}:individual:multibase:`)
@@ -281,6 +286,23 @@ export class OpenIdAuthManager implements IJobProcessor {
       }
       subject = patient.reference;
       scope = `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${clinicalDevice.permission}?${new URLSearchParams({ subject })}`;
+    }
+    if (body.break_glass && subject.startsWith('did:web:')
+      && (parseAnimalCardDidWeb(subject) || parsePrintedHumanCardLocator(subject))) {
+      if (!registeredDeviceProfile?.clientId || !professionalCredential || !accessProof.ledgerVerified) {
+        throw new ManagerError('A registered professional credential is required for printed card break-glass.', IssueType.Forbidden);
+      }
+      if (purpose !== HealthcareConsentPurposes.EmergencyTreatment
+        || scope !== buildScopeSmartCompositionAccess({ subjectDid: subject, sections: ['*'] })) {
+        throw new ManagerError('Break-glass from a printed card requires the read-only emergency record scope.', IssueType.Forbidden);
+      }
+      const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
+      const expectedKind = body.break_glass.subjectKind === 'human' ? 'person' : body.break_glass.subjectKind;
+      if (patient?.kind !== expectedKind || !patient.reference.startsWith(`${issuerDid}:individual:multibase:`)) {
+        throw new ManagerError('Break-glass from a printed card requires an active patient at the issuing index.', IssueType.Forbidden);
+      }
+      subject = patient.reference;
+      scope = buildScopeSmartCompositionAccess({ subjectDid: subject, sections: ['*'] });
     }
 
     // Inter-tenant research contract gate:
@@ -380,12 +402,6 @@ export class OpenIdAuthManager implements IJobProcessor {
       : subject === '*' && isInterTenantResearchAccess && isSameTenantProfessional
         ? await this.getSubjectSpecificResearchRules(tenantVaultId)
         : await this.vaultRepository.getContainersInSection<any>(tenantVaultId, getIndividualSectionId(subject, 'rules'));
-    const professionalCredential = accessProof.mode === 'vp_token' && vpToken && actor.role
-      ? getMatchingProfessionalCredentialFromVpToken(vpToken, {
-          actorDid: actor.sub,
-          role: actor.role,
-        })
-      : undefined;
     if (isInterTenantResearchAccess && isSameTenantProfessional) {
       const credentialBindsEmployee = Boolean(
         professionalCredential

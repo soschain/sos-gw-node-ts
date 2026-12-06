@@ -126,6 +126,8 @@ A professional who needs other sections of the patient's record can request the 
 
 When the situation meets the emergency policy, an eligible responder can invoke Break Glass immediately, including while an ordinary request is pending. The controller receives an auditable Communication. The responder can request read access to the patient's whole clinical record. A grant covering vital signs, medical devices or all clinical sections includes monitoring readings already held in the patient index, including readings from a device owned by another organization. The emergency grant provides the authority to read those measurements. The Gateway checks the signed token and active emergency Consent for the same patient, responder and incident on every read until the grant expires.
 
+Professional can start this request from the printed human or veterinary card. The card's DID document identifies the issuing patient index. After verifying the registered responder, that index binds the request to the active patient before signing the emergency scope and recording the controller notice. The portal keeps the linked patient reference and emergency token sealed within the responder's wallet session.
+
 ## Ledger and clinical traceability
 
 The external monitor’s assignment, removal, protected notice and routine readings are kept off-chain. Network acceptance must verify the applicable Fabric evidence for approved grants and break-glass events. The signed or protected records and clinical data remain in their authorized stores. Only the corresponding integrity or audit evidence belongs on the ledger. A ledger record does not itself grant access to the underlying data.

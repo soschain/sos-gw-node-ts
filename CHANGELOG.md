@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Bind Break Glass from a printed human or veterinary card to the active indexed patient before recording the audit or issuing the read-only emergency token.
+
 - Resolve a printed human or veterinary card in an authenticated clinical device assignment request. Bind the grant to the exact active patient’s canonical index identity.
 - Check the active patient and the employee’s human or veterinary care role before issuing or revalidating a clinical device assignment grant.
 - Add `test:multi-host:discovery` to check the published Root CA, ICA and four distinct Gateway tenant routes on demand.
