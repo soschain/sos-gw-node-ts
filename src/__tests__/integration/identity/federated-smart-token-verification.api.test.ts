@@ -34,6 +34,7 @@ import { individualMemberAssurance } from '../../../services/registered-individu
 import { emergencyConsentStorageId } from 'sos-sdk-node-ts/emergency-access';
 import { getTenantVaultId } from '../../../utils/tenant';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
+import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-fixtures';
 
 describe('federated SMART token verification API', () => {
   it('verifies human and animal grants through the issuing index from one custodian', async () => {
@@ -47,6 +48,7 @@ describe('federated SMART token verification API', () => {
     const unconfigured = 'did:web:unconfigured.example:index:cds-ES:v1:health-care';
     const clinic = 'did:web:clinic.example:clinic:cds-ES:v1:animal-care';
     const role = HealthcareActorRoles.Veterinarian;
+    const printedCard = SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD.find(card => card.subjectKind === 'animal')!.uhcId;
     const remoteActor = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinic, role, contactKind: 'phone', contact: example.phoneE164 });
     const indexedPatient = (issuer: string) => `${issuer}:individual:multibase:${buildStableActorIdentifier({
       contactKind: 'phone', contact: example.firstContactPhoneE164,
@@ -115,7 +117,8 @@ describe('federated SMART token verification API', () => {
         const tokenScope = buildScopeSmartCompositionAccess({ subjectDid: patient, sections: ['*'] });
         const consentId = example.wearableUuid;
         const routineConsentId = `urn:uuid:${example.organizationScopedResources.serviceUuid}`;
-        const routineScope = `${buildScopeSmartCompositionAccess({ subjectDid: patient, sections: [HealthcareCoreSections.MedicalDevices.attributeValue] })} organization/Observation.r?${new URLSearchParams({ subject: patient, device: `Device/${example.wearableUuid}` })}`;
+        const routineScopeFor = (subject: string) => `${buildScopeSmartCompositionAccess({ subjectDid: subject, sections: [HealthcareCoreSections.MedicalDevices.attributeValue] })} organization/Observation.r?${new URLSearchParams({ subject, device: `Device/${example.wearableUuid}` })}`;
+        const routineScope = routineScopeFor(patient);
         const incidentId = example.resourceUuid;
         const storageId = emergencyConsentStorageId(tenantId, sector, remoteActor, patient, incidentId);
         const consent = {
@@ -139,7 +142,7 @@ describe('federated SMART token verification API', () => {
           }] : [],
         } as any, indexClearingHouse, undefined, {
           resolveRemoteWorkforceVerifier: () => indexClearingHouse,
-          resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient && issuer === animal
+          resolveClinicalDevicePatient: async ({ subjectDid }) => [patient, printedCard].includes(subjectDid) && issuer === animal
             ? { kind: 'animal', reference: patient } : undefined,
         });
         const registeredHolderKeys = jest.fn(async () => ({ keys: [] }));
@@ -188,12 +191,13 @@ describe('federated SMART token verification API', () => {
               id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
               tenantId, sector, jurisdiction, section: 'identity', format: 'openid', resourceType: 'smart', action: 'token',
               content: { thid: example.resourceUuid, iss: remoteActor, aud: issuer, body: {
-                sub: remoteActor, scope: routineScope, purpose: HealthcareConsentPurposes.Treatment, acr_values: professionalAssurance,
+                sub: remoteActor, scope: routineScopeFor(printedCard), purpose: HealthcareConsentPurposes.Treatment, acr_values: professionalAssurance,
                 vp_token: example.resourceUuid, client_id: clientId, client_assertion: assertion.compactToken, client_assertion_type: 'private_key_jwt',
               } },
             } as JobRequest);
-            const { access_token: token, scope, expires_in: expiresIn } = response.body;
+            const { access_token: token, scope, subject, expires_in: expiresIn } = response.body;
             expect(scope).toBe(routineScope);
+            expect(subject).toBe(patient);
             expect(expiresIn).toBeGreaterThan(0);
             return token;
           },

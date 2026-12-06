@@ -323,9 +323,11 @@ it.each([
   const clinicDid = `did:web:clinic.example:clinic:cds-ES:v1:${sector}`;
   const actorDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinicDid, role, contactKind: 'phone', contact: example.phoneE164 });
   const patient = `${issuer}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.firstContactPhoneE164 }).slice('urn:multibase:'.length)}`;
-  const tokenScope = `${buildScopeSmartCompositionAccess({ subjectDid: patient, sections: [section] })} organization/Observation.r?${new URLSearchParams({
-    subject: patient, device: `Device/${example.wearableUuid}`,
+  const card = SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD.find(entry => entry.subjectKind === (kind === 'person' ? 'human' : 'animal'))!.uhcId;
+  const readScope = (subject: string) => `${buildScopeSmartCompositionAccess({ subjectDid: subject, sections: [section] })} organization/Observation.r?${new URLSearchParams({
+    subject, device: `Device/${example.wearableUuid}`,
   })}`;
+  const tokenScope = readScope(patient);
   const rule: Record<string, string> = {
     [ClaimConsent.status]: ConsentStatuses.Active, [ClaimConsent.decision]: ConsentDecisions.Permit,
     [ClaimConsent.identifier]: consentId, [ClaimConsent.subject]: patient, [ClaimConsent.actorIdentifier]: `tel:${example.phoneE164}`,
@@ -344,7 +346,7 @@ it.each([
   } as any, { getContainersInSection: async () => [rule] } as any, {} as any, undefined, {
     resolveRemoteWorkforceVerifier: (_indexDid, ownerDid) => ownerDid === clinicDid
       ? { verifyRegisteredWorkforce, recheckRegisteredWorkforce: jest.fn() } : undefined,
-    resolveClinicalDevicePatient: async ({ subjectDid }) => subjectDid === patient ? { reference: patient, kind } : undefined,
+    resolveClinicalDevicePatient: async ({ subjectDid }) => [patient, card].includes(subjectDid) ? { reference: patient, kind } : undefined,
   });
   const issue = (scope = tokenScope) => manager.process({
     id: example.resourceUuid, sequence: 0, status: JobStatus.DRAFT, createdAtTimestamp: Date.now(),
@@ -357,13 +359,16 @@ it.each([
   expect(verifyRegisteredWorkforce).toHaveBeenCalledWith(expect.objectContaining({ clinicDid, actorDid, clientId, presentation: vpToken }));
   expect(createCompactJws).toHaveBeenCalledWith(expect.objectContaining({ workforce_clinic: clinicDid, consent_ids: [consentId], exp: expiresAt,
     scope: tokenScope, client_id: clientId, sub: actorDid, iss: issuer }), expect.anything(), vaultId, 'comm_sig', { typ: 'JWT' });
+  await expect(issue(readScope(card))).resolves.toMatchObject({ body: { subject: patient, scope: tokenScope } });
+  expect(createCompactJws).toHaveBeenLastCalledWith(expect.objectContaining({ scope: tokenScope, consent_ids: [consentId] }),
+    expect.anything(), vaultId, 'comm_sig', { typ: 'JWT' });
   await expect(issue(tokenScope.replace(example.wearableUuid, example.resourceUuid))).rejects.toThrow(/consent/i);
   rule[ClaimConsent.status] = ConsentStatuses.Inactive;
   await expect(issue()).rejects.toThrow(/consent/i);
   rule[ClaimConsent.status] = ConsentStatuses.Active;
   verifyRegisteredWorkforce.mockRejectedValueOnce(new Error('Workforce registration revoked'));
   await expect(issue()).rejects.toThrow(/workforce/i);
-  expect(createCompactJws).toHaveBeenCalledTimes(1);
+  expect(createCompactJws).toHaveBeenCalledTimes(2);
 });
 
 it.each([

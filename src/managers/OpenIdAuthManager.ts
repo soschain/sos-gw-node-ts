@@ -225,8 +225,9 @@ export class OpenIdAuthManager implements IJobProcessor {
     const clinicDid = professionalDidIdentity?.organizationDid;
     const patientWideEmergency = Boolean(body.break_glass)
       && scope === buildScopeSmartCompositionAccess({ subjectDid: subject, sections: ['*'] });
-    const remoteDeviceRead = !body.break_glass && parseDelegatedDeviceReadScope(scope);
-    const configuredRemoteVerifier = (clinicalDevice || patientWideEmergency || remoteDeviceRead)
+    const delegatedDeviceRead = !body.break_glass && parseDelegatedDeviceReadScope(scope);
+    const printedDeviceRead = Boolean(delegatedDeviceRead && (parseAnimalCardDidWeb(subject) || parsePrintedHumanCardLocator(subject)));
+    const configuredRemoteVerifier = (clinicalDevice || patientWideEmergency || delegatedDeviceRead)
       && clinicDid && clinicDid !== issuerDid && this.tenantsCacheManager.findTenantVaultIdByDid
       ? this.securityOptions.resolveRemoteWorkforceVerifier?.(issuerDid, clinicDid) : undefined;
     const remoteVerifier = configuredRemoteVerifier && clinicDid && !await this.tenantsCacheManager.findTenantVaultIdByDid?.(clinicDid)
@@ -238,7 +239,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       tenantVaultId,
       requestUrl: this.securityOptions.apiBaseUrl ? new URL(`/${job.tenantId}/cds-${job.jurisdiction}/v1/${job.sector}/identity/openid/smart/token`, this.securityOptions.apiBaseUrl).href : undefined,
     });
-    if (study || clinicalDevice || remoteVerifier) {
+    if (study || clinicalDevice || remoteVerifier || printedDeviceRead) {
       const tenantJurisdiction = String(await this.tenantsCacheManager.getTenantJurisdiction?.(tenantVaultId) || '').trim();
       if (!tenantJurisdiction || tenantJurisdiction.toUpperCase() !== String(job.jurisdiction).trim().toUpperCase()) {
         throw new ManagerError('SMART route jurisdiction does not match the tenant jurisdiction.', IssueType.Forbidden);
@@ -285,6 +286,15 @@ export class OpenIdAuthManager implements IJobProcessor {
       throw new ManagerError('A registered professional presentation for treatment is required for clinical device assignment.', IssueType.Forbidden);
     }
     let remoteWorkforce: Awaited<ReturnType<ClearingHouseService['verifyRegisteredWorkforce']>> | undefined;
+    const printedDevicePatient = printedDeviceRead
+      ? await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject })
+      : undefined;
+    if (printedDeviceRead && (!professionalDidIdentity || !printedDevicePatient?.reference.startsWith(`${issuerDid}:individual:multibase:`)
+      || !clinicalDeviceRoleAllowed(professionalDidIdentity.role, printedDevicePatient.kind)
+      || !await this.tenantsCacheManager.isTenantOperational(tenantVaultId)
+      || purpose !== HealthcareConsentPurposes.Treatment || (!remoteVerifier && !registeredDeviceProfile?.clientId))) {
+      throw new ManagerError('Printed device reads require a registered professional and an active patient at the issuing index.', IssueType.Forbidden);
+    }
     if (remoteVerifier && professionalDidIdentity && clinicDid) {
       if (!await this.tenantsCacheManager.isTenantOperational(tenantVaultId)) {
         throw new ManagerError('The patient index is inactive.', IssueType.Forbidden);
@@ -296,15 +306,16 @@ export class OpenIdAuthManager implements IJobProcessor {
         || acrValues.length !== 1 || acrValues[0] !== professionalAssurance) {
         throw new ManagerError('Remote clinical access requires a registered workforce assertion and presentation.', IssueType.Forbidden);
       }
-      const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
+      const patient = printedDevicePatient ?? await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
       const emergencyKind = job.sector === DataspaceSectors.HealthCare && body.break_glass?.subjectKind === 'human' ? 'person'
         : job.sector === DataspaceSectors.AnimalCare && body.break_glass?.subjectKind === 'animal' ? 'animal' : undefined;
       if (!patient?.reference.startsWith(`${issuerDid}:individual:multibase:`)
-        || (clinicalDevice || remoteDeviceRead ? !clinicalDeviceRoleAllowed(professionalDidIdentity.role, patient.kind)
+        || (clinicalDevice || delegatedDeviceRead ? !clinicalDeviceRoleAllowed(professionalDidIdentity.role, patient.kind)
           : !this.breakGlassAuthorizer || purpose !== HealthcareConsentPurposes.EmergencyTreatment || patient.kind !== emergencyKind)) {
         throw new ManagerError('Remote clinical access requires an active patient and an allowed purpose at the issuing index.', IssueType.Forbidden);
       }
-      if (remoteDeviceRead && (purpose !== HealthcareConsentPurposes.Treatment || remoteDeviceRead.subject !== patient.reference)) {
+      if (delegatedDeviceRead && (purpose !== HealthcareConsentPurposes.Treatment
+        || (!printedDeviceRead && delegatedDeviceRead.subject !== patient.reference))) {
         throw new ManagerError('Remote device reads require a treatment scope for the indexed patient.', IssueType.Forbidden);
       }
       try {
@@ -342,6 +353,18 @@ export class OpenIdAuthManager implements IJobProcessor {
       authenticatedActorIdentifiers: getAuthenticatedJobActorIdentifiers(job),
       clinicalDeviceScope: clinicalDevice ? scope : undefined,
     });
+    if (printedDevicePatient) {
+      if (accessProof.mode !== 'vp_token' || accessProof.acr !== professionalAssurance || !accessProof.ledgerVerified) {
+        throw new ManagerError('Printed device reads require current professional workforce proof.', IssueType.Forbidden);
+      }
+      subject = printedDevicePatient.reference;
+      scope = scope.split(/\s+/u).map(item => {
+        const [head, query] = item.split('?');
+        const filters = new URLSearchParams(query);
+        filters.set('subject', subject);
+        return `${head}?${filters}`;
+      }).join(' ');
+    }
     const professionalCredential = accessProof.mode === 'vp_token' && vpToken && actor.role
       ? getMatchingProfessionalCredentialFromVpToken(vpToken, { actorDid: actor.sub, role: actor.role })
       : undefined;
@@ -679,7 +702,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     const consentIdentifiers = evaluation.applicableRules
       .map((rule) => String(getClaimValue(rule, ClaimConsent.identifier) || '').trim())
       .filter((identifier, index, identifiers) => Boolean(identifier) && identifiers.indexOf(identifier) === index);
-    if (remoteWorkforce && remoteDeviceRead && (!consentIdentifiers.length
+    if ((printedDeviceRead || (remoteWorkforce && delegatedDeviceRead)) && (!consentIdentifiers.length
       || evaluation.applicableRules.some(rule => !String(getClaimValue(rule, ClaimConsent.identifier) || '').trim()))) {
       throw new ManagerError('Remote device reading grants require identifiable current consent.', IssueType.Forbidden);
     }

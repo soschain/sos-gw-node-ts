@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Resolve printed human and veterinary cards to the indexed patient for consented routine device reads.
+
 - Verify remote clinic workforce and current controller consent for routine, read-only grants for a single patient device.
 
 - Keep existing device assignments closable when a unit is retired. Reject new assignments and owner reservations for retired units.

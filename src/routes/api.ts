@@ -4625,7 +4625,9 @@ export function createApiRouter(
    *       equipment association workflow and does not grant access to observations or compositions.
    *       A professional registered at a separate clinic can request a treatment read grant with the
    *       indexed patient DID, the Medical Devices Composition scope and a read scope for exactly one
-   *       Observation device. The index requires a signed clinic workforce result and active controller consent.
+   *       Observation device. When the request uses a printed card DID, the index resolves it to the
+   *       canonical patient and binds both scope entries to that patient before issuing the grant.
+   *       Remote routine reads require a signed clinic workforce result and active controller consent.
    *       A same-tenant ResearchStudy professional instead requests exactly
    *       `organization/ResearchSubject.crus?study=ResearchStudy/<id>`. That
    *       profile requires the professional VP, the exact private_key_jwt and
