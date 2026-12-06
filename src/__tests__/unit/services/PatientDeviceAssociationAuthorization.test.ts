@@ -20,7 +20,7 @@ const request = {
   subjectDid, bearer: 'synthetic-signed-smart-token', operation: 'associate' as const,
 };
 const verified = {
-  iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:professional`,
+  iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:employee:${example.resourceUuid}`,
   client_id: example.resourceUuid, scope: scopeFor('cru'), ledger_verified: true,
   acr: professionalAssurance,
   vp_token: 'synthetic-professional-presentation',
@@ -40,7 +40,7 @@ function fixture() {
 
 it('requires a currently authorized professional for the precise patient, section and action', async () => {
   const { authorize, verify, verifyProfessional, verifyController } = fixture();
-  await expect(authorize(request)).resolves.toMatchObject({ target, actorDid: verified.sub });
+  await expect(authorize(request)).resolves.toMatchObject({ target, actorDid: verified.sub, professionalOrganizationDid: example.didWeb });
   expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({
     subjectDid, clientId: verified.client_id, consentIdentifiers: verified.consent_ids,
     presentation: verified.vp_token,

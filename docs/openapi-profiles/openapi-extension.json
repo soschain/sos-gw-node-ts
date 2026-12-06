@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-05T23:14:54.310Z",
+    "x-profile-generated-at": "2026-12-06T01:09:10.104Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -3475,7 +3475,7 @@
           {
             "name": "available",
             "in": "query",
-            "description": "Request unassigned devices with the permission to associate a device for this patient.",
+            "description": "Request unassigned devices with the permission to associate a device for this patient. Organization-owned equipment is offered to Professional presenters from its registered organization.",
             "schema": {
               "type": "string",
               "enum": [
@@ -3505,6 +3505,7 @@
       },
       "put": {
         "summary": "Associate a registered clinical device with the authorized patient",
+        "description": "When equipment is registered to an organization, a Professional presenter must belong to that organization.",
         "requestBody": {
           "$ref": "#/components/requestBodies/PatientDeviceAssociationCommand"
         },
@@ -3535,6 +3536,7 @@
       },
       "delete": {
         "summary": "End this patient device association and preserve its history",
+        "description": "When equipment is registered to an organization, a Professional presenter must belong to that organization.",
         "requestBody": {
           "$ref": "#/components/requestBodies/PatientDeviceAssociationCommand"
         },

@@ -54,6 +54,7 @@ function projectDevice(device: PatientDeviceChoice) {
     meta: {
       claims: {
         [DeviceClaim.Identifier]: device.reference,
+        ...(device.ownerOrganizationDid && { [DeviceClaim.Organization]: device.ownerOrganizationDid }),
         ...(device.name && { [DeviceClaim.DeviceName]: device.name }),
         ...(device.type && { [DeviceClaim.Type]: device.type }),
       },
@@ -133,7 +134,7 @@ export function createPatientDeviceAssociationRouter(
    *       - { name: subjectDid, in: query, required: true, schema: { type: string } }
    *       - name: available
    *         in: query
-   *         description: Request unassigned devices with the permission to associate a device for this patient.
+   *         description: Request unassigned devices with the permission to associate a device for this patient. Organization-owned equipment is offered to Professional presenters from its registered organization.
    *         schema: { type: string, enum: ['true'] }
    *     responses:
    *       '200': { description: Claims-first DeviceUseStatement collection or Device collection when available is true }
@@ -143,6 +144,7 @@ export function createPatientDeviceAssociationRouter(
    *       '503': { description: Association service unavailable }
    *   put:
    *     summary: Associate a registered clinical device with the authorized patient
+   *     description: When equipment is registered to an organization, a Professional presenter must belong to that organization.
    *     requestBody:
    *       $ref: '#/components/requestBodies/PatientDeviceAssociationCommand'
    *     responses:
@@ -155,6 +157,7 @@ export function createPatientDeviceAssociationRouter(
    *       '503': { description: Association service unavailable }
    *   delete:
    *     summary: End this patient device association and preserve its history
+   *     description: When equipment is registered to an organization, a Professional presenter must belong to that organization.
    *     requestBody:
    *       $ref: '#/components/requestBodies/PatientDeviceAssociationCommand'
    *     responses:

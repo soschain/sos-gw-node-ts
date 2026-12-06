@@ -1,4 +1,5 @@
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
+import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
 import { professionalAssurance } from './LedgerPresentationVerifier';
 import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
@@ -24,6 +25,7 @@ type ProfessionalEvidence = ActorEvidence & Readonly<{
   consentIdentifiers: readonly string[];
 }>;
 type Target = PatientDeviceAssociation['target'];
+type Presenter = ActorEvidence & Readonly<{ issuer: string; target: Target; professionalOrganizationDid?: string | null }>;
 type Options = Readonly<{
   resolveTenant(route: TenantRoute): Promise<Readonly<{ vaultId: string; issuer: string }> | undefined>;
   verify(bearer: string, vaultId: string): Promise<Readonly<Record<string, unknown>>>;
@@ -68,7 +70,7 @@ function exactObservationScope(scope: unknown, subjectDid: string, deviceReferen
 
 /** Authenticated transport and current patient authority must agree before a device operation. */
 export function createPatientDeviceAssociationAuthorization(options: Options) {
-  return async (request: Request) => {
+  return async (request: Request): Promise<Presenter | undefined> => {
     const { tenantId, sector, jurisdiction, bearer, subjectDid, operation } = request;
     const route = { tenantId, sector, jurisdiction };
     const tenant = await options.resolveTenant(route);
@@ -97,6 +99,8 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     const target = await options.verifyProfessional({
       ...evidence, issuer: tenant.issuer, presentation, scope, purpose, consentIdentifiers,
     });
-    return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target } : undefined;
+    if (target?.reference !== subjectDid) return undefined;
+    const organization = getOrganizationDidFromIndividualDid(actorDid);
+    return { ...evidence, issuer: tenant.issuer, target, professionalOrganizationDid: organization === actorDid ? null : organization };
   };
 }

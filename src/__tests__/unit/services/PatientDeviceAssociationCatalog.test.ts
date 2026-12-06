@@ -59,9 +59,9 @@ it('identifies equipment registered to the professional’s organization separat
   const providerAsOwner = { ...owned, ownerOrganizationDid: human.issuer };
   const senderAsOwner = { ...owned, ownerOrganizationDid: senderDid };
   const differentProvider = { ...owned, ...veterinary };
-  await expect(catalogue.listDevices(owned)).resolves.toEqual([{ reference }]);
+  await expect(catalogue.listDevices(owned)).resolves.toEqual([{ reference, ownerOrganizationDid }]);
   await expect(catalogue.listDevices(providerAsOwner)).resolves.toEqual([]);
   await expect(catalogue.listDevices(senderAsOwner)).resolves.toEqual([]);
   await expect(catalogue.listDevices(differentProvider)).resolves.toEqual([]);
-  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference }, { reference: legacyReference }]);
+  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, ownerOrganizationDid }, { reference: legacyReference }]);
 });

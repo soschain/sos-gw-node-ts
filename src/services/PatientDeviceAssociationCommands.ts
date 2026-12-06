@@ -9,7 +9,7 @@ type AssociationOperation = Exclude<AuthorizationRequest['operation'], 'read-obs
 type PresenterRequest = Omit<AuthorizationRequest, 'operation'>;
 type Presenter = NonNullable<Awaited<ReturnType<Authorize>>>;
 type DeviceIntent = Readonly<{ id: string; deviceReference: string }>;
-export type PatientDeviceChoice = Readonly<{ reference: string; name?: string; type?: string }>;
+export type PatientDeviceChoice = Readonly<{ reference: string; name?: string; type?: string; ownerOrganizationDid?: string }>;
 type Options = Readonly<{
   authorize: Authorize;
   selectDirectory(vaultId: string): Promise<PatientDeviceAssociationDirectory>;
@@ -26,6 +26,19 @@ export function createPatientDeviceAssociationCommands(options: Options) {
     return presenter;
   }
 
+  async function availableInventory(presenter: Presenter) {
+    const devices = await options.listDevices(presenter);
+    return devices.filter(device => presenter.professionalOrganizationDid === undefined
+      || device.ownerOrganizationDid === undefined || device.ownerOrganizationDid === presenter.professionalOrganizationDid);
+  }
+
+  async function requireInventoryDevice(presenter: Presenter, reference: string) {
+    const devices = await availableInventory(presenter);
+    if (!devices.some(device => device.reference === reference)) {
+      throw new ManagerError('The device is not available to the presenter.', IssueType.Forbidden);
+    }
+  }
+
   return {
     async list(request: PresenterRequest) {
       const presenter = await requirePresenter(request, 'list');
@@ -35,22 +48,22 @@ export function createPatientDeviceAssociationCommands(options: Options) {
     async listAvailable(request: PresenterRequest) {
       const presenter = await requirePresenter(request, 'associate');
       const directory = await options.selectDirectory(presenter.vaultId);
-      const devices = await options.listDevices(presenter);
+      const devices = await availableInventory(presenter);
       const assigned = await Promise.all(devices.map(device => directory.isAssigned(device.reference)));
       return devices.filter((_, index) => !assigned[index]);
     },
     async associate(request: PresenterRequest, intent: DeviceIntent) {
       const presenter = await requirePresenter(request, 'associate');
       const { id, deviceReference } = intent;
-      const devices = await options.listDevices(presenter);
-      if (!devices.some(device => device.reference === deviceReference)) {
-        throw new ManagerError('The device is not available for association.', IssueType.Forbidden);
-      }
+      await requireInventoryDevice(presenter, deviceReference);
       const directory = await options.selectDirectory(presenter.vaultId);
       return directory.associate({ id, deviceReference, target: presenter.target });
     },
     async disassociate(request: PresenterRequest, intent: DeviceIntent) {
       const presenter = await requirePresenter(request, 'disassociate');
+      if (presenter.professionalOrganizationDid !== undefined) {
+        await requireInventoryDevice(presenter, intent.deviceReference);
+      }
       const directory = await options.selectDirectory(presenter.vaultId);
       return directory.disassociate({ id: intent.id, deviceReference: intent.deviceReference, target: presenter.target });
     },

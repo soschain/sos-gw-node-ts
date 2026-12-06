@@ -55,7 +55,8 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     references.add(reference);
     const devices = devicesByProvider.get(issuer) ?? [];
     devices.push({
-      device: { reference, ...(typeof name === 'string' && { name: name.trim() }), ...(typeof type === 'string' && { type }) },
+      device: { reference, ...(typeof name === 'string' && { name: name.trim() }), ...(typeof type === 'string' && { type }),
+        ...(ownerOrganizationDid && { ownerOrganizationDid }) },
       patientKinds: new Set(patientKinds),
       ownerOrganizationDid,
     });
