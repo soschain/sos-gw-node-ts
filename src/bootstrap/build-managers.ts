@@ -145,6 +145,7 @@ export function buildManagers(options: {
   replayProtectionStore?: IReplayProtectionStore;
   importDeviceCollection?: DeviceCollectionImport;
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
+  resolveClinicalDevicePatient?: NonNullable<ConstructorParameters<typeof OpenIdAuthManager>[5]>['resolveClinicalDevicePatient'];
 }) {
   const { config, vaultRepository, kmsService, tenantManager, storageAdapter, logger, cryptographyService } = options;
   const hostRuntime = {
@@ -319,10 +320,7 @@ export function buildManagers(options: {
     buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository, options.resolveEmergencyPatient),
     { cryptography: cryptographyService, replayProtectionStore, apiBaseUrl: config.apiBaseUrl, legacyPublicUrls: config.hostLegacyPublicUrls,
       clinicalDeviceVerifier: localClearingHouseVerifier,
-      async resolveClinicalDevicePatient(input) {
-        const kind = await options.resolveEmergencyPatient?.(input);
-        return kind === 'human' ? 'person' : kind;
-      },
+      resolveClinicalDevicePatient: options.resolveClinicalDevicePatient,
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );
   const medicationStatementManager = new MedicationStatementManager(vaultRepository, tenantManager, blockchainAdapter);

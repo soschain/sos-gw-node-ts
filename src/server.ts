@@ -390,6 +390,9 @@ async function startServer(options?: StartServerOptions) {
       const patient = await resolvePatient(input);
       if (patient) return patient.target.kind === 'person' ? 'human' : 'animal';
     },
+    async resolveClinicalDevicePatient(input) {
+      return (await resolvePatient({ ...input, allowPrintedCard: true }))?.target;
+    },
     async importDeviceCollection(input) {
       if (!importDeviceCollection) throw new ManagerError('Device collection imports are unavailable.', IssueType.NoStore);
       await importDeviceCollection(input);

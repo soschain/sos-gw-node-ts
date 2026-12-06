@@ -7,6 +7,7 @@ import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { buildUnsignedProfessionalIdentityVpJwt } from 'sos-data-utils-ts/professional-smart';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-fixtures';
 import { professionalAssurance, type VerifiedPresentationIdentity } from '../../../services/LedgerPresentationVerifier';
 import { OpenIdAuthManager } from '../../../managers/OpenIdAuthManager';
 import { getTenantVaultId } from '../../../utils/tenant';
@@ -31,11 +32,14 @@ it('rechecks clinical assignment for a verified employee of an active organizati
   const holder = { actorDid, acr: professionalAssurance, role, employeeId: example.resourceUuid };
   const boundSubject = `${example.didWeb}:individual:multibase:${buildStableActorIdentifier({ contactKind: 'phone', contact: example.firstContactPhoneE164 }).slice('urn:multibase:'.length)}`;
   const tokenScope = `organization/DeviceUseStatement.c?${new URLSearchParams({ subject: boundSubject })}`;
+  const cardDid = SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD.find(card => card.subjectKind === 'human')!.uhcId;
+  const cardScope = `organization/DeviceUseStatement.c?${new URLSearchParams({ subject: cardDid })}`;
   let organizationActive = true;
   let patientKind: 'person' | 'animal' | undefined = 'person';
   const patientResolver = {
     resolveClinicalDevicePatient: async ({ vaultId, subjectDid }: { vaultId: string; subjectDid: string }) =>
-      vaultId === providerVault && subjectDid === boundSubject ? patientKind : undefined,
+      vaultId === providerVault && (subjectDid === boundSubject || subjectDid === cardDid) && patientKind
+        ? { kind: patientKind, reference: boundSubject } : undefined,
   };
   const createCompactJws = jest.fn().mockResolvedValue(example.organizationScopedResources.serviceUuid);
   const manager: OpenIdAuthManager = new OpenIdAuthManager({
@@ -66,6 +70,11 @@ it('rechecks clinical assignment for a verified employee of an active organizati
   } as JobRequest;
   await expect(manager.process(assignmentJob)).resolves.toMatchObject({ body: { scope: tokenScope, subject: boundSubject } });
   expect(createCompactJws.mock.calls[0][0]).toMatchObject({ scope: tokenScope, consent_ids: undefined, client_id: clientId });
+  const cardJob = { ...assignmentJob, content: { ...assignmentJob.content, body: {
+    ...(assignmentJob.content!.body as object), scope: cardScope,
+  } } } as JobRequest;
+  await expect(manager.process(cardJob)).resolves.toMatchObject({ body: { scope: tokenScope, subject: boundSubject } });
+  expect(createCompactJws.mock.calls[1][0]).toMatchObject({ scope: tokenScope });
   await expect(manager.verifyCurrentConsentContext(request, { ...holder, employeeId: undefined })).rejects.toThrow(/clinical device/u);
   await expect(manager.verifyCurrentConsentContext(request, { ...holder, role: HealthcareActorRoles.MedicalSecretary })).rejects.toThrow(/clinical device/u);
   await expect(manager.verifyCurrentConsentContext({ ...request, tokenScope: `${tokenScope} ${scope('r')}` }, holder)).rejects.toThrow(/clinical device/u);
@@ -74,7 +83,8 @@ it('rechecks clinical assignment for a verified employee of an active organizati
   patientKind = undefined;
   await expect(manager.verifyCurrentConsentContext(request, holder)).rejects.toThrow(/active patient/u);
   await expect(manager.process(assignmentJob)).rejects.toThrow(/active patient/u);
-  expect(createCompactJws).toHaveBeenCalledTimes(1);
+  await expect(manager.process(cardJob)).rejects.toThrow(/active patient/u);
+  expect(createCompactJws).toHaveBeenCalledTimes(2);
   verifyClient.mockRestore();
   patientKind = 'person';
   organizationActive = false;

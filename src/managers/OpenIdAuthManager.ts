@@ -117,7 +117,9 @@ type OpenIdAuthSecurityOptions = {
   legacyPublicUrls?: readonly string[];
   resolveClientRegistrationVault?: (actorDid: string, requestedVaultId: string) => Promise<string>;
   clinicalDeviceVerifier?: IClearingHouseService;
-  resolveClinicalDevicePatient?: (input: Readonly<{ vaultId: string; subjectDid: string }>) => Promise<'person' | 'animal' | undefined>;
+  resolveClinicalDevicePatient?: (input: Readonly<{ vaultId: string; subjectDid: string }>) => Promise<Readonly<{
+    kind: 'person' | 'animal'; reference: string;
+  }> | undefined>;
 };
 
 const medicalDevicesSection = normalizeCodeSystemAndValue(HealthcareCoreSections.MedicalDevices.attributeValue);
@@ -163,7 +165,7 @@ export class OpenIdAuthManager implements IJobProcessor {
 
     const body = (job.content?.body || {}) as TokenRequestBody;
     const clientId = body.client_id?.trim();
-    const scope = body.scope?.trim();
+    let scope = body.scope?.trim();
     if (!scope) {
       throw new ManagerError("Missing 'scope' in token request body.", IssueType.Required);
     }
@@ -187,7 +189,9 @@ export class OpenIdAuthManager implements IJobProcessor {
       throw new ManagerError('Invalid standalone clinical device assignment scope.', IssueType.Forbidden);
     }
     const requestedPermissions = clinicalDevice ? [] : this.parseRequestedScopePermissions(scope);
-    const { subject, study } = clinicalDevice ? { subject: clinicalDevice.subject, study: undefined } : this.extractPinnedSubjectAndSections(scope);
+    const requestedTarget = clinicalDevice ? { subject: clinicalDevice.subject, study: undefined } : this.extractPinnedSubjectAndSections(scope);
+    let { subject } = requestedTarget;
+    const { study } = requestedTarget;
     const tenantVaultId = getTenantVaultId(job.sector, job.tenantId);
     const tenantExists = await this.tenantsCacheManager.tenantExists(tenantVaultId);
     if (!tenantExists) throw new ManagerError(`Tenant vault not found: ${tenantVaultId}`, IssueType.NotFound);
@@ -269,6 +273,15 @@ export class OpenIdAuthManager implements IJobProcessor {
       authenticatedActorIdentifiers: getAuthenticatedJobActorIdentifiers(job),
       clinicalDeviceScope: clinicalDevice ? scope : undefined,
     });
+    if (clinicalDevice && !subject.startsWith(`${issuerDid}:individual:multibase:`)) {
+      const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
+      if (!patient?.reference.startsWith(`${issuerDid}:individual:multibase:`)
+        || !professionalDidIdentity || !clinicalDeviceRoleAllowed(professionalDidIdentity.role, patient.kind)) {
+        throw new ManagerError('Clinical device assignment requires an active patient at the issuing index.', IssueType.Forbidden);
+      }
+      subject = patient.reference;
+      scope = `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${clinicalDevice.permission}?${new URLSearchParams({ subject })}`;
+    }
 
     // Inter-tenant research contract gate:
     // - issuerDid = tenant that is about to issue the SMART token
@@ -652,7 +665,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       const scope = parseClinicalDeviceAssignmentScope(request.tokenScope);
       const clinician = parseProfessionalDidIdentity(request.tokenSubject);
       const role = normalizeConsentActorRole(identity?.role || '', 'professional');
-      if (!scope || !scope.subject.startsWith(`${request.tokenIssuer}:individual:multibase:`) || !clinician
+      if (!scope || !clinician
         || !request.authenticatedClientId || request.tokenPurpose !== HealthcareConsentPurposes.Treatment
         || request.consentIdentifiers?.length || identity?.acr !== professionalAssurance || !identity.employeeId
         || identity.actorDid !== request.tokenSubject || role !== normalizeConsentActorRole(clinician.role, 'professional')
@@ -664,8 +677,8 @@ export class OpenIdAuthManager implements IJobProcessor {
         || (await this.tenantsCacheManager.getDidDocument(home))?.id !== clinician.organizationDid) {
         throw new ManagerError('The clinical device organization is not active.', IssueType.Forbidden);
       }
-      const patientKind = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId, subjectDid: scope.subject });
-      if (!patientKind || !clinicalDeviceRoleAllowed(role, patientKind)) {
+      const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId, subjectDid: scope.subject });
+      if (!patient?.reference.startsWith(`${request.tokenIssuer}:individual:multibase:`) || !clinicalDeviceRoleAllowed(role, patient.kind)) {
         throw new ManagerError('Clinical device assignment requires an active patient in the professional’s care sector.', IssueType.Forbidden);
       }
       return;

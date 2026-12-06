@@ -1,8 +1,11 @@
 import { normalizeUuid } from 'antifraud-data-utils-ts';
+import { normalizePublicAliasList } from 'antifraud-data-utils-ts/public-aliases';
 import { SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { parseAnimalCardDidWeb } from 'sos-data-utils-ts/animal-card-interoperability';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { parsePrintedHumanCardLocator } from 'sos-data-utils-ts/printed-card-identity';
 import { stringify as formatUuid } from 'uuid';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
@@ -14,42 +17,76 @@ import { getEnvSectionId } from '../utils/section-env';
 
 type Options = Readonly<{
   repository: Pick<IVaultRepository, 'get' | 'listContainersInSection'>;
-  kms: Pick<IKmsService, 'unprotectConfidentialData'>;
+  kms: Pick<IKmsService, 'protectAttributesNameAndValue' | 'unprotectConfidentialData'>;
   resolveProvider(vaultId: string): Promise<Readonly<{ collection: string; issuer: string }> | undefined>;
 }>;
 
-/** Resolves a previously authorized canonical DID against its active provider registration. */
+function canonicalPatientDid(issuer: string, id: string): string {
+  return buildIndividualDidWeb({
+    providerDidWeb: issuer,
+    secureIdTypeIndividual: SecureIdTypesIndividual.Uuid,
+    secureIdValueIndividual: buildSecureIdValueIndividual({ secureIdTypeIndividual: SecureIdTypesIndividual.Uuid, privateIdValueIndividual: id }),
+  });
+}
+
+/** Resolves an active patient at one provider. Only verified clinical callers can enable printed-card lookup. */
 export function createPatientDeviceAssociationSubjectResolver({ repository, kms, resolveProvider }: Options) {
-  return async ({ vaultId, subjectDid, licensedId }: Readonly<{ vaultId: string; subjectDid: string; licensedId?: string }>) => {
+  return async ({ vaultId, subjectDid, licensedId, allowPrintedCard }: Readonly<{
+    vaultId: string; subjectDid: string; licensedId?: string; allowPrintedCard?: true;
+  }>) => {
     const provider = await resolveProvider(vaultId);
-    if (!provider || !subjectDid.startsWith(`${provider.issuer}:individual:multibase:`)) return undefined;
+    if (!provider) return undefined;
+    const canonical = subjectDid.startsWith(`${provider.issuer}:individual:multibase:`);
+    const printedKind = allowPrintedCard && !canonical && licensedId === undefined && subjectDid.startsWith('did:web:')
+      ? (parseAnimalCardDidWeb(subjectDid) ? 'animal' : parsePrintedHumanCardLocator(subjectDid) ? 'person' : undefined) : undefined;
+    if (!canonical && !printedKind) return undefined;
     const section = getEnvSectionId(SUBJECT_SECTION_INDIVIDUAL);
     const licensed = licensedId === undefined ? undefined : normalizeUuid(licensedId);
     if (licensedId !== undefined && !licensed) return undefined;
-    const ids = licensed
-      ? [licensed, formatUuid(Buffer.from(licensed, 'hex'))]
-      : (await repository.listContainersInSection<ConfidentialStorageDoc>(provider.collection, section))
-        .filter(({ status }) => status === EntityLifecycleStatus.Active).map(({ id }) => id);
-
-    const matches = ids.filter(id => {
-      if (!normalizeUuid(id)) return false;
-      const secureIdTypeIndividual = SecureIdTypesIndividual.Uuid;
-      return buildIndividualDidWeb({
-        providerDidWeb: provider.issuer,
-        secureIdTypeIndividual,
-        secureIdValueIndividual: buildSecureIdValueIndividual({ secureIdTypeIndividual, privateIdValueIndividual: id }),
-      }) === subjectDid;
-    });
-    const records = (await Promise.all(matches.map(id => repository.get<ConfidentialStorageDoc>(provider.collection, id, section))))
-      .filter(record => record !== undefined);
+    const candidates = licensed
+      ? await Promise.all([...new Set([licensed, formatUuid(Buffer.from(licensed, 'hex'))])].map(id =>
+        repository.get<ConfidentialStorageDoc>(provider.collection, id, section)))
+      : await repository.listContainersInSection<ConfidentialStorageDoc>(provider.collection, section);
+    const active = candidates.filter(record => record !== undefined)
+      .filter(record => record.status === EntityLifecycleStatus.Active && normalizeUuid(record.id));
+    const aliasClaim = SchemaOrgOrganizationClaim.SameAs;
+    const protectAliases = (values: readonly string[]) => kms.protectAttributesNameAndValue(
+      values.map(value => ({ name: aliasClaim, value, type: 'string' })), vaultId,
+    );
+    let records = active;
+    let protectedCard: Awaited<ReturnType<typeof protectAliases>>[number] | undefined;
+    if (canonical) {
+      records = active.filter(record => canonicalPatientDid(provider.issuer, record.id) === subjectDid);
+    } else {
+      const [protectedAlias] = await protectAliases([subjectDid]);
+      if (!protectedAlias) return undefined;
+      protectedCard = protectedAlias;
+      records = [];
+      for (const record of active) {
+        const attributes = record.indexed?.attributes ?? [];
+        const legacyAliases = attributes.flatMap(attribute => attribute.name === aliasClaim && typeof attribute.value === 'string' ? [attribute.value] : []);
+        // Compare existing legacy aliases through the same vault HMAC as the scanned card.
+        const protectedLegacyAliases = legacyAliases.length ? await protectAliases(legacyAliases) : [];
+        if ([...attributes, ...protectedLegacyAliases].some(({ name, value }) => name === protectedAlias.name && value === protectedAlias.value)) {
+          records.push(record);
+          if (records.length > 1) return undefined;
+        }
+      }
+    }
     if (records.length !== 1) return undefined;
-    const [record] = records;
-    if (record.status !== EntityLifecycleStatus.Active || record.content !== undefined || !record.jwe) return undefined;
+    const record = await repository.get<ConfidentialStorageDoc>(provider.collection, records[0].id, section);
+    if (!record || record.status !== EntityLifecycleStatus.Active || record.content !== undefined || !record.jwe) return undefined;
     const { claims } = await kms.unprotectConfidentialData<{ claims?: Record<string, unknown> }>(record, vaultId);
-    if (!claims || getClaimValue(claims, GatewayClaim.OrganizationDid) !== subjectDid) return undefined;
+    const reference = canonicalPatientDid(provider.issuer, record.id);
+    if (!claims || getClaimValue(claims, GatewayClaim.OrganizationDid) !== reference) return undefined;
     const kind = getClaimValue(claims, SchemaOrgOrganizationClaim.AdditionalType) === AnimalIndividualRegistration.SubjectKind
       ? 'animal' as const : 'person' as const;
+    if (protectedCard) {
+      if (kind !== printedKind) return undefined;
+      const confirmed = await protectAliases(normalizePublicAliasList(getClaimValue(claims, aliasClaim)));
+      if (!confirmed.some(({ name, value }) => name === protectedCard?.name && value === protectedCard?.value)) return undefined;
+    }
     const patientId = formatUuid(Buffer.from(normalizeUuid(record.id)!, 'hex'));
-    return { target: { kind, reference: subjectDid }, patientReference: `Patient/${patientId}` };
+    return { target: { kind, reference }, patientReference: `Patient/${patientId}` };
   };
 }
