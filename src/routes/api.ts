@@ -654,6 +654,7 @@ export function createApiRouter(
   if (patientDeviceAssociations) {
     router.use(createPatientDeviceAssociationRouter(
       patientDeviceAssociations, patientDeviceAssociations.listDeviceObservations, patientDeviceAssociations.withdrawDeviceObservations,
+      patientDeviceAssociations.listObservationSources,
     ));
   }
   const demoDirectory = new DemoWorkspaceCardDirectory(vaultRepository);

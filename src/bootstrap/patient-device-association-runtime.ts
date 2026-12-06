@@ -7,7 +7,7 @@ import { createPatientDeviceAssociationCommands } from '../services/PatientDevic
 import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory, type PatientDeviceAssociationTarget } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { createPatientDeviceVitalSigns } from 'sos-sdk-core-ts/patient-device-vital-signs';
 import { createEquipmentAssignmentVault, createPatientDeviceAssociationVault, equipmentAssignmentReservationSection, type PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
-import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../services/PatientDeviceObservationVault';
+import { hasPatientDeviceObservations, patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservation, withdrawPatientDeviceObservations } from '../services/PatientDeviceObservationVault';
 import { getIndividualSectionId } from '../utils/individual-sections';
 import type { DeviceObservationSender } from './patient-device-association-catalog';
 
@@ -34,6 +34,7 @@ type Options = Readonly<{
 type ProviderRoute = Parameters<Options['authorization']['resolveTenant']>[0];
 type ReadingRequest = ProviderRoute & Readonly<{ subjectDid: string; deviceReference: string; bearer: string }>;
 type ReadingQuery = ReadingRequest & Readonly<{ after?: string }>;
+type SourceQuery = Omit<ReadingQuery, 'deviceReference'>;
 type WithdrawalRequest = Omit<PatientDeviceObservationWithdrawalRequest, 'subjectReference' | 'deviceReference'>;
 type RegisteredReadingSource = ProviderRoute & Readonly<{
   issuer: string;
@@ -154,6 +155,13 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
   }
 
   const authorize = createPatientDeviceAssociationAuthorization(authorization);
+  async function observationIndex({ vaultId, target }: { vaultId: string; target: PatientDeviceAssociationTarget }) {
+    const { collection } = await selectVault(vaultId);
+    const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
+    if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
+    const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
+    return { vaultId, subject, records: recordsIn(collection, section) };
+  }
   async function requireObservationAuthority(request: ReadingRequest, operation: 'read-observations' | 'withdraw-observations') {
     const presenter = await authorize({ ...request, operation });
     if (!presenter) throw new ManagerError('The device observation request is not authorized.', IssueType.Forbidden);
@@ -168,13 +176,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
         throw new ManagerError('The device does not have a current patient-controlled reading authority.', IssueType.Forbidden);
       }
     }
-    const { vaultId, target, actorDid } = presenter;
-    const { collection } = await selectVault(vaultId);
-    const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
-    if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
-    const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
-    return { vaultId, subject, actorDid, emergencyRead: presenter.emergencyRead, ownerOrganizationDid,
-      records: recordsIn(collection, section) };
+    return { ...await observationIndex(presenter), actorDid: presenter.actorDid, emergencyRead: presenter.emergencyRead, ownerOrganizationDid };
   }
   return {
     resolveOwnerEquipmentReservations: (ownerDid: string) => resolveEquipmentReservations(ownerDid, true),
@@ -194,6 +196,28 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       const { vaultId, subject, records, emergencyRead, ownerOrganizationDid } = await requireObservationAuthority(request, 'read-observations');
       const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
       return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after, { emergencyRead, ownerOrganizationDid });
+    },
+    async listObservationSources({ after, ...request }: SourceQuery) {
+      const presenter = await authorize({ ...request, operation: 'list-observation-sources' });
+      if (!presenter || (presenter.organizationEquipmentOnly && !presenter.professionalOrganizationDid)) {
+        throw new ManagerError('The device observation source request is not authorized.', IssueType.Forbidden);
+      }
+      const owner = presenter.organizationEquipmentOnly ? presenter.professionalOrganizationDid ?? undefined : undefined;
+      const { vaultId, subject, records } = await observationIndex(presenter);
+      const catalogue = await listDevices(presenter);
+      // Query existing owner-specific indexes. An organization's page and cursor must never reveal other owners' observations.
+      const references = catalogue.filter(device => owner || !device.ownerOrganizationDid)
+        .map(device => device.reference.slice('urn:uuid:'.length)).filter(id => !after || id > after).sort();
+      const pageSize = 100;
+      const concurrency = 16;
+      const devices: { reference: string }[] = [];
+      for (let start = 0; start < references.length && devices.length <= pageSize; start += concurrency) {
+        const matches = await Promise.all(references.slice(start, start + concurrency).map(async id =>
+          await hasPatientDeviceObservations(records, { vaultId, kms }, subject, `Device/${id}`, owner) ? { reference: `urn:uuid:${id}` } : undefined));
+        devices.push(...matches.filter(device => device !== undefined));
+      }
+      const page = devices.slice(0, pageSize);
+      return { devices: page, next: devices.length > pageSize ? page.at(-1)?.reference.slice('urn:uuid:'.length) : undefined };
     },
     async withdrawDeviceObservations(request: ReadingRequest, correction: WithdrawalRequest) {
       const { vaultId, subject, actorDid, records } = await requireObservationAuthority(request, 'withdraw-observations');

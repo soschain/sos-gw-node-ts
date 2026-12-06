@@ -14,6 +14,7 @@ const path = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Ind
 type Commands = ReturnType<typeof createPatientDeviceAssociationCommands>;
 type Action = Exclude<keyof Commands, 'listAvailable'>;
 type ReadObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['listDeviceObservations'];
+type ListObservationSources = ReturnType<typeof createPatientDeviceAssociationRuntime>['listObservationSources'];
 type WithdrawObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['withdrawDeviceObservations'];
 type WithdrawalCommand = Parameters<WithdrawObservations>[1] & { subjectDid: string; deviceReference: string };
 const observationPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Observation}/_patient-device`;
@@ -71,6 +72,7 @@ export function createPatientDeviceAssociationRouter(
   commands: Commands,
   readObservations?: ReadObservations,
   withdrawObservations?: WithdrawObservations,
+  listObservationSources?: ListObservationSources,
 ): Router {
   const router = Router();
 
@@ -194,7 +196,7 @@ export function createPatientDeviceAssociationRouter(
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device:
    *   get:
-   *     summary: Read stored device observations for one authorized patient and device
+   *     summary: Read stored device observations or discover devices with readings for the authorized patient
    *     description: Requires current read authority for the requested patient and device. A treatment-scoped clinical DeviceUseStatement read grant returns only the requesting professional organization's readings for that patient and device. An active break-glass grant covering vital signs, medical devices or all clinical sections can also read organization-owned telemetry. Follow the Bundle next link until absent, including when an emergency page has no matching readings. Each Observation exposes its revision in meta.versionId.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
@@ -208,13 +210,17 @@ export function createPatientDeviceAssociationRouter(
    *           patient: { $ref: '#/components/examples/PatientDeviceObservationSubject' }
    *       - name: deviceReference
    *         in: query
-   *         required: true
+   *         description: Required to read observations. Omit it when requesting sources.
    *         schema: { type: string, format: uri }
    *         examples:
    *           device: { $ref: '#/components/examples/PatientDeviceObservationDevice' }
+   *       - name: sources
+   *         in: query
+   *         description: Return catalogue devices with retained readings under current controller or clinical treatment authority. Clinical discovery uses the recorded organization for those readings.
+   *         schema: { type: string, enum: ['true'] }
    *       - { name: after, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }, description: Cursor from the previous response }
    *     responses:
-   *       '200': { description: Claims-first Observation searchset Bundle with up to 100 entries }
+   *       '200': { description: Claims-first searchset Bundle with up to 100 Observation or Device entries }
    *       '400': { description: Invalid query }
    *       '401': { description: Authentication required }
    *       '403': { description: Patient or device access denied }
@@ -266,17 +272,30 @@ export function createPatientDeviceAssociationRouter(
     res.set('Cache-Control', 'no-store');
     const bearer = /^Bearer (\S+)$/iu.exec(req.get('authorization') ?? '')?.[1];
     if (!bearer) return error(res, 401, IssueType.Security, 'Authentication is required.');
-    const { subjectDid, deviceReference, after } = req.query;
-    if (typeof subjectDid !== 'string' || !subjectPattern.test(subjectDid) || !isPatientDeviceReference(deviceReference)
+    const { subjectDid, deviceReference, sources, after } = req.query;
+    const sourceQuery = sources === 'true' && deviceReference === undefined;
+    if (typeof subjectDid !== 'string' || !subjectPattern.test(subjectDid)
       || (after !== undefined && (typeof after !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(after)))
       || Object.keys(req.query).length !== (after === undefined ? 2 : 3)) {
       return error(res, 400, IssueType.Invalid, 'Invalid patient device observation query.');
     }
     const { tenantId, sector, jurisdiction } = req.params;
+    const route = observationPath.replace(':tenantId', encodeURIComponent(tenantId))
+      .replace(':jurisdiction', encodeURIComponent(jurisdiction)).replace(':sector', encodeURIComponent(sector));
+    if (sourceQuery && (!listObservationSources || (after !== undefined && (!isUuid(after) || after !== after.toLowerCase())))) {
+      return error(res, 400, IssueType.Invalid, 'Invalid patient device observation source query.');
+    }
     try {
+      if (sourceQuery && listObservationSources) {
+        const { devices, next } = await listObservationSources({ tenantId, sector, jurisdiction, subjectDid, bearer, after });
+        const link = next && [{ relation: 'next', url: `${route}?${new URLSearchParams({ subjectDid, sources: 'true', after: next })}` }];
+        return res.json({ resourceType: ResourceTypesFhirR4.Bundle, type: 'searchset',
+          entry: devices.map(device => ({ resource: projectDevice(device) })), ...(link && { link }) });
+      }
+      if (sources !== undefined || !isPatientDeviceReference(deviceReference)) {
+        return error(res, 400, IssueType.Invalid, 'Invalid patient device observation query.');
+      }
       const { observations, next } = await readObservations({ tenantId, sector, jurisdiction, subjectDid, deviceReference, bearer, after });
-      const route = observationPath.replace(':tenantId', encodeURIComponent(tenantId))
-        .replace(':jurisdiction', encodeURIComponent(jurisdiction)).replace(':sector', encodeURIComponent(sector));
       const link = next ? [{ relation: 'next', url: `${route}?${new URLSearchParams({ subjectDid, deviceReference, after: next })}` }] : undefined;
       return res.json({
         resourceType: ResourceTypesFhirR4.Bundle, type: 'searchset', entry: observations.map(resource => ({ resource })),

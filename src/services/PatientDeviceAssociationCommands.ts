@@ -5,7 +5,7 @@ import type { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory } 
 
 type Authorize = ReturnType<typeof createPatientDeviceAssociationAuthorization>;
 type AuthorizationRequest = Parameters<Authorize>[0];
-type AssociationOperation = Exclude<AuthorizationRequest['operation'], 'read-observations' | 'withdraw-observations'>;
+type AssociationOperation = Extract<AuthorizationRequest['operation'], 'list' | 'associate' | 'disassociate'>;
 type PresenterRequest = Omit<AuthorizationRequest, 'operation'>;
 type Presenter = NonNullable<Awaited<ReturnType<Authorize>>>;
 type DeviceIntent = Readonly<{ id: string; deviceReference: string }>;

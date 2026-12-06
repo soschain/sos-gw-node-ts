@@ -153,6 +153,26 @@ export async function withdrawPatientDeviceObservations(
   }).withdraw(request);
 }
 
+async function readActiveObservationClaims(protection: Protection, row: ConfidentialStorageDoc) {
+  if (!row.jwe || row.content !== undefined || row.status !== EntityLifecycleStatus.Active) {
+    throw new Error('Invalid protected patient device observation.');
+  }
+  return (await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(row, protection.vaultId)).claims;
+}
+
+/** Discover a known device only if its authorized owner partition has a retained reading. */
+export async function hasPatientDeviceObservations(records: PatientDeviceAssociationRecords, protection: Protection,
+  subject: string, device: string, ownerOrganizationDid?: string) {
+  const [, index] = await observationIndexes(protection, subject, device, ownerOrganizationDid);
+  const [row] = await records.find(index, { limit: 1 });
+  if (!row) return false;
+  const claims = await readActiveObservationClaims(protection, row);
+  if (claims?.[ObservationClaim.Subject] !== subject || claims[ObservationClaim.Device] !== device) {
+    throw new Error('Patient device observation does not match its protected index.');
+  }
+  return true;
+}
+
 /** Callers authorize the exact patient and device before reading a bounded protected page. */
 export async function readPatientDeviceObservations(
   records: PatientDeviceAssociationRecords,
@@ -168,10 +188,7 @@ export async function readPatientDeviceObservations(
   const rows = await records.find(emergencyRead ? subjectIndex : deviceIndex, { limit: observationPageSize + 1, after });
   const page = rows.slice(0, observationPageSize);
   const observations = await Promise.all(page.map(async record => {
-    if (!record.jwe || record.content !== undefined || record.status !== EntityLifecycleStatus.Active) {
-      throw new Error('Invalid protected patient device observation.');
-    }
-    const { claims } = await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(record, protection.vaultId);
+    const claims = await readActiveObservationClaims(protection, record);
     if (claims?.[ObservationClaim.Subject] !== subject || (!emergencyRead && claims[ObservationClaim.Device] !== device)) {
       throw new Error('Patient device observation does not match its protected index.');
     }

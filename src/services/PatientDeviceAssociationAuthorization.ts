@@ -11,6 +11,7 @@ import { normalizeConsentActorRole } from '../utils/consent';
 type TenantRoute = Readonly<{ tenantId: string; sector: string; jurisdiction: string }>;
 type AssociationOperation = 'list' | 'associate' | 'disassociate';
 type Action = Readonly<{ operation: AssociationOperation }>
+  | Readonly<{ operation: 'list-observation-sources' }>
   | Readonly<{ operation: 'read-observations' | 'withdraw-observations'; deviceReference: string }>;
 type Request = TenantRoute & Readonly<{ subjectDid: string; bearer: string }> & Action;
 type ActorEvidence = TenantRoute & Readonly<{
@@ -123,7 +124,9 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
       const permitted = 'deviceReference' in request
         ? request.operation === 'read-observations' && clinical.permission === permissions.list
           && purpose === HealthcareConsentPurposes.Treatment && isPatientDeviceReference(request.deviceReference)
-        : permissions[request.operation] === clinical.permission;
+        : request.operation === 'list-observation-sources'
+          ? clinical.permission === permissions.list && purpose === HealthcareConsentPurposes.Treatment
+          : permissions[request.operation] === clinical.permission;
       if (!permitted || subjectDid !== clinical.subject
         || !professional || acr !== professionalAssurance || claims.ledger_verified !== true
         || typeof presentation !== 'string' || !presentation || consentIdentifiers !== undefined) return undefined;
@@ -145,9 +148,10 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
         ...(clinicDid !== undefined && { remoteWorkforce: true as const }) } : undefined;
     }
     if (clinicDid !== undefined || (typeof claims.scope === 'string' && requestsClinicalDeviceAssignment(claims.scope))) return undefined;
+    const sources = operation === 'list-observation-sources';
     const scope = 'deviceReference' in request
       ? exactObservationScope(claims.scope, subjectDid, request.deviceReference, request.operation === 'read-observations' ? 'r' : 'u')
-      : exactDeviceScope(claims.scope, subjectDid, request.operation);
+      : exactDeviceScope(claims.scope, subjectDid, sources ? 'list' : request.operation);
     if (!scope) return undefined;
 
     if (acr === individualMemberAssurance) {
@@ -155,7 +159,7 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
       const target = await options.verifyController(evidence);
       return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target } : undefined;
     }
-    if (acr !== professionalAssurance || claims.ledger_verified !== true || typeof presentation !== 'string'
+    if (sources || acr !== professionalAssurance || claims.ledger_verified !== true || typeof presentation !== 'string'
       || !presentation || !Array.isArray(consentIdentifiers) || !consentIdentifiers.length
       || !consentIdentifiers.every(id => typeof id === 'string' && id.trim())) return undefined;
     const target = await options.verifyProfessional({

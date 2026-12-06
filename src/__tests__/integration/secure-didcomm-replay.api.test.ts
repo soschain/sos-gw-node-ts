@@ -2,6 +2,7 @@
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
 // Emergency access: 7) record a clinic-owned reading and keep it protected from routine controller readback; 8) verify a signed read-only token with the current persisted emergency Consent and acknowledged controller notice; 9) deny another patient's request, mutation and readback after the emergency Consent expires.
 // Clinic access: verify that an authorized member of the equipment owner can read the signed measurement with a clinical grant without patient consent, then close the assignment. The same grant cannot withdraw it and a different clinic cannot read it.
+// Retained history: after closure discover the device from signed measurements under current clinic authority. A different clinic and a revoked presenter cannot discover that source.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
@@ -18,7 +19,7 @@ import {HealthcareActorRoles} from 'sos-data-utils-ts/healthcare-roles';
 import {buildIndividualDidWeb,buildSecureIdValueIndividual} from 'sos-data-utils-ts/hosted-did';
 import {SecureIdTypesIndividual} from 'sos-data-utils-ts/identity-identifiers';
 import {HealthcareConsentPurposes,ResourceTypesFhirR4} from 'fhir-data-utils-ts';
-import {CommunicationClaim} from 'fhir-data-utils-ts/claims';
+import {CommunicationClaim,DeviceClaim} from 'fhir-data-utils-ts/claims';
 import {buildVitalSignObservation,ObservationClaim,projectVitalSignObservationR4} from 'fhir-data-utils-ts/vital-sign-observations';
 import {AdapterCryptoSdkNode} from '../../gdc-backend-utils-node/adapters/node/crypto';
 import {KmsService} from '../../services/KmsService';
@@ -191,7 +192,7 @@ it.each([
   const server = express();
   server.use(express.urlencoded({ extended: true }));
   server.use(express.json());
-  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations));
+  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations, runtime.listObservationSources));
   server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
     e.httpsBaseUrl, auth as any, new ReplayProtectionStoreMem()));
   const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
@@ -320,6 +321,19 @@ it.each([
     await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${clinicalRemovalGrant}`)
       .send(clinicalAssignment).expect(200);
     expect((await clinicHistory().expect(200)).body.entry).toEqual(clinicReading);
+    equipmentOwner = emergencyOrganization;
+    const listSources = (grant: string, patient = subjectDid) =>
+      request(server).get(observationEndpoint).set('Authorization', `Bearer ${grant}`).query({ subjectDid: patient, sources: 'true' });
+    const sources = await listSources(clinicalReadGrant).expect(200);
+    expect(sources.body.entry).toEqual([{ resource: { resourceType: ResourceTypesFhirR4.Device, id: e.wearableUuid,
+      meta: { claims: { [DeviceClaim.Identifier]: reference } } } }]);
+    expect((await listSources(foreignClinicGrant).expect(200)).body.entry).toEqual([]);
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toEqual([]);
+    await listSources(clinicalReadGrant, `${subjectDid}-other`).expect(403);
+    await request(server).get(observationEndpoint).set('Authorization', `Bearer ${clinicalReadGrant}`)
+      .query({ ...observationQuery, sources: 'true' }).expect(400);
+    clinicWorkforceActive = false;
+    await listSources(clinicalReadGrant).expect(403);
 
     const acknowledgeControllerNotice = jest.fn(async () => ({ notificationId: e.resourceUuid }));
     const emergencyService = new BreakGlassService({ async discoverDidsByHashes() { return []; },
