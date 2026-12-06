@@ -106,7 +106,7 @@ describe('authenticated tenant presentation verifier', () => {
     expect(incomplete.verifier.verifyVpToken).not.toHaveBeenCalled();
   });
 
-  it('verifies the emergency binding over HTTP and rejects a receipt signed for a different incident', async () => {
+  it('exchanges signed emergency and workforce receipts with the clinic over HTTP', async () => {
     const priorMode = process.env.CLEARING_HOUSE_MODE;
     process.env.CLEARING_HOUSE_MODE = 'remote';
     const f = await fixture();
@@ -135,10 +135,12 @@ describe('authenticated tenant presentation verifier', () => {
       endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/identity/openid/presentation/_verify`;
       const { publicJwk } = await receipt({});
       let sequence = 0;
+      const resolveTrust = (tenant: string) => ({ homeTenantReference: tenant,
+        sourceTenant: { tenantReference: recipient, endpoint, capabilities: ['verifier'] },
+        issuer: recipient, audience: requester, trustedFederatedTenantReferences: [recipient], jwks: { keys: [publicJwk] } });
       const service = new ClearingHouseService({
         now: () => now, allowLocalTestEndpoint: true,
-        resolveTrust: tenant => ({ homeTenantReference: tenant, sourceTenant: { tenantReference: recipient, endpoint, capabilities: ['verifier'] },
-          issuer: recipient, audience: requester, trustedFederatedTenantReferences: [recipient], jwks: { keys: [publicJwk] } }),
+        resolveTrust, resolveWorkforceTrust: resolveTrust,
         signClientAssertion: async ({ tenantDid, audience, requestHash }) => (await buildDeterministicSignedJwt({ seed: requester,
           purpose: 'backend-verifier-request', payload: { iss: tenantDid, sub: tenantDid, aud: audience, iat: now, exp: now + 60,
             jti: `${example.resourceUuid}-${++sequence}`, request_hash: requestHash } })).compactToken,
@@ -148,6 +150,13 @@ describe('authenticated tenant presentation verifier', () => {
       await expect(service.verifyVpToken(request)).resolves.toMatchObject({ ledgerVerified: true });
       alterIncident = true;
       await expect(service.verifyVpToken(request)).rejects.toThrow(/break_glass_incident_id/i);
+      alterIncident = false;
+      const actorDid = `${recipient}:employee:${example.resourceUuid}`;
+      const clientId = example.wearableUuid;
+      f.verifyWorkforce.mockResolvedValueOnce({ actorDid, clientId, role: 'doctor', expiresAt: now + 30 });
+      await expect(service.verifyRegisteredWorkforce({ tenantDid: requester, clinicDid: recipient, actorDid, clientId,
+        clientAssertion: 'original.signed.client-assertion', presentation: body.vp_token }))
+        .resolves.toEqual({ role: 'doctor', expiresAt: now + 30 });
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       if (priorMode === undefined) delete process.env.CLEARING_HOUSE_MODE;

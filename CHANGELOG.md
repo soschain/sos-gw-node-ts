@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Verify a clinic's signed workforce receipt against the requesting patient index and both original proofs.
 - Let a trusted patient index request a signed verification of a clinic's registered client and current workforce credential.
 - Resolve each Gateway origin in the optional federation check from the participant's hosted DID and require the DID's jurisdiction and sector to match the topology.
 - Require the registered tenant jurisdiction on both federated verification routes and reject inactive custodians before checking client credentials.

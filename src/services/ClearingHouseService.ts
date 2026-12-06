@@ -7,7 +7,9 @@ import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { createHash, randomUUID } from 'node:crypto';
 import { isLocalDemoSecurityMode } from '../security/runtime-security-policy';
 import type { TrustRegistryVerificationResult } from '../adapters/trust-registry.adapter';
-import { assertTenantClearingHouseTrust, resolveConfiguredClearingHouseTrust, type TenantClearingHouseTrust } from './tenant-clearing-house-trust';
+import { assertTenantClearingHouseTrust, resolveConfiguredClearingHouseTrust, resolveConfiguredWorkforceTrust,
+  type TenantClearingHouseTrust } from './tenant-clearing-house-trust';
+import { professionalAssurance } from './LedgerPresentationVerifier';
 
 export type ClearingHouseVerificationRequest = {
   tenantDid?: string;
@@ -35,6 +37,9 @@ export interface IClearingHouseService {
   verifyVpToken(request: ClearingHouseVerificationRequest): Promise<ClearingHouseVerificationResult>;
 }
 
+export type RegisteredWorkforceVerification = Readonly<{ tenantDid: string; tenantVaultId?: string; clinicDid: string;
+  actorDid: string; clientId: string; clientAssertion: string; presentation: string }>;
+
 /** Signs internal HTTP assertions with the currently registered tenant communication key. */
 export async function signTenantBackendAssertion(
   tenants: Pick<ITenantsManager, 'getDidDocument' | 'isTenantOperational'>,
@@ -54,6 +59,7 @@ export async function signTenantBackendAssertion(
 export class ClearingHouseService implements IClearingHouseService {
   constructor(private readonly options: {
     resolveTrust?: (tenantDid: string) => TenantClearingHouseTrust | Promise<TenantClearingHouseTrust>;
+    resolveWorkforceTrust?: (tenantDid: string, clinicDid: string) => TenantClearingHouseTrust | Promise<TenantClearingHouseTrust>;
     now?: () => number;
     cryptography?: ICryptography;
     allowLocalTestEndpoint?: boolean;
@@ -75,7 +81,6 @@ export class ClearingHouseService implements IClearingHouseService {
     if (mode !== 'remote') throw new Error('Unsupported Clearing House mode: simulation is restricted to explicit local demo.');
     const tenantDid = String(request.tenantDid || '').trim();
     const trust = await (this.options.resolveTrust || resolveConfiguredClearingHouseTrust)(tenantDid);
-    const endpoint = assertTenantClearingHouseTrust(trust, tenantDid, this.options.allowLocalTestEndpoint);
     const nonce = randomUUID();
     const emergency = request.emergencyGrant ? { break_glass_incident_id: request.emergencyGrant.incidentId,
       emergency_consent_id: request.emergencyGrant.consentId } : {};
@@ -83,19 +88,7 @@ export class ClearingHouseService implements IClearingHouseService {
       acr_values: request.acrValues, token_issuer: request.tokenIssuer, token_subject: request.tokenSubject,
       token_scope: request.tokenScope, client_id: request.authenticatedClientId, token_purpose: request.tokenPurpose,
       consent_identifiers: request.consentIdentifiers, ...emergency });
-    if (!this.options.signClientAssertion) throw new Error('Signed Clearing House request authentication is not configured.');
-    const assertion = await this.options.signClientAssertion({ tenantDid, tenantVaultId: request.tenantVaultId, audience: endpoint.href,
-      requestHash: canonicalRequestDigest(JSON.parse(body)) });
-    const response = await fetch(endpoint, {
-      method: HttpRequestMethods.Post, redirect: 'error', signal: AbortSignal.timeout(10_000),
-      headers: { 'content-type': 'application/json', accept: 'application/jwt', authorization: `Bearer ${assertion}` }, body,
-    });
-    if (!response.ok) throw new Error(`Clearing House verification failed (${response.status}).`);
-    const compact = (await response.text()).trim();
-    if (compact.length > 1_048_576 || compact.split('.').length !== 3) throw new Error('Clearing House requires a signed JWT response.');
-    const payload = await verifyPinnedJwt(compact, trust.jwks, trust.issuer, this.options.now?.() ?? Math.floor(Date.now() / 1000), {
-      audience: trust.audience, cryptography: this.options.cryptography,
-    });
+    const payload = await this.postSignedVerification(body, trust, tenantDid, request.tenantVaultId);
     const requiredClaims: Record<string, unknown> = { ledger_verified: true, vp_hash: hash, ...emergency };
     for (const [name, value] of Object.entries({ token_issuer: request.tokenIssuer, token_subject: request.tokenSubject,
       token_scope: request.tokenScope, client_id: request.authenticatedClientId, token_purpose: request.tokenPurpose,
@@ -104,5 +97,42 @@ export class ClearingHouseService implements IClearingHouseService {
     }
     assertSignedReceiptBinding(payload, { nonce, acceptedAssurance: request.acrValues, requiredClaims });
     return { acr: payload.acr as string, amr: payload.amr as string[], vpHash: hash, ledgerVerified: true, trustChecks: payload.trust_checks as TrustRegistryVerificationResult | undefined };
+  }
+
+  /** Read current workforce evidence from the configured clinic without sending a patient scope. */
+  async verifyRegisteredWorkforce(request: RegisteredWorkforceVerification): Promise<Readonly<{ role: string; expiresAt: number }>> {
+    const { tenantDid, tenantVaultId, clinicDid, actorDid, clientId, clientAssertion, presentation } = request;
+    const trust = await (this.options.resolveWorkforceTrust || resolveConfiguredWorkforceTrust)(tenantDid, clinicDid);
+    if (clinicDid === tenantDid || trust.issuer !== clinicDid) throw new Error('Workforce receipt issuer must be the configured clinic.');
+    const nonce = randomUUID();
+    const body = JSON.stringify({ nonce, tenant_did: tenantDid, vp_token: presentation, acr_values: [professionalAssurance],
+      token_issuer: tenantDid, token_subject: actorDid, client_id: clientId, client_assertion: clientAssertion });
+    const receipt = await this.postSignedVerification(body, trust, tenantDid, tenantVaultId);
+    assertSignedReceiptBinding(receipt, { nonce, requiredClaims: { ledger_verified: true, acr: professionalAssurance,
+      vp_hash: createHash('sha256').update(presentation).digest('hex'),
+      client_assertion_hash: createHash('sha256').update(clientAssertion).digest('hex'),
+      token_issuer: tenantDid, token_subject: actorDid, client_id: clientId } });
+    const { workforce_role: role, iat, exp } = receipt;
+    if (typeof role !== 'string' || !role.trim() || typeof iat !== 'number' || typeof exp !== 'number' || exp <= iat || exp - iat > 60) {
+      throw new Error('Workforce receipt requires a current role and a bounded validity period.');
+    }
+    return { role, expiresAt: exp };
+  }
+
+  private async postSignedVerification(body: string, trust: TenantClearingHouseTrust, tenantDid: string, tenantVaultId?: string) {
+    const endpoint = assertTenantClearingHouseTrust(trust, tenantDid, this.options.allowLocalTestEndpoint);
+    if (!this.options.signClientAssertion) throw new Error('Signed Clearing House request authentication is not configured.');
+    const assertion = await this.options.signClientAssertion({ tenantDid, tenantVaultId, audience: endpoint.href,
+      requestHash: canonicalRequestDigest(JSON.parse(body)) });
+    const response = await fetch(endpoint, {
+      method: HttpRequestMethods.Post, redirect: 'error', signal: AbortSignal.timeout(10_000),
+      headers: { 'content-type': 'application/json', accept: 'application/jwt', authorization: `Bearer ${assertion}` }, body,
+    });
+    if (!response.ok) throw new Error(`Clearing House verification failed (${response.status}).`);
+    const compact = (await response.text()).trim();
+    if (compact.length > 1_048_576 || compact.split('.').length !== 3) throw new Error('Clearing House requires a signed JWT response.');
+    return verifyPinnedJwt(compact, trust.jwks, trust.issuer, this.options.now?.() ?? Math.floor(Date.now() / 1000), {
+      audience: trust.audience, cryptography: this.options.cryptography,
+    });
   }
 }

@@ -231,6 +231,15 @@ context. `CLEARING_HOUSE_REQUESTERS_JSON` maps each recipient tenant DID to the
 requesting tenant DIDs, their pinned public `jwks` and `capabilities` containing
 `verifier`. Request bodies cannot select trusted keys or the verifier endpoint.
 
+For workforce verification, the patient index's entry in
+`CLEARING_HOUSE_TENANTS_JSON` can include `workforceSources`, keyed by exact
+clinic tenant DID. Each entry uses the existing Clearing House trust shape.
+Its source and issuer identify the clinic, its home tenant and audience
+identify the patient index, and its trusted federated tenants include the
+clinic. On the clinic Gateway, the corresponding requesting index entry
+specifies `smartTokenAudience` with the exact SMART token endpoint to which
+the professional signs the original client assertion.
+
 `GXDCH_TENANTS_JSON` selects each tenant's standard-compliance service. Its value
 is a map from the exact tenant DID to `endpoint`, `issuer`, `jwks` and
 `rulesVersion`. The gateway sends the tenant-signed presentation with

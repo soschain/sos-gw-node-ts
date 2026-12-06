@@ -64,4 +64,34 @@ describe('Clearing House signed receipts', () => {
     await expect(verifier(true).verifyVpToken(request)).rejects.toThrow(/trust/i);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('accepts workforce evidence only from the configured clinic for the same client assertion and presentation', async () => {
+    const clinic: string = examples.subjectCardProviders.humanIndexDid;
+    const workforce = { tenantDid: examples.didWeb, clinicDid: clinic, actorDid: `${clinic}:employee:${examples.resourceUuid}`,
+      clientId: examples.wearableUuid, clientAssertion: 'signed.clinician.assertion', presentation: request.vpToken };
+    const service = new ClearingHouseService({ now: () => now,
+      signClientAssertion: async () => 'signed.index.assertion',
+      resolveWorkforceTrust: () => ({ homeTenantReference: examples.didWeb, issuer: clinic, audience: examples.didWeb,
+        sourceTenant: { tenantReference: clinic, endpoint: examples.httpsBaseUrl, capabilities: ['verifier'] },
+        trustedFederatedTenantReferences: [clinic], jwks: { keys: [publicJwk] } }),
+    });
+    let replaceAssertion = false;
+    fetchSpy.mockImplementation(async (_url, init) => {
+      const wire = JSON.parse(String(init?.body));
+      expect(wire).toMatchObject({ client_assertion: workforce.clientAssertion, token_subject: workforce.actorDid, token_issuer: workforce.tenantDid });
+      expect(wire).not.toHaveProperty('token_scope');
+      return new Response(await sign({ iss: clinic, aud: examples.didWeb, iat: now, exp: now + 30, jti: examples.resourceUuid,
+        nonce: wire.nonce, acr: request.acrValues[0], vp_hash: hash, ledger_verified: true,
+        token_issuer: workforce.tenantDid, token_subject: workforce.actorDid, client_id: workforce.clientId,
+        client_assertion_hash: createHash('sha256').update(replaceAssertion ? 'another.assertion.value' : workforce.clientAssertion).digest('hex'),
+        workforce_role: 'doctor' }));
+    });
+    const verify = (input = workforce) => service.verifyRegisteredWorkforce(input);
+    await expect(verify()).resolves.toEqual({ role: 'doctor', expiresAt: now + 30 });
+    replaceAssertion = true;
+    await expect(verify()).rejects.toThrow(/client_assertion_hash/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await expect(verify({ ...workforce, clinicDid: 'did:web:untrusted.example' })).rejects.toThrow(/clinic/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
 });

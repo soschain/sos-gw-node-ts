@@ -9,6 +9,15 @@ export function resolveConfiguredClearingHouseTrust(tenantDid: string): TenantCl
   return trust;
 }
 
+export function resolveConfiguredWorkforceTrust(tenantDid: string, clinicDid: string): TenantClearingHouseTrust {
+  const tenant = resolveConfiguredClearingHouseTrust(tenantDid) as TenantClearingHouseTrust & {
+    workforceSources?: Record<string, TenantClearingHouseTrust>;
+  };
+  const sources = tenant.workforceSources;
+  if (!sources || !Object.hasOwn(sources, clinicDid)) throw new Error('No workforce verifier is configured for this clinic.');
+  return sources[clinicDid];
+}
+
 /** Loopback HTTP is available only to an explicitly opted-in local test. */
 export function assertTenantClearingHouseTrust(trust: TenantClearingHouseTrust, tenantDid: string, allowLocalTestEndpoint = false): URL {
   return assertPinnedTenantTrust(trust, tenantDid, allowLocalTestEndpoint && process.env.NODE_ENV === 'test');
