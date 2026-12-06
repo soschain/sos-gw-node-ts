@@ -1,7 +1,9 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // The provider vault shares assignments across presenters, retains one protected copy in the assigned patient's own index, and discloses it only through the exact device read grant.
 import { createHmac, randomUUID } from 'node:crypto';
+import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { buildVitalSignObservation, ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations';
@@ -27,6 +29,10 @@ it.each([
   const logicalVaultId = example.tenantId;
   const physicalCollection = example.demoOrganizationUuids.animalCare;
   const reference = `urn:uuid:${example.wearableUuid}`;
+  const clinicOrganization = `${example.didWeb}:cds-CA-BC:v1:${target.kind === 'animal' ? 'animal-care' : 'health-care'}`;
+  const clinicianDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinicOrganization,
+    role: target.kind === 'animal' ? HealthcareActorRoles.Veterinarian : HealthcareActorRoles.NursingProfessional,
+    contactKind: 'phone', contact: example.phoneE164 });
   const otherDevice = `urn:uuid:${example.organizationScopedResources.serviceUuid}`;
   const presenter = { tenantId: example.tenantId, jurisdiction: 'CA-BC', sector: example.sector, subjectDid: target.reference };
   const measuredAt = example.organizationScopedResources.slotStart;
@@ -64,6 +70,11 @@ it.each([
       resolveTenant: async route => route.tenantId === provider.tenantId && route.sector === provider.sector
         && route.jurisdiction === provider.jurisdiction ? { issuer: example.didWeb, vaultId: logicalVaultId } : undefined,
       async verify(bearer) {
+        if (bearer === 'clinical-associate') return {
+          iss: example.didWeb, aud: example.didWeb, sub: clinicianDid, client_id: example.resourceUuid,
+          scope: `organization/${ResourceTypesFhirR4.DeviceUseStatement}.c?${new URLSearchParams({ subject: target.reference })}`,
+          acr: professionalAssurance, ledger_verified: true, vp_token: 'synthetic-professional-presentation',
+        };
         const associationScope = `organization/Composition.cru?${new URLSearchParams({ subject: target.reference, section: HealthcareCoreSections.MedicalDevices.attributeValue })}`;
         const readingScope = `organization/Observation.r?${new URLSearchParams({ subject: target.reference, device: `Device/${example.wearableUuid}` })}`;
         return {
@@ -252,8 +263,8 @@ it.each([
   // A late reading still belongs to the original organization after the
   // catalogue has reclassified the physical device. Neither read grants nor
   // withdrawals under patient authority can reach that protected capture.
-  ownerOrganizationDid = `${example.didWeb}:clinical-organization`;
-  const clinic = await start().associate(personal, { ...intent, id: example.organizationScopedResources.scheduleUuid });
+  ownerOrganizationDid = clinicOrganization;
+  const clinic = await start().associate({ ...presenter, bearer: 'clinical-associate' }, { ...intent, id: example.organizationScopedResources.scheduleUuid });
   expect(clinic).toMatchObject({ ownerOrganizationDid });
   const clinicReading = { ...reading, entryId: example.organizationScopedResources.scheduleUuid, measuredAt: unlinkedAt };
   await start().recordDeviceReading(source, clinicReading);

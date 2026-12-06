@@ -31,8 +31,8 @@ export function createPatientDeviceAssociationCommands(options: Options) {
     if (presenter.organizationEquipmentOnly) {
       return devices.filter(device => device.ownerOrganizationDid && device.ownerOrganizationDid === presenter.professionalOrganizationDid);
     }
-    return devices.filter(device => presenter.professionalOrganizationDid === undefined
-      || device.ownerOrganizationDid === undefined || device.ownerOrganizationDid === presenter.professionalOrganizationDid);
+    return devices.filter(device => device.ownerOrganizationDid === undefined
+      || device.ownerOrganizationDid === presenter.professionalOrganizationDid);
   }
 
   async function requireInventoryDevice(presenter: Presenter, reference: string) {
@@ -51,7 +51,8 @@ export function createPatientDeviceAssociationCommands(options: Options) {
       const active = await directory.listActive(presenter.target);
       if (!presenter.organizationEquipmentOnly) return active;
       const references = new Set((await availableInventory(presenter)).map(device => device.reference));
-      return active.filter(link => references.has(link.deviceReference));
+      return active.filter(link => references.has(link.deviceReference)
+        && (link.ownerOrganizationDid === undefined || link.ownerOrganizationDid === presenter.professionalOrganizationDid));
     },
     async listAvailable(request: PresenterRequest) {
       const presenter = await requirePresenter(request, 'associate');
@@ -70,11 +71,10 @@ export function createPatientDeviceAssociationCommands(options: Options) {
     },
     async disassociate(request: PresenterRequest, intent: DeviceIntent) {
       const presenter = await requirePresenter(request, 'disassociate');
-      if (presenter.professionalOrganizationDid !== undefined) {
-        await requireInventoryDevice(presenter, intent.deviceReference);
-      }
+      const device = await requireInventoryDevice(presenter, intent.deviceReference);
       const directory = await options.selectDirectory(presenter.vaultId);
-      return directory.disassociate({ id: intent.id, deviceReference: intent.deviceReference, target: presenter.target });
+      return directory.disassociateOwned({ id: intent.id, deviceReference: intent.deviceReference, target: presenter.target,
+        ownerOrganizationDid: device.ownerOrganizationDid ?? null });
     },
   };
 }

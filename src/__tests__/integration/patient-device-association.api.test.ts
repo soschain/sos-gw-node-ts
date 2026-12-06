@@ -9,6 +9,7 @@
 // 7. Read observations through an authenticated, bounded route for the exact patient and device.
 // 8. Keep a professional's device operations within their organization's inventory even with patient access.
 // 9. Clinical authority can associate or stop its organization's equipment and cannot assign personal equipment.
+// 10. Personal can manage its own equipment, including readback across presenters. It cannot end a clinic assignment after a catalogue change.
 import express from 'express';
 import request from 'supertest';
 import { SignJWT, jwtVerify } from 'jose';
@@ -36,6 +37,7 @@ it('shares one authorized device association across the two presenters at the HT
   const body = PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE;
   const { subjectDid, deviceReference, associationId } = body;
   const personalDevice = `urn:uuid:${example.resourceUuid}`;
+  let registeredOwner: string | undefined = clinic;
 
   const devices = new Map<string, readonly PatientDeviceAssociation[]>();
   const directory = new PatientDeviceAssociationDirectory({
@@ -63,7 +65,7 @@ it('shares one authorized device association across the two presenters at the HT
     },
     async selectDirectory() { return directory; },
     async listDevices() {
-      const equipment = { reference: deviceReference, ownerOrganizationDid: clinic };
+      const equipment = { reference: deviceReference, ownerOrganizationDid: registeredOwner };
       return [equipment, { reference: personalDevice }];
     },
   });
@@ -97,7 +99,11 @@ it('shares one authorized device association across the two presenters at the HT
     ...body, subjectDid: example.subjectCardProviders.animalIndexDid,
   }).expect(403);
   await api.put(path).set('Authorization', `Bearer ${personalToken}`).send({ ...body, actorDid: clinician }).expect(400);
-  await api.put(path).set('Authorization', `Bearer ${personalToken}`).send(body).expect(200).expect('Cache-Control', 'no-store');
+  const personalAuthorization = `Bearer ${personalToken}`;
+  const personalChoices = await api.get(path).query(available).set('Authorization', personalAuthorization).expect(200);
+  expect(personalChoices.body.entry.map(({ resource }: any) => resource.meta.claims[DeviceClaim.Identifier])).toEqual([personalDevice]);
+  await api.put(path).set('Authorization', personalAuthorization).send(body).expect(403);
+  await api.put(path).set('Authorization', `Bearer ${professionalToken}`).send(body).expect(200).expect('Cache-Control', 'no-store');
   const unavailable = await api.get(path).query(available).set('Authorization', `Bearer ${personalToken}`).expect(200);
   expect(unavailable.body.entry.map(({ resource }: any) => resource.meta.claims[DeviceClaim.Identifier])).toEqual([personalDevice]);
 
@@ -109,9 +115,13 @@ it('shares one authorized device association across the two presenters at the HT
     }) },
   } }]);
   await api.delete(path).set('Authorization', foreignAuthorization).send(body).expect(403);
+  await api.delete(path).set('Authorization', personalAuthorization).send(body).expect(403);
+  registeredOwner = undefined;
+  await api.delete(path).set('Authorization', personalAuthorization).send(body).expect(403);
+  registeredOwner = clinic;
   await api.delete(path).set('Authorization', `Bearer ${professionalToken}`).send(body).expect(200);
   const freed = await api.get(path).query(available).set('Authorization', `Bearer ${personalToken}`).expect(200);
-  expect(freed.body.entry).toEqual(choices.body.entry);
+  expect(freed.body.entry).toEqual(personalChoices.body.entry);
   const after = await api.get(path).query({ subjectDid }).set('Authorization', `Bearer ${personalToken}`).expect(200);
   expect(after.body.entry).toEqual([]);
 
@@ -124,6 +134,11 @@ it('shares one authorized device association across the two presenters at the HT
   const associatedByProfessional = await api.get(path).query({ subjectDid }).set('Authorization', `Bearer ${personalToken}`).expect(200);
   expect(associatedByProfessional.body.entry[0].resource.id).toBe(replacement.associationId);
   await api.delete(path).set('Authorization', clinicalAuthorization).send(replacement).expect(200);
+  const personalAssignment = { ...replacement, deviceReference: personalDevice };
+  await api.put(path).set('Authorization', personalAuthorization).send(personalAssignment).expect(200);
+  const sharedPersonal = await api.get(path).query({ subjectDid }).set('Authorization', `Bearer ${professionalToken}`).expect(200);
+  expect(sharedPersonal.body.entry[0].resource.meta.claims[DeviceUseStatementClaim.Device]).toBe(personalDevice);
+  await api.delete(path).set('Authorization', personalAuthorization).send(personalAssignment).expect(200);
 
   const observationPath = path.replace('DeviceUseStatement/_association', 'Observation/_patient-device');
   const query = { subjectDid, deviceReference };

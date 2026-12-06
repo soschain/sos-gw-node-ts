@@ -134,7 +134,7 @@ export function createPatientDeviceAssociationRouter(
    *       - { name: subjectDid, in: query, required: true, schema: { type: string } }
    *       - name: available
    *         in: query
-   *         description: Request unassigned devices with the permission to associate a device for this patient. Organization-owned equipment is offered to Professional presenters from its registered organization.
+   *         description: Request unassigned devices for this patient. Personal presenters can select personal devices. Organization equipment is offered to eligible Professional presenters from its registered organization.
    *         schema: { type: string, enum: ['true'] }
    *     responses:
    *       '200': { description: Claims-first DeviceUseStatement collection or Device collection when available is true }
@@ -144,7 +144,7 @@ export function createPatientDeviceAssociationRouter(
    *       '503': { description: Association service unavailable }
    *   put:
    *     summary: Associate a registered clinical device with the authorized patient
-   *     description: When equipment is registered to an organization, a Professional presenter must belong to that organization.
+   *     description: Only a Professional presenter from the registered organization can assign its equipment.
    *     requestBody:
    *       $ref: '#/components/requestBodies/PatientDeviceAssociationCommand'
    *     responses:
@@ -157,7 +157,7 @@ export function createPatientDeviceAssociationRouter(
    *       '503': { description: Association service unavailable }
    *   delete:
    *     summary: End this patient device association and preserve its history
-   *     description: When equipment is registered to an organization, a Professional presenter must belong to that organization.
+   *     description: Only a Professional presenter from the organization's current registration and saved assignment can end an organization equipment assignment.
    *     requestBody:
    *       $ref: '#/components/requestBodies/PatientDeviceAssociationCommand'
    *     responses:

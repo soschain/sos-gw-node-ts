@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Limit Personal equipment changes to personal devices. Check the stored assignment's owner inside the removal transaction so a catalogue change cannot transfer authority to end it.
 - Preserve the organization's identity in each protected device assignment and index organization observations separately from personal observations, including readings received after a handover or catalogue change.
 - Deny reads and withdrawals of organization-equipment observations under patient-delegated or controller grants. Reject observation access when the device registration is unavailable.
 - Issue and recheck standalone clinical device assignment SMART scopes for registered, eligible professionals. The association routes accept one patient and one operation and restrict this authority to the professional's organization equipment.
