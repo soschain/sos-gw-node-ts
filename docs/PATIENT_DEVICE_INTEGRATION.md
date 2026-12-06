@@ -26,7 +26,7 @@ The equipment home host must coordinate the active assignment across patient ind
 
 The equipment reservation store serializes requests for each physical device. It records the patient index DID and the assignment ID, with a released record retained to reject a delayed repeat. Patient identity and observations stay at the index. For the federated flow, the patient index must obtain a reservation before opening the assignment. It must persist closure before requesting release. An interrupted operation must resume against the same assignment ID. A timeout alone cannot make the device available to another index.
 
-Card discovery starts with the printed `did:web`. The shared Antifraud DID type supports `service[].serviceEndpoint` across sectors. For newly issued Personal veterinary cards, the public `did.json` can point to the issuing index’s DID document when the issuance receipt matches one configured HTTPS provider route. It contains no owner or clinical data. Existing cards without a provider binding still resolve their issued DID. Professional’s locator currently passes through the supplied DID. The scanner’s verified route lookup and protected patient resolution, including human cards and cards issued through Professional, remain part of acceptance.
+Card discovery starts with the printed `did:web`. The shared Antifraud DID type supports `service[].serviceEndpoint` across sectors. Newly issued Personal human and veterinary cards can advertise the issuing index’s DID document when their binding matches one configured HTTPS provider route. The human binding is created after Gateway registration succeeds or an existing issued card is confirmed. A veterinary card with a legacy issuance record can still return its public card DID. The public documents contain only routing information. Professional’s locator currently passes through the supplied DID. The scanner’s verified route lookup and protected patient resolution, including cards issued through Professional, remain part of acceptance.
 
 The registered Professional device client can select another patient index from the server-owned `PERSONAL_GATEWAYS` and `ANIMAL_GATEWAYS` lists. It requires an exact hosted index DID and v1 route. It targets the selected index when signing the request and reading the granted records, while workforce enrollment and wallet custody stay on the home host. The separate-host profile still requires Gateway-to-Gateway workforce verification and remote equipment reservations. Its acceptance must cover both patient index hosts, authorized assignment and removal, patient-bound emergency reads and denials for an untrusted provider, revoked professional registration or competing assignments. The patient records must stay on their respective index hosts.
 
@@ -47,6 +47,55 @@ The current Demo supplies the human monitor and veterinary collar from its built
 Personal can link a discovered service when the individual’s controller authorizes the connection. Professional can start an assignment for the care organization’s equipment under the clinical assignment policy. The index keeps the protected reference to the exact service and supported product version, so the history can offer the relevant filters even before the first reading arrives. The catalogue contains product and service metadata. Patient bindings, device assignments and readings remain protected. Reading data held by the provider still follows the applicable access grant and verification at its API.
 
 The optional four-host test should discover a human monitoring offering and a veterinary offering, verify that each appears only for compatible subjects and versions, and exercise Personal linking and Professional equipment assignment through the patient’s index. It should show the declared filters before data arrives, verify the same filters against attributed readings, then close the assignment and reject new readings outside its interval. Use distinct trusted origins and persistent stores to check that catalogue discovery neither grants access to readings nor creates patient data on the publishing host.
+
+## Four-Gateway federation acceptance
+
+Run the normal Demo on one Gateway. In the federation profile, provision four Gateway origins with one participating tenant per host and use the same Personal and Professional journeys. Keep a deployment inventory of the origins, tenant DIDs, jurisdiction, sector and environment. Record the source of trust and the registered client identifiers without recording credentials or tokens. [SOS-123 acceptance task](https://soschain.atlassian.net/browse/SOS-123)
+
+| Gateway | Participant | Records and authority |
+| --- | --- | --- |
+| Human index | Human index provider | Human card resolution, device links, clinical assignments and grants for human patients |
+| Animal index | Animal index provider | Animal card resolution, device links, clinical assignments and grants for animal patients |
+| Clinical organization | Clinic, hospital or emergency service | Workforce credentials, role verification, equipment inventory and active unit reservations |
+| Manufacturer | Device manufacturer or monitoring service operator | Versioned offerings and data API client registration. Its Gateway verifies delegated Smart Access Tokens through the Clearing House. Its API applies the result and serves its existing measurements. |
+
+Start network discovery at the DataSpace Root CA’s DCAT catalogue. It can advertise several ICAs by jurisdiction and sector. Verify each candidate’s active trust chain and endpoint, then follow the selected ICA’s member discovery to the four hosts and their tenant catalogues. Record which ICA vouched for each participant and verify that an untrusted or inactive authority cannot introduce a participant. A card scan follows its own `did:web` to the patient index. Compare that route with the trusted provider record before sending an authenticated request. The Root CA implementation can publish the ICA catalogue. The full sequence through the intended Antifraud ICA build, including multiple ICAs, still needs deployed verification. [Root CA catalogue publisher](https://github.com/Global-DataCare/dataspace-ca-ts/blob/d3262ac296b40b277911868c127bc341120b0731/bin/lib/dataspace-ca-publish.js#L78)
+
+| Reader at the manufacturer API | Acceptance evidence |
+| --- | --- |
+| Controller | Link an account using the verified email already registered with the manufacturer. Verify the Google ID token and bind subsequent sign-ins to its issuer and stable `sub`. The API returns only records allowed for the linked manufacturer account. Reject an unrelated account. |
+| Caregiver | Present an active patient-index Smart Access Token. The manufacturer’s registered client asks its Gateway to verify the grant through the Clearing House. The API checks the signed result for the exact patient, device, assignment window, purpose and scope. Confirm denial for missing, expired, revoked and wrong-patient grants. |
+| Clinic professional | Verify the same signed result for a current, authorized clinician. A registered role supports the clinical workflow. Reading from the manufacturer requires a grant covering the requested data and purpose. Verify an allowed read and denial for a role without that grant. |
+| Emergency responder | Exercise Break Glass directly and after an ordinary request. The manufacturer API must accept an active, incident-bound emergency grant for the right patient and permitted readings. Test denial for writes, a different patient, expiry and revocation. Read back the separate controller notice and the applicable ledger evidence. |
+
+Exercise both a notification containing the collection URL and an authorized notification carrying the collection. Confirm that opening a URL causes the API to verify access at request time. Reload both portals after assignment and removal, check that the two indexes retain the correct history and verify that equipment cannot be reserved simultaneously for two patients. Simulate interrupted reservation and release calls and verify recovery with the same assignment ID.
+
+For the engineering and operations handoff, record the actual run commands and environment, Gateway and ICA versions, certificate and catalogue verification, allowed and denied results, request correlation IDs, and the locations of the protected audit records. Use the configured Firebase test phones for portal automation and designated manufacturer test accounts for account-linking coverage. The current federated SMART verification manager verifies foreign professional presentations and consent evidence for a registered custodian client. The manufacturer adapter, caregiver and Break Glass acceptance over that boundary, and the full four-origin clinical journey remain open. [Current Gateway token verification](../src/routes/api.ts#L859) · [Federated verification manager](../src/managers/FederatedSmartVerificationManager.ts)
+
+### Run the multi-host discovery check
+
+From the SOS Gateway checkout, pass an environment-specific topology file to the opt-in command.
+
+```bash
+npm run test:multi-host:discovery -- ./path/to/topology.json
+```
+
+The file contains `rootCatalogUrl` and a `participants` array with exactly one entry per role. Copy the entry below for `human-index`, `animal-index`, `clinic`, and `manufacturer`, using the actual tenant DID and its published URL, the jurisdiction, sector, and ICA member discovery endpoint for each role. Set `rootCatalogUrl` to the environment’s Root CA DCAT catalogue URL. The four Gateway origins must be distinct. A single ICA endpoint may serve more than one participant in the same scope. More than one ICA can be advertised for the same scope, and different scopes can use different ICAs.
+
+```json
+{
+  "role": "animal-index",
+  "jurisdiction": "ES",
+  "sector": "animal-care",
+  "tenantDid": "did:web:animal-index.example:animal-index:cds-ES:v1:animal-care",
+  "tenantDidUrl": "https://animal-index.example/animal-index/cds-ES/v1/animal-care/.well-known/did.json",
+  "memberDiscoveryUrl": "https://animal-ica.example/ica/cds-ES/v1/animal-care/network/members/_discover"
+}
+```
+
+The check follows the Root CA catalogue’s `dcat:dataset` entry for each jurisdiction and sector. Each scope dataset must advertise its ICA member discovery endpoints in `dcat:service` using `dcat:endpointURL`. The check reads the published ICA member response and the exact tenant DID document at the corresponding Gateway. It fails if a dataset is missing, an ICA endpoint is absent from that dataset, an ICA member refers to a different document, or two participants share a Gateway origin. It emits only the four public bindings that passed.
+
+The current Root CA static publisher advertises the scope dataset link but does not write that dataset. A deployment must serve the ICA entries from that URL for this check to pass. The discovery check verifies published routes and their agreement. Certificate chain and revocation, patient association, manufacturer authorization, and hosted browser acceptance are separate checks in the federation profile.
 
 ## Portal and Gateway key configuration
 

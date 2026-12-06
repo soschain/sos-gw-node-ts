@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add `test:multi-host:discovery` to check the published Root CA, ICA and four distinct Gateway tenant routes on demand.
+- Define four-Gateway acceptance for device catalogue discovery, manufacturer access checks and emergency grants, including the Root CA and ICA trust path.
 - Document the optional four-Gateway monitoring-service discovery profile and the current boundaries between catalogues, equipment assignments and protected readings.
 - Coordinate organization equipment shared across explicitly configured patient indexes. Reserve before opening the patient assignment and release only after closure is persisted.
 - Add protected owner-side storage for equipment reservations by patient index. Test concurrent reservation, restart readback and handover in PostgreSQL.
