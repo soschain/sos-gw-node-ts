@@ -3,6 +3,7 @@
 // Emergency access: 7) record a clinic-owned reading and keep it protected from routine controller readback; 8) verify a signed read-only token with the current persisted emergency Consent and acknowledged controller notice; 9) deny another patient's request, mutation and readback after the emergency Consent expires.
 // Clinic access: verify that an authorized member of the equipment owner can read the signed measurement with a clinical grant without patient consent, then close the assignment. The same grant cannot withdraw it and a different clinic cannot read it.
 // Retained history: after closure discover the device from signed measurements under current clinic authority or audited patient-specific Break Glass. A different clinic, a revoked presenter and an expired emergency grant cannot discover it. Emergency discovery follows retained observations even after equipment leaves the catalogue.
+// URL delivery: persist a signed manufacturer's collection link as a patient-scoped DocumentReference. Keep it as a locator and require the manufacturer to authorize any later read.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
@@ -14,12 +15,13 @@ import {buildOrganizationEmployeeDidWeb} from 'antifraud-data-utils-ts/organizat
 import {REPOSITORY_SAFE_EXAMPLES as e} from 'sos-data-utils-ts/repository-privacy';
 import {DataspaceSectors} from 'sos-data-utils-ts/dataspace-sectors';
 import {BundleTypes} from 'sos-data-utils-ts/bundle-contract';
+import type {ConfidentialStorageDoc} from 'sos-data-utils-ts/confidential-storage';
 import {HealthcareCoreSections} from 'sos-data-utils-ts/healthcare-sections';
 import {HealthcareActorRoles} from 'sos-data-utils-ts/healthcare-roles';
 import {buildIndividualDidWeb,buildSecureIdValueIndividual} from 'sos-data-utils-ts/hosted-did';
 import {SecureIdTypesIndividual} from 'sos-data-utils-ts/identity-identifiers';
 import {HealthcareConsentPurposes,ResourceTypesFhirR4} from 'fhir-data-utils-ts';
-import {CommunicationClaim,DeviceClaim} from 'fhir-data-utils-ts/claims';
+import {CommunicationClaim,DeviceClaim,DocumentReferenceClaim} from 'fhir-data-utils-ts/claims';
 import {buildVitalSignObservation,ObservationClaim,projectVitalSignObservationR4} from 'fhir-data-utils-ts/vital-sign-observations';
 import {AdapterCryptoSdkNode} from '../../gdc-backend-utils-node/adapters/node/crypto';
 import {KmsService} from '../../services/KmsService';
@@ -205,20 +207,22 @@ it.each([
     subjectReference: patientReference, deviceReference, value: 38,
   }));
   const collection = { resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.collection, entry: [{ resource: observation }] };
-  const communicationBody = (attachment: typeof collection) => ({ resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, data: [{ resource: {
+  const communicationBody = (attachment: typeof collection | URL) => ({ resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, data: [{ resource: {
     resourceType: ResourceTypesFhirR4.Communication,
     meta: { claims: {
       [CommunicationClaim.Status]: 'completed', [CommunicationClaim.Subject]: subjectDid,
       [CommunicationClaim.Topic]: HealthcareCoreSections.MedicalDevices.attributeValue,
       [CommunicationClaim.ContentAttachmentType]: 'application/fhir+json',
-      [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify(attachment)).toString('base64'),
+      ...(attachment instanceof URL
+        ? { [CommunicationClaim.ContentAttachmentUrl]: attachment.href }
+        : { [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify(attachment)).toString('base64') }),
     } },
   } }] });
 
   try {
     const association = { subjectDid, associationId: e.resourceUuid, deviceReference: reference };
     await request(server).put(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
-    const deliver = async (attachment: typeof collection, status: string) => {
+    const deliver = async (attachment: typeof collection | URL, status: string) => {
       const thid = randomUUID();
       const signed = await kms.createCompactJws({
         iss: e.didWeb, aud: e.httpsBaseUrl, thid, jti: randomUUID(), client_id: clientId,
@@ -241,6 +245,20 @@ it.each([
     } }] }, '403');
     const privateSection = getIndividualSectionId(subjectDid, 'attachments');
     await expect(vault.listContainersInSection(vaultId, privateSection)).resolves.toEqual([]);
+    const collectionUrl = new URL(`https://manufacturer.example/collections/${e.organizationScopedResources.serviceUuid}`);
+    await deliver(collectionUrl, '200');
+    await deliver(collectionUrl, '200');
+    const references = await vault.getContainersInSection<ConfidentialStorageDoc>(vaultId, getIndividualSectionId(subjectDid, 'document-references'));
+    expect(references).toEqual([expect.objectContaining({ contentType: ResourceTypesFhirR4.DocumentReference, jwe: expect.anything() })]);
+    const projected = await kms.unprotectConfidentialData<{ claims: Record<string, unknown> }>(references[0], vaultId);
+    expect(projected.claims).toMatchObject({
+      [DocumentReferenceClaim.Subject]: [subjectDid], [DocumentReferenceClaim.Location]: [collectionUrl.href],
+    });
+    expect(projected.claims).not.toHaveProperty(DocumentReferenceClaim.ContentData);
+    await expect(vault.listContainersInSection(vaultId, privateSection)).resolves.toEqual([]);
+    const linkedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query({ subjectDid, deviceReference: reference }).expect(200);
+    expect(linkedHistory.body.entry).toEqual([]);
     await deliver(collection, '200');
     await deliver(collection, '200');
     clock = new Date(e.organizationScopedResources.slotEnd);
