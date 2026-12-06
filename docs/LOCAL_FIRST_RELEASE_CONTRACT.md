@@ -155,8 +155,12 @@ With a compiled Gateway and the private loopback PostgreSQL profile, run the
 device records probe in two separate processes. It checks concurrent writes,
 rollback and paged index lookup. The first process checks that a failed
 transaction leaves both the clinic assignment and its notice absent. It then
-commits one start notice and one end notice, including retries. The second
-process decrypts both notices and removes the probe's isolated schema.
+commits one start notice and one end notice, including retries. It also imports
+and retries a two-reading collection in each of the human and veterinary
+indexes, then rejects a collection that pairs a new reading with a conflicting
+identifier. The second process decrypts both notices, checks that only the
+accepted readings remain under the equipment owner's index, verifies patient
+isolation, and removes the probe's isolated schema.
 Restart the disposable PostgreSQL instance between the commands to verify
 durability across a database restart. If the container uses a dynamically
 assigned host port, refresh the loopback connection profile before the read.

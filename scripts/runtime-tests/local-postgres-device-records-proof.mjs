@@ -1,4 +1,4 @@
-// Flow contract: PostgreSQL commits device assignments with their monitoring Communications; a fresh process decrypts the notices and completes an authorized handover.
+// Flow contract: PostgreSQL commits assignments with their monitoring notices and imports device captures atomically. After restart, a fresh process decrypts the notices and retained captures, verifies isolation and completes an equipment handover.
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import pg from 'pg';
@@ -7,10 +7,13 @@ import { buildExampleConfidentialStorageDoc } from 'sos-data-utils-ts/gateway-re
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { EquipmentAssignmentDirectory, PatientDeviceAssociationDirectory } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { CommunicationClaim } from 'fhir-data-utils-ts/claims';
+import { buildVitalSignObservation, ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import { createPatientDeviceAssociationPostgresRecords } from '../../build/adapters/patient-device-association-records.js';
 import { PostgresVaultRepository } from '../../build/database/repositories/postgres/postgres.vault.repository.js';
 import { ensurePostgresVaultSchema } from '../../build/database/repositories/postgres/postgres.schema.js';
 import { createEquipmentAssignmentVault, createPatientDeviceAssociationVault, equipmentAssignmentReservationSection } from '../../build/services/PatientDeviceAssociationVault.js';
+import { patientDeviceObservationSection, readPatientDeviceObservations, recordPatientDeviceObservationCollection } from '../../build/services/PatientDeviceObservationVault.js';
+import { getIndividualSectionId } from '../../build/utils/individual-sections.js';
 
 const [action, fixtureId] = process.argv.slice(2);
 assert.ok(['write', 'read'].includes(action) && /^[a-f0-9]{32}$/u.test(fixtureId ?? ''), 'Select write or read and a unique 32-hex fixture identifier.');
@@ -95,6 +98,45 @@ const increment = async (current, write) => {
   await write({ ...current, sequence: current.sequence + 1 });
 };
 
+const protection = { vaultId: schema, kms: equipmentKms };
+const captureFixtures = [
+  { indexDid: assignments[0].indexDid, patientReference: `Patient/${example.resourceUuid}` },
+  { indexDid: assignments[1].indexDid, patientReference: `Patient/${example.wearableUuid}` },
+];
+const deviceReference = `Device/${example.wearableUuid}`;
+const retainedReadings = [[example.resourceUuid, 37], [example.organizationScopedResources.scheduleUuid, 38]];
+const rejectedId = example.wearableUuid;
+
+function captureRecords(pool, { indexDid }) {
+  const section = getIndividualSectionId(indexDid, patientDeviceObservationSection);
+  return createPatientDeviceAssociationPostgresRecords(new PostgresVaultRepository(pool, schema, schema), schema, section);
+}
+
+function capture({ patientReference }, entryId, value) {
+  return {
+    ownerOrganizationDid: clinicalAssignment.ownerOrganizationDid,
+    observation: buildVitalSignObservation({
+      entryId, kind: 'temperature', measuredAt: example.organizationScopedResources.slotStart,
+      status: 'final', subjectReference: patientReference, deviceReference, value,
+    }),
+  };
+}
+
+async function verifyCaptures(fixture) {
+  const reader = captureRecords(peer, fixture);
+  const owned = await readPatientDeviceObservations(reader, protection, fixture.patientReference, deviceReference,
+    undefined, { ownerOrganizationDid: clinicalAssignment.ownerOrganizationDid });
+  const observed = new Map(owned.observations.map(({ meta: { claims } }) =>
+    [claims[ObservationClaim.Identifier], claims[ObservationClaim.ValueQuantityNumber]]));
+  assert.equal(owned.observations.length, retainedReadings.length);
+  assert.deepEqual(observed, new Map(retainedReadings.map(([id, value]) => [id, String(value)])));
+  assert.ok(owned.observations.every(entry => entry.meta.claims[ObservationClaim.Device] === deviceReference));
+  assert.deepEqual((await readPatientDeviceObservations(reader, protection, fixture.patientReference, deviceReference)).observations, []);
+  const otherPatient = captureFixtures.find(candidate => candidate !== fixture).patientReference;
+  assert.deepEqual((await readPatientDeviceObservations(reader, protection, otherPatient, deviceReference,
+    undefined, { emergencyRead: true })).observations, []);
+}
+
 try {
   if (action === 'write') {
     await ensurePostgresVaultSchema(primary, schema);
@@ -133,6 +175,16 @@ try {
     const stop = new PatientDeviceAssociationDirectory(monitoringStore(concurrent), () => new Date(example.organizationScopedResources.slotEnd));
     const closed = await stop.disassociateOwned(clinicalAssignment);
     assert.deepEqual(await stop.disassociateOwned(clinicalAssignment), closed);
+
+    for (const fixture of captureFixtures) {
+      const writer = captureRecords(primary, fixture);
+      const batch = retainedReadings.map(([id, value]) => capture(fixture, id, value));
+      await recordPatientDeviceObservationCollection(writer, protection, batch);
+      await recordPatientDeviceObservationCollection(captureRecords(peer, fixture), protection, batch);
+      await assert.rejects(recordPatientDeviceObservationCollection(writer, protection, [
+        capture(fixture, rejectedId, 37), capture(fixture, retainedReadings[0][0], 39),
+      ]), { code: 'conflict' });
+    }
   }
 
   assert.deepEqual(await concurrent.read(device.id), { ...device, sequence: 2 });
@@ -148,6 +200,7 @@ try {
     && assignment.associationId === winningIndex.associationId));
   assert.equal(await humanIndex.isReserved(equipmentReference), true);
   await readMonitoring();
+  for (const fixture of captureFixtures) await verifyCaptures(fixture);
   if (action === 'read') {
     const otherIndex = assignments.find(assignment => assignment.indexDid !== winningIndex.indexDid);
     await assert.rejects(animalIndex.reserve(equipmentReference, otherIndex), { code: 'conflict' });
@@ -157,6 +210,7 @@ try {
     assert.deepEqual(await equipmentVault(peer).read(equipmentReference), [{ ...winningIndex, released: true }, otherIndex]);
   }
   console.log(JSON.stringify({ action, sequence: 2, records: 2, rolledBack: true, monitoringNotices: 2,
+    retainedHumanCaptures: 2, retainedAnimalCaptures: 2, conflictingCapturesRolledBack: true,
     equipmentReservation: action === 'read' ? 'handed-over' : 'committed' }));
 } finally {
   if (action === 'read') await primary.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
