@@ -1,6 +1,7 @@
 // Flow contract: an EHR registered with one custodian authenticates its verification request, receives only a signed RFC 9701 result, and never submits this OAuth exchange through the generic DIDComm job route.
 // Over four local HTTP origins, the manufacturer routes two indexes' SMART grants to the issuing index. A remote emergency read also requires the clinic's current workforce receipt.
 // The equipment owner refuses new reservations for a retired unit and accepts a signed release only for the index holding the reservation.
+// A real owner HTTP connection can close after a signed mutation commits. The patient index recovers with the same assignment ID and preserves ownership on retry.
 // The manufacturer accepts a routine remote professional read only while the exact device consent and clinic registration are current.
 
 import express from 'express';
@@ -37,6 +38,15 @@ import { getIndividualSectionId } from '../../../utils/individual-sections';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-fixtures';
 
+async function listenLoopback(app: ReturnType<typeof express>) {
+  const server = createServer(app);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
 describe('federated SMART token verification API', () => {
   it('verifies human and animal grants through the issuing index from one custodian', async () => {
     const oldEnvironment = process.env;
@@ -62,13 +72,9 @@ describe('federated SMART token verification API', () => {
     const servers: Server[] = [];
     const queue = { addJob: jest.fn() } as any;
     async function start(app: ReturnType<typeof express>) {
-      const server = createServer(app);
+      const { server, origin } = await listenLoopback(app);
       servers.push(server);
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', resolve);
-      });
-      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      return origin;
     }
     const tenants = (did: string, jurisdiction: string) => ({
       tenantExists: async () => true, isTenantOperational: async () => true,
@@ -307,7 +313,6 @@ describe('federated SMART token verification API', () => {
   it('serializes two signed index requests at the equipment owner and only releases the winning reservation', async () => {
     const owner = 'did:web:owner.example:clinic:cds-ES:v1:health-care';
     const path = '/clinic/cds-ES/v1/health-care/organization/org.hl7.fhir.api/DeviceUseStatement/_equipment-reservation';
-    const audience = `https://owner.example${path}`;
     const human = reservation.tenant_did;
     const animal = example.subjectCardProviders.animalIndexDid;
     const now = Math.floor(Date.now() / 1000);
@@ -336,61 +341,73 @@ describe('federated SMART token verification API', () => {
     const queue = { addJob: jest.fn() } as any;
     const app = express();
     app.use(express.json());
-    app.use(createApiRouter(queue, {} as any, {} as any, {} as any, {} as any, {} as any, 'https://owner.example',
-      undefined, undefined, undefined, undefined, false, undefined, verifier, [], undefined, undefined, equipment));
-    const call = async (did: string, operation: string, associationId?: string, alterBody = false) => {
-      const body = { nonce: reservation.nonce, tenant_did: did, operation, deviceReference: reservation.deviceReference,
-        ...(associationId && { associationId }) };
-      const assertion = await signFor(did, { iss: did, sub: did, aud: audience, iat: now, exp: now + 60,
-        jti: `${example.resourceUuid}-${++sequence}`, request_hash: canonicalRequestDigest(body) });
-      return invokeExpress(app, { method: 'POST', url: path, headers: { host: 'owner.example', 'content-type': 'application/json',
-        authorization: `Bearer ${assertion.compactToken}` }, body: alterBody ? { ...body, nonce: 'changed' } : body });
-    };
-    const assignments = [{ did: human, id: reservation.associationId }, { did: animal, id: example.organizationScopedResources.scheduleUuid }];
-    const results = await Promise.all(assignments.map(({ did, id }) => call(did, 'reserve', id)));
-    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
-    const winner = results.findIndex(result => result.status === 200);
-    const { did, id } = assignments[winner];
-    const receipt = await verifyPinnedJwt(results[winner].text, { keys: [(await signFor(owner, {})).publicJwk] }, owner, now, { audience: did });
-    expect(receipt).toMatchObject({ operation: 'reserve', associationId: id, deviceReference: reservation.deviceReference });
-    expect((await call(did, 'reserve', id)).status).toBe(200);
-    const ownerKey = { keys: [(await signFor(owner, {})).publicJwk] };
-    const reserved = async () => (await verifyPinnedJwt((await call(did, 'status')).text, ownerKey, owner, now, { audience: did })).reserved;
-    await expect(reserved()).resolves.toBe(true);
-    expect((await call(assignments[1 - winner].did, 'release', id)).status).toBe(403);
-    expect((await call(did, 'release', id, true)).status).toBe(403);
-    expect((await call('did:web:unlisted.example', 'status')).status).toBe(403);
-    expect((await call(did, 'release', id)).status).toBe(200);
-    await expect(reserved()).resolves.toBe(false);
-    expect((await call(did, 'release', id)).status).toBe(200);
-    expect((await call(did, 'reserve', id)).status).toBe(409);
-    const other = assignments[1 - winner];
-    expect((await call(other.did, 'reserve', other.id)).status).toBe(200);
-    expect((await call(other.did, 'release', other.id)).status).toBe(200);
-
-    let dropReply = 'reserve';
-    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-      expect(String(url)).toBe(audience);
-      const body = JSON.parse(String(init?.body));
-      const headers = new Headers(init?.headers);
-      const response = await invokeExpress(app, { method: 'POST', url: path, headers: { host: 'owner.example',
-        'content-type': 'application/json', authorization: headers.get('authorization')! }, body });
-      if (response.status === 200 && body.operation === dropReply) {
-        dropReply = '';
-        throw new Error('The owner committed before the response was lost.');
-      }
-      return new Response(response.text, { status: response.status });
+    let dropReply = '';
+    const droppedReplies: string[] = [];
+    const mutationFields: string[][] = [];
+    app.use((req, res, next) => {
+      const send = res.send;
+      res.send = function (body) {
+        if (res.statusCode === 200 && dropReply && req.body?.operation === dropReply) {
+          droppedReplies.push(dropReply);
+          mutationFields.push(Object.keys(req.body).sort());
+          dropReply = '';
+          res.destroy();
+          return res;
+        }
+        return send.call(res, body);
+      };
+      next();
     });
+    const { server, origin } = await listenLoopback(app);
+    const endpoint = `${origin}${path}`;
     try {
-      const client = new ClearingHouseService({ now: () => now,
+      app.use(createApiRouter(queue, {} as any, {} as any, {} as any, {} as any, {} as any, origin,
+        undefined, undefined, undefined, undefined, false, undefined, verifier, [], undefined, undefined, equipment));
+      const call = async (did: string, operation: string, associationId?: string, alterBody = false, audience = endpoint) => {
+        const body = { nonce: reservation.nonce, tenant_did: did, operation, deviceReference: reservation.deviceReference,
+          ...(associationId && { associationId }) };
+        const assertion = await signFor(did, { iss: did, sub: did, aud: audience, iat: now, exp: now + 60,
+          jti: `${example.resourceUuid}-${++sequence}`, request_hash: canonicalRequestDigest(body) });
+        const response = await fetch(endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${assertion.compactToken}` },
+          body: JSON.stringify(alterBody ? { ...body, nonce: 'changed' } : body) });
+        return { status: response.status, text: await response.text() };
+      };
+      expect((await call(human, 'status', undefined, false, `https://owner.example${path}`)).status).toBe(403);
+      const assignments = [{ did: human, id: reservation.associationId }, { did: animal, id: example.organizationScopedResources.scheduleUuid }];
+      const results = await Promise.all(assignments.map(({ did, id }) => call(did, 'reserve', id)));
+      expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+      const winner = results.findIndex(result => result.status === 200);
+      const { did, id } = assignments[winner];
+      const receipt = await verifyPinnedJwt(results[winner].text, { keys: [(await signFor(owner, {})).publicJwk] }, owner, now, { audience: did });
+      expect(receipt).toMatchObject({ operation: 'reserve', associationId: id, deviceReference: reservation.deviceReference });
+      expect((await call(did, 'reserve', id)).status).toBe(200);
+      const ownerKey = { keys: [(await signFor(owner, {})).publicJwk] };
+      const reserved = async () => (await verifyPinnedJwt((await call(did, 'status')).text, ownerKey, owner, now, { audience: did })).reserved;
+      await expect(reserved()).resolves.toBe(true);
+      expect((await call(assignments[1 - winner].did, 'release', id)).status).toBe(403);
+      expect((await call(did, 'release', id, true)).status).toBe(403);
+      expect((await call('did:web:unlisted.example', 'status')).status).toBe(403);
+      expect((await call(did, 'release', id)).status).toBe(200);
+      await expect(reserved()).resolves.toBe(false);
+      expect((await call(did, 'release', id)).status).toBe(200);
+      expect((await call(did, 'reserve', id)).status).toBe(409);
+      const other = assignments[1 - winner];
+      expect((await call(other.did, 'reserve', other.id)).status).toBe(200);
+      expect((await call(other.did, 'release', other.id)).status).toBe(200);
+
+      dropReply = 'reserve';
+      const client = new ClearingHouseService({ now: () => now, allowLocalTestEndpoint: true,
         resolveEquipmentTrust: () => ({ homeTenantReference: did, issuer: owner, audience: did, jwks: ownerKey,
-          sourceTenant: { tenantReference: owner, endpoint: audience, capabilities: ['verifier'] }, trustedFederatedTenantReferences: [owner] }),
+          sourceTenant: { tenantReference: owner, endpoint, capabilities: ['verifier'] }, trustedFederatedTenantReferences: [owner] }),
         signClientAssertion: async ({ tenantDid, audience, requestHash }) => (await signFor(tenantDid, {
           iss: tenantDid, sub: tenantDid, aud: audience, iat: now, exp: now + 60, jti: `${example.resourceUuid}-${++sequence}`, request_hash: requestHash,
         })).compactToken,
       });
       const authority = client.equipmentReservations({ tenantDid: did, tenantVaultId: example.tenantId, ownerDid: owner });
-      const target = { kind: 'person', reference: example.subjectCardProviders.humanIndexDid } as const;
+      const target = did === animal
+        ? { kind: 'animal', reference: example.subjectCardProviders.animalIndexDid } as const
+        : { kind: 'person', reference: example.subjectCardProviders.humanIndexDid } as const;
       let links: readonly PatientDeviceAssociation[] = [];
       const patientDirectory = new PatientDeviceAssociationDirectory({ read: async () => links, findActive: async () => links,
         transact: async (_reference, update) => { const change = update(links); links = change.state; return change.result; } });
@@ -402,7 +419,8 @@ describe('federated SMART token verification API', () => {
         listDevices: async () => inventory.listDevices({ issuer: did, target }),
         resolveEquipmentReservations: async () => authority,
       });
-      const patientRequest = { tenantId: example.tenantId, sector: 'health-care', jurisdiction: 'ES', bearer: 'test-grant', subjectDid: target.reference };
+      const patientRequest = { tenantId: example.tenantId, sector: target.kind === 'animal' ? 'animal-care' : 'health-care',
+        jurisdiction: 'ES', bearer: 'test-grant', subjectDid: target.reference };
       const intent = { id: example.organizationScopedResources.serviceUuid, deviceReference: reservation.deviceReference };
       await expect(commands.associate(patientRequest, intent)).rejects.toThrow(/receipt/u);
       expect(links).toEqual([]);
@@ -423,8 +441,11 @@ describe('federated SMART token verification API', () => {
       expect((await call(other.did, 'reserve', example.wearableUuid)).status).toBe(200);
       await expect(commands.disassociate(patientRequest, intent)).resolves.toMatchObject({ id: intent.id });
       expect(records.at(-1)).toEqual({ indexDid: other.did, associationId: example.wearableUuid });
+      expect(droppedReplies).toEqual(['reserve', 'release']);
+      const reservationFields = ['associationId', 'deviceReference', 'nonce', 'operation', 'tenant_did'];
+      expect(mutationFields).toEqual([reservationFields, reservationFields]);
     } finally {
-      fetch.mockRestore();
+      await new Promise<void>(resolve => server.close(() => resolve()));
     }
     expect(queue.addJob).not.toHaveBeenCalled();
   });

@@ -90,7 +90,7 @@ The check follows the Root CA catalogue’s `dcat:dataset` entries for each juri
 
 Set `manufacturerOfferings` to the public Product and Service IDs you expect the manufacturer to publish. The check opens the verified manufacturer's tenant DCAT catalogue, confirms that it advertises its own offering endpoint, then verifies each requested entry's type, ID, publisher and sector. Replace the fixture IDs in the example with published IDs. You can omit this field to run the four-tenant discovery check alone.
 
-To check what a specific version measures, publish the [FHIR R4 capability description](examples/monitoring-capabilities.fhir.json) on the verified manufacturer's Gateway origin and put that HTTPS address in the public Service's `url`. Use one description per model and version, with one `DeviceDefinition` and the corresponding coded `ObservationDefinition` resources. Add the expected fields to that Service in the topology. The command reports the verified URL, model, version and codes. The portal still needs to use the discovered definitions to populate the filters. Reading measurements remains subject to the provider's access checks. [HL7 DeviceDefinition](https://hl7.org/fhir/R4/devicedefinition-definitions.html) · [HL7 ObservationDefinition](https://hl7.org/fhir/R4/observationdefinition-definitions.html)
+To check what a specific version measures, publish the [FHIR R4 capability description](examples/monitoring-capabilities.fhir.json) on the verified manufacturer's Gateway origin and put that HTTPS address in the public Service's `url`. Use one description per model and version, with one `DeviceDefinition` and the corresponding coded `ObservationDefinition` resources. Add the expected fields to that Service in the topology. The command reports the verified URL, model, version and codes. Register that verified URL on the device to populate the filters in Personal and Professional. Both local authenticated journeys verify those filters before the first capture. Reading measurements remains subject to the provider's access checks. [HL7 DeviceDefinition](https://hl7.org/fhir/R4/devicedefinition-definitions.html) · [HL7 ObservationDefinition](https://hl7.org/fhir/R4/observationdefinition-definitions.html) · [Two-portal browser tests](https://github.com/Fundacion-UNID/connect-health-professional-next/commit/71e7aaf6e4275b7089d6bc083950988ec0dd8a0b)
 
 ```json
 {
@@ -104,7 +104,7 @@ To check what a specific version measures, publish the [FHIR R4 capability descr
 }
 ```
 
-The Root CA static publisher advertises the scope dataset link. The deployed Spain health-care catalogue currently returns HTTP 404 at that link. For each supported jurisdiction and sector, the Root CA deployment must serve a dataset with the member discovery endpoint of every active ICA in that scope. The command names the affected scope if the dataset is unreachable or contains no ICA endpoints. It checks published routes and their agreement. Certificate chain and revocation, patient association, manufacturer authorization, and hosted browser acceptance are separate checks in the federation profile. [Published Root CA catalogue](https://ca.unid.online/.well-known/dcat3/catalog.json)
+The public Root CA catalogue currently advertises `ES/health-care`, whose linked dataset returns HTTP 404, and has no `animal-care` scope. Use the Root CA catalogue for the target environment. It must serve a dataset with the member discovery endpoint of every active ICA for each jurisdiction and sector used in the run. The command names the affected scope if the dataset is unreachable or contains no ICA endpoints. It checks published routes and their agreement. Certificate chain and revocation, patient association, manufacturer authorization, and hosted browser acceptance are separate checks in the federation profile. [Published Root CA catalogue](https://ca.unid.online/.well-known/dcat3/catalog.json)
 
 Run `npm run test:multi-host:local` from SOS Gateway to run both local federation suites in sequence. The single-Gateway Demo uses its existing test command. The discovery suite (`npm run test:multi-host:discovery:local`) uses local HTTP fixtures for the Root CA, three ICAs and four Gateway origins. Two ICAs share a jurisdiction and sector. Other participants use another jurisdiction.
 
@@ -120,6 +120,10 @@ emergency request. Revoking either clinic registration or the incident consent
 denies verification. The fixtures provide the registered clients and stored consent records.
 The same command exercises the patient index's Break Glass grant and read
 authorization with clinic workforce fixtures for human and animal care.
+The equipment owner test drops signed reserve and release responses over a real
+loopback HTTP connection after the owner has committed. The index retries with
+the same assignment ID. The test checks that the requests contain no patient
+identifier and that a repeated release leaves the next index's reservation in place.
 Run the four-Gateway acceptance for the deployed authorities and manufacturer API.
 
 ## Portal and Gateway key configuration
