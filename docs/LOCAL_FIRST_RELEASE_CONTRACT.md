@@ -23,6 +23,27 @@ A skip, accepted error, placeholder, HTTP 200 alone or unverified manual step
 is not passing evidence. After a failure, resume at the smallest failed gate
 unless an earlier boundary changed or its state is no longer trustworthy.
 
+### Firestore integration gate
+
+For changes to device persistence, run the integration suite with an isolated
+Firestore emulator and synthetic projects. Start the emulator on loopback port
+8080, which the vault repository suite currently uses. The environment below
+also enables the encrypted observation batch checks. The command includes the
+emulator-only suites that the default Jest configuration excludes.
+
+```bash
+NODE_ENV=test NETWORK_MODE=test FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
+  FIRESTORE_E2E=true GCLOUD_PROJECT=demo-sos-device-integration \
+  FIREBASE_CONFIG='{"projectId":"demo-sos-device-integration"}' \
+  REPLAY_EMULATOR_PROJECT_ID=demo-sos-device-replay \
+  PATIENT_DEVICE_EMULATOR_PROJECT_ID=demo-sos-device-persistence \
+  npm run test:integration -- --testPathIgnorePatterns='/node_modules/'
+```
+
+The device emulator suite checks independent clients for assignment handover,
+encrypted reading deduplication and persistence of withdrawals. Stop the
+isolated emulator after the run.
+
 ## Staging deployment and production promotion
 
 Use **Staging** for the hosted preproduction portal deployment. Use **Demo**

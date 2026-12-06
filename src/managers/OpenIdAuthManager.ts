@@ -6,6 +6,7 @@ import { loadRegisteredIndividualMemberAuthority, registeredIndividualController
 import { openDeviceLicenseDocument } from '../utils/device-license-storage';
 import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individual-did-routing';
 import { parseAnimalCardDidWeb } from 'sos-data-utils-ts/animal-card-interoperability';
+import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import { parsePrintedHumanCardLocator } from 'sos-data-utils-ts/printed-card-identity';
 // src/managers/OpenIdAuthManager.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
@@ -125,6 +126,20 @@ type OpenIdAuthSecurityOptions = {
 };
 
 const medicalDevicesSection = normalizeCodeSystemAndValue(HealthcareCoreSections.MedicalDevices.attributeValue);
+
+// Existing veterinary clients can request named sections for the printed card itself.
+// Whole-record access requires the registered responder and indexed-patient binding.
+function isSectionLimitedVeterinaryEmergencyScope(scope: string, subject: string): boolean {
+  const [capability, query, extra] = scope.split('?');
+  const resource = `organization/${ResourceTypesFhirR4.Composition}`;
+  if ((capability !== `${resource}.r` && capability !== `${resource}.rs`) || !query || extra !== undefined || /\s/u.test(scope)) {
+    return false;
+  }
+  const selectors = new URLSearchParams(query);
+  const sections = selectors.get('section');
+  return selectors.size === 2 && selectors.get('subject') === subject
+    && Boolean(sections?.split(',').every(section => section.trim() && !section.includes('*')));
+}
 
 function patientDeviceProfessionalContact(
   actorDid: string,
@@ -287,8 +302,11 @@ export class OpenIdAuthManager implements IJobProcessor {
       subject = patient.reference;
       scope = `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${clinicalDevice.permission}?${new URLSearchParams({ subject })}`;
     }
-    if (body.break_glass && subject.startsWith('did:web:')
-      && (parseAnimalCardDidWeb(subject) || parsePrintedHumanCardLocator(subject))) {
+    const veterinaryCard = body.break_glass && parseAnimalCardDidWeb(subject);
+    const sectionLimitedVeterinaryEmergency = veterinaryCard && job.sector === DataspaceSectors.AnimalCare
+      && body.break_glass?.subjectKind === 'animal' && isSectionLimitedVeterinaryEmergencyScope(scope, subject);
+    if (body.break_glass && !sectionLimitedVeterinaryEmergency && subject.startsWith('did:web:')
+      && (veterinaryCard || parsePrintedHumanCardLocator(subject))) {
       if (!registeredDeviceProfile?.clientId || !professionalCredential || !accessProof.ledgerVerified) {
         throw new ManagerError('A registered professional credential is required for printed card break-glass.', IssueType.Forbidden);
       }

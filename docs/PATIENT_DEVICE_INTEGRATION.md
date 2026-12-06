@@ -104,7 +104,7 @@ The BFFs currently select an issuance secret at deployment level. Personal selec
 
 Personal protects wallet profiles with `PROFILE_KMS_KEY_NAME`, `PROFILE_RUNTIME_KEK_CIPHERTEXT` and `PROFILE_RUNTIME_KEK_ID` in hosted network custody. Professional uses `PROFESSIONAL_PROFILE_RECOVERY_KMS_KEY`. Their local profile settings are `PROFILE_DEV_KEK` and `PROFESSIONAL_LOCAL_PROFILE_KEK_BASE64URL`, respectively. The Personal local-staging launcher can derive a distinct issuance secret from `PROFILE_DEV_KEK` when the issuance setting is absent. The paired local veterinary browser runner instead supplies a fresh test-only issuance secret to Personal.
 
-The Gateway creates its own HMAC key per vault in `KmsService.provisionKeys`. It protects searchable attribute names and values with that vault's key and stores the key material wrapped with the Gateway's envelope adapter. Card-number derivation, wallet keys and the Gateway's tenant indexing therefore have independent custody. The normal Demo doesn't require the three-host settings or the registered animal issuance secret.
+The Gateway creates its own HMAC key per vault in `KmsService.provisionKeys`. It protects searchable attribute names and values with that vault's key and stores the key material wrapped with the Gateway's envelope adapter. Card-number derivation, wallet keys and the Gateway's tenant indexing therefore have independent custody. The single-Gateway Demo uses its own test configuration. The optional four-Gateway topology file contains public discovery URLs and tenant identifiers and requires no card issuance secrets.
 
 ## Accessing measurements held by Laika
 
@@ -126,7 +126,7 @@ A professional who needs other sections of the patient's record can request the 
 
 When the situation meets the emergency policy, an eligible responder can invoke Break Glass immediately, including while an ordinary request is pending. The controller receives an auditable Communication. The responder can request read access to the patient's whole clinical record. A grant covering vital signs, medical devices or all clinical sections includes monitoring readings already held in the patient index, including readings from a device owned by another organization. The emergency grant provides the authority to read those measurements. The Gateway checks the signed token and active emergency Consent for the same patient, responder and incident on every read until the grant expires.
 
-Professional can start this request from the printed human or veterinary card. The card's DID document identifies the issuing patient index. After verifying the registered responder, that index binds the request to the active patient before signing the emergency scope and recording the controller notice. The portal keeps the linked patient reference and emergency token sealed within the responder's wallet session.
+Professional can start this whole-record request from the printed human or veterinary card. The card's DID document identifies the issuing patient index. After verifying the registered responder, that index binds the request to the active patient before signing the emergency scope and recording the controller notice. The portal keeps the linked patient reference and emergency token sealed within the responder's wallet session. The existing veterinary workflow for named sections continues to accept its section-limited read scope.
 
 ## Ledger and clinical traceability
 
