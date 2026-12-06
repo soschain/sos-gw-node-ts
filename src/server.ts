@@ -44,6 +44,7 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { normalizeConsentActorRole } from './utils/consent';
 import { VaultMemRepository } from './database/repositories/vault/vault.mem.repository';
 import { getTenantVaultId } from './utils/tenant';
+import { hasCurrentBreakGlassConsent } from './security/break-glass';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
 import { IKmsService } from './gdc-backend-utils-node/models/IKmsService';
@@ -311,6 +312,15 @@ async function startServer(options?: StartServerOptions) {
     await kmsService.init();
   }
   let importDeviceCollection: DeviceCollectionImport | undefined;
+  const resolvePatient = createPatientDeviceAssociationSubjectResolver({
+    repository: vaultRepository,
+    kms: kmsService,
+    async resolveProvider(vaultId) {
+      const collection = await tenantManager.getCollectionName(vaultId);
+      const issuer = (await tenantManager.getDidDocument(vaultId))?.id;
+      return collection && issuer ? { collection, issuer } : undefined;
+    },
+  });
   const {
     hostingManager,
     icaManager,
@@ -376,6 +386,10 @@ async function startServer(options?: StartServerOptions) {
     logger,
     cryptographyService,
     replayProtectionStore: infrastructureReplayProtectionStore,
+    async resolveEmergencyPatient(input) {
+      const patient = await resolvePatient(input);
+      if (patient) return patient.target.kind === 'person' ? 'human' : 'animal';
+    },
     async importDeviceCollection(input) {
       if (!importDeviceCollection) throw new ManagerError('Device collection imports are unavailable.', IssueType.NoStore);
       await importDeviceCollection(input);
@@ -612,15 +626,6 @@ async function startServer(options?: StartServerOptions) {
       throw new Error('Patient device associations require Firestore outside local tests and local network operation.');
     }
   }
-  const resolvePatient = createPatientDeviceAssociationSubjectResolver({
-    repository: vaultRepository,
-    kms: kmsService,
-    async resolveProvider(vaultId) {
-      const collection = await tenantManager.getCollectionName(vaultId);
-      const issuer = (await tenantManager.getDidDocument(vaultId))?.id;
-      return collection && issuer ? { collection, issuer } : undefined;
-    },
-  });
   const patientDeviceAssociations = deviceCatalog && patientDeviceStorage && createPatientDeviceAssociationRuntime({
     storage: patientDeviceStorage,
     kms: kmsService,
@@ -634,6 +639,10 @@ async function startServer(options?: StartServerOptions) {
     authorization: {
       resolveTenant: resolveSmartTenant,
       verify: verifySmartAccess,
+      async verifyEmergency(evidence) {
+        if (!await hasCurrentBreakGlassConsent(vaultRepository, evidence)) return undefined;
+        return (await resolvePatient(evidence))?.target;
+      },
       async verifyController({ actorDid, clientId, vaultId, subjectDid }) {
         const { profile, licence, role } = await loadRegisteredIndividualMemberAuthority({
           holder: clientId, vaultId, kmsService, vaultRepository,

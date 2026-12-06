@@ -144,6 +144,7 @@ export function buildManagers(options: {
   cryptographyService: CryptographyService;
   replayProtectionStore?: IReplayProtectionStore;
   importDeviceCollection?: DeviceCollectionImport;
+  resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
 }) {
   const { config, vaultRepository, kmsService, tenantManager, storageAdapter, logger, cryptographyService } = options;
   const hostRuntime = {
@@ -315,7 +316,7 @@ export function buildManagers(options: {
     tenantManager,
     vaultRepository,
     clearingHouseService,
-    buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository),
+    buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository, options.resolveEmergencyPatient),
     { cryptography: cryptographyService, replayProtectionStore, apiBaseUrl: config.apiBaseUrl, legacyPublicUrls: config.hostLegacyPublicUrls,
       clinicalDeviceVerifier: localClearingHouseVerifier,
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },

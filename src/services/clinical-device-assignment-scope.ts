@@ -1,20 +1,11 @@
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
-import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { getHealthcareRoleByClaim, isPatientDeviceCareRole } from 'sos-data-utils-ts/healthcare-roles';
 import { normalizeConsentActorRole } from '../utils/consent';
 
 const prefix = `organization/${ResourceTypesFhirR4.DeviceUseStatement}.`;
-const personRoles = new Set([
-  HealthcareActorRoles.MedicalDoctors, HealthcareActorRoles.GeneralistMedicalPractitioner,
-  HealthcareActorRoles.SpecialistMedicalPractitioner, HealthcareActorRoles.NursingProfessional,
-  HealthcareActorRoles.Paramedic,
-].map(role => normalizeConsentActorRole(role, 'professional')));
-const animalRoles = new Set([
-  HealthcareActorRoles.Veterinarian, HealthcareActorRoles.VeterinaryTechnicianOrAssistant,
-].map(role => normalizeConsentActorRole(role, 'professional')));
-
 export function clinicalDeviceRoleAllowed(role: string, patientKind?: 'person' | 'animal'): boolean {
-  const normalized = normalizeConsentActorRole(role, 'professional');
-  return (patientKind !== 'animal' && personRoles.has(normalized)) || (patientKind !== 'person' && animalRoles.has(normalized));
+  const occupation = getHealthcareRoleByClaim(normalizeConsentActorRole(role, 'professional'));
+  return occupation !== undefined && isPatientDeviceCareRole(occupation.claim, patientKind);
 }
 
 export function requestsClinicalDeviceAssignment(scope: string): boolean {

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow verified break-glass responders, including registered paramedics in human care, to read the authorized patient's device list and monitoring records across equipment owners for the life of the emergency grant.
+- Apply the shared human and veterinary care occupation rules to clinical equipment assignments, including supervised health care assistants.
 - Index the patient-device security policy and document the two auditable paths for emergency record access and controller notification.
 - Limit Personal equipment changes to personal devices. Check the stored assignment's owner inside the removal transaction so a catalogue change cannot transfer authority to end it.
 - Preserve the organization's identity in each protected device assignment and index organization observations separately from personal observations, including readings received after a handover or catalogue change.

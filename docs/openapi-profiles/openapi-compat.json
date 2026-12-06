@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-06T01:28:01.775Z",
+    "x-profile-generated-at": "2026-12-06T02:29:26.156Z",
     "x-profile-name": "compat"
   },
   "servers": [],

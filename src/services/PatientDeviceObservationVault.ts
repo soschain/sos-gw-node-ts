@@ -160,23 +160,27 @@ export async function readPatientDeviceObservations(
   subject: string,
   device: string,
   after?: string,
+  emergencyRead = false,
 ) {
-  // The caller already selected the authorized patient's own section.
-  const [, deviceIndex] = await observationIndexes(protection, subject, device);
-  const rows = await records.find(deviceIndex, { limit: observationPageSize + 1, after });
+  // The patient index spans owners, including historical assignments. The
+  // decrypted device and subject still constrain an emergency response.
+  const [subjectIndex, deviceIndex] = await observationIndexes(protection, subject, device);
+  const rows = await records.find(emergencyRead ? subjectIndex : deviceIndex, { limit: observationPageSize + 1, after });
   const page = rows.slice(0, observationPageSize);
   const observations = await Promise.all(page.map(async record => {
     if (!record.jwe || record.content !== undefined || record.status !== EntityLifecycleStatus.Active) {
       throw new Error('Invalid protected patient device observation.');
     }
     const { claims } = await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(record, protection.vaultId);
-    if (claims?.[ObservationClaim.Subject] !== subject || claims[ObservationClaim.Device] !== device) {
+    if (claims?.[ObservationClaim.Subject] !== subject || (!emergencyRead && claims[ObservationClaim.Device] !== device)) {
       throw new Error('Patient device observation does not match its protected index.');
     }
+    if (claims[ObservationClaim.Device] !== device) return undefined;
     const id = record.id.replaceAll('_', '.');
     const resourceType = ResourceTypesFhirR4.Observation;
     projectVitalSignObservationR4(buildFlatClaimResourceEntry({ entryId: id, resourceType, claims }));
     return { id, resourceType, meta: { versionId: String(record.sequence), claims } };
   }));
-  return { observations, next: rows.length > observationPageSize ? page.at(-1)?.id : undefined };
+  return { observations: observations.filter(record => record !== undefined),
+    next: rows.length > observationPageSize ? page.at(-1)?.id : undefined };
 }

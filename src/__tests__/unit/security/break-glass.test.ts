@@ -1,5 +1,12 @@
-// Flow contract: persist one emergency Consent, notify the animal controller securely, and issue independently audited short SMART tokens.
-import { BreakGlassService, evaluateBreakGlassPolicy } from '../../../security/break-glass';
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Persist an emergency Consent, notify the controller and issue independently audited short SMART tokens.
+import { ClaimConsent } from 'fhir-data-utils-ts';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
+import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { getTenantVaultId } from '../../../utils/tenant';
+import { BreakGlassService, evaluateBreakGlassPolicy, hasCurrentBreakGlassConsent } from '../../../security/break-glass';
 
 const humanRequest = {
   routeSector: 'health-care',
@@ -12,6 +19,11 @@ const humanRequest = {
 describe('break-glass sector and profession policy', () => {
   it('allows a verified physician to request read-only human emergency access through health-care', () => {
     expect(evaluateBreakGlassPolicy(humanRequest)).toEqual({ allowed: true, maxLifetimeSeconds: 900 });
+  });
+
+  it('allows a verified paramedic to request read-only human emergency access', () => {
+    expect(evaluateBreakGlassPolicy({ ...humanRequest, professionalRole: HealthcareActorRoles.Paramedic }))
+      .toEqual({ allowed: true, maxLifetimeSeconds: 900 });
   });
 
   it.each(['health-research', 'onehealth-research', 'animal-care', 'animal-research'])(
@@ -119,6 +131,29 @@ describe('break-glass audit and controller notice', () => {
     expect(renewed.authorizationId).not.toBe(result.authorizationId);
     expect(notify).toHaveBeenCalledTimes(1);
     expect(registerArtifactBundle).toHaveBeenCalledTimes(4);
+    const evidence = { vaultId: getTenantVaultId(input.routeSector, input.tenantId), tenantId: input.tenantId,
+      sector: input.routeSector, actorDid: input.actorDid, subjectDid: input.subjectDid, incidentId: input.request.incidentId,
+      consentId: result.emergencyConsentId, scope: input.requestedScope };
+    await expect(hasCurrentBreakGlassConsent(vaultRepository, evidence, +now)).resolves.toBe(true);
+    await expect(hasCurrentBreakGlassConsent(vaultRepository, { ...evidence, scope: humanRequest.requestedScope }, +now)).resolves.toBe(false);
+    await expect(hasCurrentBreakGlassConsent(vaultRepository, evidence, Date.parse(result.consentExpiresAt))).resolves.toBe(false);
+    [...records.values()][0][ClaimConsent.status] = 'inactive';
+    await expect(hasCurrentBreakGlassConsent(vaultRepository, evidence, +now)).resolves.toBe(false);
+
+    const secureIdTypeIndividual = SecureIdTypesIndividual.Uuid;
+    const hostedSubject = buildIndividualDidWeb({ providerDidWeb: input.tokenAudience, secureIdTypeIndividual,
+      secureIdValueIndividual: buildSecureIdValueIndividual({ secureIdTypeIndividual, privateIdValueIndividual: example.resourceUuid }) });
+    const resolveHostedPatient = jest.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce('animal');
+    const hosted = new BreakGlassService(
+      { discoverDidsByHashes: jest.fn(), registerArtifactBundle }, vaultRepository, { notify }, () => now,
+      { consentLifetimeSeconds: 86_400, ...{ resolveHostedPatient } },
+    );
+    const hostedInput = { ...input, subjectDid: hostedSubject,
+      requestedScope: `organization/Composition.rs?${new URLSearchParams({ subject: hostedSubject, section: '*' })}` };
+    await expect(hosted.authorize(hostedInput)).rejects.toThrow('subject_kind_mismatch');
+    expect(registerArtifactBundle).toHaveBeenCalledTimes(4);
+    await expect(hosted.authorize(hostedInput)).resolves.toMatchObject({ lifetimeSeconds: 900 });
+    expect(resolveHostedPatient).toHaveBeenCalledWith({ vaultId: evidence.vaultId, subjectDid: hostedSubject });
     if (previousDataChannel === undefined) delete process.env.LEDGER_DATA_CHANNEL_DEFAULT;
     else process.env.LEDGER_DATA_CHANNEL_DEFAULT = previousDataChannel;
   });

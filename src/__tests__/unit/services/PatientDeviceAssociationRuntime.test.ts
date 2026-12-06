@@ -39,6 +39,7 @@ it.each([
   const unlinkedAt = example.organizationScopedResources.slotEnd;
   let now: string = measuredAt;
   let registered = true;
+  let emergencyConsentActive = true;
   let ownerOrganizationDid: string | undefined;
   let otherRegistered = false;
   const patientReference = `Patient/${example.resourceUuid}`;
@@ -77,6 +78,13 @@ it.each([
         };
         const associationScope = `organization/Composition.cru?${new URLSearchParams({ subject: target.reference, section: HealthcareCoreSections.MedicalDevices.attributeValue })}`;
         const readingScope = `organization/Observation.r?${new URLSearchParams({ subject: target.reference, device: `Device/${example.wearableUuid}` })}`;
+        if (bearer === 'emergency') return {
+          iss: example.didWeb, aud: example.didWeb, sub: clinicianDid, client_id: example.resourceUuid,
+          scope: `organization/Composition.r?${new URLSearchParams({ subject: target.reference, section: HealthcareCoreSections.VitalSigns.attributeValue })}`,
+          acr: professionalAssurance, ledger_verified: true, emergency: true,
+          break_glass_incident_id: example.resourceUuid, break_glass_authorization_id: example.wearableUuid,
+          emergency_consent_id: example.organizationScopedResources.serviceUuid,
+        };
         return {
           iss: example.didWeb, aud: example.didWeb, sub: `${example.didWeb}:${bearer}`, client_id: example.resourceUuid,
           scope: bearer.endsWith('-withdraw') ? `${associationScope} ${readingScope.replace('Observation.r?', 'Observation.u?')}`
@@ -88,6 +96,7 @@ it.each([
       },
       verifyController: async () => target,
       verifyProfessional: async () => target,
+      ...{ verifyEmergency: async () => emergencyConsentActive ? target : undefined },
     },
     listDevices: async () => [
       ...(registered ? [{ reference, ...(ownerOrganizationDid && { ownerOrganizationDid }) }] : []),
@@ -277,6 +286,15 @@ it.each([
   const clinicalCapture = await vaultRepository.get<ConfidentialStorageDoc>(physicalCollection, clinicObservationId,
     getIndividualSectionId(target.reference, 'patient-device-observations'));
   expect(clinicalCapture).toMatchObject({ status: 'active', sequence: 0, jwe: expect.any(Object) });
+  const emergency = { ...query, bearer: 'emergency' };
+  await expect(start().listDeviceObservations(emergency)).resolves.toMatchObject({
+    observations: expect.arrayContaining([expect.objectContaining({ id: clinicObservationId.replaceAll('_', '.') })]),
+  });
+  await expect(start().list(emergency)).resolves.toEqual([expect.objectContaining({ id: clinic.id })]);
+  await expect(start().withdrawDeviceObservations(emergency, selection)).rejects.toMatchObject({ status: '403' });
+  await expect(start().associate(emergency, intent)).rejects.toMatchObject({ status: '403' });
+  emergencyConsentActive = false;
+  await expect(start().listDeviceObservations(emergency)).rejects.toMatchObject({ status: '403' });
   await expect(start().withdrawDeviceObservations(correctionRequest, { ...selection, operationId: example.wearableUuid,
     observations: [{ id: clinicObservationId, revision: 0 }],
   })).rejects.toMatchObject({ status: '404' });

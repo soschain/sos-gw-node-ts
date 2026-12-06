@@ -25,21 +25,25 @@ type ProfessionalEvidence = ActorEvidence & Readonly<{
   purpose?: string;
   consentIdentifiers: readonly string[];
 }>;
+export type DeviceEmergencyEvidence = ActorEvidence & Readonly<{ incidentId: string; consentId: string; scope: string }>;
 type Target = PatientDeviceAssociation['target'];
 type Presenter = ActorEvidence & Readonly<{
   issuer: string; target: Target; professionalOrganizationDid?: string | null; organizationEquipmentOnly?: true;
+  emergencyRead?: true;
 }>;
 type Options = Readonly<{
   resolveTenant(route: TenantRoute): Promise<Readonly<{ vaultId: string; issuer: string }> | undefined>;
   verify(bearer: string, vaultId: string): Promise<Readonly<Record<string, unknown>>>;
   verifyController(evidence: ActorEvidence): Promise<Target | undefined>;
   verifyProfessional(evidence: ProfessionalEvidence): Promise<Target | undefined>;
+  verifyEmergency?(evidence: DeviceEmergencyEvidence): Promise<Target | undefined>;
 }>;
 
 const permissions = { list: 'r', associate: 'c', disassociate: 'u' } as const;
 const deviceSection = normalizeCodeSystemAndValue(HealthcareCoreSections.MedicalDevices.attributeValue);
+const vitalSignsSection = normalizeCodeSystemAndValue(HealthcareCoreSections.VitalSigns.attributeValue);
 
-function exactDeviceScope(scope: unknown, subjectDid: string, operation: AssociationOperation): string | undefined {
+function exactDeviceScope(scope: unknown, subjectDid: string, operation: AssociationOperation, emergency = false): string | undefined {
   if (typeof scope !== 'string') return undefined;
   return scope.split(/\s+/u).find(token => {
     const [head, query, extra] = token.split('?');
@@ -49,16 +53,22 @@ function exactDeviceScope(scope: unknown, subjectDid: string, operation: Associa
     const subjects = filters.getAll('subject');
     const sections = filters.getAll('section');
     const sectionCodes = sections[0]?.split(',').map(value => value.trim()) ?? [];
+    if (emergency && sectionCodes.length === 1 && sectionCodes[0] === '*'
+      && Array.from(filters.keys()).length === 2 && subjects.length === 1 && subjects[0] === subjectDid
+      && sections.length === 1) return true;
     return Array.from(filters.keys()).length === 2
       && subjects.length === 1 && subjects[0] === subjectDid
       && sections.length === 1 && sectionCodes.every(code => code && !code.includes('*'))
-      && sectionCodes.some(code => normalizeCodeSystemAndValue(code) === deviceSection);
+      && sectionCodes.some(code => {
+        const section = normalizeCodeSystemAndValue(code);
+        return section === deviceSection || (emergency && section === vitalSignsSection);
+      });
   });
 }
 
-function exactObservationScope(scope: unknown, subjectDid: string, deviceReference: string, action: 'r' | 'u'): string | undefined {
+function exactObservationScope(scope: unknown, subjectDid: string, deviceReference: string, action: 'r' | 'u', emergency = false): string | undefined {
   if (typeof scope !== 'string' || !isPatientDeviceReference(deviceReference)) return undefined;
-  const root = exactDeviceScope(scope, subjectDid, 'list');
+  const root = exactDeviceScope(scope, subjectDid, 'list', emergency);
   if (!root) return undefined;
   const device = `Device/${deviceReference.slice('urn:uuid:'.length)}`;
   const observation = scope.split(/\s+/u).find(token => {
@@ -71,6 +81,14 @@ function exactObservationScope(scope: unknown, subjectDid: string, deviceReferen
   return observation ? `${root} ${observation}` : undefined;
 }
 
+function emergencyDeviceScope(scope: unknown, request: Request): scope is string {
+  if (typeof scope !== 'string' || !exactDeviceScope(scope, request.subjectDid, 'list', true)) return false;
+  if (request.operation === 'list') return true;
+  if (request.operation !== 'read-observations' || !isPatientDeviceReference(request.deviceReference)) return false;
+  const limitsObservationDevices = scope.split(/\s+/u).some(token => /^organization\/Observation\./iu.test(token));
+  return !limitsObservationDevices || Boolean(exactObservationScope(scope, request.subjectDid, request.deviceReference, 'r', true));
+}
+
 /** Authenticated transport and current patient authority must agree before a device operation. */
 export function createPatientDeviceAssociationAuthorization(options: Options) {
   return async (request: Request): Promise<Presenter | undefined> => {
@@ -80,11 +98,20 @@ export function createPatientDeviceAssociationAuthorization(options: Options) {
     if (!tenant) return undefined;
     const claims = await options.verify(bearer, tenant.vaultId);
     const { iss, aud, sub: actorDid, client_id: clientId, acr, amr, consent_ids: consentIdentifiers } = claims;
-    if (iss !== tenant.issuer || aud !== tenant.issuer || claims.emergency === true
-      || claims.break_glass_incident_id !== undefined || typeof actorDid !== 'string' || !actorDid.startsWith('did:web:')
+    if (iss !== tenant.issuer || aud !== tenant.issuer || typeof actorDid !== 'string' || !actorDid.startsWith('did:web:')
       || typeof clientId !== 'string' || !clientId.trim()) return undefined;
-    const clinical = parseClinicalDeviceAssignmentScope(claims.scope);
     const evidence = { ...route, vaultId: tenant.vaultId, actorDid, clientId, subjectDid, operation };
+    const { emergency, scope: tokenScope, break_glass_incident_id: incidentId,
+      emergency_consent_id: consentId, break_glass_authorization_id: authorizationId } = claims;
+    if (emergency === true || incidentId !== undefined || consentId !== undefined || authorizationId !== undefined) {
+      if (emergency !== true || acr !== professionalAssurance || claims.ledger_verified !== true
+        || typeof incidentId !== 'string' || !incidentId.trim() || typeof consentId !== 'string' || !consentId.trim()
+        || typeof authorizationId !== 'string' || !authorizationId.trim()
+        || !emergencyDeviceScope(tokenScope, request)) return undefined;
+      const target = await options.verifyEmergency?.({ ...evidence, scope: tokenScope, incidentId, consentId });
+      return target?.reference === subjectDid ? { ...evidence, issuer: tenant.issuer, target, emergencyRead: true } : undefined;
+    }
+    const clinical = parseClinicalDeviceAssignmentScope(claims.scope);
     const presentation = claims.vp_token;
     const purpose = typeof claims.purpose === 'string' ? claims.purpose : undefined;
     if (clinical) {

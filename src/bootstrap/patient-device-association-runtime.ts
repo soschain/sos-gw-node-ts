@@ -124,19 +124,19 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
   async function requireObservationAuthority(request: ReadingRequest, operation: 'read-observations' | 'withdraw-observations') {
     const presenter = await authorize({ ...request, operation });
     if (!presenter) throw new ManagerError('The device observation request is not authorized.', IssueType.Forbidden);
-    const inventory = await listDevices(presenter);
-    const device = inventory.find(choice => choice.reference === request.deviceReference);
-    // Patient grants cannot authorize an organization's clinical telemetry. An
-    // absent registration also cannot establish that the device is personal.
-    if (!device || device.ownerOrganizationDid !== undefined) {
-      throw new ManagerError('The device does not have a current patient-controlled reading authority.', IssueType.Forbidden);
+    if (!presenter.emergencyRead) {
+      const inventory = await listDevices(presenter);
+      const device = inventory.find(choice => choice.reference === request.deviceReference);
+      if (!device || device.ownerOrganizationDid !== undefined) {
+        throw new ManagerError('The device does not have a current patient-controlled reading authority.', IssueType.Forbidden);
+      }
     }
     const { vaultId, target, actorDid } = presenter;
     const { collection } = await selectVault(vaultId);
     const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
     if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
     const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
-    return { vaultId, subject, actorDid, records: recordsIn(collection, section) };
+    return { vaultId, subject, actorDid, emergencyRead: presenter.emergencyRead, records: recordsIn(collection, section) };
   }
   return {
     ...createPatientDeviceAssociationCommands({
@@ -145,9 +145,9 @@ export function createPatientDeviceAssociationRuntime({ storage, kms, resolveCol
       selectDirectory: async vaultId => (await selectVault(vaultId)).directory,
     }),
     async listDeviceObservations({ after, ...request }: ReadingQuery) {
-      const { vaultId, subject, records } = await requireObservationAuthority(request, 'read-observations');
+      const { vaultId, subject, records, emergencyRead } = await requireObservationAuthority(request, 'read-observations');
       const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
-      return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after);
+      return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after, emergencyRead);
     },
     async withdrawDeviceObservations(request: ReadingRequest, correction: WithdrawalRequest) {
       const { vaultId, subject, actorDid, records } = await requireObservationAuthority(request, 'withdraw-observations');

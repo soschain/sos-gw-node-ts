@@ -75,7 +75,9 @@ export function evaluateBreakGlassPolicy(input: BreakGlassPolicyInput): BreakGla
   const role = occupationCode(input.professionalRole);
   if (input.subjectKind === 'human') {
     if (routeSector !== 'health-care') return { allowed: false, reason: 'human_sector_mismatch' };
-    if (!HUMAN_EMERGENCY_ROLES.test(role)) return { allowed: false, reason: 'professional_role_not_authorized' };
+    if (!HUMAN_EMERGENCY_ROLES.test(role) && role !== HealthcareActorRoleCodes.Paramedic) {
+      return { allowed: false, reason: 'professional_role_not_authorized' };
+    }
     if (input.reasonCode === 'animal-emergency') return { allowed: false, reason: 'reason_subject_mismatch' };
     return { allowed: true, maxLifetimeSeconds: 900 };
   }
@@ -115,7 +117,10 @@ export type BreakGlassAuthorization = Readonly<{
 }>;
 
 type EmergencyConsentRecord = RecordBase & Record<string, unknown> & { notificationIdHash: string };
-type BreakGlassServiceOptions = Readonly<{ consentLifetimeSeconds?: number }>;
+type BreakGlassServiceOptions = Readonly<{
+  consentLifetimeSeconds?: number;
+  resolveHostedPatient?(input: Readonly<{ vaultId: string; subjectDid: string }>): Promise<BreakGlassSubjectKind | undefined>;
+}>;
 
 export interface BreakGlassAuthorizer {
   authorize(input: BreakGlassAuthorizationInput): Promise<BreakGlassAuthorization>;
@@ -151,6 +156,28 @@ function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function emergencyConsentStorageId(tenantId: string, sector: string, actorDid: string, subjectDid: string, incidentId: string): string {
+  return digest([tenantId, sector, actorDid, subjectDid, incidentId].join('|'));
+}
+
+/** Recheck the acknowledged emergency Consent after the SMART signature and expiry checks. */
+export async function hasCurrentBreakGlassConsent(
+  repository: Pick<IVaultRepository, 'get'>,
+  input: Readonly<{ vaultId: string; tenantId: string; sector: string; actorDid: string; subjectDid: string;
+    incidentId: string; consentId: string; scope: string }>,
+  now = Date.now(),
+): Promise<boolean> {
+  const { vaultId, tenantId, sector, actorDid, subjectDid, incidentId, consentId, scope } = input;
+  const consent = await repository.get<EmergencyConsentRecord>(vaultId,
+    emergencyConsentStorageId(tenantId, sector, actorDid, subjectDid, incidentId), getIndividualSectionId(subjectDid, 'emergency_consents'));
+  return Boolean(consent && consent[ClaimConsent.identifier] === `urn:uuid:${consentId}`
+    && consent[ClaimConsent.status] === 'active' && consent[ClaimConsent.decision] === ConsentDecisions.Permit
+    && consent[ClaimConsent.subject] === subjectDid && consent[ClaimConsent.actorIdentifier] === actorDid
+    && consent[ClaimConsent.purpose] === HealthcareConsentPurposes.EmergencyTreatment && consent[ClaimConsent.action] === scope
+    && Date.parse(String(consent[ClaimConsent.periodStart])) <= now && now < Date.parse(String(consent[ClaimConsent.periodEnd]))
+    && /^[0-9a-f]{64}$/u.test(consent.notificationIdHash));
+}
+
 function buildArtifactLedgerPayload(assetId: string, payload: Record<string, unknown>): Record<string, unknown> {
   return {
     ...payload,
@@ -183,7 +210,6 @@ export class BreakGlassService implements BreakGlassAuthorizer {
   async authorize(input: BreakGlassAuthorizationInput): Promise<BreakGlassAuthorization> {
     if (!input.professionalCredentialVerified || !input.ledgerVerified) throw new Error('verified_professional_credential_required');
     if (!String(input.actorOrganizationDid || '').trim()) throw new Error('requester_organization_required');
-    if (!subjectDidMatchesKind(input.subjectDid, input.request.subjectKind)) throw new Error('subject_kind_mismatch');
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(input.request.incidentId)) throw new Error('invalid_incident_id');
     const justification = input.request.justification.trim();
     if (justification.length < 10 || justification.length > 500) throw new Error('invalid_emergency_justification');
@@ -196,15 +222,21 @@ export class BreakGlassService implements BreakGlassAuthorizer {
     });
     if (!decision.allowed) throw new Error(decision.reason);
     if (!this.blockchainAdapter.registerArtifactBundle) throw new Error('break_glass_ledger_not_configured');
+    const tenantVaultId = getTenantVaultId(input.routeSector, input.tenantId);
+    const hosted = input.subjectDid.includes(':individual:multibase:');
+    const matchesKind = hosted
+      ? input.subjectDid.startsWith(`${input.tokenAudience}:individual:multibase:`)
+        && await this.options.resolveHostedPatient?.({ vaultId: tenantVaultId, subjectDid: input.subjectDid }) === input.request.subjectKind
+      : subjectDidMatchesKind(input.subjectDid, input.request.subjectKind);
+    if (!matchesKind) throw new Error('subject_kind_mismatch');
 
     const issuedAtDate = this.clock();
     const lifetimeSeconds = Math.max(1, Math.min(decision.maxLifetimeSeconds, input.requestedLifetimeSeconds));
     const issuedAt = issuedAtDate.toISOString();
     const channel = resolveDataChannel();
 
-    const tenantVaultId = getTenantVaultId(input.routeSector, input.tenantId);
     const consentSectionId = getIndividualSectionId(input.subjectDid, 'emergency_consents');
-    const consentStorageId = digest([input.tenantId, input.routeSector, input.actorDid, input.subjectDid, input.request.incidentId].join('|'));
+    const consentStorageId = emergencyConsentStorageId(input.tenantId, input.routeSector, input.actorDid, input.subjectDid, input.request.incidentId);
     let consent = await this.vaultRepository.get<EmergencyConsentRecord>(tenantVaultId, consentStorageId, consentSectionId);
     let notificationId: string | undefined;
 
@@ -334,10 +366,13 @@ class BreakGlassControllerNotifierHttp implements BreakGlassControllerNotifier {
   }
 }
 
-export function buildBreakGlassAuthorizer(blockchainAdapter: IBlockchainAdapter, vaultRepository: IVaultRepository): BreakGlassAuthorizer | undefined {
+export function buildBreakGlassAuthorizer(blockchainAdapter: IBlockchainAdapter, vaultRepository: IVaultRepository,
+  resolveHostedPatient: BreakGlassServiceOptions['resolveHostedPatient'],
+): BreakGlassAuthorizer | undefined {
   if (String(process.env.BREAK_GLASS_ENABLED || '').trim().toLowerCase() !== 'true') return undefined;
   const endpoint = String(process.env.BREAK_GLASS_NOTIFICATION_URL || '').trim();
   const bearerToken = String(process.env.BREAK_GLASS_NOTIFICATION_TOKEN || '').trim();
   if (!endpoint || !bearerToken) throw new Error('break_glass_notification_not_configured');
-  return new BreakGlassService(blockchainAdapter, vaultRepository, new BreakGlassControllerNotifierHttp(endpoint, bearerToken));
+  return new BreakGlassService(blockchainAdapter, vaultRepository, new BreakGlassControllerNotifierHttp(endpoint, bearerToken),
+    undefined, { resolveHostedPatient });
 }

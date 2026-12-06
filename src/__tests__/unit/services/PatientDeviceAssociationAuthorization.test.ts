@@ -34,11 +34,12 @@ const verified = {
 
 function fixture() {
   const verify = jest.fn<() => Promise<Record<string, unknown>>>().mockResolvedValue(verified);
-  const verifyProfessional = jest.fn<() => Promise<typeof target | undefined>>().mockResolvedValue(target);
+  const verifyProfessional = jest.fn<() => Promise<{ kind: 'person' | 'animal'; reference: string } | undefined>>().mockResolvedValue(target);
   const verifyController = jest.fn(async () => target);
+  const verifyEmergency = jest.fn(async () => target);
   const authorize = createPatientDeviceAssociationAuthorization({
     resolveTenant: async () => ({ issuer: example.didWeb, vaultId: example.tenantId }),
-    verify, verifyProfessional, verifyController,
+    verify, verifyProfessional, verifyController, verifyEmergency,
   });
   return { authorize, verify, verifyProfessional, verifyController };
 }
@@ -69,6 +70,22 @@ it('requires a currently authorized professional for the precise patient, sectio
   expect(verifyProfessional).toHaveBeenCalledTimes(2);
 });
 
+it('reads devices under an audited emergency grant for all sections of the exact patient', async () => {
+  const { authorize, verify } = fixture();
+  const scope = `organization/Composition.rs?${new URLSearchParams({ subject: subjectDid, section: '*' })}`;
+  const emergency = { ...verified, scope, emergency: true, break_glass_incident_id: example.resourceUuid,
+    break_glass_authorization_id: example.wearableUuid, emergency_consent_id: example.organizationScopedResources.serviceUuid };
+  verify.mockResolvedValue(emergency);
+  const read = { ...request, operation: 'read-observations', deviceReference: `urn:uuid:${example.wearableUuid}` } as const;
+  await expect(authorize(read)).resolves.toMatchObject({ target, emergencyRead: true });
+  await expect(authorize({ ...read, subjectDid: example.subjectCardProviders.animalIndexDid })).resolves.toBeUndefined();
+  await expect(authorize({ ...read, operation: 'withdraw-observations' })).resolves.toBeUndefined();
+  verify.mockResolvedValue({ ...emergency, scope: `${scope} organization/Observation.r?${new URLSearchParams({
+    subject: subjectDid, device: `Device/${example.resourceUuid}`,
+  })}` });
+  await expect(authorize(read)).resolves.toBeUndefined();
+});
+
 it('does not treat an arbitrary DID prefix or a bearer organization claim as equipment authority', async () => {
   const { authorize, verify } = fixture();
   verify.mockResolvedValueOnce({ ...verified, sub: `${professionalOrganizationDid}:employee:${example.resourceUuid}`,
@@ -88,6 +105,28 @@ it('uses standalone clinical assignment authority for exactly one patient and ac
   expect(verifyProfessional).toHaveBeenCalledWith(expect.objectContaining({ scope, consentIdentifiers: [] }));
   verify.mockResolvedValueOnce({ ...clinical, scope: `${scope} ${scopeFor('r')}` });
   await expect(authorize(request)).resolves.toBeUndefined();
+});
+
+it.each([
+  [HealthcareActorRoles.HealthCareAssistant, 'person', true],
+  [HealthcareActorRoles.HealthCareAssistant, 'animal', false],
+  [HealthcareActorRoles.Paramedic, 'person', true],
+  [HealthcareActorRoles.Paramedic, 'animal', false],
+  [HealthcareActorRoles.VeterinaryTechnicianOrAssistant, 'animal', true],
+  [HealthcareActorRoles.VeterinaryTechnicianOrAssistant, 'person', false],
+  [HealthcareActorRoles.MedicalSecretary, 'person', false],
+] as const)('checks current device assignment eligibility for %s and %s', async (role, kind, permitted) => {
+  const { authorize, verify, verifyProfessional } = fixture();
+  const reference = kind === 'person' ? subjectDid : example.subjectCardProviders.animalIndexDid;
+  const sub = buildOrganizationEmployeeDidWeb({
+    organizationDidWeb: professionalOrganizationDid, role, contactKind: 'phone', contact: example.phoneE164,
+  });
+  verifyProfessional.mockResolvedValue({ kind, reference });
+  verify.mockResolvedValue({ ...verified, sub, consent_ids: undefined,
+    scope: `organization/DeviceUseStatement.c?${new URLSearchParams({ subject: reference })}` });
+  const result = await authorize({ ...request, subjectDid: reference });
+  if (permitted) expect(result).toMatchObject({ target: { kind, reference }, professionalOrganizationDid, organizationEquipmentOnly: true });
+  else expect(result).toBeUndefined();
 });
 
 it('uses registered controller authority for a Personal session and keeps it separate from professional Consent', async () => {
