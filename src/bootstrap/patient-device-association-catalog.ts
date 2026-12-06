@@ -37,7 +37,7 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
     const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid, additionalIndexProviderDids,
-      retired, observationCodes } = item as Record<string, unknown>;
+      retired, observationCodes, observationDefinitionUrl } = item as Record<string, unknown>;
     if (typeof issuer !== 'string' || !didWeb.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
       || !patientKinds.every(validKind) || references.has(reference)) {
@@ -76,6 +76,18 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       admittedKinds = new Set(kinds);
       declaredCodes = observationCodes;
     }
+    let definitionUrl: string | undefined;
+    if (observationDefinitionUrl !== undefined) {
+      if (!declaredCodes || typeof observationDefinitionUrl !== 'string' || /[\s<>]/u.test(observationDefinitionUrl)
+        || !URL.canParse(observationDefinitionUrl)) {
+        throw new Error(`${key} requires observationCodes and a public HTTPS observationDefinitionUrl.`);
+      }
+      const url = new URL(observationDefinitionUrl);
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+        throw new Error(`${key} requires a public HTTPS observationDefinitionUrl without credentials, query or fragment.`);
+      }
+      definitionUrl = url.href;
+    }
     if (observationSenderDid !== undefined) {
       if (typeof observationSenderDid !== 'string' || !didWeb.test(observationSenderDid)) {
         throw new Error(`${key} requires observationSenderDid to be a did:web.`);
@@ -86,6 +98,7 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     const registration: DeviceRegistration = {
       device: { reference, ...(typeof name === 'string' && { name: name.trim() }), ...(typeof type === 'string' && { type }),
         ...(declaredCodes && { observationCodes: declaredCodes }),
+        ...(definitionUrl && { observationDefinitionUrl: definitionUrl }),
         ...(ownerOrganizationDid && { ownerOrganizationDid }), ...(indexDids.length > 1 && { ownerReservationRequired: true }),
         ...(retired === true && { retired: true }) },
       patientKinds: new Set(patientKinds),

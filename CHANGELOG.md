@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Link authorized routine observation pages to the configured FHIR capability description of the active device.
 - Verify a manufacturer service's published FHIR model, version and observation codes in the optional four-host discovery check.
 - Include authorized active devices with declared observation codes in monitoring source discovery before their first reading.
 - Check signed monitoring collections against the specific observation codes configured for the registered device before importing any readings.

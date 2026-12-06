@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-06T13:37:47.369Z",
+    "x-profile-generated-at": "2026-12-06T13:44:31.759Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -3660,7 +3660,15 @@
         ],
         "responses": {
           "200": {
-            "description": "Claims-first searchset Bundle with up to 100 Observation or Device entries"
+            "description": "Claims-first searchset Bundle with up to 100 Observation or Device entries",
+            "headers": {
+              "Link": {
+                "description": "Optional describedby relation to a public FHIR capability description for an active assignment in the caller's routine reading scope.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid query"

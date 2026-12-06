@@ -223,7 +223,12 @@ export function createPatientDeviceAssociationRouter(
    *         schema: { type: string, enum: ['true'] }
    *       - { name: after, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }, description: Cursor from the previous response }
    *     responses:
-   *       '200': { description: Claims-first searchset Bundle with up to 100 Observation or Device entries }
+   *       '200':
+   *         description: Claims-first searchset Bundle with up to 100 Observation or Device entries
+   *         headers:
+   *           Link:
+   *             description: Optional describedby relation to a public FHIR capability description for an active assignment in the caller's routine reading scope.
+   *             schema: { type: string }
    *       '400': { description: Invalid query }
    *       '401': { description: Authentication required }
    *       '403': { description: Patient or device access denied }
@@ -347,7 +352,8 @@ export function createPatientDeviceAssociationRouter(
       if (sources !== undefined || !isPatientDeviceReference(deviceReference)) {
         return error(res, 400, IssueType.Invalid, 'Invalid patient device observation query.');
       }
-      const { observations, next } = await readObservations({ tenantId, sector, jurisdiction, subjectDid, deviceReference, bearer, after });
+      const { observations, next, observationDefinitionUrl } = await readObservations({ tenantId, sector, jurisdiction, subjectDid, deviceReference, bearer, after });
+      if (observationDefinitionUrl) res.links({ describedby: observationDefinitionUrl });
       const link = next ? [{ relation: 'next', url: `${route}?${new URLSearchParams({ subjectDid, deviceReference, after: next })}` }] : undefined;
       return res.json({
         resourceType: ResourceTypesFhirR4.Bundle, type: 'searchset', entry: observations.map(resource => ({ resource })),

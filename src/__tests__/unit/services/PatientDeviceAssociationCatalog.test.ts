@@ -7,6 +7,7 @@ import { configurePatientDeviceAssociationCatalog } from '../../../bootstrap/pat
 const reference = `urn:uuid:${example.wearableUuid}`;
 const otherProvider = `${example.didWeb}:other-provider`;
 const senderDid = `${example.didWeb}:observation-sender`;
+const observationDefinitionUrl = 'https://manufacturer.example/monitoring/version-2.json';
 const human = { issuer: example.didWeb, target: { kind: 'person' as const } };
 const veterinary = { issuer: otherProvider, target: { kind: 'animal' as const } };
 
@@ -14,11 +15,13 @@ it('allows only devices configured by the issuing provider for the patient speci
   const veterinaryDevice = `urn:uuid:${example.resourceUuid}`;
   const catalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([
     { issuer: example.didWeb, reference, patientKinds: ['person'], name: 'Temperature monitor', observationSenderDid: senderDid,
-      observationCodes: [VitalSignCode.temperature] },
+      observationCodes: [VitalSignCode.temperature], observationDefinitionUrl },
     { issuer: otherProvider, reference: veterinaryDevice, patientKinds: ['animal'] },
   ]));
   if (!catalogue) throw new Error('Expected a configured device catalogue.');
-  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, name: 'Temperature monitor', observationCodes: [VitalSignCode.temperature] }]);
+  await expect(catalogue.listDevices(human)).resolves.toEqual([{
+    reference, name: 'Temperature monitor', observationCodes: [VitalSignCode.temperature], observationDefinitionUrl,
+  }]);
   await expect(catalogue.listDevices(veterinary)).resolves.toEqual([{ reference: veterinaryDevice }]);
   await expect(catalogue.listDevices({ ...human, target: veterinary.target })).resolves.toEqual([]);
   await expect(catalogue.listDevices({ ...veterinary, target: human.target })).resolves.toEqual([]);
@@ -50,6 +53,9 @@ it('leaves the feature disabled without a catalogue and rejects invalid or dupli
     JSON.stringify([{ ...entry, observationSenderDid: senderDid, observationCodes: [VitalSignCode.systolic] }]),
     JSON.stringify([{ ...entry, observationSenderDid: senderDid, observationCodes: [VitalSignCode.temperature, VitalSignCode.temperature] }]),
     JSON.stringify([{ ...entry, observationCodes: [VitalSignCode.temperature] }]),
+    JSON.stringify([{ ...entry, observationDefinitionUrl }]),
+    JSON.stringify([{ ...entry, observationSenderDid: senderDid, observationCodes: [VitalSignCode.temperature],
+      observationDefinitionUrl: 'https://manufacturer.example/definition?credential=fixture' }]),
     JSON.stringify([entry, { ...entry, issuer: otherProvider }]),
   ]) {
     expect(() => configurePatientDeviceAssociationCatalog(input)).toThrow(/PATIENT_DEVICE_CATALOG_JSON/u);

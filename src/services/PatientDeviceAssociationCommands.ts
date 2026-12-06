@@ -14,6 +14,7 @@ export type PatientDeviceChoice = Readonly<{
   name?: string;
   type?: string;
   observationCodes?: readonly string[];
+  observationDefinitionUrl?: string;
   ownerOrganizationDid?: string;
   ownerReservationRequired?: true;
   retired?: true;

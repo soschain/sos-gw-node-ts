@@ -170,14 +170,18 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
     if (presenter.organizationEquipmentOnly && (!ownerOrganizationDid || operation !== 'read-observations')) {
       throw new ManagerError('The clinical equipment reading request is not authorized.', IssueType.Forbidden);
     }
-    if (!presenter.emergencyRead && !ownerOrganizationDid) {
-      const inventory = await listDevices(presenter);
-      const device = inventory.find(choice => choice.reference === request.deviceReference);
-      if (!device || device.ownerOrganizationDid !== undefined) {
-        throw new ManagerError('The device does not have a current patient-controlled reading authority.', IssueType.Forbidden);
-      }
+    const device = !presenter.emergencyRead && (!ownerOrganizationDid || operation === 'read-observations')
+      ? (await listDevices(presenter)).find(choice => choice.reference === request.deviceReference) : undefined;
+    if (!presenter.emergencyRead && !ownerOrganizationDid && (!device || device.ownerOrganizationDid !== undefined)) {
+      throw new ManagerError('The device does not have a current patient-controlled reading authority.', IssueType.Forbidden);
     }
-    return { ...await observationIndex(presenter), actorDid: presenter.actorDid, emergencyRead: presenter.emergencyRead, ownerOrganizationDid };
+    const index = await observationIndex(presenter);
+    const observationDefinitionUrl = operation === 'read-observations' && device?.observationDefinitionUrl
+      && device.ownerOrganizationDid === ownerOrganizationDid
+      && (await index.directory.listActive(presenter.target)).some(assignment =>
+        assignment.deviceReference === device.reference && (assignment.ownerOrganizationDid ?? undefined) === ownerOrganizationDid)
+      ? device.observationDefinitionUrl : undefined;
+    return { ...index, actorDid: presenter.actorDid, emergencyRead: presenter.emergencyRead, ownerOrganizationDid, observationDefinitionUrl };
   }
   return {
     resolveOwnerEquipmentReservations: (ownerDid: string) => resolveEquipmentReservations(ownerDid, true),
@@ -194,9 +198,10 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       },
     }),
     async listDeviceObservations({ after, ...request }: ReadingQuery) {
-      const { vaultId, subject, records, emergencyRead, ownerOrganizationDid } = await requireObservationAuthority(request, 'read-observations');
+      const { vaultId, subject, records, emergencyRead, ownerOrganizationDid, observationDefinitionUrl } = await requireObservationAuthority(request, 'read-observations');
       const device = `Device/${request.deviceReference.slice('urn:uuid:'.length)}`;
-      return readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after, { emergencyRead, ownerOrganizationDid });
+      const page = await readPatientDeviceObservations(records, { vaultId, kms }, subject, device, after, { emergencyRead, ownerOrganizationDid });
+      return { ...page, ...(observationDefinitionUrl && { observationDefinitionUrl }) };
     },
     async listMonitoringNotices({ after, ...request }: SourceQuery) {
       const presenter = await authorize({ ...request, operation: 'list-monitoring-notices' });
