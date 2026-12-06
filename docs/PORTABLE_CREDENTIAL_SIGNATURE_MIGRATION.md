@@ -18,14 +18,14 @@ own deployment and does not supply a credential signature.
 | Profile | Signature and transport | Verification |
 | --- | --- | --- |
 | SHC compatibility | ES256 compact JWS on the front. The proposed card profile requires a detached ML-DSA proof over the exact decompressed payload on the reverse. | An SHC reader checks the front under the SMART Health Cards rules. The card verifier checks both signatures and trusts the issuers for their respective purposes. |
-| Post-quantum Card (PQC) | Proposed binary COSE/ML-DSA with one numbered QR on each portrait face. The wallet carries the entire signed object. | Assemble both parts, reject incomplete or mixed parts, and verify issuer, authorized key, signature, validity and applicable status. Offline verification requires available trusted keys. State the freshness of any cached status. |
+| Post-quantum Card (PQC) | COSE Sign1 with ML-DSA, followed by zlib, Base45 and numbered alphanumeric QR parts. Two parts can go on opposite portrait faces or on individual labels. The wallet carries the entire signed object. | Assemble the complete set and verify the signature with a trusted key before reading the credential. Provider acceptance also checks issuer authority, validity and applicable status. State the freshness of cached offline status. |
 | Other credential exports | Choose an explicit, interoperable profile for ES384, Ed25519, ML-DSA-44 or ML-DSA-65. Maintain distinct signing policies for OpenID wallet, compact Gaia-X JWS, and JSON credential proofs. | Check the applicable issuer and holder algorithm requirements and external wallet or verifier acceptance. Track experiments separately from profile conformance. |
 
-The current SMART Health Cards wire profile requires ES256. The binary COSE
-card and detached QR formats are proposals. Use versioned framing and resolve
-the issuer's trusted key before treating a reconstructed credential as
-verified. The SHA-256 pairing prefix identifies QR parts. The ML-DSA
-signature authenticates the assembled credential. A manual card-number or DID
+The current SMART Health Cards wire profile requires ES256. The PQC reader
+reassembles the numbered Base45 parts, decompresses the COSE bytes, and
+verifies the ML-DSA signature with a pretrusted key selected by its protected
+key identifier. Numbering provides order and completeness. The signature
+authenticates the assembled credential. A manual card-number or DID
 lookup must enforce access and verify retrieved evidence. Neither a
 portable card nor a verified relationship grants data access on its own.
 [SMART Health Cards signing](https://spec.smarthealth.cards/#health-cards-are-compact)
@@ -85,7 +85,59 @@ as a separate field associated with the original name, including the target
 script and the scheme or asserting source when available. Store the optional
 ISO 11784/11785 microchip identifier as a 15-digit string.
 
-## Sizing evidence and acceptance
+## Base45 transport and label measurements
+
+The EU Digital COVID Certificate used zlib and Base45 over its signed COSE
+object, with the context prefix `HC1:`. The PQC prototype uses the same
+transport order and QR alphanumeric mode. Its own prefix carries the part
+index and total. The first two parts are `PQC1/2:` and `PQC2/2:`, and a
+three-part card uses `PQC1/3:` through `PQC3/3:`. These prefixes define an
+application profile inspired by numbered SHC chunks. The COSE structure and
+ML-DSA signature use RFC 9052 and RFC 9964. [EU HCERT transport](https://github.com/ehn-dcc-development/eu-dcc-hcert-spec/blob/main/hcert_spec.md#42-barcode) · [Base45](https://www.rfc-editor.org/rfc/rfc9285.html) · [COSE](https://www.rfc-editor.org/rfc/rfc9052.html) · [ML-DSA](https://www.rfc-editor.org/rfc/rfc9964.html)
+
+The synthetic veterinary example signs 547 JSON bytes containing a FHIR R4
+Bundle with a Patient DID, vaccination code, date, status and lot. The
+encoder chooses the part count from the actual Base45 length. The test
+rasterized the exported PDFs at 300 dpi and decoded and verified every
+part in reverse order. Each symbol has a four-module quiet zone and uses
+five dots per module (0.423 mm). Measurements preserve at least 0.5 mm
+outside the quiet zone on each side for alignment.
+
+| Usable label width | Signed payload | Error correction | Parts | Symbol width including quiet zone |
+| --- | --- | --- | --- | --- |
+| 58 mm | Compact CBOR claims | L | 2 × V27 | 56.30 mm |
+| 60 mm | FHIR in JSON | L | 2 × V28 | 58.00 mm |
+| 58 mm | FHIR in JSON | L | 3 × V22 | 47.84 mm |
+| 58 mm | FHIR in JSON | M | 3 × V25 | 52.92 mm |
+| 55 mm | FHIR in JSON | L | 3 × V22 | 47.84 mm |
+
+The compact example signs 422 bytes. It uses the CWT issuer and subject
+claim labels, a profile-defined `fhirBundle` claim and a 16-byte issuer key
+identifier derived from the demo key. The patient DID is carried once in
+the signed subject claim. The projection restores it on the Patient
+resource referenced as `resource:0`. The complete source document and
+the recovered FHIR projection compare equal. This uses the same QR
+transport as the JSON case. [CWT claims](https://www.rfc-editor.org/rfc/rfc8392.html#section-3.1)
+
+These results are digital PDF raster tests. Physical adhesive stock,
+printer feed, phone-camera scan performance and provider issuance still
+need acceptance. Keep label limits explicit so longer credentials can
+use further numbered symbols. Reject missing, mixed or modified parts
+before accepting a card.
+
+Build the codec in `antifraud-data-utils-ts` with `npm test`. From VetChain
+Professional, run the demonstration with Node 26 and Poppler's
+`pdftoppm` installed. The output contains the label PDF and a JSON vector
+with the source document, numbered parts and demo verification key.
+
+```bash
+node scripts/demo-cose-base45-card.mjs <built-codec> issue test-results/pqc-cose-base45 L 60
+node scripts/demo-cose-base45-card.mjs <built-codec> scan test-results/pqc-cose-base45/pqc-base45-60mm-l.json
+node scripts/demo-cose-base45-card.mjs <built-codec> issue test-results/pqc-cose-base45 L 58 cwt
+node scripts/demo-cose-base45-card.mjs <built-codec> scan test-results/pqc-cose-base45/pqc-base45-58mm-l-compact.json
+```
+
+## Earlier transport sizing comparisons
 
 SMART Health Cards carry a compact JWS. The payload is raw-DEFLATE
 compressed and base64url-encoded. The resulting JWS text is mapped to
@@ -125,8 +177,9 @@ and supported phone cameras. [QR version capacities](https://www.qrcode.com/en/a
 The booklet brings signed records together in a digital wallet or an illustrated
 clinical-history PDF. An individual consultation can issue an independent
 portable credential for an immunization, a prescription copy, an implanted
-device, an allergy or a vital-sign observation. The proposed 2027 print layout
-uses one V33-M QR per portrait face or a pair of numbered adhesive labels.
+device, an allergy or a vital-sign observation. The proposed print layout
+places one numbered Base45 QR per label or portrait face, with additional
+labels when the credential exceeds the selected pair's capacity.
 The current SMART Health Cards compatibility example uses an ES256 front.
 Ed25519 is a size-conscious classical option for a separate transition profile
 with a required ML-DSA proof, subject to verifier acceptance.
