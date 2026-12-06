@@ -1,6 +1,7 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // Association inventory is filtered by provider and species. The configured observation sender is verified separately.
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { VitalSignCode } from 'fhir-data-utils-ts/vital-sign-observations';
 import { configurePatientDeviceAssociationCatalog } from '../../../bootstrap/patient-device-association-catalog';
 
 const reference = `urn:uuid:${example.wearableUuid}`;
@@ -12,7 +13,8 @@ const veterinary = { issuer: otherProvider, target: { kind: 'animal' as const } 
 it('allows only devices configured by the issuing provider for the patient species', async () => {
   const veterinaryDevice = `urn:uuid:${example.resourceUuid}`;
   const catalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([
-    { issuer: example.didWeb, reference, patientKinds: ['person'], name: 'Temperature monitor', observationSenderDid: senderDid },
+    { issuer: example.didWeb, reference, patientKinds: ['person'], name: 'Temperature monitor', observationSenderDid: senderDid,
+      observationCodes: [VitalSignCode.temperature] },
     { issuer: otherProvider, reference: veterinaryDevice, patientKinds: ['animal'] },
   ]));
   if (!catalogue) throw new Error('Expected a configured device catalogue.');
@@ -23,6 +25,8 @@ it('allows only devices configured by the issuing provider for the patient speci
 
   const source = { issuer: example.didWeb, reference, senderDid };
   expect(catalogue.isObservationSender(source)).toBe(true);
+  expect(catalogue.isObservationSender(source, ['temperature'])).toBe(true);
+  expect(catalogue.isObservationSender(source, ['temperature', 'heart-rate'])).toBe(false);
   expect(catalogue.isObservationSender({ ...source, senderDid: example.didWeb })).toBe(false);
   expect(catalogue.isObservationSender({ ...source, issuer: otherProvider })).toBe(false);
   expect(catalogue.isObservationSender({ issuer: otherProvider, reference: veterinaryDevice, senderDid })).toBe(false);
@@ -42,6 +46,10 @@ it('leaves the feature disabled without a catalogue and rejects invalid or dupli
     JSON.stringify([{ ...entry, observationSenderDid: 'invalid' }]),
     JSON.stringify([{ ...entry, ownerOrganizationDid: 'invalid' }]),
     JSON.stringify([{ ...entry, retired: 'true' }]),
+    JSON.stringify([{ ...entry, observationSenderDid: senderDid, observationCodes: [] }]),
+    JSON.stringify([{ ...entry, observationSenderDid: senderDid, observationCodes: [VitalSignCode.systolic] }]),
+    JSON.stringify([{ ...entry, observationSenderDid: senderDid, observationCodes: [VitalSignCode.temperature, VitalSignCode.temperature] }]),
+    JSON.stringify([{ ...entry, observationCodes: [VitalSignCode.temperature] }]),
     JSON.stringify([entry, { ...entry, issuer: otherProvider }]),
   ]) {
     expect(() => configurePatientDeviceAssociationCatalog(input)).toThrow(/PATIENT_DEVICE_CATALOG_JSON/u);
@@ -79,6 +87,7 @@ it('offers one clinic device across explicitly listed indexes with an owner rese
   await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, ownerOrganizationDid, ownerReservationRequired: true }]);
   await expect(catalogue.listDevices(veterinary)).resolves.toEqual([{ reference, ownerOrganizationDid, ownerReservationRequired: true }]);
   expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid })).toBe(true);
+  expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid }, ['temperature', 'heart-rate'])).toBe(true);
   expect(catalogue.isObservationSender({ issuer: ownerOrganizationDid, reference, senderDid })).toBe(false);
   expect(catalogue.isObservationSender({ issuer: veterinary.issuer, reference, senderDid: ownerOrganizationDid })).toBe(false);
   expect(catalogue.allowsEquipmentReservation(ownerOrganizationDid, human.issuer, reference, 'reserve')).toBe(true);

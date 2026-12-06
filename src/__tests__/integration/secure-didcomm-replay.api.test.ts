@@ -5,6 +5,7 @@
 // Retained history: after closure discover the device from signed measurements under current clinic authority or audited patient-specific Break Glass. A different clinic, a revoked presenter and an expired emergency grant cannot discover it. Emergency discovery follows retained observations even after equipment leaves the catalogue.
 // URL delivery: persist a signed manufacturer's collection link as a patient-scoped DocumentReference. Keep it as a locator and require the manufacturer to authorize any later read.
 // Collection conflict: reject a signed batch containing a new reading followed by a conflicting replacement and leave the patient's indexed readings unchanged.
+// Device capability: reject a collection from the registered sender if a measurement is outside the device's declared observation codes.
 // Monitoring notices: the patient controller can read the two clinic monitoring events after assignment and closure. Retries keep one Communication per transition. Routine professionals and other patients cannot read these notices.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
@@ -24,7 +25,7 @@ import {buildIndividualDidWeb,buildSecureIdValueIndividual} from 'sos-data-utils
 import {SecureIdTypesIndividual} from 'sos-data-utils-ts/identity-identifiers';
 import {HealthcareConsentPurposes,ResourceTypesFhirR4} from 'fhir-data-utils-ts';
 import {CommunicationClaim,DeviceClaim,DocumentReferenceClaim} from 'fhir-data-utils-ts/claims';
-import {buildVitalSignObservation,ObservationClaim,projectVitalSignObservationR4} from 'fhir-data-utils-ts/vital-sign-observations';
+import {buildVitalSignObservation,ObservationClaim,projectVitalSignObservationR4,VitalSignCode} from 'fhir-data-utils-ts/vital-sign-observations';
 import {AdapterCryptoSdkNode} from '../../gdc-backend-utils-node/adapters/node/crypto';
 import {KmsService} from '../../services/KmsService';
 import {TenantsCacheManager} from '../../managers/TenantsCacheManager';
@@ -44,6 +45,7 @@ import {createPatientDeviceAssociationSubjectResolver} from '../../bootstrap/pat
 import {createPatientDeviceCommunicationImport} from '../../bootstrap/patient-device-communication-import';
 import {CommunicationManager} from '../../managers/CommunicationManager';
 import {patientDeviceObservationSection,readPatientDeviceObservations} from '../../services/PatientDeviceObservationVault';
+import {configurePatientDeviceAssociationCatalog} from '../../bootstrap/patient-device-association-catalog';
 import {individualMemberAssurance,registeredIndividualControllerMethods} from '../../services/registered-individual-member-authority';
 import {professionalAssurance} from '../../services/LedgerPresentationVerifier';
 import {BreakGlassService,hasCurrentBreakGlassConsent} from '../../security/break-glass';
@@ -146,6 +148,10 @@ it.each([
   const associationGrant = await issueGrant(associationScope);
   const withdrawalGrant = await issueGrant(`${associationScope} ${observationScope.replace('Observation.r?', 'Observation.u?')}`);
 
+  const catalog = configurePatientDeviceAssociationCatalog(JSON.stringify([{
+    issuer: providerDid, reference, patientKinds: [kind], observationSenderDid: e.didWeb,
+    observationCodes: [VitalSignCode.temperature],
+  }]))!;
   const runtime = createPatientDeviceAssociationRuntime({
     recordsIn: (collection, section) => createPatientDeviceAssociationMemoryRecords(vault, collection, section),
     kms, clock: () => clock,
@@ -155,7 +161,7 @@ it.each([
       return patient?.target.kind === input.kind ? patient.patientReference : undefined;
     },
     listDevices: async () => registeredEquipment ? [{ reference, ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }) }] : [],
-    isObservationSender: input => input.issuer === providerDid && input.reference === reference && input.senderDid === e.didWeb,
+    isObservationSender: catalog.isObservationSender,
     authorization: {
       resolveTenant: async input => input.tenantId === e.tenantId && input.sector === sector && input.jurisdiction === jurisdiction
         ? { issuer: providerDid, vaultId } : undefined,
@@ -263,6 +269,14 @@ it.each([
     const linkedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
       .query({ subjectDid, deviceReference: reference }).expect(200);
     expect(linkedHistory.body.entry).toEqual([]);
+    const unsupportedObservation = projectVitalSignObservationR4(buildVitalSignObservation({
+      entryId: e.wearableUuid, kind: 'heart-rate', measuredAt: time.toISOString(), status: 'final',
+      subjectReference: patientReference, deviceReference, value: 82,
+    }));
+    await deliver({ ...collection, entry: [...collection.entry, { resource: unsupportedObservation }] }, '403');
+    const deniedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query({ subjectDid, deviceReference: reference }).expect(200);
+    expect(deniedHistory.body.entry).toEqual([]);
     await deliver(collection, '200');
     await deliver(collection, '200');
     const conflictingObservation = projectVitalSignObservationR4(buildVitalSignObservation({

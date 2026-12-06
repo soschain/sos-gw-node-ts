@@ -28,7 +28,7 @@ type Options = Readonly<{
     isLocalTenant?(tenantDid: string): Promise<boolean>;
   }>;
   remoteEquipmentAssignments?: Parameters<typeof createPatientDeviceAssociationCommands>[0]['resolveEquipmentReservations'];
-  isObservationSender?(source: DeviceObservationSender): boolean;
+  isObservationSender?(source: DeviceObservationSender, kinds: readonly VitalSignKind[]): boolean;
   clock?: () => Date;
 }>;
 type ProviderRoute = Parameters<Options['authorization']['resolveTenant']>[0];
@@ -240,11 +240,11 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
     },
     /** Import one authenticated device's readings for the declared patient. Validate every assignment before any write. */
     async recordDeviceReadingCollection(source: RegisteredReadingSource & Readonly<{ senderDid: string }>, subjectDid: string, readings: readonly ImportedReading[], reportedPatientReference?: string) {
-      if (!isObservationSender?.(source)) {
-        throw new ManagerError('The authenticated sender is not registered for this device.', IssueType.Forbidden);
-      }
       if (!subjectDid || !readings.length || new Set(readings.map(reading => reading.entryId)).size !== readings.length) {
         throw new ManagerError('A device reading collection requires one patient and distinct reading identifiers.', IssueType.Invalid);
+      }
+      if (!isObservationSender?.(source, readings.map(({ kind }) => kind))) {
+        throw new ManagerError('The authenticated sender or observation types are outside the device registration.', IssueType.Forbidden);
       }
       return recordReadings(source, readings, subjectDid, reportedPatientReference);
     },

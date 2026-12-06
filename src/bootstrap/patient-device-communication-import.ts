@@ -1,7 +1,7 @@
 import { IssueType, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { FhirCodeSystem } from 'fhir-data-utils-ts/observation-claims';
 import {
-  VitalSignCode, VitalSignUnit, type VitalSignDeviceReading, type VitalSignKind, type VitalSignObservationStatus,
+  VitalSignCode, VitalSignUnit, type VitalSignDeviceReading, type VitalSignObservationStatus,
 } from 'fhir-data-utils-ts/vital-sign-observations';
 import { isPatientDeviceReference } from 'sos-sdk-core-ts/patient-device-association-directory';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
@@ -9,16 +9,9 @@ import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import type { DeviceCollectionImport } from '../managers/CommunicationManager';
 import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
 import type { createPatientDeviceAssociationRuntime } from './patient-device-association-runtime';
+import { deviceObservationKinds } from './patient-device-observation-codes';
 
 type Runtime = Pick<ReturnType<typeof createPatientDeviceAssociationRuntime>, 'recordDeviceReadingCollection'>;
-const kinds = new Map<string, VitalSignKind>([
-  [VitalSignCode.bloodPressure, 'blood-pressure'],
-  [VitalSignCode.temperature, 'temperature'],
-  [VitalSignCode.heartRate, 'heart-rate'],
-  [VitalSignCode.oxygenSaturation, 'oxygen-saturation'],
-  [VitalSignCode.respiratoryRate, 'respiratory-rate'],
-  [VitalSignCode.bodyWeight, 'body-weight'],
-]);
 const units = Object.values(VitalSignUnit);
 
 function object(input: unknown): Record<string, unknown> {
@@ -55,7 +48,7 @@ function readObservation(input: unknown): {
   const patientReference = object(resource.subject).reference;
   const device = object(resource.device).reference;
   const reference = typeof device === 'string' && device.startsWith('Device/') ? `urn:uuid:${device.slice(7)}` : '';
-  const codes = codingTokens(resource.code).map(token => kinds.get(token)).filter(kind => kind !== undefined);
+  const codes = codingTokens(resource.code).map(token => deviceObservationKinds.get(token)).filter(kind => kind !== undefined);
   if (resource.resourceType !== ResourceTypesFhirR4.Observation || !isPatientDeviceReference(reference)
     || typeof patientReference !== 'string' || !/^Patient\/[A-Za-z0-9.-]{1,64}$/u.test(patientReference)
     || typeof id !== 'string' || !/^[A-Za-z0-9.-]{1,64}$/u.test(id)
@@ -99,7 +92,7 @@ export function createPatientDeviceCommunicationImport(runtime: Runtime): Device
       throw new ManagerError('A device collection must contain readings from one device for one patient.', IssueType.Invalid);
     }
     await runtime.recordDeviceReadingCollection({
-      tenantId, sector, jurisdiction, issuer, senderDid, reference, permittedKinds: [...kinds.values()],
+      tenantId, sector, jurisdiction, issuer, senderDid, reference, permittedKinds: [...deviceObservationKinds.values()],
     }, subjectDid, observations.map(observation => observation.reading), patientReference);
   };
 }

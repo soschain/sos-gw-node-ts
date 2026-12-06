@@ -1,6 +1,8 @@
 import { isPatientDeviceReference, type PatientDeviceAssociation } from 'sos-sdk-core-ts/patient-device-association-directory';
+import type { VitalSignKind } from 'fhir-data-utils-ts/vital-sign-observations';
 import type { PatientDeviceChoice } from '../services/PatientDeviceAssociationCommands';
 import type { EquipmentReservationOperation } from '../managers/EquipmentReservationManager';
+import { deviceObservationKinds } from './patient-device-observation-codes';
 
 type PatientKind = PatientDeviceAssociation['target']['kind'];
 type PatientProvider = Readonly<{ issuer: string; target: { kind: PatientKind }; ownerOrganizationDid?: string }>;
@@ -31,11 +33,11 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   const references = new Set<string>();
   const devicesByProvider = new Map<string, DeviceRegistration[]>();
   const indexesByDevice = new Map<string, readonly string[]>();
-  const observationSenders = new Map<string, string>();
+  const observationSenders = new Map<string, { did: string; kinds?: ReadonlySet<VitalSignKind> }>();
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
     const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid, additionalIndexProviderDids,
-      retired } = item as Record<string, unknown>;
+      retired, observationCodes } = item as Record<string, unknown>;
     if (typeof issuer !== 'string' || !didWeb.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
       || !patientKinds.every(validKind) || references.has(reference)) {
@@ -61,11 +63,22 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       indexDids.push(...additionalIndexProviderDids);
     }
     indexesByDevice.set(reference, indexDids);
+    let admittedKinds: ReadonlySet<VitalSignKind> | undefined;
+    if (observationCodes !== undefined) {
+      if (!observationSenderDid || !Array.isArray(observationCodes) || !observationCodes.length) {
+        throw new Error(`${key} requires observationSenderDid and a nonempty observationCodes list.`);
+      }
+      const kinds = observationCodes.map(code => typeof code === 'string' ? deviceObservationKinds.get(code) : undefined);
+      if (!kinds.every(kind => kind !== undefined) || new Set(kinds).size !== kinds.length) {
+        throw new Error(`${key} requires distinct supported primary vital sign observationCodes in system|code format.`);
+      }
+      admittedKinds = new Set(kinds);
+    }
     if (observationSenderDid !== undefined) {
       if (typeof observationSenderDid !== 'string' || !didWeb.test(observationSenderDid)) {
         throw new Error(`${key} requires observationSenderDid to be a did:web.`);
       }
-      observationSenders.set(reference, observationSenderDid);
+      observationSenders.set(reference, { did: observationSenderDid, kinds: admittedKinds });
     }
     references.add(reference);
     const registration: DeviceRegistration = {
@@ -92,8 +105,11 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
           && (ownerOrganizationDid === undefined || entry.ownerOrganizationDid === ownerOrganizationDid))
         .map(entry => entry.device);
     },
-    isObservationSender({ issuer, reference, senderDid }: DeviceObservationSender) {
-      return indexesByDevice.get(reference)?.includes(issuer) === true && observationSenders.get(reference) === senderDid;
+    isObservationSender({ issuer, reference, senderDid }: DeviceObservationSender, kinds: readonly VitalSignKind[] = []) {
+      const sender = observationSenders.get(reference);
+      const admittedKinds = sender?.kinds;
+      return indexesByDevice.get(reference)?.includes(issuer) === true && sender?.did === senderDid
+        && (!admittedKinds || kinds.every(kind => admittedKinds.has(kind)));
     },
     equipmentIndexes: (reference: string) => indexesByDevice.get(reference),
   };
