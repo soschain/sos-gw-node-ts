@@ -119,11 +119,13 @@ describe('break-glass audit and controller notice', () => {
     ))).toBe(true);
     const firstPayload = registerArtifactBundle.mock.calls[0][0].payload;
     expect(firstPayload).toMatchObject({
-      type: 'BreakGlassEmergencyConsent',
-      consentClaimsHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-      requesterOrganizationDid: input.actorOrganizationDid,
-      jurisdiction: 'CA-BC',
-      controllerNotification: 'pending',
+      artifactType: 'BreakGlassEmergencyConsent',
+      meta: { attributes: {
+        consentClaimsHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        requesterOrganizationDid: input.actorOrganizationDid,
+        jurisdiction: 'CA-BC',
+        controllerNotification: 'pending',
+      } },
     });
     now = new Date('2026-08-26T13:00:00.000Z');
     const renewed = await service.authorize(input);

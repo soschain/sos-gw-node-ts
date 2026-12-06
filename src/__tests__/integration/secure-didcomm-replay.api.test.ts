@@ -74,7 +74,7 @@ beforeEach(async()=>{
 it.each([
   { sector: DataspaceSectors.HealthCare, jurisdiction: 'es', kind: 'person' },
   { sector: DataspaceSectors.AnimalCare, jurisdiction: 'ca-bc', kind: AnimalIndividualRegistration.SubjectKind },
-] as const)('reads back one encrypted observation from a signed $sector device collection', async ({ sector, jurisdiction, kind }) => {
+] as const)('reads signed $sector device measurements through routine and emergency access', async ({ sector, jurisdiction, kind }) => {
   process.env.LEDGER_DATA_CHANNEL_DEFAULT = 'device-emergency-test';
   const format = 'org.hl7.fhir.api';
   const section = 'individual';
@@ -318,6 +318,7 @@ it.each([
       .query(observationQuery).expect(200);
     expect(emergencyRead.body.entry).toMatchObject([{ resource: { meta: { claims: {
       [ObservationClaim.Identifier]: e.organizationScopedResources.scheduleUuid, [ObservationClaim.Device]: deviceReference,
+      [ObservationClaim.Subject]: patientReference, [ObservationClaim.ValueQuantityNumber]: '38',
     } } } }]);
     await request(server).get(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`)
       .query({ ...observationQuery, subjectDid: `${subjectDid}-unrelated` }).expect(403);

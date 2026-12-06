@@ -75,7 +75,11 @@ export class BreakGlassService implements BreakGlassAuthorizer {
             if (!await vaultRepository.put(vaultId, [consent], section)) throw new Error('emergency_consent_write_failed');
           },
           async recordArtifact(assetId, payload) {
-            const { accepted } = await registerArtifactBundle({ assetId, channel, payload });
+            const { artifactId, hash, hashAlg, type, ...attributes } = payload;
+            if (artifactId !== assetId || typeof type !== 'string') throw new Error('emergency_audit_artifact_invalid');
+            const { accepted } = await registerArtifactBundle({ assetId, channel, payload: {
+              artifactId, hash, hashAlg, artifactType: type, meta: { attributes },
+            } });
             if (accepted !== 1) throw new Error('emergency_audit_write_failed');
           },
         };

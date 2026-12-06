@@ -94,6 +94,23 @@ the resources it created through their supported APIs. Keep the test host
 in place for tenant and professional journeys. Test the host's own
 decommissioning separately with an isolated host and its own authorization.
 
+### Break Glass audit readback
+
+Run the [Break Glass audit probe](../scripts/runtime-tests/local-fabric-break-glass-proof.mjs)
+with a compiled Gateway and the enrolled identity for the owned local peer.
+Set `NETWORK_MODE=local-network` and select the same data channel in
+`LEDGER_DATA_CHANNEL_DEFAULT` and `HLF_DATA_CHANNEL_NAME`.
+
+```bash
+node --env-file="$LOCAL_FABRIC_PROFILE" scripts/runtime-tests/local-fabric-break-glass-proof.mjs
+```
+
+The probe issues one synthetic human grant and one synthetic veterinary grant.
+It reads the consent, controller notice and token authorization artifacts from
+Fabric, verifies their hashes and prints the committed transaction IDs. The
+probe exercises the Gateway audit writer with a local controller-notice fixture.
+Portal acceptance additionally exercises the normal authenticated browser flow.
+
 ### PDF fingerprint on local Fabric
 
 Run the [PDF fingerprint probe](../scripts/runtime-tests/local-fabric-policy-cid-proof.mjs)
