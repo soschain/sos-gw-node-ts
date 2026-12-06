@@ -64,6 +64,7 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     }
     indexesByDevice.set(reference, indexDids);
     let admittedKinds: ReadonlySet<VitalSignKind> | undefined;
+    let declaredCodes: readonly string[] | undefined;
     if (observationCodes !== undefined) {
       if (!observationSenderDid || !Array.isArray(observationCodes) || !observationCodes.length) {
         throw new Error(`${key} requires observationSenderDid and a nonempty observationCodes list.`);
@@ -73,6 +74,7 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
         throw new Error(`${key} requires distinct supported primary vital sign observationCodes in system|code format.`);
       }
       admittedKinds = new Set(kinds);
+      declaredCodes = observationCodes;
     }
     if (observationSenderDid !== undefined) {
       if (typeof observationSenderDid !== 'string' || !didWeb.test(observationSenderDid)) {
@@ -83,6 +85,7 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     references.add(reference);
     const registration: DeviceRegistration = {
       device: { reference, ...(typeof name === 'string' && { name: name.trim() }), ...(typeof type === 'string' && { type }),
+        ...(declaredCodes && { observationCodes: declaredCodes }),
         ...(ownerOrganizationDid && { ownerOrganizationDid }), ...(indexDids.length > 1 && { ownerReservationRequired: true }),
         ...(retired === true && { retired: true }) },
       patientKinds: new Set(patientKinds),

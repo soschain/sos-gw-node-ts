@@ -199,7 +199,7 @@ export function createPatientDeviceAssociationRouter(
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device:
    *   get:
-   *     summary: Read stored device observations or discover devices with readings for the authorized patient
+   *     summary: Read stored device observations or discover monitoring sources for the authorized patient
    *     description: Requires current read authority for the requested patient and device. A treatment-scoped clinical DeviceUseStatement read grant returns only the requesting professional organization's readings for that patient and device. An active break-glass grant covering vital signs, medical devices or all clinical sections can also read organization-owned telemetry. Follow the Bundle next link until absent, including when an emergency page has no matching readings. Each Observation exposes its revision in meta.versionId.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
@@ -219,7 +219,7 @@ export function createPatientDeviceAssociationRouter(
    *           device: { $ref: '#/components/examples/PatientDeviceObservationDevice' }
    *       - name: sources
    *         in: query
-   *         description: Return devices with retained readings. Controller and clinical treatment discovery use the catalogue and existing ownership rules. Active patient-wide Break Glass can discover retained monitoring across equipment owners, including devices removed from the catalogue. An emergency grant scoped to specific Observation devices allows only direct reads of those devices.
+   *         description: Return devices with retained readings. Controller and clinical treatment discovery also include active assignments with declared observation codes before the first reading, within their authorized patient and equipment ownership. Active patient-wide Break Glass can discover retained monitoring across equipment owners, including devices removed from the catalogue. An emergency grant scoped to specific Observation devices allows only direct reads of those devices.
    *         schema: { type: string, enum: ['true'] }
    *       - { name: after, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }, description: Cursor from the previous response }
    *     responses:

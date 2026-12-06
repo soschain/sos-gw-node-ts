@@ -6,6 +6,7 @@
 // URL delivery: persist a signed manufacturer's collection link as a patient-scoped DocumentReference. Keep it as a locator and require the manufacturer to authorize any later read.
 // Collection conflict: reject a signed batch containing a new reading followed by a conflicting replacement and leave the patient's indexed readings unchanged.
 // Device capability: reject a collection from the registered sender if a measurement is outside the device's declared observation codes.
+// Active source discovery: discover an assigned device with declared observation codes before capture, under the patient and equipment owner's routine reading scope.
 // Monitoring notices: the patient controller can read the two clinic monitoring events after assignment and closure. Retries keep one Communication per transition. Routine professionals and other patients cannot read these notices.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
@@ -160,7 +161,9 @@ it.each([
       const patient = await resolvePatient(input);
       return patient?.target.kind === input.kind ? patient.patientReference : undefined;
     },
-    listDevices: async () => registeredEquipment ? [{ reference, ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }) }] : [],
+    listDevices: async () => registeredEquipment ? [{
+      reference, observationCodes: [VitalSignCode.temperature], ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }),
+    }] : [],
     isObservationSender: catalog.isObservationSender,
     authorization: {
       resolveTenant: async input => input.tenantId === e.tenantId && input.sector === sector && input.jurisdiction === jurisdiction
@@ -212,6 +215,8 @@ it.each([
   const associationEndpoint = `${base}/DeviceUseStatement/_association`;
   const observationEndpoint = `${base}/Observation/_patient-device`;
   const monitoringEndpoint = `${base}/Communication/_patient-device-monitoring`;
+  const listSources = (grant: string, patient = subjectDid) =>
+    request(server).get(observationEndpoint).set('Authorization', `Bearer ${grant}`).query({ subjectDid: patient, sources: 'true' });
   const observation = projectVitalSignObservationR4(buildVitalSignObservation({
     entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
     subjectReference: patientReference, deviceReference, value: 38,
@@ -231,7 +236,9 @@ it.each([
 
   try {
     const association = { subjectDid, associationId: e.resourceUuid, deviceReference: reference };
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toEqual([]);
     await request(server).put(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toMatchObject([{ resource: { id: e.wearableUuid } }]);
     const deliver = async (attachment: typeof collection | URL, status: string) => {
       const thid = randomUUID();
       const signed = await kms.createCompactJws({
@@ -342,6 +349,9 @@ it.each([
     const clinicalAssignment = { ...association, associationId: e.organizationScopedResources.serviceUuid };
     await request(server).put(associationEndpoint).set('Authorization', `Bearer ${professionalGrant}`)
       .send(clinicalAssignment).expect(200);
+    expect((await listSources(clinicalReadGrant).expect(200)).body.entry).toMatchObject([{ resource: { id: e.wearableUuid } }]);
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toEqual([]);
+    expect((await listSources(foreignClinicGrant).expect(200)).body.entry).toEqual([]);
     await request(server).put(associationEndpoint).set('Authorization', `Bearer ${professionalGrant}`)
       .send(clinicalAssignment).expect(200);
     const started = (await monitoring(controllerGrant).expect(200)).body.entry;
@@ -396,8 +406,6 @@ it.each([
     } });
     expect((await clinicHistory().expect(200)).body.entry).toEqual(clinicReading);
     equipmentOwner = emergencyOrganization;
-    const listSources = (grant: string, patient = subjectDid) =>
-      request(server).get(observationEndpoint).set('Authorization', `Bearer ${grant}`).query({ subjectDid: patient, sources: 'true' });
     const sources = await listSources(clinicalReadGrant).expect(200);
     expect(sources.body.entry).toEqual([{ resource: { resourceType: ResourceTypesFhirR4.Device, id: e.wearableUuid,
       meta: { claims: { [DeviceClaim.Identifier]: reference } } } }]);

@@ -157,11 +157,11 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
 
   const authorize = createPatientDeviceAssociationAuthorization(authorization);
   async function observationIndex({ vaultId, target }: { vaultId: string; target: PatientDeviceAssociationTarget }) {
-    const { collection } = await selectVault(vaultId);
+    const { collection, directory } = await selectVault(vaultId);
     const subject = await resolvePatientReference({ vaultId, subjectDid: target.reference, kind: target.kind });
     if (!subject) throw new ManagerError('The patient is unavailable.', IssueType.Forbidden);
     const section = getIndividualSectionId(target.reference, patientDeviceObservationSection);
-    return { vaultId, subject, records: recordsIn(collection, section) };
+    return { vaultId, subject, directory, records: recordsIn(collection, section) };
   }
   async function requireObservationAuthority(request: ReadingRequest, operation: 'read-observations' | 'withdraw-observations') {
     const presenter = await authorize({ ...request, operation });
@@ -210,9 +210,14 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
         throw new ManagerError('The device observation source request is not authorized.', IssueType.Forbidden);
       }
       const owner = presenter.organizationEquipmentOnly ? presenter.professionalOrganizationDid ?? undefined : undefined;
-      const { vaultId, subject, records } = await observationIndex(presenter);
+      const { vaultId, subject, directory, records } = await observationIndex(presenter);
       if (presenter.emergencyRead) return listEmergencyDeviceObservationSources(records, { vaultId, kms }, subject, after);
       const catalogue = await listDevices(presenter);
+      const declared = new Set(catalogue.filter(device => device.observationCodes?.length && device.ownerOrganizationDid === owner)
+        .map(device => device.reference));
+      const activeSources = new Set(declared.size ? (await directory.listActive(presenter.target))
+        .filter(link => declared.has(link.deviceReference) && (link.ownerOrganizationDid ?? undefined) === owner)
+        .map(link => link.deviceReference) : []);
       // Query existing owner-specific indexes. An organization's page and cursor must never reveal other owners' observations.
       const references = catalogue.filter(device => owner || !device.ownerOrganizationDid)
         .map(device => device.reference.slice('urn:uuid:'.length)).filter(id => !after || id > after).sort();
@@ -220,8 +225,11 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       const concurrency = 16;
       const devices: { reference: string }[] = [];
       for (let start = 0; start < references.length && devices.length <= pageSize; start += concurrency) {
-        const matches = await Promise.all(references.slice(start, start + concurrency).map(async id =>
-          await hasPatientDeviceObservations(records, { vaultId, kms }, subject, `Device/${id}`, owner) ? { reference: `urn:uuid:${id}` } : undefined));
+        const matches = await Promise.all(references.slice(start, start + concurrency).map(async id => {
+          const reference = `urn:uuid:${id}`;
+          return activeSources.has(reference) || await hasPatientDeviceObservations(records, { vaultId, kms }, subject, `Device/${id}`, owner)
+            ? { reference } : undefined;
+        }));
         devices.push(...matches.filter(device => device !== undefined));
       }
       const page = devices.slice(0, pageSize);

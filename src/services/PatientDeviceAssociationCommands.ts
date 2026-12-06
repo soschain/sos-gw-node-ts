@@ -13,6 +13,7 @@ export type PatientDeviceChoice = Readonly<{
   reference: string;
   name?: string;
   type?: string;
+  observationCodes?: readonly string[];
   ownerOrganizationDid?: string;
   ownerReservationRequired?: true;
   retired?: true;

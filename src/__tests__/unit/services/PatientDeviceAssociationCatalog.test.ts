@@ -18,7 +18,7 @@ it('allows only devices configured by the issuing provider for the patient speci
     { issuer: otherProvider, reference: veterinaryDevice, patientKinds: ['animal'] },
   ]));
   if (!catalogue) throw new Error('Expected a configured device catalogue.');
-  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, name: 'Temperature monitor' }]);
+  await expect(catalogue.listDevices(human)).resolves.toEqual([{ reference, name: 'Temperature monitor', observationCodes: [VitalSignCode.temperature] }]);
   await expect(catalogue.listDevices(veterinary)).resolves.toEqual([{ reference: veterinaryDevice }]);
   await expect(catalogue.listDevices({ ...human, target: veterinary.target })).resolves.toEqual([]);
   await expect(catalogue.listDevices({ ...veterinary, target: human.target })).resolves.toEqual([]);
