@@ -4,6 +4,7 @@
 // A real owner HTTP connection can close after a signed mutation commits. The patient index recovers with the same assignment ID and preserves ownership on retry.
 // Human and veterinary patient routes run on separate origins. Each verifies its own signed grant and persists only its own assignment.
 // The manufacturer accepts a routine remote professional read only while the exact device consent and clinic registration are current.
+// The manufacturer fixture returns only captures in the exact authorized patient, device and assignment window after verifying the signed receipt.
 
 import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';
@@ -30,7 +31,8 @@ import { buildOrganizationEmployeeDidWeb, buildStableActorIdentifier } from 'ant
 import { ReplayProtectionStoreMem } from '../../../adapters/replay-protection-store';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { EQUIPMENT_RESERVATION_REQUEST_EXAMPLE as reservation } from '../../../api-examples/patient-device-association.examples';
-import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { buildVitalSignObservation, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { LedgerPresentationVerifier, professionalAssurance } from '../../../services/LedgerPresentationVerifier';
@@ -41,6 +43,8 @@ import { getTenantVaultId } from '../../../utils/tenant';
 import { getIndividualSectionId } from '../../../utils/individual-sections';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { SOSCHAIN_PERSONAL_DEMO_HOUSEHOLD } from 'sos-data-utils-ts/portal-demo-fixtures';
+import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
+import { parseDelegatedDeviceReadScope } from '../../../services/clinical-device-assignment-scope';
 
 async function listenLoopback(app: ReturnType<typeof express>) {
   const server = createServer(app);
@@ -244,34 +248,44 @@ describe('federated SMART token verification API', () => {
       app.use(express.urlencoded({ extended: false }));
       app.use(createApiRouter(queue, {} as any, {} as any, {} as any, {} as any, {} as any, example.httpsBaseUrl,
         undefined, undefined, undefined, manager));
-      const endpoint = `${await start(app)}/manufacturer/cds-ES/v1/health-care/identity/openid/smart/token/_verify`;
+      const manufacturerOrigin = await start(app);
+      const endpoint = `${manufacturerOrigin}/manufacturer/cds-ES/v1/health-care/identity/openid/smart/token/_verify`;
       const verificationKey = await importJWK(custodianKeys.keys[0], 'ES384');
-      async function introspect(issuer: string, acr: string, emergency = false, workforceClinic?: string, device?: string, issuedToken?: string) {
+      async function grant(issuer: string, acr: string, emergency = false, workforceClinic?: string, device?: string, expiresAt = now + 60) {
         const subject = indexedPatient(issuer);
         const scope = buildScopeSmartCompositionAccess({ subjectDid: subject,
           sections: emergency ? ['*'] : [device ? HealthcareCoreSections.MedicalDevices.attributeValue : HealthcareCoreSections.VitalSigns.attributeValue] })
           + (device ? ` organization/Observation.r?${new URLSearchParams({ subject, device: `Device/${device}` })}` : '');
         const present = example.resourceUuid;
-        const token = issuedToken ?? (await sign(issuer, { iss: issuer, aud: issuer, sub: workforceClinic ? remoteActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
+        const { compactToken: token } = await sign(issuer, { iss: issuer, aud: issuer, sub: workforceClinic ? remoteActor : `${issuer}:actor:${example.wearableUuid}`, acr, scope,
           client_id: example.organizationScopedResources.scheduleUuid, vp_token: present, vp_hash: digest(present),
-          ledger_verified: true, iat: now, exp: now + 60, jti: randomUUID(),
+          ledger_verified: true, iat: now, exp: expiresAt, jti: randomUUID(),
           purpose: emergency ? HealthcareConsentPurposes.EmergencyTreatment : HealthcareConsentPurposes.Treatment,
           ...(emergency ? { emergency: true, emergency_consent_id: example.wearableUuid,
             break_glass_incident_id: example.resourceUuid, break_glass_authorization_id: example.organizationScopedResources.serviceUuid }
             : { consent_ids: [`urn:uuid:${example.organizationScopedResources.serviceUuid}`] }),
           ...(workforceClinic && { workforce_clinic: workforceClinic }),
-        })).compactToken;
+        });
+        return { token, scope };
+      }
+      async function verifyAtCustodian(token: string) {
         const clientAssertion = (await sign(ehr, { iss: ehr, sub: ehr, aud: endpoint, iat: now, exp: now + 60,
           jti: randomUUID() })).compactToken;
         const response = await fetch(endpoint, { method: 'POST', body: new URLSearchParams({
           token, token_type_hint: 'access_token', client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
           client_assertion: clientAssertion,
         }) });
-        expect(response.status).toBe(200);
+        if (!response.ok) throw new Error(`Custodian verification returned HTTP ${response.status}.`);
         const { payload } = await jwtVerify(await response.text(), verificationKey, {
-          issuer: custodian, audience: ehr, typ: 'token-introspection+jwt', currentDate: new Date(now * 1000),
+          issuer: custodian, audience: ehr, typ: 'token-introspection+jwt', algorithms: ['ES384'],
+          requiredClaims: ['iat', 'exp'], currentDate: new Date(now * 1000),
         });
-        const result = payload.token_introspection as Record<string, unknown>;
+        return payload.token_introspection as Record<string, unknown>;
+      }
+      async function introspect(issuer: string, acr: string, emergency = false, workforceClinic?: string, device?: string, issuedToken?: string) {
+        const { token: fixture, scope } = await grant(issuer, acr, emergency, workforceClinic, device);
+        const token = issuedToken ?? fixture;
+        const result = await verifyAtCustodian(token);
         if (result.active) expect(result).toMatchObject({ iss: issuer, scope, token_hash: digest(token), exp: now + (issuedToken ? 30 : 60) });
         return result;
       }
@@ -307,6 +321,79 @@ describe('federated SMART token verification API', () => {
       expect(await readRoutineGrant()).toEqual({ active: false });
       expect(checkWorkforce).toHaveBeenCalledTimes(rechecks + 2);
       expect((await introspect(human, professionalAssurance)).active).toBe(true);
+
+      animalConsentActive = true;
+      const collectionPath = '/fixture/monitoring/collections';
+      const ownerRecord = { issuer: animal, subjectDid: indexedPatient(animal), deviceId: example.wearableUuid };
+      const collections = new Map<string, { issuer: string; subjectDid: string; deviceId: string }>([
+        [example.resourceUuid, ownerRecord],
+        [example.organizationScopedResources.scheduleUuid, { ...ownerRecord, subjectDid: `${ownerRecord.subjectDid}-other` }],
+        [example.organizationScopedResources.serviceUuid, { ...ownerRecord, deviceId: example.organizationScopedResources.placeUuid }],
+      ]);
+      const assignedAt = now - 20;
+      const closedAt = now;
+      const captures = [
+        { id: example.organizationScopedResources.scheduleUuid, measuredAt: assignedAt - 1 },
+        { id: example.resourceUuid, measuredAt: now - 5 },
+        { id: example.organizationScopedResources.serviceUuid, measuredAt: closedAt },
+      ];
+      app.get(`${collectionPath}/:id`, async (request, response) => {
+        const token = /^Bearer (\S+)$/iu.exec(request.get('authorization') ?? '')?.[1];
+        if (!token) return response.sendStatus(401);
+        const collection = collections.get(request.params.id);
+        if (!collection) return response.sendStatus(403);
+        try {
+          // This example consumes the existing manufacturer's data source. It has no write or storage API.
+          const receipt = await verifyAtCustodian(token);
+          if (receipt.active !== true || receipt.iss !== collection.issuer || receipt.aud !== collection.issuer
+            || receipt.token_hash !== digest(token) || typeof receipt.exp !== 'number' || receipt.exp <= now) {
+            return response.sendStatus(403);
+          }
+          const routine = parseDelegatedDeviceReadScope(receipt.scope);
+          const deviceReference = `urn:uuid:${collection.deviceId}`;
+          const allowed = receipt.emergency === true
+            ? receipt.purpose === HealthcareConsentPurposes.EmergencyTreatment
+              && typeof receipt.break_glass_incident_id === 'string'
+              && receipt.scope === buildScopeSmartCompositionAccess({ subjectDid: collection.subjectDid, sections: ['*'] })
+            : receipt.purpose === HealthcareConsentPurposes.Treatment
+              && routine?.subject === collection.subjectDid && routine.deviceReference === deviceReference;
+          if (!allowed) return response.sendStatus(403);
+          const entry = captures.filter(({ measuredAt }) => measuredAt >= assignedAt && measuredAt < closedAt)
+            .map(({ id, measuredAt }) => ({ resource: projectVitalSignObservationR4(buildVitalSignObservation({
+              entryId: id, kind: 'temperature', value: 38, status: 'final', measuredAt: new Date(measuredAt * 1000).toISOString(),
+              subjectReference: `Patient/${request.params.id}`, deviceReference: `Device/${collection.deviceId}`,
+            })) }));
+          return response.set('Cache-Control', 'no-store').type('application/fhir+json')
+            .json({ resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.collection, entry });
+        } catch {
+          return response.sendStatus(503);
+        }
+      });
+      const doctor = await issueRoutineRead();
+      const caregiver = (await grant(animal, individualMemberAssurance, false, undefined, example.wearableUuid)).token;
+      const responder = (await grant(animal, professionalAssurance, true, clinic)).token;
+      const expired = (await grant(animal, professionalAssurance, true, clinic, undefined, now - 1)).token;
+      const readMeasurements = (token: string, id: string = example.resourceUuid) => fetch(`${manufacturerOrigin}${collectionPath}/${id}`, {
+        headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      for (const token of [doctor, caregiver, responder]) {
+        const delivered = await readMeasurements(token);
+        expect(delivered.status).toBe(200);
+        const body = await delivered.json();
+        expect(body).toMatchObject({ resourceType: 'Bundle', type: 'collection',
+          entry: [{ resource: { resourceType: 'Observation', id: example.resourceUuid } }] });
+        expect(body.entry).toHaveLength(1);
+      }
+      expect((await readMeasurements(doctor, example.organizationScopedResources.scheduleUuid)).status).toBe(403);
+      expect((await readMeasurements(doctor, example.organizationScopedResources.serviceUuid)).status).toBe(403);
+      expect((await readMeasurements(expired)).status).toBe(403);
+      expect((await readMeasurements('')).status).toBe(401);
+      clinicWorkforceActive = false;
+      expect((await readMeasurements(doctor)).status).toBe(403);
+      expect((await readMeasurements(responder)).status).toBe(403);
+      clinicWorkforceActive = true;
+      animalConsentActive = false;
+      for (const token of [doctor, caregiver, responder]) expect((await readMeasurements(token)).status).toBe(403);
       expect(queue.addJob).not.toHaveBeenCalled();
     } finally {
       clock.mockRestore();
