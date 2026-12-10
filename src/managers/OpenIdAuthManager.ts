@@ -536,6 +536,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     const consentIdentifiers = evaluation.applicableRules
       .map((rule) => String(getClaimValue(rule, ClaimConsent.identifier) || '').trim())
       .filter((identifier, index, identifiers) => Boolean(identifier) && identifiers.indexOf(identifier) === index);
+    // The tenant issues the access token. The subject is the actor granted access.
     const jwtPayload = {
       iss: issuerDid,
       sub,
