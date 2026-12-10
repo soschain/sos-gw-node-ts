@@ -104,7 +104,7 @@ names the peer using Docker DNS, run the probe inside that Docker network.
 
 ```bash
 docker run --rm --pull=never --network "$LOCAL_FABRIC_DOCKER_NETWORK" \
-  --volume "$PWD:/workspace:ro" --workdir /workspace node:26.14.0-alpine \
+  --volume "$PWD:/workspace:ro" --workdir /workspace node:26.15.0-alpine \
   node --env-file="$LOCAL_FABRIC_PROFILE" --import ./scripts/register-tsnode.mjs \
   scripts/runtime-tests/local-fabric-policy-cid-proof.mjs
 ```

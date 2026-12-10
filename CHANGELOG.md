@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Update the gateway build and runtime images to Node.js 26.15.0 LTS for the December 2026 security fixes.
+
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 
 - Encrypt queued jobs and polling responses in memory, and encrypt new polling

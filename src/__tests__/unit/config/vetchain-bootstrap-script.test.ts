@@ -98,15 +98,15 @@ describe('VetChain local tenant bootstrap', () => {
 });
 
 describe('VetChain immutable local image prerequisites', () => {
-  it('accepts Node 26.x while pinning both container stages to approved Node 26.14.0', () => {
+  it('accepts Node 26.x while pinning both container stages to approved Node 26.15.0', () => {
     const dockerfile = readFileSync(resolve(process.cwd(), 'Dockerfile'), 'utf8');
     const manifest = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as {
       engines?: { node?: string };
     };
     const baseImages = dockerfile.match(/^FROM .+$/gm) ?? [];
     expect(baseImages).toEqual([
-      'FROM node:26.14.0-alpine AS builder',
-      'FROM node:26.14.0-alpine',
+      'FROM node:26.15.0-alpine AS builder',
+      'FROM node:26.15.0-alpine',
     ]);
     expect(manifest.engines?.node).toBe('26.x');
   });
