@@ -90,6 +90,12 @@ for `Dataset` and `DataService`. The current commercial batch accepts
 HealthDCAT lifecycle and check the tenant DCAT catalogue after publishing and
 archiving the record.
 
+A published research dataset includes a linked Distribution when its
+`accessURL` matches the endpoint of a published DataService serving that
+dataset. The Distribution links to that service, which applies its own access
+rules when somebody uses the URL. The catalogue omits Distribution links
+without a matching service.
+
 ## Read the host's signed offer
 
 With the host's legal participant credential available, configure the public
