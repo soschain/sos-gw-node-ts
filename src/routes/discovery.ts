@@ -341,7 +341,7 @@ export function createDiscoveryRouter(
     additionalServices: readonly ReturnType<typeof toServiceOfferingNode>[] = [],
     research?: Awaited<ReturnType<typeof readPublishedHealthDcat>>) => ({
     '@context': {
-      dcat: 'https://www.w3.org/ns/dcat#',
+      dcat: 'http://www.w3.org/ns/dcat#',
       dcterms: 'http://purl.org/dc/terms/',
       odrl: 'http://www.w3.org/ns/odrl/2/',
       'dcat:endpointURL': { '@type': '@id' },

@@ -1048,6 +1048,8 @@ describe('DSP Discovery API', () => {
 
     expect(response.status).toBe(200);
     expect(parsed['@type']).toBe('dcat:Catalog');
+    // This exact IRI controls expansion into the W3C DCAT vocabulary.
+    expect(parsed['@context'].dcat).toBe('http://www.w3.org/ns/dcat#');
     expect(parsed['dcat:catalog']).toEqual([{
       '@id': `http://${EXAMPLE_HOST_PUBLIC_HOSTNAME}${buildGatewayDataspaceCatalogArtifactPath({
         tenantId: testTenant1AlternateName, jurisdiction: 'es-md', version: 'v1', sector: DataspaceSectors.HealthResearch,
