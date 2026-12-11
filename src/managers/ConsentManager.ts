@@ -30,7 +30,9 @@ import {
   persistConsentRuleAndAttachment,
   requiredConsentClaimsFor,
   restoreConsentForDeactivation,
+  resolveConsentRuleStorageIdentity,
 } from '../utils/consent-storage';
+import { getIndividualSectionId } from '../utils/individual-sections';
 import {
   buildConsentRulePrimaryDocument,
   deriveConsentRuleBlockchainStatus as deriveConsentAccessBlockchainStatus,
@@ -162,12 +164,17 @@ export class ConsentManager implements IJobProcessor {
               researchTags,
               blockchainAdapter: this.blockchainAdapter,
             };
+            const blockchainEntry = buildConsentBlockchainEntry(entry, claims);
+            const superseded = requestMethod === 'DELETE'
+              ? []
+              : await this.revokeRemovedConsentRules(persistenceInput, blockchainEntry, jurisdiction);
             if (requestMethod === 'DELETE') await deleteConsentRule(persistenceInput);
             const persistedConsent = requestMethod === 'DELETE'
               ? undefined
               : await persistConsentRuleAndAttachment(persistenceInput);
+            for (const previous of superseded) await deleteConsentRule(previous);
             if (versioning?.mapping) cidMappings.push(versioning.mapping);
-            blockchainEligibleEntries.push(buildConsentBlockchainEntry(entry, claims));
+            blockchainEligibleEntries.push(blockchainEntry);
 
             const responseAction = `${normalizedAction}-response`;
             responseEntries.push({
@@ -228,6 +235,41 @@ export class ConsentManager implements IJobProcessor {
     };
     return result;
   }
+
+  private async revokeRemovedConsentRules(
+    current: Parameters<typeof persistConsentRuleAndAttachment>[0],
+    entry: BundleEntryRequest,
+    jurisdiction: string,
+  ): Promise<Parameters<typeof deleteConsentRule>[0][]> {
+    const identifier = getClaimValue<string>(current.claims, ClaimConsent.identifier);
+    if (!identifier) return [];
+    const { subjectId, ruleId } = resolveConsentRuleStorageIdentity(current);
+    const stored = await this.vaultRepository.listContainersInSection<ConsentRule & RecordBase>(
+      current.tenantVaultId, getIndividualSectionId(subjectId, 'rules'),
+    );
+    const previous = stored.filter(rule =>
+      getClaimValue(rule, ClaimConsent.identifier) === identifier &&
+      getClaimValue(rule, ClaimConsent.subject) === subjectId,
+    );
+    if (!previous.length) return [];
+
+    const retainedIds = new Set(buildConsentRulePrimaryDocument([entry]).data.map(rule => rule.id));
+    const removed = previous.map(rule => {
+      const claims = { ...rule };
+      setConsentStatus(claims, ConsentStatuses.Inactive);
+      return buildConsentBlockchainEntry(entry, claims);
+    });
+    // Keep the old vault projection available for retry until removed ledger rules are revoked.
+    await registerConsentAccessRules({
+      blockchainAdapter: this.blockchainAdapter,
+      entries: removed,
+      sector: current.sector,
+      jurisdiction,
+      excludeIds: retainedIds,
+    });
+
+    return previous.filter(rule => rule.id !== ruleId).map(claims => ({ ...current, claims }));
+  }
 }
 
 /**
@@ -281,8 +323,9 @@ async function registerConsentAccessRules(params: {
   entries: BundleEntryRequest[];
   sector: string;
   jurisdiction: string;
+  excludeIds?: ReadonlySet<string>;
 }): Promise<void> {
-  const { blockchainAdapter, entries, sector, jurisdiction } = params;
+  const { blockchainAdapter, entries, sector, jurisdiction, excludeIds } = params;
   if (!blockchainAdapter?.registerConsentAccessBundle) return;
   if (entries.length === 0) return;
 
@@ -299,6 +342,7 @@ async function registerConsentAccessRules(params: {
       if (!assetId) {
         throw new Error('Cannot register consent access rule without ruleId');
       }
+      if (excludeIds?.has(assetId)) continue;
 
       await blockchainAdapter.registerConsentAccessBundle({
         assetId,

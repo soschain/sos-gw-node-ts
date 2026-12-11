@@ -1,3 +1,5 @@
+import { verifyIcaIssuedCredential } from '../services/IcaActivationVerifier';
+import { verifyHostOrganizationCredential } from '../services/verify-host-organization-credential';
 import { scopePhysicalCollectionName } from '../config/storage-layout';
 import { parseStatisticsCountryZones, PublicHealthStatisticsCollection } from '../services/PublicHealthStatisticsCollection';
 import type { IServerConfig } from '../config';
@@ -206,12 +208,24 @@ export function buildManagers(options: {
     resolveEndpoint: issuer => { const trust = activationIssuerTrust(issuer); return trust.statusEndpointTemplates ?? trust.statusEndpointTemplate; },
     resolveRequestType: issuer => activationIssuerTrust(issuer).statusRequestType,
   });
+  const icaCredentialTrust = {
+    cryptography: cryptographyService,
+    resolveIssuer: async (issuer: string) => activationIssuerTrust(issuer),
+    checkCredentialStatus: (credential: Record<string, any>) => icaStatusClient.check(credential),
+  };
   const activationClearingHouseService = buildActivationClearingHouse({
-    hostDid: hostRuntime.hostDid, cryptography: cryptographyService,
+    hostDid: hostRuntime.hostDid,
     allowLegacyRepresentativeBootstrap: process.env.HOST_LEGACY_REPRESENTATIVE_CONTROLLER === 'true',
-    resolveIssuer: async issuer => activationIssuerTrust(issuer),
-    checkCredentialStatus: credential => icaStatusClient.check(credential),
+    ...icaCredentialTrust,
   });
+  const verifyRecipientCredential = async (credential: { issuer: string }) => {
+    if (credential.issuer !== hostRuntime.hostDid) {
+      await verifyIcaIssuedCredential(credential, icaCredentialTrust);
+      return true;
+    }
+    return verifyHostOrganizationCredential(credential, hostRuntime.hostDid,
+      await kmsService.getPublicJwks('host'), cryptographyService);
+  };
 
   const hostingManager = new HostingManager(
     vaultRepository,
@@ -414,6 +428,7 @@ export function buildManagers(options: {
     taskService,
     taskManager,
     discoveryService,
+    verifyRecipientCredential,
     clearingHouseService,
     localClearingHouseVerifier,
     activationClearingHouseService,

@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: authorize a controller, read three grouped Consent grants, narrow and restore the jurisdictions through the Consent route, then withdraw each grant from both persisted views.
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 import { createHash } from 'node:crypto';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
@@ -543,6 +543,61 @@ describe('Consent via Communication API (integration)', () => {
       expect(getClaimValue(statisticalRule!, ClaimConsent.subject)).toBe(subjectDid);
       expect(getClaimValue(statisticalRule!, ClaimConsent.actorIdentifier)).toBe(tenantConfig.didDocument.id);
       expect(savedRules).toHaveLength(4);
+
+      const writeConsent = async (resource: typeof consent3, method: 'POST' | 'DELETE', sequence: number) => {
+        const thid = `direct-consent-lifecycle-${sequence}`;
+        const headers = { 'content-type': 'application/json', authorization: authenticatedActor.authorizationHeader };
+        const submitted = await invokeExpress(app, {
+          method: 'POST', url: `${consentPath}/_batch`, headers,
+          body: { thid, body: {
+            resourceType: ResourceTypesFhirR4.Bundle, type: 'batch',
+            entry: [{ request: { method, url: `individual/${communicationFormat}/Consent` }, resource }],
+          } },
+        });
+        expect(submitted.status).toBe(202);
+        for (let i = 0; i < 50; i++) {
+          const response = await invokeExpress(app, {
+            method: 'POST', url: `${consentPath}/_batch-response`, headers, body: { thid },
+          });
+          if (response.status === 200) return JSON.parse(response.text).data[0].response;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        throw new Error('Consent lifecycle response timed out');
+      };
+      const grantedJurisdictions = async (section: string) => {
+        const rows = await vaultRepository.getContainersInSection(tenantVaultId, section);
+        return rows.filter(rule => getClaimValue(rule, ClaimConsent.identifier) === consent3.meta.claims[ClaimConsent.identifier])
+          .map(rule => getClaimValue(rule, ClaimConsent.actorIdentifier));
+      };
+      const originalJurisdictions = consent3.meta.claims[ClaimConsent.actorIdentifier];
+      const narrowed = {
+        ...consent3,
+        meta: { claims: {
+          ...consent3.meta.claims,
+          [ClaimConsent.status]: ConsentStatuses.Active,
+          [ClaimConsent.actorIdentifier]: EXAMPLE_HEALTHCARE_JURISDICTION,
+          [ClaimConsent.grantee]: EXAMPLE_HEALTHCARE_JURISDICTION,
+          [ClaimConsent.attachmentData]: makeAttachment('one jurisdiction emergency treatment access'),
+        } },
+      };
+      const ruleSections = [
+        getIndividualSectionId(subjectDid, 'rules'),
+        getSubjectScopedSectionId(subjectDid, 'individual', 'consents'),
+      ];
+      expect(await writeConsent(narrowed, 'POST', 1)).toMatchObject({ status: '201' });
+      for (const section of ruleSections) expect(await grantedJurisdictions(section)).toEqual([EXAMPLE_HEALTHCARE_JURISDICTION]);
+      const restored = { ...consent3, meta: { claims: { ...consent3.meta.claims, [ClaimConsent.status]: ConsentStatuses.Active } } };
+      expect(await writeConsent(restored, 'POST', 2)).toMatchObject({ status: '201' });
+      for (const section of ruleSections) expect(await grantedJurisdictions(section)).toEqual([originalJurisdictions]);
+      for (const [sequence, resource] of [restored, consent2, consent1].entries()) {
+        expect(await writeConsent(resource, 'DELETE', sequence + 3)).toMatchObject({ status: '204' });
+      }
+      for (const section of ruleSections) {
+        const remaining = await vaultRepository.getContainersInSection(tenantVaultId, section);
+        expect(remaining.map(rule => getClaimValue(rule, ClaimConsent.identifier))).toEqual([
+          oppositionClaims[ClaimConsent.identifier],
+        ]);
+      }
     } finally {
       queueAdapter.stop();
     }

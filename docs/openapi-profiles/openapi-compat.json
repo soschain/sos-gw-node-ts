@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-06T13:14:07.819Z",
+    "x-profile-generated-at": "2026-12-11T10:15:00.802Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2280,6 +2280,9 @@
       "PatientDeviceObservationSubject": {
         "value": "did:web:example.invalid:example-tenant:human-index"
       },
+      "PatientDeviceMonitoringSubject": {
+        "value": "did:web:example.invalid:example-tenant:human-index"
+      },
       "PatientDeviceObservationDevice": {
         "value": "urn:uuid:00000000-0000-4000-8000-000000000014"
       },
@@ -4413,7 +4416,19 @@
         ],
         "responses": {
           "200": {
-            "description": "DCAT catalog artifact"
+            "description": "DCAT catalog artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/ld+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "503": {
             "description": "Host not available"
@@ -4513,7 +4528,19 @@
         ],
         "responses": {
           "200": {
-            "description": "DCAT catalog artifact"
+            "description": "DCAT catalog artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/ld+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "404": {
             "description": "Tenant not found"
@@ -4557,6 +4584,44 @@
           },
           "404": {
             "description": "Not found"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/api/dataspace-discovery/organization": {
+      "get": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Find one registered organization by exact domain and sector",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified public identity or a null match"
+          },
+          "400": {
+            "description": "Invalid domain or unsupported sector"
+          },
+          "503": {
+            "description": "Organization verification unavailable"
           }
         },
         "x-profile": "core"

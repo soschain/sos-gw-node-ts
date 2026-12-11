@@ -423,6 +423,44 @@ describe('ConsentManager', () => {
     );
   });
 
+  it.each([
+    ['ES,CA', 'ES', 'CA'],
+    ['did:web:clinic-a.example.invalid,did:web:clinic-b.example.invalid', 'did:web:clinic-a.example.invalid', 'did:web:clinic-b.example.invalid'],
+    ['doctor-a@example.invalid,doctor-b@example.invalid', 'doctor-a@example.invalid', 'doctor-b@example.invalid'],
+  ])('revokes only the removed recipient when replacing %s with %s', async (oldTargets, retained, removed) => {
+    mockVaultRepository.vaultExists.mockResolvedValue(true);
+    mockVaultRepository.put.mockResolvedValue(true);
+    mockBlockchainAdapter.registerConsentAccessBundle = jest.fn().mockResolvedValue({ accepted: 1 });
+    const original = { ...mockClaims, [ClaimConsent.actorIdentifier]: oldTargets };
+    const request = structuredClone(mockJobRequest);
+    const entry = (request.content!.body as BundleJsonApi<BundleEntryRequest>).data[0];
+    entry.resource!.meta!.claims = original;
+    const oldStorageId = hashConsentRuleId(buildConsentRuleStorageKey({
+      subjectId: mockSubjectId, sector: mockSector, target: oldTargets,
+      decision: String(original[ClaimConsent.decision]), purpose: String(original[ClaimConsent.purpose]),
+    }));
+    const writeLedger = mockBlockchainAdapter.registerConsentAccessBundle as jest.Mock;
+    const created = await consentManager.process(request);
+    expect((created.body as BundleJsonApi<BundleEntryResponse>).data[0].response?.status).toBe('201');
+    const previousIds = writeLedger.mock.calls.map(([write]) => write.assetId);
+    const stored = mockVaultRepository.put.mock.calls.flatMap(([, rows]) => rows).find(row => row.id === oldStorageId);
+    expect(stored).toBeDefined();
+    mockVaultRepository.listContainersInSection.mockResolvedValue([stored!]);
+    writeLedger.mockClear();
+    entry.resource!.meta!.claims = { ...original, [ClaimConsent.actorIdentifier]: retained };
+    await consentManager.process(request);
+
+    const writes = writeLedger.mock.calls.map(([write]) => write);
+    const retainedIds = writes.filter(write => write.payload.status === 'active').map(write => write.assetId);
+    expect(retainedIds.length).toBeGreaterThan(0);
+    expect(previousIds).toEqual(expect.arrayContaining(retainedIds));
+    expect(previousIds).toHaveLength(2 * retainedIds.length);
+    expect(writes.filter(write => write.payload.status === 'revoked').map(write => write.assetId)).toEqual(
+      previousIds.filter(id => !retainedIds.includes(id)),
+    );
+    expect(mockVaultRepository.delete).toHaveBeenCalledWith(getTenantVaultId(mockSector, mockTenantId), oldStorageId, getIndividualSectionId(mockSubjectId, 'rules'));
+  });
+
   it('should revoke and later reactivate the same blockchain rule id when Consent.period-end changes', async () => {
     mockVaultRepository.vaultExists.mockResolvedValue(true);
     mockVaultRepository.put.mockResolvedValue(true);

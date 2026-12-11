@@ -2,6 +2,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // Always create JSDoc, do not use strings inline in keys nor values, use types instead, and reuse the data test examples.
 
+import type { OrganizationRecipient } from '../services/organization-recipient-discovery';
 import * as express from 'express';
 import { bindOrganizationRegistrationEvidence, buildHostOrganizationStatement, getIssuedOrganizationCredential, getParticipantGaiaXCredential, getSignedHostOrganizationCredential } from '../utils/organization-discovery-credential';
 import type { IDiscoveryTenantRegistry } from '../managers/IDiscoveryTenantRegistry';
@@ -81,10 +82,18 @@ export function createDiscoveryRouter(
   offeringCatalog?: Pick<PublicOfferingCatalogManager, 'read' | 'hasPublications'>,
   gatewayPublicUrl?: string,
   hostTerms?: Readonly<{ termsUrl?: string; termsSha256?: string }>,
+  organizationRecipient?: (input: { domain: unknown; sector: unknown }) => Promise<OrganizationRecipient | null>,
 ): express.Router {
   const router = express.Router();
   const tenantStatusService = new TenantStatusService(tenantsCacheManager, vaultRepository, kmsService);
   const toDatasetId = (publisherDid: string): string => encodeURIComponent(publisherDid);
+
+  const sendDcatArtifact = (req: express.Request, res: express.Response, catalog: object) => {
+    const jsonLd = 'application/ld+json';
+    res.append('Vary', 'Accept');
+    if (req.headers.accept && req.accepts(['application/json', jsonLd]) === jsonLd) res.type(jsonLd);
+    return res.json(catalog);
+  };
 
   type ProviderDataset = {
     datasetId: string;
@@ -341,7 +350,7 @@ export function createDiscoveryRouter(
     additionalServices: readonly ReturnType<typeof toServiceOfferingNode>[] = [],
     research?: Awaited<ReturnType<typeof readPublishedHealthDcat>>) => ({
     '@context': {
-      dcat: 'https://www.w3.org/ns/dcat#',
+      dcat: 'http://www.w3.org/ns/dcat#',
       dcterms: 'http://purl.org/dc/terms/',
       odrl: 'http://www.w3.org/ns/odrl/2/',
       'dcat:endpointURL': { '@type': '@id' },
@@ -1432,7 +1441,11 @@ export function createDiscoveryRouter(
    *       - $ref: '#/components/parameters/Version'
    *       - $ref: '#/components/parameters/HostRegistrySector'
    *     responses:
-   *       '200': { description: DCAT catalog artifact }
+   *       '200':
+   *         description: DCAT catalog artifact
+   *         content:
+   *           application/json: { schema: { type: object } }
+   *           application/ld+json: { schema: { type: object } }
    *       '503': { description: Host not available }
    *
    * /host/cds-{hostCoverageScope}/{version}/{hostNetwork}/dsp/catalog/datasets/{id}:
@@ -1476,7 +1489,11 @@ export function createDiscoveryRouter(
    *       - $ref: '#/components/parameters/Version'
    *       - $ref: '#/components/parameters/Sector'
    *     responses:
-   *       '200': { description: DCAT catalog artifact }
+   *       '200':
+   *         description: DCAT catalog artifact
+   *         content:
+   *           application/json: { schema: { type: object } }
+   *           application/ld+json: { schema: { type: object } }
    *       '404': { description: Tenant not found }
    *
    * /{tenantId}/cds-{jurisdiction}/{version}/{sector}/dsp/catalog/offerings.json:
@@ -1565,6 +1582,35 @@ export function createDiscoveryRouter(
       version: req.params.version,
       hostNetwork: req.params.hostNetwork,
     })));
+  });
+
+  /**
+   * @openapi
+   * /api/dataspace-discovery/organization:
+   *   get:
+   *     tags: [Discovery]
+   *     summary: Find one registered organization by exact domain and sector
+   *     parameters:
+   *       - { name: domain, in: query, required: true, schema: { type: string } }
+   *       - { name: sector, in: query, required: true, schema: { type: string } }
+   *     responses:
+   *       200: { description: Verified public identity or a null match }
+   *       400: { description: Invalid domain or unsupported sector }
+   *       503: { description: Organization verification unavailable }
+   */
+  router.get('/api/dataspace-discovery/organization', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!organizationRecipient) return res.status(503).json({ error: 'organization_verification_unavailable' });
+    try {
+      const match = await organizationRecipient({ domain: req.query.domain, sector: req.query.sector });
+      return res.json({ match });
+    } catch (error) {
+      // Only input validation may return 400; all authority failures fail closed.
+      if (error instanceof TypeError && error.message.startsWith('Organization recipient search requires')) {
+        return res.status(400).json({ error: 'invalid_organization_search' });
+      }
+      return res.status(503).json({ error: 'organization_verification_unavailable' });
+    }
   });
 
   /**
@@ -1729,7 +1775,7 @@ export function createDiscoveryRouter(
       hostNetwork: req.params.hostNetwork,
     }));
     const hosting = await readHostHostingOffering(req, hostDid.id);
-    res.json(buildHostCatalog(catalogBaseUrl, publicOrigin, datasets, hosting?.service));
+    sendDcatArtifact(req, res, buildHostCatalog(catalogBaseUrl, publicOrigin, datasets, hosting?.service));
   });
 
   router.get(buildGatewayDataspaceCatalogDatasetPath({
@@ -1830,7 +1876,8 @@ export function createDiscoveryRouter(
       tenantCommercialCatalogueService(req, res.locals.vaultId, dataset),
       tenantPublishedResearch(req, res.locals.vaultId, catalogBaseUrl, dataset),
     ]);
-    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, [dataset], services, research));
+    res.set('Cache-Control', 'no-store');
+    sendDcatArtifact(req, res, buildCatalog(catalogBaseUrl, publicOrigin, [dataset], services, research));
   });
 
   const offeringsPath = buildGatewayDataspaceOfferingCatalogPath({

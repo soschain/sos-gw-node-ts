@@ -5,6 +5,7 @@
 
 import { jest } from '@jest/globals';
 import express from 'express';
+import request from 'supertest';
 import { createHash } from 'node:crypto';
 import { compactVerify, CompactSign, exportJWK, generateKeyPair } from 'jose';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
@@ -98,6 +99,7 @@ const mockLogger = {
 const app = express();
 const discoveryService = new DiscoveryService(mockTenantsCacheManager);
 // Pass the mocked kmsService and logger to the router
+const findOrganizationRecipient = jest.fn<NonNullable<Parameters<typeof createDiscoveryRouter>[9]>>();
 const discoveryRouter = createDiscoveryRouter(
   mockTenantsCacheManager,
   discoveryService,
@@ -105,6 +107,7 @@ const discoveryRouter = createDiscoveryRouter(
   mockLogger,
   mockVaultRepository,
   new CryptographyService(new AdapterCryptoSdkNode()),
+  undefined, undefined, undefined, findOrganizationRecipient,
 );
 app.use('/', discoveryRouter);
 
@@ -954,6 +957,28 @@ describe('Well-Known Legal Participant VC API', () => {
   });
 });
 
+describe('Exact organization recipient discovery', () => {
+  const route = '/api/dataspace-discovery/organization';
+  const domain = EXAMPLE_HOST_PUBLIC_HOSTNAME;
+  const sector = DataspaceSectors.HealthCare;
+
+  it('serves the resolver result as a non-cacheable exact match', async () => {
+    const match = { domain, sector, organizationDid: `did:web:${domain}`, legalName: EXAMPLE_PROVIDER_LEGAL_NAME };
+    findOrganizationRecipient.mockResolvedValueOnce(match);
+    const response = await invokeExpress(app, { method: 'GET', url: `${route}?domain=${domain}&sector=${sector}`, headers: { host: domain } });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text)).toEqual({ match });
+    expect(findOrganizationRecipient).toHaveBeenLastCalledWith({ domain, sector });
+  });
+
+  it('fails closed if an authority is unavailable', async () => {
+    findOrganizationRecipient.mockRejectedValueOnce(new Error('Unavailable'));
+    const response = await invokeExpress(app, { method: 'GET', url: `${route}?domain=${domain}&sector=${sector}`, headers: { host: domain } });
+    expect(response.status).toBe(503);
+    expect(JSON.parse(response.text)).toEqual({ error: 'organization_verification_unavailable' });
+  });
+});
+
 describe('DSP Discovery API', () => {
   beforeEach(() => {
     mockTenantsCacheManager.isTenantOperational.mockResolvedValue(true);
@@ -1048,6 +1073,8 @@ describe('DSP Discovery API', () => {
 
     expect(response.status).toBe(200);
     expect(parsed['@type']).toBe('dcat:Catalog');
+    // This exact IRI controls expansion into the W3C DCAT vocabulary.
+    expect(parsed['@context'].dcat).toBe('http://www.w3.org/ns/dcat#');
     expect(parsed['dcat:catalog']).toEqual([{
       '@id': `http://${EXAMPLE_HOST_PUBLIC_HOSTNAME}${buildGatewayDataspaceCatalogArtifactPath({
         tenantId: testTenant1AlternateName, jurisdiction: 'es-md', version: 'v1', sector: DataspaceSectors.HealthResearch,
@@ -1088,6 +1115,18 @@ describe('DSP Discovery API', () => {
     );
     expect(parsed['dcat:dataset']).toHaveLength(1);
     expect(mockTenantsCacheManager.listAutodiscoverableTenants).toHaveBeenCalledTimes(1);
+
+    const jsonLd = await request(app).get(buildGatewayDataspaceCatalogArtifactPath({
+      participantId: 'host',
+      jurisdiction: 'eu',
+      version: 'v1',
+      hostNetwork: HostNetworkTypes.Test,
+    })).set('Host', EXAMPLE_HOST_PUBLIC_HOSTNAME).set('Accept', 'application/ld+json');
+    expect(response.headers['content-type']).toMatch(/^application\/json\b/);
+    expect(jsonLd.status).toBe(200);
+    expect(jsonLd.headers['content-type']).toMatch(/^application\/ld\+json\b/);
+    expect(jsonLd.headers.vary).toMatch(/\bAccept\b/i);
+    expect(JSON.parse(jsonLd.text)).toEqual(parsed);
   });
 
   it('should publish provider datasets when service claims are stored under provider.service', async () => {

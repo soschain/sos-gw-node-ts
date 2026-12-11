@@ -36,3 +36,21 @@ Routes and selected screens are presentation. Host controller, tenant
 controller, workforce and personal authority always comes from verified
 credentials, wallet/DCR state and narrow backend capabilities. Editing a URL
 must never change the effective actor, tenant, sector or subject scope.
+
+## Organization permission recipients
+
+Use the exact domain and sector lookup in the generated OpenAPI. Call it only
+on configured data-space gateways. An email address is reduced to its domain
+by the BFF. A lookup returns one public recipient or a null match. The result
+has no patient data and does not grant access.
+
+The Gateway checks the organization's active registration, signature and
+current issuer authority, and the active organization and sector binding on
+Fabric. A hosted DID can match a different website only when the independent
+organization credential signs that website. Host-signed governance credentials
+use the registered host signing keys. ICA credentials use pinned issuer keys
+and the issuer's current status service. Both paths use the existing JWS
+verifier, including ML-DSA keys where issued.
+
+On explicit selection the BFF repeats lookup before persisting a related
+organization through the selected subject's protected Gateway session.

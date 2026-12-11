@@ -2,6 +2,7 @@ import {
   ClaimsHealthDcatCatalogRecord,
   ClaimsHealthDcatDataset,
   ClaimsHealthDcatDataService,
+  ClaimsHealthDcatDistribution,
   isHealthDcatCatalogRecordExternallyDiscoverable,
   normalizeHealthDcatResource,
   type HealthDcatCatalogRecordStatus,
@@ -51,6 +52,7 @@ export async function readPublishedHealthDcat(
   }
   const datasets = [];
   const pointers = new Map<string, { '@id': string }>();
+  const distributionIds = new Map<string, readonly string[]>();
   const publisher = { '@id': publisherDid };
   for (const id of [...datasetIds].sort()) {
     const dataset = await read(await repository.get<ConfidentialStorageDoc>(
@@ -61,6 +63,12 @@ export async function readPublishedHealthDcat(
     if (claims[ClaimsHealthDcatDataset.publisher] !== publisherDid) continue;
     const pointer = { '@id': `${catalogUrl}/datasets/${encodeURIComponent(`research:${id}`)}` };
     pointers.set(id, pointer);
+    const references = claims[ClaimsHealthDcatDataset.distribution];
+    if (Array.isArray(references)) {
+      distributionIds.set(id, references.filter((value): value is string => typeof value === 'string'));
+    } else if (typeof references === 'string') {
+      distributionIds.set(id, [references]);
+    }
     datasets.push({
       ...pointer, '@type': 'dcat:Dataset', 'dcterms:identifier': id,
       'dcterms:title': claims[ClaimsHealthDcatDataset.title],
@@ -88,5 +96,38 @@ export async function readPublishedHealthDcat(
       });
     }
   }
-  return { datasets, services };
+  const publicDatasets = [];
+  for (const dataset of datasets) {
+    const distributions = [];
+    const servicesForDataset = services.filter(service =>
+      service['dcat:servesDataset'].some(pointer => pointer['@id'] === dataset['@id']),
+    );
+    if (servicesForDataset.length) {
+      const references = distributionIds.get(dataset['dcterms:identifier']) ?? [];
+      for (const id of [...new Set(references)].sort()) {
+        const distribution = await read(await repository.get<ConfidentialStorageDoc>(
+          collection, id, healthDcatSectionByResource.Distribution,
+        ), 'Distribution');
+        if (!distribution) continue;
+        const claims = distribution.meta.claims;
+        const url = URL.parse(String(claims[ClaimsHealthDcatDistribution.accessUrl] ?? ''));
+        // Only project links already advertised by a public service for this exact dataset.
+        const service = servicesForDataset.find(entry => entry['dcat:endpointURL'] === url?.href);
+        if (!service) continue;
+        const format = URL.parse(String(claims[ClaimsHealthDcatDistribution.format] ?? ''));
+        distributions.push({
+          '@id': `${catalogUrl}#distribution-${encodeURIComponent(id)}`,
+          '@type': 'dcat:Distribution',
+          'dcterms:title': claims[ClaimsHealthDcatDistribution.title],
+          ...((format?.protocol === 'http:' || format?.protocol === 'https:') && !format.username && !format.password
+            ? { 'dcterms:format': { '@id': format.href } }
+            : {}),
+          'dcat:accessURL': { '@id': service['dcat:endpointURL'] },
+          'dcat:accessService': { '@id': service['@id'] },
+        });
+      }
+    }
+    publicDatasets.push(distributions.length ? { ...dataset, 'dcat:distribution': distributions } : dataset);
+  }
+  return { datasets: publicDatasets, services };
 }

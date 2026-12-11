@@ -1,5 +1,17 @@
 ## Unreleased
 
+- Add exact domain and sector discovery for organization permission recipients, backed by issuer verification and the active Fabric organization hosting binding.
+
+- Reconcile edits to a saved Consent by explicitly revoking removed atomic access rules and retiring superseded recipient groups from the subject vault.
+
+- Serve host and tenant catalogue artifacts as `application/ld+json` when requested through `Accept`, with `application/json` as the default.
+
+- Include linked research distributions in tenant catalogue and dataset discovery when their access URL matches a published service for the same dataset.
+
+- Use the W3C DCAT namespace in host and tenant catalogue JSON-LD so RDF consumers resolve standard DCAT terms.
+
+- Document how signed requests and SMART access tokens distinguish the acting identity from the token issuer.
+
 - Explicitly reject printed-card break-glass requests when the issuing index cannot resolve an active patient.
 
 - Route registered individual-member DIDs through individual credential verification when issuing scoped device-reading tokens.

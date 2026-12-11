@@ -13,6 +13,20 @@ scope, consent, key custody or persistence configuration.
 - Treat test private keys as disposable fixtures and keep them isolated from
   any real trust domain.
 
+## Issuer and sender claims
+
+| Artifact | Identity in `iss` | Binding |
+| --- | --- | --- |
+| Signed DIDComm request | The sender DID from the registered actor profile | The sender, tenant audience and registered communication keys are checked by the route. |
+| Controller proof Bearer on routes that accept it | The registered controller DID | The tenant, actor DID and protected header `kid` select the registered verification key. External KMS signing uses the same actor and registered key. |
+| OIDC login ID token | The configured login identity provider | The trusted verifier validates the signature and configured issuer and audience. The account identity is in `sub`. |
+| SMART request client assertion | The DCR client ID | The registered client signs the assertion and targets the expected token endpoint. |
+| SMART access token issued by the Gateway | The issuing tenant DID | The Gateway signs the token. Its `sub` identifies the authorized actor and its scope describes the granted access. |
+
+The endpoint selects which Bearer profiles are accepted. The activation-code
+exchange uses the configured account identity proof. SMART access tokens are
+accepted only on routes that explicitly support them.
+
 ## Key custody
 
 Production key-encryption keys are unwrapped through the configured KMS during

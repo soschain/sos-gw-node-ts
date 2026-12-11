@@ -172,7 +172,9 @@ export class AppAuthorizationManager {
    * Current policy:
    * - accept a regular OIDC/Firebase `id_token`, or
    * - accept one compact JWT VP (`controller proof bearer`) signed by the
-   *   controller wallet key and carrying one embedded public JWK, or
+   *   registered controller key. Its `iss` is the controller DID. The tenant
+   *   registry binds it to the protected header `kid`. An embedded JWK is
+   *   optional when the route supplies a tenant registration context, or
    * - on an explicitly opted-in data route, accept a tenant-signed SMART
    *   access token whose time, audience and scope claims are valid.
    *

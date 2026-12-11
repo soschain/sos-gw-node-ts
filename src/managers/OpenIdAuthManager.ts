@@ -710,6 +710,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       || evaluation.applicableRules.some(rule => !String(getClaimValue(rule, ClaimConsent.identifier) || '').trim()))) {
       throw new ManagerError('Remote device reading grants require identifiable current consent.', IssueType.Forbidden);
     }
+    // The tenant issues the access token. The subject is the actor granted access.
     const jwtPayload = {
       iss: issuerDid,
       sub,
