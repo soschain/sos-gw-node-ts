@@ -17,7 +17,7 @@ import { buildOrganizationScopedResourceUrn } from 'sos-data-utils-ts/organizati
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { buildGatewayDataspaceCatalogArtifactPath, buildGatewayDataspaceCatalogRequestPath, buildGatewayDataspaceOfferingCatalogPath } from 'sos-data-utils-ts/gateway-dataspace-routing';
 import { buildDepartmentDirectoryResource, buildPlaceDirectoryResource, buildProductDirectoryResource, buildServiceDirectoryResource, normalizeDirectoryFlatClaimsResource } from 'sos-data-utils-ts/place-service-directory';
-import { buildHealthDcatDataService, buildHealthDcatDataset, buildHealthDcatDistribution, buildResearchStudyDatasetPublication, updateHealthDcatCatalogRecordStatus } from 'sos-data-utils-ts/health-dcat';
+import { buildHealthDcatDataService, buildHealthDcatDataset, buildHealthDcatDistribution, buildResearchStudyDatasetPublication, ClaimsHealthDcatDistribution, updateHealthDcatCatalogRecordStatus } from 'sos-data-utils-ts/health-dcat';
 import { buildPractitionerRoleReferenceFromAssignmentIdentifier, buildResearchStudyProvenanceResource } from 'sos-data-utils-ts/provenance';
 import { startServer, resetServerConfig } from '../../server';
 import { getEnvSectionId } from '../../utils/section-env';
@@ -455,7 +455,9 @@ it('publishes and archives a ResearchStudy Dataset without deleting the study or
     const foundProvenance = await submitAndPoll(app, authenticatedActor.authorizationHeader, authenticatedActor.actorDid, 'Provenance', '_search', 'search-study-provenance', { data: [{ resource: { resourceType: 'Provenance', id: 'search', meta: { claims: { 'Provenance.target': ['ResearchStudy/study-1'], 'Provenance.agent-author-who': [professionalRole] } } } }] }, 'org.hl7.fhir.r5');
     expect(foundProvenance.data[0].resource.id).toBe('study-1-created');
     const distribution = buildHealthDcatDistribution({ ...authority, id: 'distribution-study-1', title: 'Controlled study access', accessUrl: 'https://hdab.example/apply/study-1', format: 'http://publications.europa.eu/resource/authority/file-type/JSON', accessRights: 'NON_PUBLIC', healthDataAccessBodyIdentifier: 'Organization/hdab-1' });
-    const dataset = buildHealthDcatDataset({ ...authority, sector: 'animal-research', id: 'dataset-study-1', title: 'Study cohort', description: 'Aggregated veterinary cohort', publisherRole: 'data-holder', dataHolderIdentifier: 'did:web:veterinary-clinic.example', sourceKind: 'spreadsheet-import', sourceReference: 'ResearchStudy/study-1', accessRights: 'NON_PUBLIC', anonymizationStatus: 'pseudonymized', healthCategory: ['animal-health'], healthDataAccessBodyIdentifier: 'Organization/hdab-1', structuredData: true, variableTableGroupIdentifiers: ['Group/study-1-variables'], distributionIdentifiers: [distribution.id], applicableLegislation: ['http://data.europa.eu/eli/reg/2025/327/oj'] });
+    const unmatchedUrl = 'https://repository.example/internal/study-1';
+    const unmatchedDistribution = buildHealthDcatDistribution({ ...authority, id: 'distribution-unmatched', title: 'Unmatched access route', accessUrl: unmatchedUrl, format: 'http://publications.europa.eu/resource/authority/file-type/JSON', accessRights: 'NON_PUBLIC', healthDataAccessBodyIdentifier: 'Organization/hdab-1' });
+    const dataset = buildHealthDcatDataset({ ...authority, sector: 'animal-research', id: 'dataset-study-1', title: 'Study cohort', description: 'Aggregated veterinary cohort', publisherRole: 'data-holder', dataHolderIdentifier: 'did:web:veterinary-clinic.example', sourceKind: 'spreadsheet-import', sourceReference: 'ResearchStudy/study-1', accessRights: 'NON_PUBLIC', anonymizationStatus: 'pseudonymized', healthCategory: ['animal-health'], healthDataAccessBodyIdentifier: 'Organization/hdab-1', structuredData: true, variableTableGroupIdentifiers: ['Group/study-1-variables'], distributionIdentifiers: [distribution.id, unmatchedDistribution.id], applicableLegislation: ['http://data.europa.eu/eli/reg/2025/327/oj'] });
     const publication = buildResearchStudyDatasetPublication({ ...authority, dataset, researchStudyIdentifier: 'ResearchStudy/study-1', provenanceReference: 'Provenance/study-1-created', catalogRecordIdentifier: 'record-study-1', status: 'published', modifiedAt: '2026-09-10T12:00:00.000Z' });
     const accessUrl = 'https://hdab.example/apply/study-1';
     const service = buildHealthDcatDataService({ ...authority, id: `${dataset.id}-access`, title: 'Controlled study access', endpointUrl: accessUrl, servesDatasetIdentifiers: [dataset.id], accessRights: 'NON_PUBLIC' });
@@ -465,8 +467,8 @@ it('publishes and archives a ResearchStudy Dataset without deleting the study or
       expect(reply.status).toBe(200);
       return JSON.parse(reply.text);
     };
-    for (const resource of [distribution, publication.dataset, service, publication.record]) {
-      const written = await submitAndPoll(app, authenticatedActor.authorizationHeader, authenticatedActor.actorDid, resource.resourceType, '_batch', `publish-${resource.resourceType}`, { data: [{ request: { method: 'POST' }, resource }] }, 'org.w3.dcat');
+    for (const resource of [distribution, unmatchedDistribution, publication.dataset, service, publication.record]) {
+      const written = await submitAndPoll(app, authenticatedActor.authorizationHeader, authenticatedActor.actorDid, resource.resourceType, '_batch', `publish-${resource.id}`, { data: [{ request: { method: 'POST' }, resource }] }, 'org.w3.dcat');
       expect(written.data[0].response.status).toBe('201');
     }
     const published = await submitAndPoll(app, authenticatedActor.authorizationHeader, authenticatedActor.actorDid, 'CatalogRecord', '_search', 'search-published-record', { data: [{ resource: { resourceType: 'CatalogRecord', id: 'search', meta: { claims: { 'adms.status': 'published' } } } }] }, 'org.w3.dcat');
@@ -478,9 +480,21 @@ it('publishes and archives a ResearchStudy Dataset without deleting the study or
       '@type': 'dcat:DataService', 'dcat:endpointURL': accessUrl,
       'dcat:servesDataset': [{ '@id': publicDataset['@id'] }],
     }));
+    const dataService = catalog['dcat:service'].find((item: Record<string, unknown>) => item['dcat:endpointURL'] === accessUrl);
+    expect(publicDataset['dcat:distribution']).toEqual([{
+      '@id': `${catalog['@id']}#distribution-${distribution.id}`,
+      '@type': 'dcat:Distribution',
+      'dcterms:title': distribution.meta.claims[ClaimsHealthDcatDistribution.title],
+      'dcterms:format': { '@id': distribution.meta.claims[ClaimsHealthDcatDistribution.format] },
+      'dcat:accessURL': { '@id': accessUrl },
+      'dcat:accessService': { '@id': dataService['@id'] },
+    }]);
+    expect(JSON.stringify(catalog)).not.toContain(unmatchedUrl);
     expect(JSON.stringify(catalog)).not.toContain(provenance.id);
     const publicDatasetPath = new URL(publicDataset['@id']).pathname;
-    expect((await invokeExpress(app, { method: 'GET', url: publicDatasetPath })).status).toBe(200);
+    const datasetReply = await invokeExpress(app, { method: 'GET', url: publicDatasetPath });
+    expect(datasetReply.status).toBe(200);
+    expect(JSON.parse(datasetReply.text)['dcat:distribution']).toEqual(publicDataset['dcat:distribution']);
     const requestedCatalog = await invokeExpress(app, { method: 'POST', url: buildGatewayDataspaceCatalogRequestPath(scope) });
     expect(requestedCatalog.status).toBe(200);
     expect(JSON.parse(requestedCatalog.text)['dcat:dataset']).toContainEqual(publicDataset);

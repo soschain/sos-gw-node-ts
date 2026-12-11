@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Include linked research distributions in tenant catalogue and dataset discovery when their access URL matches a published service for the same dataset.
+
 - Use the W3C DCAT namespace in host and tenant catalogue JSON-LD so RDF consumers resolve standard DCAT terms.
 
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
