@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Reconcile edits to a saved Consent by explicitly revoking removed atomic access rules and retiring superseded recipient groups from the subject vault.
+
 - Serve host and tenant catalogue artifacts as `application/ld+json` when requested through `Accept`, with `application/json` as the default.
 
 - Include linked research distributions in tenant catalogue and dataset discovery when their access URL matches a published service for the same dataset.
