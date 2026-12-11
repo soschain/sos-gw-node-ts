@@ -41,38 +41,7 @@ export class IcaActivationVerifier implements IClearingHouseService {
     if (!Array.isArray(inputs) || inputs.length < 2 || inputs.length > 8) throw new Error('Activation requires its ICA credential set.');
     const credentials: Record<string, any>[] = [];
     for (const input of inputs) {
-      let compact: string | undefined;
-      let credential: Record<string, any>;
-      if (typeof input === 'string' && input.trim().startsWith('{')) credential = JSON.parse(input);
-      else if (typeof input === 'string') { compact = input; const decoded = decodeJwt(input); credential = (decoded.vc || decoded) as Record<string, any>; }
-      else credential = input;
-      if (!credential || typeof credential !== 'object') throw new Error('Invalid activation credential.');
-      const credentialIssuer = typeof credential.issuer === 'string' ? credential.issuer : credential.issuer?.id;
-      if (!credentialIssuer || !credential.id) throw new Error('ICA credential issuer and identifier are required.');
-      const trust = await this.options.resolveIssuer(credentialIssuer);
-      if (trust.status !== 'active') throw new Error('ICA credential issuer is not active.');
-      if (compact) {
-        const verified = await verifyPinnedJwt(compact, trust.jwks, credentialIssuer, now, { requireJwtTimes: false, cryptography: this.options.cryptography });
-        credential = (verified.vc || verified) as Record<string, any>;
-      } else {
-        const proof = Array.isArray(credential.proof) ? (credential.proof.length === 1 ? credential.proof[0] : undefined) : credential.proof;
-        if (typeof proof?.jws !== 'string' || typeof proof.verificationMethod !== 'string'
-          || (proof.proofPurpose && proof.proofPurpose !== 'assertionMethod')) throw new Error('ICA credential issuer proof is missing or unsupported.');
-        const keys = trust.jwks.keys.filter(key => key.kid === proof.verificationMethod || `${credentialIssuer}#${key.kid}` === proof.verificationMethod);
-        if (keys.length !== 1) throw new Error('ICA signing key is not uniquely trusted.');
-        const proofHeader = decodeProtectedHeader(proof.jws);
-        if (proofHeader.kid && proofHeader.kid !== keys[0].kid && proofHeader.kid !== proof.verificationMethod) throw new Error('ICA proof key does not match its verification method.');
-        const unsigned = { ...credential }; delete unsigned.proof;
-        await verifyPinnedDetachedJws(new TextEncoder().encode(canonicalize(unsigned)!), proof.jws, { ...keys[0], ...(proofHeader.kid ? { kid: proofHeader.kid } : {}) }, this.options.cryptography);
-      }
-      const starts = [credential.validFrom, credential.issuanceDate].filter(value => value !== undefined);
-      const ends = [credential.validUntil, credential.expirationDate].filter(value => value !== undefined);
-      // W3C validity end dates are optional; original ICA credentials can rely
-      // on current issuer-controlled status. Never invent or rewrite expiry.
-      if (!starts.length || starts.some(value => typeof value !== 'string' || !Number.isFinite(Date.parse(value)) || Date.parse(value) > now * 1000)
-        || ends.some(value => typeof value !== 'string' || !Number.isFinite(Date.parse(value)) || Date.parse(value) <= now * 1000)) throw new Error('ICA credential is outside its validity period.');
-      if ((await this.options.checkCredentialStatus(credential)).status !== 'good') throw new Error('ICA credential status is not active.');
-      credentials.push(credential);
+      credentials.push(await verifyIcaIssuedCredential(input, this.options, now));
     }
     const select = (types: readonly string[]) => {
       const matches = credentials.filter(credential => (Array.isArray(credential.type) ? credential.type : [credential.type]).some((type: string) => types.includes(type)));
@@ -102,4 +71,45 @@ export class IcaActivationVerifier implements IClearingHouseService {
     return { activationEvidenceSource: 'ica', acr, amr: ['vp', 'ica'], vpHash: createHash('sha256').update(request.vpToken).digest('hex'), ledgerVerified: false,
       trustChecks: { revocationChecked: true, issuerKeyStatusChecked: true, subjectKeyStatusChecked: true, onChainChecked: false } };
   }
+}
+
+
+/** Verifies one original ICA credential against pinned issuer keys and current issuer status. */
+export async function verifyIcaIssuedCredential(
+  input: unknown,
+  options: Pick<ConstructorParameters<typeof IcaActivationVerifier>[0], 'cryptography' | 'resolveIssuer' | 'checkCredentialStatus'>,
+  now = Math.floor(Date.now() / 1000),
+): Promise<Record<string, any>> {
+  let compact: string | undefined;
+  let credential: Record<string, any>;
+  if (typeof input === 'string' && input.trim().startsWith('{')) credential = JSON.parse(input);
+  else if (typeof input === 'string') { compact = input; const decoded = decodeJwt(input); credential = (decoded.vc || decoded) as Record<string, any>; }
+  else credential = input as Record<string, any>;
+  if (!credential || typeof credential !== 'object') throw new Error('Invalid activation credential.');
+  const credentialIssuer = typeof credential.issuer === 'string' ? credential.issuer : credential.issuer?.id;
+  if (!credentialIssuer || !credential.id) throw new Error('ICA credential issuer and identifier are required.');
+  const trust = await options.resolveIssuer(credentialIssuer);
+  if (trust.status !== 'active') throw new Error('ICA credential issuer is not active.');
+  if (compact) {
+    const verified = await verifyPinnedJwt(compact, trust.jwks, credentialIssuer, now, { requireJwtTimes: false, cryptography: options.cryptography });
+    credential = (verified.vc || verified) as Record<string, any>;
+  } else {
+    const proof = Array.isArray(credential.proof) ? (credential.proof.length === 1 ? credential.proof[0] : undefined) : credential.proof;
+    if (typeof proof?.jws !== 'string' || typeof proof.verificationMethod !== 'string'
+      || (proof.proofPurpose && proof.proofPurpose !== 'assertionMethod')) throw new Error('ICA credential issuer proof is missing or unsupported.');
+    const keys = trust.jwks.keys.filter(key => key.kid === proof.verificationMethod || `${credentialIssuer}#${key.kid}` === proof.verificationMethod);
+    if (keys.length !== 1) throw new Error('ICA signing key is not uniquely trusted.');
+    const proofHeader = decodeProtectedHeader(proof.jws);
+    if (proofHeader.kid && proofHeader.kid !== keys[0].kid && proofHeader.kid !== proof.verificationMethod) throw new Error('ICA proof key does not match its verification method.');
+    const unsigned = { ...credential }; delete unsigned.proof;
+    await verifyPinnedDetachedJws(new TextEncoder().encode(canonicalize(unsigned)!), proof.jws, { ...keys[0], ...(proofHeader.kid ? { kid: proofHeader.kid } : {}) }, options.cryptography);
+  }
+  const starts = [credential.validFrom, credential.issuanceDate].filter(value => value !== undefined);
+  const ends = [credential.validUntil, credential.expirationDate].filter(value => value !== undefined);
+  // W3C validity end dates are optional; original ICA credentials can rely
+  // on current issuer-controlled status. Never invent or rewrite expiry.
+  if (!starts.length || starts.some(value => typeof value !== 'string' || !Number.isFinite(Date.parse(value)) || Date.parse(value) > now * 1000)
+    || ends.some(value => typeof value !== 'string' || !Number.isFinite(Date.parse(value)) || Date.parse(value) <= now * 1000)) throw new Error('ICA credential is outside its validity period.');
+  if ((await options.checkCredentialStatus(credential)).status !== 'good') throw new Error('ICA credential status is not active.');
+  return credential;
 }

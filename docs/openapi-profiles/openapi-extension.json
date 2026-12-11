@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-05T10:15:41.160Z",
+    "x-profile-generated-at": "2026-12-11T05:04:00.068Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -4949,6 +4949,44 @@
           },
           "404": {
             "description": "Not found"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/api/dataspace-discovery/organization": {
+      "get": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Find one registered organization by exact domain and sector",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified public identity or a null match"
+          },
+          "400": {
+            "description": "Invalid domain or unsupported sector"
+          },
+          "503": {
+            "description": "Organization verification unavailable"
           }
         },
         "x-profile": "core"

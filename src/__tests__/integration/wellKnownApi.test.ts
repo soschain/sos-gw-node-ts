@@ -98,6 +98,7 @@ const mockLogger = {
 const app = express();
 const discoveryService = new DiscoveryService(mockTenantsCacheManager);
 // Pass the mocked kmsService and logger to the router
+const findOrganizationRecipient = jest.fn<NonNullable<Parameters<typeof createDiscoveryRouter>[9]>>();
 const discoveryRouter = createDiscoveryRouter(
   mockTenantsCacheManager,
   discoveryService,
@@ -105,6 +106,7 @@ const discoveryRouter = createDiscoveryRouter(
   mockLogger,
   mockVaultRepository,
   new CryptographyService(new AdapterCryptoSdkNode()),
+  undefined, undefined, undefined, findOrganizationRecipient,
 );
 app.use('/', discoveryRouter);
 
@@ -951,6 +953,28 @@ describe('Well-Known Legal Participant VC API', () => {
       id: 'data:application/vc+jwt,header.payload.signature',
     });
     expect(mockTenantsCacheManager.getTenant).toHaveBeenCalledWith('host');
+  });
+});
+
+describe('Exact organization recipient discovery', () => {
+  const route = '/api/dataspace-discovery/organization';
+  const domain = EXAMPLE_HOST_PUBLIC_HOSTNAME;
+  const sector = DataspaceSectors.HealthCare;
+
+  it('serves the resolver result as a non-cacheable exact match', async () => {
+    const match = { domain, sector, organizationDid: `did:web:${domain}`, legalName: EXAMPLE_PROVIDER_LEGAL_NAME };
+    findOrganizationRecipient.mockResolvedValueOnce(match);
+    const response = await invokeExpress(app, { method: 'GET', url: `${route}?domain=${domain}&sector=${sector}`, headers: { host: domain } });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text)).toEqual({ match });
+    expect(findOrganizationRecipient).toHaveBeenLastCalledWith({ domain, sector });
+  });
+
+  it('fails closed if an authority is unavailable', async () => {
+    findOrganizationRecipient.mockRejectedValueOnce(new Error('Unavailable'));
+    const response = await invokeExpress(app, { method: 'GET', url: `${route}?domain=${domain}&sector=${sector}`, headers: { host: domain } });
+    expect(response.status).toBe(503);
+    expect(JSON.parse(response.text)).toEqual({ error: 'organization_verification_unavailable' });
   });
 });
 

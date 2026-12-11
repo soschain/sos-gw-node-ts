@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add exact domain and sector discovery for organization permission recipients, backed by issuer verification and the active Fabric organization hosting binding.
+
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 
 - Encrypt queued jobs and polling responses in memory, and encrypt new polling
