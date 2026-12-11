@@ -6,6 +6,8 @@
 
 - Use the W3C DCAT namespace in host and tenant catalogue JSON-LD so RDF consumers resolve standard DCAT terms.
 
+- Document how signed requests and SMART access tokens distinguish the acting identity from the token issuer.
+
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 
 - Encrypt queued jobs and polling responses in memory, and encrypt new polling
