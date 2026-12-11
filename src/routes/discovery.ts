@@ -86,6 +86,13 @@ export function createDiscoveryRouter(
   const tenantStatusService = new TenantStatusService(tenantsCacheManager, vaultRepository, kmsService);
   const toDatasetId = (publisherDid: string): string => encodeURIComponent(publisherDid);
 
+  const sendDcatArtifact = (req: express.Request, res: express.Response, catalog: object) => {
+    const jsonLd = 'application/ld+json';
+    res.append('Vary', 'Accept');
+    if (req.headers.accept && req.accepts(['application/json', jsonLd]) === jsonLd) res.type(jsonLd);
+    return res.json(catalog);
+  };
+
   type ProviderDataset = {
     datasetId: string;
     publisherDid: string;
@@ -341,7 +348,7 @@ export function createDiscoveryRouter(
     additionalServices: readonly ReturnType<typeof toServiceOfferingNode>[] = [],
     research?: Awaited<ReturnType<typeof readPublishedHealthDcat>>) => ({
     '@context': {
-      dcat: 'https://www.w3.org/ns/dcat#',
+      dcat: 'http://www.w3.org/ns/dcat#',
       dcterms: 'http://purl.org/dc/terms/',
       odrl: 'http://www.w3.org/ns/odrl/2/',
       'dcat:endpointURL': { '@type': '@id' },
@@ -1432,7 +1439,11 @@ export function createDiscoveryRouter(
    *       - $ref: '#/components/parameters/Version'
    *       - $ref: '#/components/parameters/HostRegistrySector'
    *     responses:
-   *       '200': { description: DCAT catalog artifact }
+   *       '200':
+   *         description: DCAT catalog artifact
+   *         content:
+   *           application/json: { schema: { type: object } }
+   *           application/ld+json: { schema: { type: object } }
    *       '503': { description: Host not available }
    *
    * /host/cds-{hostCoverageScope}/{version}/{hostNetwork}/dsp/catalog/datasets/{id}:
@@ -1476,7 +1487,11 @@ export function createDiscoveryRouter(
    *       - $ref: '#/components/parameters/Version'
    *       - $ref: '#/components/parameters/Sector'
    *     responses:
-   *       '200': { description: DCAT catalog artifact }
+   *       '200':
+   *         description: DCAT catalog artifact
+   *         content:
+   *           application/json: { schema: { type: object } }
+   *           application/ld+json: { schema: { type: object } }
    *       '404': { description: Tenant not found }
    *
    * /{tenantId}/cds-{jurisdiction}/{version}/{sector}/dsp/catalog/offerings.json:
@@ -1729,7 +1744,7 @@ export function createDiscoveryRouter(
       hostNetwork: req.params.hostNetwork,
     }));
     const hosting = await readHostHostingOffering(req, hostDid.id);
-    res.json(buildHostCatalog(catalogBaseUrl, publicOrigin, datasets, hosting?.service));
+    sendDcatArtifact(req, res, buildHostCatalog(catalogBaseUrl, publicOrigin, datasets, hosting?.service));
   });
 
   router.get(buildGatewayDataspaceCatalogDatasetPath({
@@ -1830,7 +1845,8 @@ export function createDiscoveryRouter(
       tenantCommercialCatalogueService(req, res.locals.vaultId, dataset),
       tenantPublishedResearch(req, res.locals.vaultId, catalogBaseUrl, dataset),
     ]);
-    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, [dataset], services, research));
+    res.set('Cache-Control', 'no-store');
+    sendDcatArtifact(req, res, buildCatalog(catalogBaseUrl, publicOrigin, [dataset], services, research));
   });
 
   const offeringsPath = buildGatewayDataspaceOfferingCatalogPath({

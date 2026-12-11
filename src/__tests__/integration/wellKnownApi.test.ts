@@ -5,6 +5,7 @@
 
 import { jest } from '@jest/globals';
 import express from 'express';
+import request from 'supertest';
 import { createHash } from 'node:crypto';
 import { compactVerify, CompactSign, exportJWK, generateKeyPair } from 'jose';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
@@ -1048,6 +1049,8 @@ describe('DSP Discovery API', () => {
 
     expect(response.status).toBe(200);
     expect(parsed['@type']).toBe('dcat:Catalog');
+    // This exact IRI controls expansion into the W3C DCAT vocabulary.
+    expect(parsed['@context'].dcat).toBe('http://www.w3.org/ns/dcat#');
     expect(parsed['dcat:catalog']).toEqual([{
       '@id': `http://${EXAMPLE_HOST_PUBLIC_HOSTNAME}${buildGatewayDataspaceCatalogArtifactPath({
         tenantId: testTenant1AlternateName, jurisdiction: 'es-md', version: 'v1', sector: DataspaceSectors.HealthResearch,
@@ -1088,6 +1091,18 @@ describe('DSP Discovery API', () => {
     );
     expect(parsed['dcat:dataset']).toHaveLength(1);
     expect(mockTenantsCacheManager.listAutodiscoverableTenants).toHaveBeenCalledTimes(1);
+
+    const jsonLd = await request(app).get(buildGatewayDataspaceCatalogArtifactPath({
+      participantId: 'host',
+      jurisdiction: 'eu',
+      version: 'v1',
+      hostNetwork: HostNetworkTypes.Test,
+    })).set('Host', EXAMPLE_HOST_PUBLIC_HOSTNAME).set('Accept', 'application/ld+json');
+    expect(response.headers['content-type']).toMatch(/^application\/json\b/);
+    expect(jsonLd.status).toBe(200);
+    expect(jsonLd.headers['content-type']).toMatch(/^application\/ld\+json\b/);
+    expect(jsonLd.headers.vary).toMatch(/\bAccept\b/i);
+    expect(JSON.parse(jsonLd.text)).toEqual(parsed);
   });
 
   it('should publish provider datasets when service claims are stored under provider.service', async () => {
