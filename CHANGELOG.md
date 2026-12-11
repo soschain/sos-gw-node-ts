@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add exact domain and sector discovery for organization permission recipients, backed by issuer verification and the active Fabric organization hosting binding.
+
 - Reconcile edits to a saved Consent by explicitly revoking removed atomic access rules and retiring superseded recipient groups from the subject vault.
 
 - Serve host and tenant catalogue artifacts as `application/ld+json` when requested through `Accept`, with `application/json` as the default.

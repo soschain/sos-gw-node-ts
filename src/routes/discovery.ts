@@ -2,6 +2,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // Always create JSDoc, do not use strings inline in keys nor values, use types instead, and reuse the data test examples.
 
+import type { OrganizationRecipient } from '../services/organization-recipient-discovery';
 import * as express from 'express';
 import { bindOrganizationRegistrationEvidence, buildHostOrganizationStatement, getIssuedOrganizationCredential, getParticipantGaiaXCredential, getSignedHostOrganizationCredential } from '../utils/organization-discovery-credential';
 import type { IDiscoveryTenantRegistry } from '../managers/IDiscoveryTenantRegistry';
@@ -81,6 +82,7 @@ export function createDiscoveryRouter(
   offeringCatalog?: Pick<PublicOfferingCatalogManager, 'read' | 'hasPublications'>,
   gatewayPublicUrl?: string,
   hostTerms?: Readonly<{ termsUrl?: string; termsSha256?: string }>,
+  organizationRecipient?: (input: { domain: unknown; sector: unknown }) => Promise<OrganizationRecipient | null>,
 ): express.Router {
   const router = express.Router();
   const tenantStatusService = new TenantStatusService(tenantsCacheManager, vaultRepository, kmsService);
@@ -1580,6 +1582,35 @@ export function createDiscoveryRouter(
       version: req.params.version,
       hostNetwork: req.params.hostNetwork,
     })));
+  });
+
+  /**
+   * @openapi
+   * /api/dataspace-discovery/organization:
+   *   get:
+   *     tags: [Discovery]
+   *     summary: Find one registered organization by exact domain and sector
+   *     parameters:
+   *       - { name: domain, in: query, required: true, schema: { type: string } }
+   *       - { name: sector, in: query, required: true, schema: { type: string } }
+   *     responses:
+   *       200: { description: Verified public identity or a null match }
+   *       400: { description: Invalid domain or unsupported sector }
+   *       503: { description: Organization verification unavailable }
+   */
+  router.get('/api/dataspace-discovery/organization', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!organizationRecipient) return res.status(503).json({ error: 'organization_verification_unavailable' });
+    try {
+      const match = await organizationRecipient({ domain: req.query.domain, sector: req.query.sector });
+      return res.json({ match });
+    } catch (error) {
+      // Only input validation may return 400; all authority failures fail closed.
+      if (error instanceof TypeError && error.message.startsWith('Organization recipient search requires')) {
+        return res.status(400).json({ error: 'invalid_organization_search' });
+      }
+      return res.status(503).json({ error: 'organization_verification_unavailable' });
+    }
   });
 
   /**

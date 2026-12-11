@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-11T05:04:28.440Z",
+    "x-profile-generated-at": "2026-12-11T10:11:51.038Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -4374,6 +4374,44 @@
           },
           "404": {
             "description": "Not found"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/api/dataspace-discovery/organization": {
+      "get": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Find one registered organization by exact domain and sector",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified public identity or a null match"
+          },
+          "400": {
+            "description": "Invalid domain or unsupported sector"
+          },
+          "503": {
+            "description": "Organization verification unavailable"
           }
         },
         "x-profile": "core"

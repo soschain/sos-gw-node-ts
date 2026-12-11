@@ -1,3 +1,5 @@
+import { resolveOrganizationRecipient } from './services/organization-recipient-discovery';
+import { verifyOrganizationRecipientLedger } from './services/verify-organization-recipient-ledger';
 import { createReviewedWalletAuthority, readReviewedWalletAuthority } from './services/ReviewedWalletAuthority';
 import { EudiVerifierClient, loadOpenId4VciAuthorizationProvider } from 'antifraud-sdk-node-ts';
 import { signTenantBackendAssertion } from './services/ClearingHouseService';
@@ -35,6 +37,7 @@ import { Worker } from './worker';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
 import { getTenantVaultId } from './utils/tenant';
+import { composeHostDidWebId } from './utils/did-backend';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
 import { IKmsService } from './gdc-backend-utils-node/models/IKmsService';
@@ -348,6 +351,7 @@ async function startServer(options?: StartServerOptions) {
     taskService,
     taskManager,
     discoveryService,
+    verifyRecipientCredential,
     clearingHouseService,
     localClearingHouseVerifier,
     replayProtectionStore,
@@ -482,6 +486,18 @@ async function startServer(options?: StartServerOptions) {
   const discoveryRouter = createDiscoveryRouter(
     tenantManager, discoveryService, kmsService, logger, vaultRepository, cryptographyService,
     publicOfferingCatalogManager, config.apiBaseUrl, config.host,
+    input => resolveOrganizationRecipient(input, {
+      hostDid: composeHostDidWebId(config.apiBaseUrl, config.hostExternalDomain),
+      async findRegistrations(did, sector) {
+        const vaultIds = await tenantManager.findTenantVaultIdsByDid(did, sector);
+        const registrations = await Promise.all(vaultIds.map(async vaultId => (
+          await tenantManager.isTenantOperational(vaultId) ? tenantManager.getTenant(vaultId) : undefined
+        )));
+        return registrations.filter(Boolean);
+      },
+      verifyCredential: verifyRecipientCredential,
+      verifyLedgerBinding: binding => verifyOrganizationRecipientLedger(binding, config),
+    }),
   );
 
   const authorityArtifacts: Record<string, ReturnType<typeof loadAuthorityArtifacts>> = {};

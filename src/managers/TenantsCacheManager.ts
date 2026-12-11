@@ -431,15 +431,29 @@ export class TenantsCacheManager implements ITenantsManager, IPrivilegedTenantRe
 
   /** Exact protected DID registrations select a home; naming prefixes never establish authority. */
   public async findTenantVaultIdByDid(did: string): Promise<string | undefined> {
-    if (!did || !did.startsWith('did:')) return undefined;
+    const matches = await this.findTenantVaultIdsByDid(did);
+    if (matches.length > 1) throw new Error('Ambiguous tenant DID registration.');
+    return matches[0];
+  }
+
+  /** Candidate selection for recipient discovery; aliases still require independent credential binding. */
+  public async findTenantVaultIdsByDid(did: string, sector?: string): Promise<string[]> {
+    if (!did || !did.startsWith('did:')) return [];
     if (!this.tenantDidIndexLoaded) {
       await this.listRegisteredTenants();
       this.tenantDidIndexLoaded = true;
     }
-    const matches = Array.from(this.tenantRuntimeCacheByVaultId.entries()).filter(([, tenant]) =>
-      tenant.didDocument?.id === did || tenant.didDocument?.alsoKnownAs?.includes(did));
-    if (matches.length > 1) throw new Error('Ambiguous tenant DID registration.');
-    return matches[0]?.[0];
+    return Array.from(this.tenantRuntimeCacheByVaultId.entries()).filter(([, tenant]) => {
+      if (!sector) return tenant.didDocument?.id === did || tenant.didDocument?.alsoKnownAs?.includes(did);
+      if (tenant.sector !== sector) return false;
+      if (tenant.didDocument?.id === did || tenant.didDocument?.alsoKnownAs?.includes(did)) return true;
+      if (!tenant.domainUrl) return false;
+      try {
+        return `did:web:${new URL(tenant.domainUrl).hostname}` === did;
+      } catch {
+        return false;
+      }
+    }).map(([vaultId]) => vaultId);
   }
 
   public async isTenantOperational(vaultId: string): Promise<boolean> {
