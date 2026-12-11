@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Explicitly reject printed-card break-glass requests when the issuing index cannot resolve an active patient.
+
 - Route registered individual-member DIDs through individual credential verification when issuing scoped device-reading tokens.
 - Recheck a registered caregiver's exact device-reading grant against current consent for the patient and device during federated verification.
 - Link authorized routine observation pages to the configured FHIR capability description of the active device.

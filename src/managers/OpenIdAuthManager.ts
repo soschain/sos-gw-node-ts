@@ -391,7 +391,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       }
       const patient = await this.securityOptions.resolveClinicalDevicePatient?.({ vaultId: tenantVaultId, subjectDid: subject });
       const expectedKind = body.break_glass.subjectKind === 'human' ? 'person' : body.break_glass.subjectKind;
-      if (patient?.kind !== expectedKind || !patient.reference.startsWith(`${issuerDid}:individual:multibase:`)) {
+      if (!patient || patient.kind !== expectedKind || !patient.reference.startsWith(`${issuerDid}:individual:multibase:`)) {
         throw new ManagerError('Break-glass from a printed card requires an active patient at the issuing index.', IssueType.Forbidden);
       }
       subject = patient.reference;
