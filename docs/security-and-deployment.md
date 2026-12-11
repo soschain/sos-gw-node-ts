@@ -245,6 +245,41 @@ context. `CLEARING_HOUSE_REQUESTERS_JSON` maps each recipient tenant DID to the
 requesting tenant DIDs, their pinned public `jwks` and `capabilities` containing
 `verifier`. Request bodies cannot select trusted keys or the verifier endpoint.
 
+A manufacturer serving several patient indexes can set `indexSources` on its
+tenant entry in `CLEARING_HOUSE_TENANTS_JSON`. In remote Clearing House mode,
+the verified foreign SMART issuer selects the entry keyed by its exact index
+DID. Both the source tenant and receipt issuer must match that DID. The trust
+entry pins the index verifier endpoint and keys, and names the manufacturer as
+the home tenant and receipt audience. At each index, authorize that manufacturer
+as a requester under `CLEARING_HOUSE_REQUESTERS_JSON`. A foreign issuer absent
+from a configured `indexSources` map is refused before contacting a verifier.
+Tenants using a single configured verifier can continue using the existing
+top-level trust entry.
+
+For workforce verification, the patient index's entry in
+`CLEARING_HOUSE_TENANTS_JSON` can include `workforceSources`, keyed by exact
+clinic tenant DID. Each entry uses the existing Clearing House trust shape.
+Its source and issuer identify the clinic, its home tenant and audience
+identify the patient index, and its trusted federated tenants include the
+clinic. On the clinic Gateway, the corresponding requesting index entry
+specifies `smartTokenAudience` with the exact SMART token endpoint to which
+the professional signs the original client assertion.
+This configuration also allows the index to verify a remote responder for a
+patient-wide Break Glass grant. The index rechecks the responder at the clinic
+and the active incident consent at the index when serving monitoring reads.
+When a manufacturer requests verification, the signed index token supplies the
+clinic DID. The signed Clearing House request and receipt bind that DID to the
+verification. The patient index checks the incident consent and independently
+requests current workforce evidence from its configured clinic.
+
+For remote equipment reservations, the patient index's entry in
+`CLEARING_HOUSE_TENANTS_JSON` can include `equipmentSources`, keyed by the
+equipment owner's exact tenant DID. Each entry uses the same trust shape as a
+workforce source, with the owner's `_equipment-reservation` endpoint. The owner
+checks the signed index request against its trusted requesters and its device
+catalogue. The request contains an equipment reference and, for reserve and
+release, the assignment ID. Patient identities and observations stay at the index.
+
 `GXDCH_TENANTS_JSON` selects each tenant's standard-compliance service. Its value
 is a map from the exact tenant DID to `endpoint`, `issuer`, `jwks` and
 `rulesVersion`. The gateway sends the tenant-signed presentation with

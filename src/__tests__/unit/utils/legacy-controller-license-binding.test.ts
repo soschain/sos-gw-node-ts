@@ -23,6 +23,7 @@ import {EXAMPLE_EMPLOYEE_ACTIVE_DEVICE_BINDINGS} from 'sos-data-utils-ts/gateway
 import {DCR_REPLAY_PUBLIC_KEYS} from '../../data/dcr-replay-public-keys';
 import {IdentityAuthActions,IdentityAuthRequestFields} from 'sos-data-utils-ts/identity-auth-wire-contract';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 
 const URN_ORGANIZATION_ID_TYPE=testTenant1IdType;
 function fixture() {
@@ -166,18 +167,24 @@ describe('protected legacy controller licence subject', () => {
     expect(result.activationCode).toBe(stored.content.activationCode);
     expect(put).not.toHaveBeenCalled();
   });
-  it('resolves a designated phone-only technical controller from the protected actor alias',async()=>{
+  it.each(['stable identifier', 'historical telephone', 'foreign telephone'] as const)(
+    'checks the protected alias of a designated phone-only technical controller: %s', async (alias) => {
     const f=fixture();
     delete f.license.issuedToEmail;
     f.license.issuedToPhone=EXAMPLE_FORM_CONTROLLER_PHONE;
     f.license.activatedBy=buildStableActorIdentifier({contactKind:'phone',contact:EXAMPLE_FORM_CONTROLLER_PHONE});
     f.license.issuedToRole=HealthcareActorRoles.Controller;
     f.employee.claims={
-      [SchemaOrgPersonClaim.SameAs]:f.license.activatedBy,
+      [SchemaOrgPersonClaim.SameAs]:alias === 'stable identifier' ? f.license.activatedBy
+        : alias === 'historical telephone' ? EXAMPLE_FORM_CONTROLLER_PHONE : REPOSITORY_SAFE_EXAMPLES.secondContactPhoneE164,
       [SchemaOrgPersonClaim.AdditionalType]:HealthcareActorRoles.Controller,
       [SchemaOrgPersonClaim.OccupationalCategory]:[HealthcareActorRoles.GeneralistMedicalPractitioner],
     };
     f.employee.didDocument.alsoKnownAs=[];
+    if (alias === 'foreign telephone') {
+      await expect(f.resolveSubject()).rejects.toMatchObject({ code: IssueType.Forbidden });
+      return;
+    }
     expect(await f.resolveSubject()).toMatchObject({subjectId:f.employee.id,licensedRole:HealthcareActorRoles.Controller,actorIdentifier:f.license.activatedBy});
   });
   it('preserves an older account marker during authorized seat repair and still requires fresh exchange before DCR', async () => {

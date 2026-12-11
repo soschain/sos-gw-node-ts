@@ -1,10 +1,34 @@
 // Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence.
+// Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
+// Emergency access: 7) record a clinic-owned reading and keep it protected from routine controller readback; 8) verify a signed read-only token with the current persisted emergency Consent and acknowledged controller notice; 9) deny another patient's request, mutation and readback after the emergency Consent expires.
+// Clinic access: verify that an authorized member of the equipment owner can read the signed measurement with a clinical grant without patient consent, then close the assignment. The same grant cannot withdraw it and a different clinic cannot read it.
+// Retained history: after closure discover the device from signed measurements under current clinic authority or audited patient-specific Break Glass. A different clinic, a revoked presenter and an expired emergency grant cannot discover it. Emergency discovery follows retained observations even after equipment leaves the catalogue.
+// URL delivery: persist a signed manufacturer's collection link as a patient-scoped DocumentReference. Keep it as a locator and require the manufacturer to authorize any later read.
+// Collection conflict: reject a signed batch containing a new reading followed by a conflicting replacement and leave the patient's indexed readings unchanged.
+// Device capability: reject a collection from the registered sender if a measurement is outside the device's declared observation codes.
+// Active source discovery: discover an assigned device with declared observation codes before capture, under the patient and equipment owner's routine reading scope.
+// Capability link: return the registered public FHIR description only for an active assignment in the caller's reading scope.
+// Monitoring notices: the patient controller can read the two clinic monitoring events after assignment and closure. Retries keep one Communication per transition. Routine professionals and other patients cannot read these notices.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
-import {importJWK,jwtVerify} from 'jose';
+import request from 'supertest';
+import {decodeJwt,importJWK,jwtVerify} from 'jose';
+import {randomUUID} from 'node:crypto';
 import {CryptographyService,Content,type MlkemPrivateJwk} from 'antifraud-data-utils-ts/cryptography';
+import {SchemaOrgOrganizationClaim} from 'antifraud-data-utils-ts/schema-org-claims';
+import {buildOrganizationEmployeeDidWeb} from 'antifraud-data-utils-ts/organization-identity';
 import {REPOSITORY_SAFE_EXAMPLES as e} from 'sos-data-utils-ts/repository-privacy';
 import {DataspaceSectors} from 'sos-data-utils-ts/dataspace-sectors';
+import {BundleTypes} from 'sos-data-utils-ts/bundle-contract';
+import type {ConfidentialStorageDoc} from 'sos-data-utils-ts/confidential-storage';
+import {HealthcareCoreSections} from 'sos-data-utils-ts/healthcare-sections';
+import {HealthcareActorRoles} from 'sos-data-utils-ts/healthcare-roles';
+import {createPatientDeviceAssociationClient} from 'sos-sdk-core-ts/patient-device-association-client';
+import {buildIndividualDidWeb,buildSecureIdValueIndividual} from 'sos-data-utils-ts/hosted-did';
+import {SecureIdTypesIndividual} from 'sos-data-utils-ts/identity-identifiers';
+import {HealthcareConsentPurposes,ResourceTypesFhirR4} from 'fhir-data-utils-ts';
+import {CommunicationClaim,DeviceClaim,DocumentReferenceClaim} from 'fhir-data-utils-ts/claims';
+import {buildVitalSignObservation,ObservationClaim,projectVitalSignObservationR4,VitalSignCode} from 'fhir-data-utils-ts/vital-sign-observations';
 import {AdapterCryptoSdkNode} from '../../gdc-backend-utils-node/adapters/node/crypto';
 import {KmsService} from '../../services/KmsService';
 import {TenantsCacheManager} from '../../managers/TenantsCacheManager';
@@ -12,10 +36,25 @@ import {VaultMemRepository} from '../../database/repositories/vault/vault.mem.re
 import {AsyncResponseStoreMem} from '../../adapters/async-response-store.mem';
 import {ReplayProtectionStoreMem} from '../../adapters/replay-protection-store';
 import {createApiRouter} from '../../routes/api';
+import {createPatientDeviceAssociationRouter} from '../../routes/patient-device-association';
 import {getTenantVaultId} from '../../utils/tenant';
 import {getEnvSectionId} from '../../utils/section-env';
 import {buildDeterministicSignedJwt,deriveDeterministicEcJwkPair} from '../utils/deterministic-jwt-fixtures';
 import {invokeExpress} from './helpers/invokeExpress';
+import {createPatientDeviceAssociationMemoryRecords} from '../../adapters/patient-device-association-records';
+import {QueueAdapterMem} from '../../adapters/queue-mem';
+import {createPatientDeviceAssociationRuntime} from '../../bootstrap/patient-device-association-runtime';
+import {createPatientDeviceAssociationSubjectResolver} from '../../bootstrap/patient-device-association-subject';
+import {createPatientDeviceCommunicationImport} from '../../bootstrap/patient-device-communication-import';
+import {CommunicationManager} from '../../managers/CommunicationManager';
+import {patientDeviceObservationSection,readPatientDeviceObservations} from '../../services/PatientDeviceObservationVault';
+import {configurePatientDeviceAssociationCatalog} from '../../bootstrap/patient-device-association-catalog';
+import {individualMemberAssurance,registeredIndividualControllerMethods} from '../../services/registered-individual-member-authority';
+import {professionalAssurance} from '../../services/LedgerPresentationVerifier';
+import {BreakGlassService,hasCurrentBreakGlassConsent} from '../../security/break-glass';
+import {getIndividualSectionId} from '../../utils/individual-sections';
+import {Worker} from '../../worker';
+import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
 const original=process.env;
 const vaultId=getTenantVaultId(DataspaceSectors.HealthCare,e.tenantId);
 const route=`/${e.tenantId}/cds-es/v1/health-care/digitaltwin/org.hl7.fhir.api/Composition/_search`;
@@ -23,6 +62,11 @@ let kms:KmsService,vault:VaultMemRepository,crypto:CryptographyService,app:expre
 const wallet=deriveDeterministicEcJwkPair({seed:e.resourceUuid,purpose:e.tenantId});
 const legacyWallet=deriveDeterministicEcJwkPair({seed:e.resourceUuid,purpose:e.tenantId,alg:'ES256K'});
 const clientId=e.demoOrganizationUuids.healthCare;
+const auth = { async verifyBearerToken(value: string) {
+  const key = await importJWK(wallet.publicJwk as any, 'ES384');
+  const result = await jwtVerify(value, key, { issuer: e.didWeb, audience: e.httpsBaseUrl, algorithms: ['ES384'] });
+  return { valid: true, payload: result.payload };
+} };
 beforeEach(async()=>{
  process.env={...original,NODE_ENV:'test',DEPLOYMENT_ENV:'local',NETWORK_MODE:'test',SECURITY_MODE:'strict',DIDCOMM_PLAIN:'true',JSON_LEGACY:'true'};
  crypto=new CryptographyService(new AdapterCryptoSdkNode());vault=new VaultMemRepository();let current:KmsService;
@@ -34,10 +78,415 @@ beforeEach(async()=>{
  const services=[{id:'#digitaltwin:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Composition',actions:['_search'],selector:{sector:'health-care',section:'digitaltwin',format:'org.hl7.fhir.api'}}];
  const tenants={tenantExists:async()=>true,getCollectionName:async()=>vaultId,getDidServiceConfig:async()=>services,getTenant:async()=>({status:'active',authorizationStatus:'active',didConfig:{service:services}})};
  const token=await buildDeterministicSignedJwt({seed:e.resourceUuid,purpose:e.tenantId,payload:{iss:e.didWeb,sub:e.didWeb,aud:e.httpsBaseUrl,exp:Math.floor(Date.now()/1000)+300}});bearer=token.compactToken;
- const accountKey=await importJWK(wallet.publicJwk as any,'ES384');
- const auth={verifyBearerToken:async(value:string)=>{const result=await jwtVerify(value,accountKey,{issuer:e.didWeb,audience:e.httpsBaseUrl,algorithms:['ES384']});return {valid:true,payload:result.payload};}};
  queue={addJob:jest.fn(async()=>{})};store=new AsyncResponseStoreMem();jest.spyOn(store,'set');signature=jest.spyOn(crypto,'verifyDetachedJws');
  app=express();app.use(express.json());app.use(express.urlencoded({extended:true}));app.use(createApiRouter(queue,tenants as any,kms,store,vault,crypto,e.httpsBaseUrl,auth as any,new ReplayProtectionStoreMem()));
+});
+
+it.each([
+  { sector: DataspaceSectors.HealthCare, jurisdiction: 'es', kind: 'person' },
+  { sector: DataspaceSectors.AnimalCare, jurisdiction: 'ca-bc', kind: AnimalIndividualRegistration.SubjectKind },
+] as const)('reads signed $sector device measurements through routine and emergency access', async ({ sector, jurisdiction, kind }) => {
+  process.env.LEDGER_DATA_CHANNEL_DEFAULT = 'device-emergency-test';
+  const format = 'org.hl7.fhir.api';
+  const section = 'individual';
+  const vaultId = getTenantVaultId(sector, e.tenantId);
+  const providerDid = `${e.didWeb}:${sector}`;
+  if (sector === DataspaceSectors.AnimalCare) await kms.provisionKeys(vaultId);
+  const communicationKey = await kms.getPublicVerificationKey(vaultId, 'ML-DSA-44', 'comm_sig');
+  const encryptionKey = await kms.getPublicEncryptionKey(vaultId);
+  const communicationKid = communicationKey?.kid;
+  if (!communicationKey || !communicationKid || !encryptionKey) throw new Error('Missing fixture Gateway keys');
+  const publisher = await kms.protectConfidentialData({
+    id: clientId, status: 'active', sequence: 0,
+    content: { clientId, actorDid: e.didWeb, jwks: { keys: [communicationKey, senderEncryptionKeyPublic()] } },
+  }, vaultId);
+  await vault.put(vaultId, [publisher], getEnvSectionId('device-profiles'));
+  const secureIdTypeIndividual = SecureIdTypesIndividual.Uuid;
+  const subjectDid = buildIndividualDidWeb({ providerDidWeb: providerDid, secureIdTypeIndividual,
+    secureIdValueIndividual: buildSecureIdValueIndividual({ secureIdTypeIndividual, privateIdValueIndividual: e.resourceUuid }),
+  });
+  const patientReference = `Patient/${e.resourceUuid}`;
+  const deviceReference = `Device/${e.wearableUuid}`;
+  const reference = `urn:uuid:${e.wearableUuid}`;
+  const time = new Date(e.organizationScopedResources.slotStart);
+  let clock = time;
+  const protection = { kms, vaultId };
+  const registeredPatient = await kms.protectConfidentialData({
+    id: e.resourceUuid, status: 'active', sequence: 0, content: { claims: {
+      [GatewayClaim.OrganizationDid]: subjectDid,
+      ...(kind === AnimalIndividualRegistration.SubjectKind && { [SchemaOrgOrganizationClaim.AdditionalType]: kind }),
+    } },
+  }, vaultId);
+  await vault.put(vaultId, [registeredPatient], getEnvSectionId(section));
+  const resolvePatient = createPatientDeviceAssociationSubjectResolver({ repository: vault, kms,
+    resolveProvider: async id => id === vaultId ? { collection: vaultId, issuer: providerDid } : undefined,
+  });
+  const controllerDid = `${providerDid}:controller`;
+  const clinicalOrganization = `${providerDid}:organization:taxid:${e.demoOrganizationUuids.healthCare}`;
+  const emergencyOrganization = `${providerDid}:organization:taxid:${e.demoOrganizationUuids.animalCare}`;
+  const clinicalRole = kind === 'person' ? HealthcareActorRoles.NursingProfessional : HealthcareActorRoles.Veterinarian;
+  const emergencyRole = kind === 'person' ? HealthcareActorRoles.Paramedic : HealthcareActorRoles.Veterinarian;
+  const clinicianDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: clinicalOrganization, role: clinicalRole,
+    contactKind: 'phone', contact: e.phoneE164 });
+  const responderDid = buildOrganizationEmployeeDidWeb({ organizationDidWeb: emergencyOrganization, role: emergencyRole,
+    contactKind: 'phone', contact: e.firstContactPhoneE164 });
+  let equipmentOwner: string | undefined;
+  let registeredEquipment = true;
+  let clinicWorkforceActive = true;
+  const grantKey = await importJWK(wallet.publicJwk as any, 'ES384');
+  const associationScope = `organization/Composition.cru?${new URLSearchParams({
+    subject: subjectDid, section: HealthcareCoreSections.MedicalDevices.attributeValue,
+  })}`;
+  const observationScope = `organization/Observation.r?${new URLSearchParams({ subject: subjectDid, device: deviceReference })}`;
+  const issueGrant = async (scope: string, authority: Record<string, unknown> = {
+    sub: controllerDid, acr: individualMemberAssurance, amr: [...registeredIndividualControllerMethods],
+  }) => (await buildDeterministicSignedJwt({
+    seed: e.resourceUuid, purpose: e.tenantId,
+    payload: {
+      iss: providerDid, aud: providerDid, client_id: clientId, scope, ...authority,
+      exp: Math.floor(Date.now() / 1000) + 300,
+    },
+  })).compactToken;
+  const controllerGrant = await issueGrant(`${associationScope} ${observationScope}`);
+  const associationGrant = await issueGrant(associationScope);
+  const withdrawalGrant = await issueGrant(`${associationScope} ${observationScope.replace('Observation.r?', 'Observation.u?')}`);
+
+  const catalog = configurePatientDeviceAssociationCatalog(JSON.stringify([{
+    issuer: providerDid, reference, patientKinds: [kind], observationSenderDid: e.didWeb,
+    observationCodes: [VitalSignCode.temperature],
+  }]))!;
+  const capabilityUrl = 'https://manufacturer.example/monitoring/version-2.json';
+  const runtime = createPatientDeviceAssociationRuntime({
+    recordsIn: (collection, section) => createPatientDeviceAssociationMemoryRecords(vault, collection, section),
+    kms, clock: () => clock,
+    resolveCollection: async id => id === vaultId ? vaultId : undefined,
+    async resolvePatientReference(input) {
+      const patient = await resolvePatient(input);
+      return patient?.target.kind === input.kind ? patient.patientReference : undefined;
+    },
+    listDevices: async () => registeredEquipment ? [{
+      reference, observationCodes: [VitalSignCode.temperature], observationDefinitionUrl: capabilityUrl,
+      ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }),
+    }] : [],
+    isObservationSender: catalog.isObservationSender,
+    authorization: {
+      resolveTenant: async input => input.tenantId === e.tenantId && input.sector === sector && input.jurisdiction === jurisdiction
+        ? { issuer: providerDid, vaultId } : undefined,
+      verify: async token => (await jwtVerify(token, grantKey, { issuer: providerDid, audience: providerDid, algorithms: ['ES384'] })).payload,
+      async verifyController(input) {
+        if (input.actorDid !== controllerDid || input.clientId !== clientId) return undefined;
+        return (await resolvePatient(input))?.target;
+      },
+      async verifyProfessional(input) {
+        if (input.clientId !== clientId || (input.actorDid !== responderDid
+          && (input.actorDid !== clinicianDid || !clinicWorkforceActive))) return undefined;
+        return (await resolvePatient(input))?.target;
+      },
+      async verifyEmergency(input) {
+        if (!await hasCurrentBreakGlassConsent(vault, input, clock.getTime())) return undefined;
+        return (await resolvePatient(input))?.target;
+      },
+    },
+  });
+  const services = [{
+    id: `#${section}:${format}`, type: 'ApiService', serviceEndpoint: ResourceTypesFhirR4.Communication,
+    actions: ['_batch', '_batch-response'], selector: { sector, section, format },
+  }];
+  const tenants = {
+    tenantExists: async () => true, getTenantDid: async () => providerDid,
+    getCollectionName: async () => vaultId, getDidServiceConfig: async () => services,
+    getTenant: async () => ({ status: 'active', authorizationStatus: 'active', didConfig: { service: services } }),
+  };
+  const communicationManager = new CommunicationManager({
+    tenantsCacheManager: tenants as unknown as TenantsCacheManager, kmsService: kms, vaultRepository: vault,
+    importDeviceCollection: createPatientDeviceCommunicationImport(runtime),
+  });
+  const responseStore = new AsyncResponseStoreMem();
+  const worker = new Worker({
+    communicationManager, tenantManager: tenants as unknown as TenantsCacheManager,
+    hostingManager: { async process() { throw new Error('Unexpected hosting operation in device delivery'); } },
+  }, e.httpsBaseUrl, kms);
+  const transportQueue = new QueueAdapterMem(responseStore, worker);
+  const server = express();
+  server.use(express.urlencoded({ extended: true }));
+  server.use(express.json());
+  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations,
+    runtime.listObservationSources, runtime.listMonitoringNotices));
+  server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
+    e.httpsBaseUrl, auth as any, new ReplayProtectionStoreMem()));
+  const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
+  const endpoint = `${base}/Communication/_batch`;
+  const associationEndpoint = `${base}/DeviceUseStatement/_association`;
+  const observationEndpoint = `${base}/Observation/_patient-device`;
+  const monitoringEndpoint = `${base}/Communication/_patient-device-monitoring`;
+  const listSources = (grant: string, patient = subjectDid) =>
+    request(server).get(observationEndpoint).set('Authorization', `Bearer ${grant}`).query({ subjectDid: patient, sources: 'true' });
+  const observation = projectVitalSignObservationR4(buildVitalSignObservation({
+    entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
+    subjectReference: patientReference, deviceReference, value: 38,
+  }));
+  const collection = { resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.collection, entry: [{ resource: observation }] };
+  const communicationBody = (attachment: typeof collection | URL) => ({ resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, data: [{ resource: {
+    resourceType: ResourceTypesFhirR4.Communication,
+    meta: { claims: {
+      [CommunicationClaim.Status]: 'completed', [CommunicationClaim.Subject]: subjectDid,
+      [CommunicationClaim.Topic]: HealthcareCoreSections.MedicalDevices.attributeValue,
+      [CommunicationClaim.ContentAttachmentType]: 'application/fhir+json',
+      ...(attachment instanceof URL
+        ? { [CommunicationClaim.ContentAttachmentUrl]: attachment.href }
+        : { [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify(attachment)).toString('base64') }),
+    } },
+  } }] });
+
+  try {
+    const association = { subjectDid, associationId: e.resourceUuid, deviceReference: reference };
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toEqual([]);
+    await request(server).put(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toMatchObject([{ resource: { id: e.wearableUuid } }]);
+    const deliver = async (attachment: typeof collection | URL, status: string) => {
+      const thid = randomUUID();
+      const signed = await kms.createCompactJws({
+        iss: e.didWeb, aud: e.httpsBaseUrl, thid, jti: randomUUID(), client_id: clientId,
+        type: 'application/didcomm-plain+json', body: communicationBody(attachment),
+      }, communicationKid, vaultId, 'comm_sig');
+      const encrypted = await crypto.encryptJweToCompact(signed, {
+        cty: 'JWS', skid: senderEncryptionKey.kid, jwk: senderEncryptionKeyPublic(),
+      }, senderEncryptionKey, encryptionKey);
+      await request(server).post(endpoint).set('Authorization', `Bearer ${bearer}`).type('form').send({ request: encrypted }).expect(202);
+      await transportQueue.waitForEmptyQueue();
+      const receipt = responseStore.get(thid);
+      expect(receipt).toMatchObject({ status: 'COMPLETED', vaultId });
+      const { decryptedBytes } = await crypto.decryptJwe(receipt!.result, senderEncryptionKey);
+      const signedReply = Buffer.from(decryptedBytes).toString('utf8');
+      await expect(crypto.verifyJws(signedReply, communicationKey)).resolves.toBe(true);
+      expect(decodeJwt(signedReply).body).toMatchObject({ data: [{ response: { status } }] });
+    };
+    await deliver({ ...collection, entry: [{ resource: {
+      ...observation, id: e.wearableUuid, subject: { reference: `Patient/${e.wearableUuid}` },
+    } }] }, '403');
+    const privateSection = getIndividualSectionId(subjectDid, 'attachments');
+    await expect(vault.listContainersInSection(vaultId, privateSection)).resolves.toEqual([]);
+    const collectionUrl = new URL(`https://manufacturer.example/collections/${e.organizationScopedResources.serviceUuid}`);
+    await deliver(collectionUrl, '200');
+    await deliver(collectionUrl, '200');
+    const references = await vault.getContainersInSection<ConfidentialStorageDoc>(vaultId, getIndividualSectionId(subjectDid, 'document-references'));
+    expect(references).toEqual([expect.objectContaining({ contentType: ResourceTypesFhirR4.DocumentReference, jwe: expect.anything() })]);
+    const projected = await kms.unprotectConfidentialData<{ claims: Record<string, unknown> }>(references[0], vaultId);
+    expect(projected.claims).toMatchObject({
+      [DocumentReferenceClaim.Subject]: [subjectDid], [DocumentReferenceClaim.Location]: [collectionUrl.href],
+    });
+    expect(projected.claims).not.toHaveProperty(DocumentReferenceClaim.ContentData);
+    await expect(vault.listContainersInSection(vaultId, privateSection)).resolves.toEqual([]);
+    const linkedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query({ subjectDid, deviceReference: reference }).expect(200);
+    expect(linkedHistory.body.entry).toEqual([]);
+    expect(linkedHistory.headers.link).toBe(`<${capabilityUrl}>; rel="describedby"`);
+    const sdk = createPatientDeviceAssociationClient({ subjectDid, tenantId: e.tenantId, sector, jurisdiction }, async path => {
+      const response = await request(server).get(path).set('Authorization', `Bearer ${controllerGrant}`);
+      return Response.json(response.body, {
+        status: response.status, headers: response.headers.link ? { Link: response.headers.link } : undefined,
+      });
+    });
+    await expect(sdk.readObservationPage({ deviceReference: reference })).resolves.toMatchObject({
+      observations: [], observationDefinitionUrl: capabilityUrl,
+    });
+    const unsupportedObservation = projectVitalSignObservationR4(buildVitalSignObservation({
+      entryId: e.wearableUuid, kind: 'heart-rate', measuredAt: time.toISOString(), status: 'final',
+      subjectReference: patientReference, deviceReference, value: 82,
+    }));
+    await deliver({ ...collection, entry: [...collection.entry, { resource: unsupportedObservation }] }, '403');
+    const deniedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query({ subjectDid, deviceReference: reference }).expect(200);
+    expect(deniedHistory.body.entry).toEqual([]);
+    await deliver(collection, '200');
+    await deliver(collection, '200');
+    const conflictingObservation = projectVitalSignObservationR4(buildVitalSignObservation({
+      entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
+      subjectReference: patientReference, deviceReference, value: 39,
+    }));
+    await deliver({ ...collection, entry: [
+      { resource: { ...observation, id: e.wearableUuid } },
+      { resource: conflictingObservation },
+    ] }, '409');
+    clock = new Date(e.organizationScopedResources.slotEnd);
+    await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
+    const activeDevices = await request(server).get(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`)
+      .query({ subjectDid }).expect(200);
+    expect(activeDevices.body.entry).toEqual([]);
+    await deliver({ ...collection, entry: [{ resource: {
+      ...observation, id: e.wearableUuid, effectiveDateTime: clock.toISOString(),
+    } }] }, '403');
+    const observationQuery = { subjectDid, deviceReference: reference };
+    await request(server).get(observationEndpoint).set('Authorization', `Bearer ${associationGrant}`)
+      .query(observationQuery).expect(403);
+    const history = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query(observationQuery).expect(200);
+    expect(history.headers.link).toBeUndefined();
+    expect(history.body).toMatchObject({ type: 'searchset', entry: [{ resource: {
+      meta: { versionId: '0', claims: { [ObservationClaim.Identifier]: e.resourceUuid } },
+    } }] });
+    expect(history.body.entry).toHaveLength(1);
+    const records = createPatientDeviceAssociationMemoryRecords(vault, vaultId, getIndividualSectionId(subjectDid, patientDeviceObservationSection));
+    const page = await readPatientDeviceObservations(records, protection, patientReference, deviceReference);
+    expect(page.observations).toHaveLength(1);
+    expect(page.observations[0].meta.claims).toMatchObject({
+      [ObservationClaim.Subject]: patientReference, [ObservationClaim.Device]: deviceReference,
+      [ObservationClaim.Status]: 'final', [ObservationClaim.ValueQuantityNumber]: '38',
+    });
+    const sourceAttachments = await vault.listContainersInSection(vaultId, privateSection);
+    expect(sourceAttachments).toEqual([expect.objectContaining({ jwe: expect.anything() })]);
+    expect(sourceAttachments[0]).not.toHaveProperty('content');
+    const withdrawal = { ...observationQuery, operationId: randomUUID(), reason: 'incorrect-patient',
+      observations: [{ id: history.body.entry[0].resource.id, revision: Number(history.body.entry[0].resource.meta.versionId) }] };
+    await request(server).delete(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`).send(withdrawal).expect(403);
+    const withdrawn = await request(server).delete(observationEndpoint).set('Authorization', `Bearer ${withdrawalGrant}`).send(withdrawal).expect(200);
+    expect(withdrawn.body.observations).toEqual([{
+      id: withdrawal.observations[0].id, previousRevision: 0, status: 'entered-in-error',
+    }]);
+    await deliver(collection, '200');
+    const correctedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query(observationQuery).expect(200);
+    expect(correctedHistory.body.entry).toEqual([]);
+    const monitoring = (grant: string, patient = subjectDid) => request(server).get(monitoringEndpoint)
+      .set('Authorization', `Bearer ${grant}`).query({ subjectDid: patient });
+    expect((await monitoring(controllerGrant).expect(200)).body.entry).toEqual([]);
+
+    equipmentOwner = clinicalOrganization;
+    const clinicalAuthority = {
+      sub: clinicianDid, acr: professionalAssurance, ledger_verified: true, vp_token: 'fixture-workforce-proof',
+      purpose: HealthcareConsentPurposes.Treatment,
+    };
+    const clinicalScope = (action: 'c' | 'r' | 'u') =>
+      `organization/${ResourceTypesFhirR4.DeviceUseStatement}.${action}?${new URLSearchParams({ subject: subjectDid })}`;
+    const professionalGrant = await issueGrant(clinicalScope('c'), clinicalAuthority);
+    const clinicalReadGrant = await issueGrant(clinicalScope('r'), clinicalAuthority);
+    const foreignClinicGrant = await issueGrant(clinicalScope('r'), { ...clinicalAuthority, sub: responderDid });
+    const clinicalAssignment = { ...association, associationId: e.organizationScopedResources.serviceUuid };
+    await request(server).put(associationEndpoint).set('Authorization', `Bearer ${professionalGrant}`)
+      .send(clinicalAssignment).expect(200);
+    expect((await listSources(clinicalReadGrant).expect(200)).body.entry).toMatchObject([{ resource: { id: e.wearableUuid } }]);
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toEqual([]);
+    expect((await listSources(foreignClinicGrant).expect(200)).body.entry).toEqual([]);
+    await request(server).put(associationEndpoint).set('Authorization', `Bearer ${professionalGrant}`)
+      .send(clinicalAssignment).expect(200);
+    const started = (await monitoring(controllerGrant).expect(200)).body.entry;
+    expect(started).toEqual([{ resource: {
+      resourceType: ResourceTypesFhirR4.Communication, id: expect.any(String),
+      meta: { claims: {
+        [CommunicationClaim.Identifier]: expect.any(String), [CommunicationClaim.Status]: 'completed',
+        [CommunicationClaim.Subject]: subjectDid, [CommunicationClaim.Sender]: clinicalOrganization,
+        [CommunicationClaim.Topic]: HealthcareCoreSections.MedicalDevices.attributeValue,
+        [CommunicationClaim.Sent]: clock.toISOString(),
+        [CommunicationClaim.About]: `DeviceUseStatement/${clinicalAssignment.associationId},${deviceReference}`,
+        [CommunicationClaim.ContentString]: 'Clinical monitoring started.',
+      } },
+    } }]);
+    await monitoring(clinicalReadGrant).expect(403);
+    await monitoring(controllerGrant, `${subjectDid}-different`).expect(403);
+    await deliver({ ...collection, entry: [{ resource: {
+      ...observation, id: e.organizationScopedResources.scheduleUuid, effectiveDateTime: clock.toISOString(),
+    } }] }, '200');
+    await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+      .query(observationQuery).expect(403);
+
+    const clinicHistory = () => request(server).get(observationEndpoint).set('Authorization', `Bearer ${clinicalReadGrant}`)
+      .query(observationQuery);
+    const clinicPage = await clinicHistory().expect(200);
+    expect(clinicPage.headers.link).toBe(`<${capabilityUrl}>; rel="describedby"`);
+    const clinicReading = clinicPage.body.entry;
+    expect(clinicReading).toMatchObject([{ resource: { meta: { claims: {
+      [ObservationClaim.Identifier]: e.organizationScopedResources.scheduleUuid, [ObservationClaim.Device]: deviceReference,
+      [ObservationClaim.Subject]: patientReference, [ObservationClaim.ValueQuantityNumber]: '38',
+    } } } }]);
+    const foreignHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${foreignClinicGrant}`)
+      .query(observationQuery).expect(200);
+    expect(foreignHistory.body.entry).toEqual([]);
+    await request(server).delete(observationEndpoint).set('Authorization', `Bearer ${clinicalReadGrant}`).send({
+      ...withdrawal, observations: [{ id: clinicReading[0].resource.id, revision: 0 }],
+    }).expect(403);
+    clinicWorkforceActive = false;
+    await clinicHistory().expect(403);
+    clinicWorkforceActive = true;
+    const clinicalRemovalGrant = await issueGrant(clinicalScope('u'), clinicalAuthority);
+    clock = new Date(clock.getTime() + 1_000);
+    await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${clinicalRemovalGrant}`)
+      .send(clinicalAssignment).expect(200);
+    await request(server).delete(associationEndpoint).set('Authorization', `Bearer ${clinicalRemovalGrant}`)
+      .send(clinicalAssignment).expect(200);
+    const events = (await monitoring(controllerGrant).expect(200)).body.entry;
+    expect(events).toHaveLength(2);
+    expect(events).toContainEqual(started[0]);
+    expect(events).toContainEqual({ resource: {
+      ...started[0].resource, id: expect.not.stringMatching(started[0].resource.id),
+      meta: { claims: { ...started[0].resource.meta.claims, [CommunicationClaim.Identifier]: expect.any(String),
+        [CommunicationClaim.Sent]: clock.toISOString(), [CommunicationClaim.ContentString]: 'Clinical monitoring ended.' } },
+    } });
+    expect((await clinicHistory().expect(200)).body.entry).toEqual(clinicReading);
+    equipmentOwner = emergencyOrganization;
+    const sources = await listSources(clinicalReadGrant).expect(200);
+    expect(sources.body.entry).toEqual([{ resource: { resourceType: ResourceTypesFhirR4.Device, id: e.wearableUuid,
+      meta: { claims: { [DeviceClaim.Identifier]: reference } } } }]);
+    expect((await listSources(foreignClinicGrant).expect(200)).body.entry).toEqual([]);
+    expect((await listSources(controllerGrant).expect(200)).body.entry).toEqual([]);
+    await listSources(clinicalReadGrant, `${subjectDid}-other`).expect(403);
+    await request(server).get(observationEndpoint).set('Authorization', `Bearer ${clinicalReadGrant}`)
+      .query({ ...observationQuery, sources: 'true' }).expect(400);
+    clinicWorkforceActive = false;
+    await listSources(clinicalReadGrant).expect(403);
+
+    const acknowledgeControllerNotice = jest.fn(async () => ({ notificationId: e.resourceUuid }));
+    const emergencyService = new BreakGlassService({ async discoverDidsByHashes() { return []; },
+      registerArtifactBundle: jest.fn(async () => ({ accepted: 1, txId: 'local-audit-fixture' })),
+    }, vault, { notify: acknowledgeControllerNotice }, () => clock, {
+      async resolveHostedPatient(input) {
+        const patient = await resolvePatient(input);
+        return patient?.target.kind === 'person' ? 'human' : patient?.target.kind;
+      },
+    });
+    const emergencyRequest = { incidentId: e.resourceUuid, subjectKind: kind === 'person' ? 'human' : 'animal',
+      reasonCode: kind === 'person' ? 'life-threatening' : 'animal-emergency',
+      justification: 'Immediate access to monitor readings is needed for emergency treatment.',
+    } as const;
+    const emergencyScope = `organization/Composition.rs?${new URLSearchParams({ subject: subjectDid, section: '*' })}`;
+    const emergency = await emergencyService.authorize({ tenantId: e.tenantId, jurisdiction, routeSector: sector,
+      actorDid: responderDid, actorOrganizationDid: emergencyOrganization, requestingClientId: clientId, tokenAudience: providerDid,
+      professionalRole: emergencyRole, subjectDid, requestedScope: emergencyScope, request: emergencyRequest,
+      professionalCredentialVerified: true, ledgerVerified: true, requestedLifetimeSeconds: 900,
+    });
+    expect(acknowledgeControllerNotice).toHaveBeenCalledTimes(1);
+    const emergencyGrant = await issueGrant(emergencyScope, {
+      sub: responderDid, acr: professionalAssurance, ledger_verified: true, emergency: true,
+      break_glass_incident_id: emergencyRequest.incidentId, break_glass_authorization_id: emergency.authorizationId,
+      emergency_consent_id: emergency.emergencyConsentId,
+    });
+    registeredEquipment = false;
+    expect((await listSources(emergencyGrant).expect(200)).body.entry).toEqual(sources.body.entry);
+    await listSources(emergencyGrant, `${subjectDid}-unrelated`).expect(403);
+    const restrictedGrant = await issueGrant(
+      `${emergencyScope} organization/Observation.r?${new URLSearchParams({ subject: subjectDid, device: `Device/${e.resourceUuid}` })}`,
+      {
+        sub: responderDid, acr: professionalAssurance, ledger_verified: true, emergency: true,
+        break_glass_incident_id: emergencyRequest.incidentId, break_glass_authorization_id: emergency.authorizationId,
+        emergency_consent_id: emergency.emergencyConsentId,
+      },
+    );
+    await listSources(restrictedGrant).expect(403);
+    const emergencyRead = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`)
+      .query(observationQuery).expect(200);
+    expect(emergencyRead.body.entry).toMatchObject([{ resource: { meta: { claims: {
+      [ObservationClaim.Identifier]: e.organizationScopedResources.scheduleUuid, [ObservationClaim.Device]: deviceReference,
+      [ObservationClaim.Subject]: patientReference, [ObservationClaim.ValueQuantityNumber]: '38',
+    } } } }]);
+    await request(server).get(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`)
+      .query({ ...observationQuery, subjectDid: `${subjectDid}-unrelated` }).expect(403);
+    await request(server).delete(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`).send(withdrawal).expect(403);
+    clock = new Date(emergency.consentExpiresAt);
+    await listSources(emergencyGrant).expect(403);
+    await request(server).get(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`)
+      .query(observationQuery).expect(403);
+  } finally {
+    transportQueue.stop();
+  }
 });
 afterEach(()=>{kms?.destroy();vault?.clear();process.env=original;jest.restoreAllMocks();});
 async function envelope(jti?:string,tamper=false,algorithm:'ML-DSA-44'|'ES384'|'ES256K'='ML-DSA-44'){

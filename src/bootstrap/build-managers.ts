@@ -32,7 +32,7 @@ import { buildSubjectIdentityLedgerPortFromEnv } from '../utils/subject-identity
 import { CompositionManager } from '../managers/CompositionManager';
 import { TwinCompositionManager } from '../managers/TwinCompositionManager';
 import { DocumentReferenceManager } from '../managers/DocumentReferenceManager';
-import { CommunicationManager } from '../managers/CommunicationManager';
+import { CommunicationManager, type DeviceCollectionImport } from '../managers/CommunicationManager';
 import { SubscriptionManager } from '../managers/SubscriptionManager';
 import { DeviceRegistrationManager } from '../managers/DeviceRegistrationManager';
 import { LicenseManager } from '../managers/LicenseManager';
@@ -55,6 +55,7 @@ import { GroupManager } from '../managers/GroupManager';
 import { ConsentManager } from '../managers/ConsentManager';
 import { DiscoveryService } from '../services/DiscoveryService';
 import { ClearingHouseService, signTenantBackendAssertion } from '../services/ClearingHouseService';
+import { configuredWorkforceTrust } from '../services/tenant-clearing-house-trust';
 import { buildLocalClearingHouseVerifier } from './build-clearing-house-verifier';
 import { buildActivationClearingHouse } from './build-activation-clearing-house';
 import { resolveProfessionalHomeVault } from './resolve-professional-home-vault';
@@ -145,6 +146,9 @@ export function buildManagers(options: {
   logger: ILogger;
   cryptographyService: CryptographyService;
   replayProtectionStore?: IReplayProtectionStore;
+  importDeviceCollection?: DeviceCollectionImport;
+  resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
+  resolveClinicalDevicePatient?: NonNullable<ConstructorParameters<typeof OpenIdAuthManager>[5]>['resolveClinicalDevicePatient'];
 }) {
   const { config, vaultRepository, kmsService, tenantManager, storageAdapter, logger, cryptographyService } = options;
   const hostRuntime = {
@@ -299,6 +303,7 @@ export function buildManagers(options: {
     individualManager,
     taskManager,
     blockchainAdapter,
+    importDeviceCollection: options.importDeviceCollection,
   });
   const subscriptionManager = new SubscriptionManager({
     vaultRepository,
@@ -327,8 +332,11 @@ export function buildManagers(options: {
     tenantManager,
     vaultRepository,
     clearingHouseService,
-    buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository),
+    buildBreakGlassAuthorizer(blockchainAdapter, vaultRepository, options.resolveEmergencyPatient),
     { cryptography: cryptographyService, replayProtectionStore, apiBaseUrl: config.apiBaseUrl, legacyPublicUrls: config.hostLegacyPublicUrls,
+      clinicalDeviceVerifier: localClearingHouseVerifier,
+      resolveRemoteWorkforceVerifier: (tenantDid, clinicDid) => configuredWorkforceTrust(tenantDid, clinicDid) ? clearingHouseService : undefined,
+      resolveClinicalDevicePatient: options.resolveClinicalDevicePatient,
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );
   const medicationStatementManager = new MedicationStatementManager(vaultRepository, tenantManager, blockchainAdapter);

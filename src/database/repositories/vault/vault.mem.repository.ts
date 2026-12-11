@@ -17,6 +17,7 @@ import { getEnvSectionId } from '../../../utils/section-env';
 export class VaultMemRepository implements IVaultRepository {
   // Maps a physical collectionName -> InMemoryVault
   private dataVaults = new Map<string, InMemoryVault>();
+  private pendingDocumentUpdates = new Map<string, Promise<unknown>>();
   private hostCollectionName: string | null = null;
 
   /**
@@ -25,6 +26,23 @@ export class VaultMemRepository implements IVaultRepository {
   public clear(): void {
     this.dataVaults.clear();
     this.hostCollectionName = null;
+  }
+
+  /** Serialize read-modify-write operations on the same physical document across adapters. */
+  public async runExclusiveDocumentUpdate<T>(
+    collectionName: string,
+    sectionId: string,
+    documentId: string,
+    update: () => Promise<T>,
+  ): Promise<T> {
+    const key = JSON.stringify([collectionName, sectionId, documentId]);
+    const pending = (this.pendingDocumentUpdates.get(key) ?? Promise.resolve()).then(update, update);
+    this.pendingDocumentUpdates.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.pendingDocumentUpdates.get(key) === pending) this.pendingDocumentUpdates.delete(key);
+    }
   }
 
   // === Core IVaultRepository Methods ===

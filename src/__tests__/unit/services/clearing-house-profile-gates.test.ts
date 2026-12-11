@@ -2,6 +2,7 @@
 // Verification bypasses belong only to the explicitly selected local demo.
 // Neither a memory ledger nor a staging deployment grants identity or access.
 import { ClearingHouseService } from '../../../services/ClearingHouseService';
+import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 
 describe('Clearing House verification profiles', () => {
   const original = { ...process.env };
@@ -16,5 +17,13 @@ describe('Clearing House verification profiles', () => {
     // Malformed input deliberately checks that a profile cannot grant verification.
     await expect(new ClearingHouseService().verifyVpToken({ vpToken: '', acrValues: [] }))
       .rejects.toThrow(/demo|stub|verif/i);
+  });
+
+  it('requires a current consent check for emergency requests in the Demo profile', async () => {
+    Object.assign(process.env, { NODE_ENV: 'test', DEPLOYMENT_ENV: 'local', NETWORK_MODE: 'test',
+      SECURITY_MODE: 'demo', CLEARING_HOUSE_MODE: 'stub' });
+    await expect(new ClearingHouseService().verifyVpToken({ vpToken: '', acrValues: [],
+      emergencyGrant: { incidentId: example.resourceUuid, consentId: example.wearableUuid } }))
+      .rejects.toThrow(/emergency|consent/i);
   });
 });

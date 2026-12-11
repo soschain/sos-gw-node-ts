@@ -23,6 +23,27 @@ A skip, accepted error, placeholder, HTTP 200 alone or unverified manual step
 is not passing evidence. After a failure, resume at the smallest failed gate
 unless an earlier boundary changed or its state is no longer trustworthy.
 
+### Firestore integration gate
+
+For changes to device persistence, run the integration suite with an isolated
+Firestore emulator and synthetic projects. Start the emulator on loopback port
+8080, which the vault repository suite currently uses. The environment below
+also enables the encrypted observation batch checks. The command includes the
+emulator-only suites that the default Jest configuration excludes.
+
+```bash
+NODE_ENV=test NETWORK_MODE=test FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
+  FIRESTORE_E2E=true GCLOUD_PROJECT=demo-sos-device-integration \
+  FIREBASE_CONFIG='{"projectId":"demo-sos-device-integration"}' \
+  REPLAY_EMULATOR_PROJECT_ID=demo-sos-device-replay \
+  PATIENT_DEVICE_EMULATOR_PROJECT_ID=demo-sos-device-persistence \
+  npm run test:integration -- --testPathIgnorePatterns='/node_modules/'
+```
+
+The device emulator suite checks independent clients for assignment handover,
+encrypted reading deduplication and persistence of withdrawals. Stop the
+isolated emulator after the run.
+
 ## Staging deployment and production promotion
 
 Use **Staging** for the hosted preproduction portal deployment. Use **Demo**
@@ -75,6 +96,8 @@ Fabric lane uses `NETWORK_MODE=local-network`. The local Fabric ledger and
 the gateway vault have independent lifetimes. A memory vault loses its state
 when the gateway stops. Use a configured PostgreSQL vault and retain the
 same Fabric volumes and key custody when testing restart and recovery.
+With a device catalog configured, the PostgreSQL vault retains the protected
+assignment history, attributed readings and corrections across Gateway restarts.
 
 With an already prepared and running gateway, check the selected profile
 without bootstrapping or resetting the network:
@@ -93,6 +116,70 @@ An ordinary lifecycle uses dedicated fixtures, then disables or purges
 the resources it created through their supported APIs. Keep the test host
 in place for tenant and professional journeys. Test the host's own
 decommissioning separately with an isolated host and its own authorization.
+
+### Break Glass audit readback
+
+Run the [Break Glass audit probe](../scripts/runtime-tests/local-fabric-break-glass-proof.mjs)
+with a compiled Gateway and the enrolled identity for the owned local peer.
+Set `NETWORK_MODE=local-network` and select the same data channel in
+`LEDGER_DATA_CHANNEL_DEFAULT` and `HLF_DATA_CHANNEL_NAME`.
+When restarting the local stack, wait until the orderer accepts requests as
+Raft leader on that data channel. The peer can accept connections and endorse
+proposals before the orderer can commit transactions.
+
+```bash
+node --env-file="$LOCAL_FABRIC_PROFILE" scripts/runtime-tests/local-fabric-break-glass-proof.mjs
+```
+
+When the profile uses the peer's Docker DNS name, run the probe from the
+owned Docker network so the hostname matches the peer's TLS certificate.
+Export `NETWORK_MODE` and `LEDGER_DATA_CHANNEL_DEFAULT` before starting the
+container. Use a profile path relative to the repository.
+
+```bash
+docker run --rm --pull=never --network "$LOCAL_FABRIC_DOCKER_NETWORK" \
+  --volume "$PWD:/workspace:ro" --workdir /workspace \
+  -e NETWORK_MODE -e LEDGER_DATA_CHANNEL_DEFAULT node:26.13.0-alpine \
+  node --env-file="$LOCAL_FABRIC_PROFILE" scripts/runtime-tests/local-fabric-break-glass-proof.mjs
+```
+
+The probe issues one synthetic human grant and one synthetic veterinary grant.
+It reads the consent, controller notice and token authorization artifacts from
+Fabric, verifies their hashes and prints the committed transaction IDs. The
+probe exercises the Gateway audit writer with a local controller-notice fixture.
+Portal acceptance additionally exercises the normal authenticated browser flow.
+
+### Patient device records on local PostgreSQL
+
+With a compiled Gateway and the private loopback PostgreSQL profile, run the
+device records probe in two separate processes. It checks concurrent writes,
+rollback and paged index lookup. The first process checks that a failed
+transaction leaves both the clinic assignment and its notice absent. It then
+commits one start notice and one end notice, including retries. It also imports
+and retries a two-reading collection in each of the human and veterinary
+indexes, then rejects a collection that pairs a new reading with a conflicting
+identifier. The second process decrypts both notices, checks that only the
+accepted readings remain under the equipment owner's index, verifies patient
+isolation, and removes the probe's isolated schema.
+Restart the disposable PostgreSQL instance between the commands to verify
+durability across a database restart. If the container uses a dynamically
+assigned host port, refresh the loopback connection profile before the read.
+
+```bash
+DEVICE_PROBE_ID=$(node -p "require('node:crypto').randomBytes(16).toString('hex')")
+node --env-file="$LOCAL_POSTGRES_PROFILE" scripts/runtime-tests/local-postgres-device-records-proof.mjs write "$DEVICE_PROBE_ID"
+node --env-file="$LOCAL_POSTGRES_PROFILE" scripts/runtime-tests/local-postgres-device-records-proof.mjs read "$DEVICE_PROBE_ID"
+```
+
+Run the paired registered portal device test with `DB_PROVIDER=postgres`
+and the Gateway's `POSTGRES_*` connection settings to exercise the same UI,
+BFF and Gateway operations on PostgreSQL. Use a disposable local database
+for each care sector. The signed profile verifies device attribution, removal,
+retained history, audited Break Glass and controller withdrawal. The usual
+all-local run uses the memory adapter. The PostgreSQL run uses
+`NETWORK_MODE=test` and the local Demo implementation for at-rest envelopes.
+The signed device delivery uses the real Gateway transport. The Fabric lifecycle
+has its own acceptance run.
 
 ### PDF fingerprint on local Fabric
 

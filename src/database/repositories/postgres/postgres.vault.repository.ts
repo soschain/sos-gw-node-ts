@@ -52,22 +52,23 @@ function extractIndexedAttributes(document: unknown): IndexedAttribute[] {
   }
 
   const groups = Array.isArray(indexed) ? indexed : [indexed];
-  return groups.flatMap((group) => {
+  const indexes = new Map<string, IndexedAttribute>();
+  for (const group of groups) {
     const attributes = (group as { attributes?: unknown })?.attributes;
     if (!Array.isArray(attributes)) {
-      return [];
+      continue;
     }
-    return attributes
-      .filter((attribute): attribute is IndexedAttribute => {
-        const typed = attribute as IndexedAttribute;
-        return typeof typed?.name === 'string' && typeof typed?.value === 'string';
-      })
-      .map((attribute) => ({
-        name: attribute.name,
-        value: attribute.value,
-        unique: Boolean(attribute.unique),
-      }));
-  });
+    for (const attribute of attributes as IndexedAttribute[]) {
+      if (typeof attribute?.name !== 'string' || typeof attribute.value !== 'string') continue;
+      const { name, value } = attribute;
+      const key = JSON.stringify([name, value]);
+      const unique = Boolean(attribute.unique);
+      // One index row per document and attribute pair. An explicitly unique
+      // occurrence still reserves that pair across documents.
+      if (!indexes.has(key) || unique) indexes.set(key, { name, value, unique });
+    }
+  }
+  return [...indexes.values()];
 }
 
 function normalizeQuery(query: LegacyVaultQuery): { sectionId: string; conditions: Array<{ name: string; value: string }> } {
@@ -271,14 +272,26 @@ export class PostgresVaultRepository extends IVaultRepository {
       return true;
     }
 
+    await this.transactDocuments<T, void>(collectionName, sectionId, async ({ write }) => write(containers));
+    return true;
+  }
+
+  async transactDocuments<T extends RecordBase, Result>(collectionName: string, sectionId: string, apply: (transaction: {
+    read(id: string): Promise<T | undefined>;
+    write(documents: readonly T[]): Promise<void>;
+  }) => Promise<Result>): Promise<Result> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      // The vault upsert locks the parent even when the target record does not exist yet.
       await this.ensureVaultExists(collectionName, client);
       await this.ensureSectionExists(collectionName, sectionId, client);
-      await this.upsertDocuments(client, collectionName, sectionId, containers);
+      const result = await apply({
+        read: id => this.getDocument<T>(client, collectionName, id, sectionId),
+        write: documents => this.upsertDocuments(client, collectionName, sectionId, documents),
+      });
       await client.query('COMMIT');
-      return true;
+      return result;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -288,7 +301,11 @@ export class PostgresVaultRepository extends IVaultRepository {
   }
 
   async get<T extends RecordBase>(collectionName: string, containerId: string, sectionId: string = DEFAULT_SECTION): Promise<T | undefined> {
-    const result = await this.pool.query<{ payload_json: T }>(
+    return this.getDocument<T>(this.pool, collectionName, containerId, sectionId);
+  }
+
+  private async getDocument<T extends RecordBase>(executor: Pool | PoolClient, collectionName: string, containerId: string, sectionId: string): Promise<T | undefined> {
+    const result = await executor.query<{ payload_json: T }>(
       `
         SELECT payload_json
         FROM ${this.tables.documents}
@@ -308,7 +325,9 @@ export class PostgresVaultRepository extends IVaultRepository {
     return [];
   }
 
-  async query<T extends RecordBase>(collectionName: string, query: LegacyVaultQuery, options?: VaultQueryOptions): Promise<T[]> {
+  async query<T extends RecordBase>(collectionName: string, query: LegacyVaultQuery, options?: VaultQueryOptions & {
+    page?: Readonly<{ limit: number; after?: string }>;
+  }): Promise<T[]> {
     const normalized = normalizeQuery(query);
     if (normalized.conditions.length === 0) {
       return [];
@@ -328,6 +347,8 @@ export class PostgresVaultRepository extends IVaultRepository {
          AND i${index}.attr_value = $${valueParam}
       `;
     }).join('\n');
+    const after = options?.page?.after ? `AND d.document_id > $${params.push(options.page.after)}` : '';
+    const limit = options?.page ? `LIMIT $${params.push(options.page.limit)}` : '';
 
     const result = await this.pool.query<{ payload_json: T }>(
       `
@@ -337,7 +358,9 @@ export class PostgresVaultRepository extends IVaultRepository {
         WHERE d.collection_name = $1
           AND d.section_id = $2
           AND d.deleted_at IS NULL
+          ${after}
         ORDER BY d.document_id
+        ${limit}
       `,
       params,
     );
@@ -397,7 +420,7 @@ export class PostgresVaultRepository extends IVaultRepository {
     );
   }
 
-  private async upsertDocuments<T extends RecordBase>(client: PoolClient, collectionName: string, sectionId: string, containers: T[]): Promise<void> {
+  private async upsertDocuments<T extends RecordBase>(client: PoolClient, collectionName: string, sectionId: string, containers: readonly T[]): Promise<void> {
     for (const document of containers) {
       if (!document?.id) {
         throw new Error('Document being put into a vault must have an id.');

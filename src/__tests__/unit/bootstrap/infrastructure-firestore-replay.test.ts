@@ -1,10 +1,14 @@
-// Flow contract: reuse the exact Firestore instance already selected for vault custody when explicitly enabling durable replay, keep its reservation collection separate, and refuse a Firestore profile for a different database provider. No cloud connection, credentials or persisted writes are exercised by this composition test.
+// Flow contract: bind replay and patient device records to the selected vault. Refuse Firestore replay with other databases and reject memory-backed device records on hosted networks.
 import { jest } from '@jest/globals';
 import { REPOSITORY_SAFE_EXAMPLES as e } from 'sos-data-utils-ts/repository-privacy';
+import { buildExampleConfidentialStorageDoc } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { ReplayProtectionStoreFirestore } from '../../../adapters/replay-protection-store-firestore';
+import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
+import { patientDeviceAssociationSection } from '../../../services/PatientDeviceAssociationVault';
+import { getEnvSectionId } from '../../../utils/section-env';
 const database={collection:jest.fn(),runTransaction:jest.fn()};
 const getFirestore=jest.fn(()=>database);
-jest.unstable_mockModule('firebase-admin/firestore',()=>({getFirestore}));
+jest.unstable_mockModule('firebase-admin/firestore',()=>({getFirestore,FieldPath:{documentId:jest.fn()}}));
 const {buildInfrastructure}=await import('../../../bootstrap/build-infrastructure');
 const saved={...process.env};
 afterEach(()=>{process.env={...saved};jest.clearAllMocks();});
@@ -29,4 +33,24 @@ it('rejects Firestore replay when the configured vault uses memory',async()=>{
 it('rejects a replay collection that aliases the host vault',async()=>{
  process.env.REPLAY_PROTECTION_PROVIDER='firestore';process.env.REPLAY_FIRESTORE_COLLECTION=e.tenantId;
  await expect(buildInfrastructure({config,hostCollectionName:e.tenantId,initializeKms:false})).rejects.toThrow(/collection|separate|vault/i);
+});
+
+it('shares the local Gateway vault with the device adapter and supplies no memory adapter on a hosted network', async () => {
+ delete process.env.REPLAY_PROTECTION_PROVIDER;
+ const local = await buildInfrastructure({config:{...config,dbProvider:'mem'},hostCollectionName:e.tenantId,initializeKms:false});
+ const hosted = await buildInfrastructure({config:{...config,dbProvider:'mem',networkMode:'test-network'},hostCollectionName:e.tenantId,initializeKms:false});
+ try {
+  expect(local.vaultRepository).toBeInstanceOf(VaultMemRepository);
+  const records = local.patientDeviceRecords?.(e.tenantId);
+  if (!records) throw new Error('The local device adapter is missing.');
+  const record = buildExampleConfidentialStorageDoc();
+  await records.transact(record.id, async (_current, write) => write(record));
+  await expect(local.vaultRepository.get(e.tenantId, record.id, getEnvSectionId(patientDeviceAssociationSection)))
+    .resolves.toEqual(record);
+  expect(hosted.patientDeviceRecords).toBeUndefined();
+  expect(getFirestore).not.toHaveBeenCalled();
+ } finally {
+  local.kmsService.destroy?.();
+  hosted.kmsService.destroy?.();
+ }
 });

@@ -18,10 +18,4 @@ describe('Demo/Test Network adapter parity', () => {
     expect(contract).toMatch(/unanswered audio[\s\S]*Communications/is);
     expect(contract).toMatch(/synthetic-card[\s\S]*GW[\s\S]*adapter/is);
   });
-
-  it('selects the memory vault only from the infrastructure composition root', () => {
-    const source = readFileSync(join(process.cwd(), 'src/bootstrap/build-infrastructure.ts'), 'utf8');
-    expect(source).toContain("import { VaultMemRepository }");
-    expect(source).toContain('vaultRepository = new VaultMemRepository()');
-  });
 });

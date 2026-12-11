@@ -3,6 +3,7 @@ import {assertBootstrapReplyKeyBinding} from '../auth/bootstrap-reply-key';
 import {isLocalDemoSecurityMode} from '../security/runtime-security-policy';
 import type { GaiaXComplianceManager } from '../managers/GaiaXComplianceManager';
 import type { TenantPresentationVerificationManager } from '../managers/TenantPresentationVerificationManager';
+import type { EquipmentReservationManager } from '../managers/EquipmentReservationManager';
 // src/routes/api.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { GatewayInternalResourceTypes } from 'sos-data-utils-ts/gateway-response-contract';
@@ -60,6 +61,8 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
 import { DemoWorkspaceCardDirectory } from '../services/demo/DemoWorkspaceCardDirectory';
 import { createIncidentDeviceRouter, type IncidentDeviceHttpRuntime } from './incident-device';
+import { createPatientDeviceAssociationRouter } from './patient-device-association';
+import type { createPatientDeviceAssociationRuntime } from '../bootstrap/patient-device-association-runtime';
 
 const FORWARDED_HEADER_SEPARATOR = ',';
 type SecurityMode = 'strict' | 'compat' | 'demo';
@@ -643,9 +646,17 @@ export function createApiRouter(
   tenantPresentationVerificationManager?: TenantPresentationVerificationManager,
   legacyPublicUrls: readonly string[] = [],
   incidentDevices?: IncidentDeviceHttpRuntime,
+  patientDeviceAssociations?: ReturnType<typeof createPatientDeviceAssociationRuntime>,
+  equipmentReservations?: EquipmentReservationManager,
 ): express.Router {
   const router = express.Router();
   if (incidentDevices) router.use(createIncidentDeviceRouter(incidentDevices));
+  if (patientDeviceAssociations) {
+    router.use(createPatientDeviceAssociationRouter(
+      patientDeviceAssociations, patientDeviceAssociations.listDeviceObservations, patientDeviceAssociations.withdrawDeviceObservations,
+      patientDeviceAssociations.listObservationSources, patientDeviceAssociations.listMonitoringNotices,
+    ));
+  }
   const demoDirectory = new DemoWorkspaceCardDirectory(vaultRepository);
 
   router.post('/api/internal/demo/cards', async (req, res) => {
@@ -821,7 +832,19 @@ export function createApiRouter(
    *   post:
    *     tags: [2.2 SMART Token]
    *     summary: Verify a presentation for an explicitly trusted tenant backend
-   *     description: Gateway extension. Requires a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash. Returns a signed current-state result. Requesters and keys are selected by server configuration.
+   *     description: |
+   *       Gateway extension. Requires an active verifier tenant at its registered jurisdiction
+   *       and a short-lived backend JWT with exact audience, replay protection and a canonical SHA-256 request hash.
+   *       For a Break Glass check, the signed request and result bind the incident and emergency consent identifiers.
+   *       If the responder is registered at a separate clinic, the request and result also bind the
+   *       `workforce_clinic` DID. The index rechecks the clinic registration separately from incident consent.
+   *       For routine device readings, this same clinic binding requires current controller consent and
+   *       an exact treatment scope for one patient and one device.
+   *       For workforce verification, an explicitly configured patient index sends the original client assertion
+   *       and professional presentation. The clinic verifies the current registration and licence and signs
+   *       a result bound to those inputs. For each subsequent use of the grant, the index can request a
+   *       fresh workforce check with the original presentation and a new signed backend assertion.
+   *       Workforce verification carries no patient scope or consent.
    *     responses:
    *       '200': { description: Tenant-signed verification JWT }
    *       '401': { description: Missing backend assertion }
@@ -835,12 +858,71 @@ export function createApiRouter(
     const authorization = String(req.headers.authorization || '');
     if (!/^Bearer \S+$/i.test(authorization)) return res.status(401).json({ error: 'invalid_client' });
     try {
-      const compact = await tenantPresentationVerificationManager.verify({ tenantId: String(req.params.tenantId), sector: String(req.params.sector),
+      const compact = await tenantPresentationVerificationManager.verify({ tenantId: String(req.params.tenantId),
+        jurisdiction: String(req.params.jurisdiction), sector: String(req.params.sector),
         requestUrl: new URL(req.originalUrl, resolveRequestApiBaseUrl(req.headers.host, apiBaseUrl, legacyPublicUrls)).href, assertion: authorization.slice(7), body: req.body });
       res.set('Cache-Control', 'no-store');
       return res.status(200).type('application/jwt').send(compact);
     } catch {
       return res.status(403).json({ error: 'access_denied' });
+    }
+  });
+
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/DeviceUseStatement/_equipment-reservation:
+   *   post:
+   *     tags: [DeviceUseStatement]
+   *     summary: Coordinate one physical unit on its owner's Gateway
+   *     description: Signed backend operation for an authorized patient index. The owner's reservation store receives an equipment reference and an association ID. Patient identifiers and observations stay at the requesting index. A retired unit accepts status and release requests from its authorized indexes.
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             additionalProperties: false
+   *             required: [nonce, tenant_did, operation, deviceReference]
+   *             properties:
+   *               nonce: { type: string }
+   *               tenant_did: { type: string }
+   *               operation: { type: string, enum: [status, reserve, release] }
+   *               deviceReference: { type: string }
+   *               associationId: { type: string, description: Required for reserve and release. }
+   *           examples:
+   *             reserve:
+   *               $ref: '#/components/examples/EquipmentReservation'
+   *     responses:
+   *       '200':
+   *         description: Signed equipment reservation receipt.
+   *         content:
+   *           application/jwt:
+   *             schema: { type: string }
+   *       '400': { description: Invalid reservation request }
+   *       '401': { description: Missing backend assertion }
+   *       '403': { description: Untrusted requester or disallowed equipment }
+   *       '404': { description: Equipment reservation does not exist }
+   *       '409': { description: Equipment is already reserved or the assignment was closed }
+   *       '415': { description: Expected application/json }
+   *       '503': { description: Equipment reservation authority unavailable }
+   */
+  router.post('/:tenantId/cds-:jurisdiction/v1/:sector/organization/org.hl7.fhir.api/DeviceUseStatement/_equipment-reservation', async (req, res) => {
+    if (!equipmentReservations) return res.status(503).json({ error: 'temporarily_unavailable' });
+    if (normalizeContentType(req.headers['content-type']) !== 'application/json') return res.status(415).json({ error: 'invalid_request' });
+    const authorization = String(req.headers.authorization || '');
+    if (!/^Bearer \S+$/i.test(authorization)) return res.status(401).json({ error: 'invalid_client' });
+    try {
+      const compact = await equipmentReservations.execute({ tenantId: String(req.params.tenantId), jurisdiction: String(req.params.jurisdiction),
+        sector: String(req.params.sector), requestUrl: new URL(req.originalUrl, resolveRequestApiBaseUrl(req.headers.host, apiBaseUrl, legacyPublicUrls)).href,
+        assertion: authorization.slice(7), body: req.body });
+      return res.set('Cache-Control', 'no-store').status(200).type('application/jwt').send(compact);
+    } catch (error) {
+      const status = error instanceof ManagerError ? Number(error.status) : 403;
+      return res.status(status).json({ error: status === 403 ? 'access_denied' : 'equipment_reservation_failed' });
     }
   });
 
@@ -854,10 +936,15 @@ export function createApiRouter(
    *       - 2.2 SMART Token
    *     summary: Verify a foreign index-provider SMART token for one registered custodian EHR
    *     description: |
-   *       The EHR authenticates with its DCR-registered private key. The custodian validates the
+   *       The EHR authenticates with its DCR-registered private key at the active custodian's
+   *       registered jurisdiction. The custodian validates the
    *       index-provider signature, the original professional presentation and the referenced
    *       consent evidence. The signed result preserves the original subject, purpose, scope and
    *       expiration and cannot increase the authorization granted by the index provider.
+   *       For Break Glass, the index rechecks the current incident-bound emergency consent and
+   *       the result retains the original emergency authorization identifiers.
+   *       For a routine remote professional read, the issuing index rechecks both the clinic's current
+   *       workforce registration and the controller's consent for the requested patient and device.
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'
@@ -2214,7 +2301,11 @@ export function createApiRouter(
    *     tags:
    *       - 5. Consent
    *     summary: Create a FHIR Consent Resource
-   *     description: Submits an async job to create a FHIR Consent resource, wrapped in a DIDComm message.
+   *     description: |
+   *       Submits an asynchronous FHIR Consent batch wrapped in a DIDComm message.
+   *       To deactivate an existing permission, send its readback projection as a PUT entry with
+   *       `Consent.status=inactive`. The Gateway checks the stored Consent identifier and resolves
+   *       its original attachment when the projection omits the attachment bytes.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'
@@ -4529,9 +4620,18 @@ export function createApiRouter(
    *       - 2.2 SMART Token
    *     summary: Request a SMART access_token (async)
    *     description: |
-  *       Requests a SMART access token. The request MUST include the gateway context-pinning scope item:
+  *       Requests a SMART access token. Delegated requests use the gateway context-pinning scope item:
   *       `organization/Composition.<cruds>?subject=<did:web:...:individual:<id>>[&section=*|<code>[,<code>...]]`.
   *       Omitting `section` is allowed and means the backend's default permitted set for that subject.
+   *       For clinical equipment, a DCR-registered professional presenting current workforce evidence
+   *       can request a standalone `organization/DeviceUseStatement.<operation>?subject=<individual-did>`
+   *       scope for Treatment, using exactly `r`, `c` or `u`. This scope is usable only for the clinical
+   *       equipment association workflow and does not grant access to observations or compositions.
+   *       A professional registered at a separate clinic can request a treatment read grant with the
+   *       indexed patient DID, the Medical Devices Composition scope and a read scope for exactly one
+   *       Observation device. When the request uses a printed card DID, the index resolves it to the
+   *       canonical patient and binds both scope entries to that patient before issuing the grant.
+   *       Remote routine reads require a signed clinic workforce result and active controller consent.
    *       A same-tenant ResearchStudy professional instead requests exactly
    *       `organization/ResearchSubject.crus?study=ResearchStudy/<id>`. That
    *       profile requires the professional VP, the exact private_key_jwt and

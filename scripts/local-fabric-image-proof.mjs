@@ -202,6 +202,7 @@ export async function runLocalFabricImageProof(config) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runLocalFabricImageProof({ image: process.env.IMAGE_NAME || '', envFile: process.env.ENV_FILE || '',
     dockerNetwork: process.env.DOCKER_NETWORK || '', redisImage: process.env.LOCAL_REDIS_IMAGE || '',
+    fabricToolsContainer: process.env.FABRIC_TOOLS_CONTAINER,
     driverModule: process.env.STRICT_FABRIC_DRIVER_MODULE || '', driverConfig: process.env.STRICT_FABRIC_DRIVER_CONFIG || '' })
     .then(() => console.log('Local image ConsentAccess/SMART IPS/role-licence proof completed.'))
     .catch(error => { console.error(`Local image gate failed: ${error.message}`); process.exitCode = 1; });

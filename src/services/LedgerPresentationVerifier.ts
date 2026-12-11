@@ -11,6 +11,7 @@ import type { ICryptography } from 'antifraud-data-utils-ts/cryptography';
 import type { ICredentialLedgerAdapter } from '../adapters/ICredentialLedgerAdapter';
 import { verifyPinnedDetachedJws, verifyPinnedJwt } from 'antifraud-data-utils-ts/clearing-house';
 import type { IClearingHouseService, ClearingHouseVerificationRequest, ClearingHouseVerificationResult } from './ClearingHouseService';
+import { parseDelegatedDeviceReadScope } from './clinical-device-assignment-scope';
 
 /** In-process facts established by signature and current-state checks; never accepted from a request body. */
 export type VerifiedPresentationIdentity = {
@@ -18,7 +19,7 @@ export type VerifiedPresentationIdentity = {
   email?: string; phone?: string; sameAs?: readonly string[];
 };
 
-const professionalAssurance = 'urn:antifraud:acr:openid4vp:employee';
+export const professionalAssurance = 'urn:antifraud:acr:openid4vp:employee';
 const individualAssurance = 'urn:antifraud:acr:openid4vp:individual';
 const walletAuthorizationLifetime = 600;
 
@@ -56,6 +57,14 @@ export class LedgerPresentationVerifier implements IClearingHouseService {
   }) {}
 
   async verifyVpToken(request: ClearingHouseVerificationRequest): Promise<ClearingHouseVerificationResult> {
+    if (request.workforceClinic !== undefined) {
+      if (this.options.network !== 'test' && this.options.ledgerKind !== 'fabric') throw new Error('Network verification requires the authoritative Fabric ledger.');
+      if (!request.emergencyGrant && !parseDelegatedDeviceReadScope(request.tokenScope)) throw new Error('Remote workforce presentation requires an emergency or device read grant.');
+      // The index checks the clinic's signed receipt and its own current consent.
+      await this.options.authorize(request);
+      return { acr: professionalAssurance, amr: ['openid4vp', 'vc'], ledgerVerified: true,
+        vpHash: createHash('sha256').update(request.vpToken).digest('hex') };
+    }
     return (await this.verifyPresentation(request)).result;
   }
 

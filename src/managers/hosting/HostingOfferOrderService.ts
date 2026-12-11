@@ -26,7 +26,7 @@ import { composeHostDidWebId } from '../../utils/did-backend';
 import { getTenantVaultId } from '../../utils/tenant';
 import { buildPaymentCommunication, readOfferPaymentContext } from '../../utils/order-communication';
 import { buildGatewayInvoiceBundle } from '../../utils/invoice-bundle';
-import { verifyOrderPaymentConfirmation } from '../../utils/payment-confirmation';
+import { isTestNetworkVirtualPaymentEnabled, PAYMENT_METHOD_TEST_NETWORK_VIRTUAL, verifyOrderPaymentConfirmation } from '../../utils/payment-confirmation';
 import { generateLicenseOffer } from '../../utils/offer';
 import { getClaimValue, normalizeContextualizedClaims } from '../../utils/claims';
 import { LICENSE_CATEGORY_PROFESSIONAL } from '../../constants/domain';
@@ -117,6 +117,9 @@ export class HostingOfferOrderService {
       throw new ManagerError('Professional-seat Offer quantity must be an integer from 1 to 100.', IssueType.Value);
     }
 
+    const paymentMethods = this.config.allowedPaymentMethods;
+    const virtual = paymentMethods.length === 1 && paymentMethods[0] === PAYMENT_METHOD_TEST_NETWORK_VIRTUAL
+      && isTestNetworkVirtualPaymentEnabled();
     const claims: ClaimsRecord = {
       ...generateLicenseOffer(
         quantity,
@@ -125,6 +128,7 @@ export class HostingOfferOrderService {
         sector,
         this.config.allowedPaymentMethods,
       ),
+      ...(virtual ? { [SchemaOrgOfferClaim.Price]: '0.00', [SchemaOrgOfferClaim.PriceCurrency]: 'CAD' } : {}),
       [SchemaOrgOrganizationClaim.AlternateName]: tenantId,
       [SchemaOrgServiceClaim.Category]: sector,
     };

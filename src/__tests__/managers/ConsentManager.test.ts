@@ -148,6 +148,46 @@ describe('ConsentManager', () => {
     );
   });
 
+  it('deactivates a read-back Consent projection using its original stored attachment', async () => {
+    mockVaultRepository.vaultExists.mockResolvedValue(true);
+    mockVaultRepository.put.mockResolvedValue(true);
+    mockBlockchainAdapter.registerConsentAccessBundle = jest.fn().mockResolvedValue({ accepted: 1, txId: 'tx-revoked' });
+    await consentManager.process(mockJobRequest);
+    const [, attachments, attachmentSection] = mockVaultRepository.put.mock.calls[0];
+    const [, rules, ruleSection] = mockVaultRepository.put.mock.calls[1];
+    const rule = rules[0];
+    const attachment = attachments[0];
+    const tenantVaultId = getTenantVaultId(mockSector, mockTenantId);
+    mockVaultRepository.get.mockImplementation(async (vault, id, section) => {
+      if (vault !== tenantVaultId) return undefined;
+      if (id === rule.id && section === ruleSection) return rule as any;
+      if (id === attachment.id && section === attachmentSection) return attachment as any;
+      return undefined;
+    });
+    mockVaultRepository.put.mockClear();
+    const request = structuredClone(mockJobRequest);
+    const entry = (request.content!.body as any).data[0];
+    entry.request.method = 'PUT';
+    entry.resource.meta.claims = {
+      ...mockClaims, [ClaimConsent.status]: ConsentStatuses.Inactive,
+      [ClaimConsent.attachmentData]: undefined, [ClaimConsent.attachmentId]: mockAttachmentHash,
+    };
+    expect((await consentManager.process(request)).body).toMatchObject({ data: [{ response: { status: '200' } }] });
+    const inactive = mockVaultRepository.put.mock.calls.find(([, , section]) => section === ruleSection)?.[1][0];
+    if (!inactive) throw new Error('Expected the inactive permission to be stored.');
+    expect(inactive.id).toBe(rule.id);
+    expect(getClaimValue(inactive, ClaimConsent.status)).toBe(ConsentStatuses.Inactive);
+    expect(getClaimValue(inactive, ClaimConsent.attachmentId)).toBe(mockAttachmentHash);
+    expect(getClaimValue(inactive, ClaimConsent.attachmentData)).toBeUndefined();
+    expect(mockBlockchainAdapter.registerConsentAccessBundle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ status: 'revoked' }) }),
+    );
+    entry.resource.meta.claims[ClaimConsent.identifier] = `urn:uuid:${randomUUID()}`;
+    mockVaultRepository.put.mockClear();
+    expect((await consentManager.process(request)).body).toMatchObject({ data: [{ response: { status: '404' } }] });
+    expect(mockVaultRepository.put).not.toHaveBeenCalled();
+  });
+
   it('deletes the local permission only while publishing a revoked ledger state', async () => {
     mockVaultRepository.vaultExists.mockResolvedValue(true);
     mockBlockchainAdapter.registerConsentAccessBundle = jest.fn().mockResolvedValue({ accepted: 1, txId: 'tx-deleted' });

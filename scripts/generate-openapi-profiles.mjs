@@ -30,6 +30,7 @@ function classifyPath(p) {
   // Extension-oriented or non-core verticals.
   if (
     p.includes('/Observation/') ||
+    p.endsWith('/Communication/_patient-device-monitoring') ||
     p.includes('/organization/org.schema/Catalog/') ||
     p.endsWith('/dsp/catalog/offerings.json') ||
     p.includes('/Subject/_batch') ||

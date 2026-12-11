@@ -25,6 +25,12 @@ import { DemoKmsService } from '../services/DemoKmsService';
 import { TenantsCacheManager } from '../managers/TenantsCacheManager';
 import { createEnvelopeAdapter } from '../services/envelope-adapter-factory';
 import { VaultWrappedKeyRepository } from '../services/wrapped-key-repository';
+import type { PatientDeviceAssociationRecords } from '../services/PatientDeviceAssociationVault';
+import {
+  createPatientDeviceAssociationFirestoreRecords,
+  createPatientDeviceAssociationMemoryRecords,
+  createPatientDeviceAssociationPostgresRecords,
+} from '../adapters/patient-device-association-records';
 
 export async function buildInfrastructure(options: {
   config: IServerConfig;
@@ -34,6 +40,7 @@ export async function buildInfrastructure(options: {
   es256CredentialTenantVaultId?: string;
 }): Promise<{
   vaultRepository: IVaultRepository;
+  patientDeviceRecords?: (collection: string, section?: string) => PatientDeviceAssociationRecords;
   storageAdapter: IStorageAdapter;
   cryptographyService: CryptographyService;
   logger: ILogger;
@@ -94,6 +101,7 @@ export async function buildInfrastructure(options: {
   const confidentialBlobStore = new StorageAdapterConfidentialBlobStore(storageAdapter, config.storageProvider);
 
   let vaultRepository: IVaultRepository;
+  let patientDeviceRecords: ((collection: string, section?: string) => PatientDeviceAssociationRecords) | undefined;
   if (config.dbProvider === 'firestore') {
     const db = getFirestore();
     if (useFirestoreReplay) {
@@ -103,15 +111,22 @@ export async function buildInfrastructure(options: {
       infrastructureReplayProtectionStore = new ReplayProtectionStoreFirestore(db, { collectionName });
     }
     vaultRepository = new FirestoreVaultRepository(db, hostCollectionName, confidentialBlobStore);
+    patientDeviceRecords = (collection, section) => createPatientDeviceAssociationFirestoreRecords(db, collection, section);
     console.log('[GW-API] Using Firestore Vault Repository.');
   } else if (config.dbProvider === 'postgres') {
     const pool = createPostgresPool(config.postgres);
     await ensurePostgresVaultSchema(pool, config.postgres?.schema);
-    vaultRepository = new PostgresVaultRepository(pool, hostCollectionName, config.postgres?.schema, confidentialBlobStore);
+    const postgres = new PostgresVaultRepository(pool, hostCollectionName, config.postgres?.schema, confidentialBlobStore);
+    vaultRepository = postgres;
+    patientDeviceRecords = (collection, section) => createPatientDeviceAssociationPostgresRecords(postgres, collection, section);
     console.log('[GW-API] Using PostgreSQL Vault Repository.');
   } else {
-    vaultRepository = new VaultMemRepository();
-    (vaultRepository as VaultMemRepository).clear();
+    const memory = new VaultMemRepository();
+    memory.clear();
+    vaultRepository = memory;
+    if (config.networkMode === 'test' || config.networkMode === 'local-network') {
+      patientDeviceRecords = (collection, section) => createPatientDeviceAssociationMemoryRecords(memory, collection, section);
+    }
     console.log('[GW-API] Using In-Memory Vault Repository (cleared).');
   }
 
@@ -134,5 +149,5 @@ export async function buildInfrastructure(options: {
     await kmsService.init();
   }
 
-  return { vaultRepository, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore };
+  return { vaultRepository, patientDeviceRecords, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore };
 }

@@ -5,7 +5,7 @@ import { buildUnsignedProfessionalIdentityVpJwt } from 'sos-data-utils-ts/profes
 import { OpenIdAuthManager } from '../../../managers/OpenIdAuthManager';
 
 describe('OpenIdAuthManager break-glass SMART integration', () => {
-  it('issues a short animal emergency token only after the authorizer records the exception', async () => {
+  it.each(['r', 'rs'])('issues a section-limited animal emergency token for %s only after the authorizer records the exception', async permission => {
     const actorDid = 'did:web:clinic.example:employee:vet@example.org:ISCO-08|2250';
     const subjectDid = 'did:web:vetchain.example:card:vetchain:0009615:724090961510852611262';
     const vpToken = buildUnsignedProfessionalIdentityVpJwt({ clientId: actorDid, actorDid, role: 'ISCO-08|2250' });
@@ -64,7 +64,7 @@ describe('OpenIdAuthManager break-glass SMART integration', () => {
           aud: 'did:web:gw.example',
           body: {
             sub: actorDid,
-            scope: `organization/Composition.rs?subject=${subjectDid}&section=allergies,medications`,
+            scope: `organization/Composition.${permission}?subject=${subjectDid}&section=allergies,medications`,
             purpose: 'EMERGENCY',
             expires_in: 1200,
             vp_token: vpToken,

@@ -67,10 +67,13 @@ export async function resolveLegacyControllerLicenseBinding(input: LegacyControl
     const employeeTelephone=String(employee.claims?.[SchemaOrgPersonClaim.Telephone]||'').trim();
     const employeeSameAs=String(employee.claims?.[SchemaOrgPersonClaim.SameAs]||'').trim();
     const relevantContact=contact.contactKind==='email'?employeeEmail:employeeTelephone;
+    // Older phone registrations stored the canonical E.164 value as the alias.
+    const matchesHistoricalPhone = contact.contactKind === 'phone'
+      && (employeeSameAs === phone || `tel:${employeeSameAs}` === phone);
     if((!relevantContact&&!employeeSameAs)
       ||(contact.contactKind==='email'&&employeeEmail&&employeeEmail!==email)
       ||(contact.contactKind==='phone'&&employeeTelephone&&normalizeTelephoneAlias(employeeTelephone)!==actorIdentifier)
-      ||(employeeSameAs&&normalizeControllerAlias(employeeSameAs)!==actorIdentifier))continue;
+      ||(employeeSameAs&&normalizeControllerAlias(employeeSameAs)!==actorIdentifier&&!matchesHistoricalPhone))continue;
     const licensedRole = String(license.issuedToRole || '');
     const controllerLicence = normalizeEmployeeRole(licensedRole) === normalizeEmployeeRole(HealthcareActorRoles.Controller);
     if (!controllerLicence && normalizeCodeSystemAndValue(getPersonOccupationClaim(employee.claims) || '') !== role) continue;

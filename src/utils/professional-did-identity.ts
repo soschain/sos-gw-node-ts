@@ -1,3 +1,5 @@
+import { IndividualDidMarkers } from 'sos-data-utils-ts/hosted-did';
+
 export type ProfessionalDidIdentity = Readonly<{
   organizationDid: string;
   organizationIdentifier: string;
@@ -38,6 +40,8 @@ export function parseProfessionalDidIdentity(did: string): ProfessionalDidIdenti
   if (!/^z[1-9A-HJ-NP-Za-km-z]+$/.test(stableDidValue) || !role) return undefined;
 
   const organizationParts = parts.slice(0, membershipIndex);
+  const [subjectMarker, identifierKind] = organizationParts.slice(-3);
+  if (subjectMarker === IndividualDidMarkers.Individual && identifierKind === IndividualDidMarkers.Multibase) return undefined;
   const organizationMarkerIndex = organizationParts.findIndex((part) => part.toLowerCase() === 'organization');
   let organizationIdentifier: string | undefined;
   if (organizationMarkerIndex >= 0) {

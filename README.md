@@ -162,6 +162,54 @@ the responsibilities of each layer and the
 for the difference between a readiness check and an accepted portal
 journey with ledger readback.
 
+### Patient device assignments
+
+- [Clinical assignment and equipment ownership](docs/PATIENT_DEVICE_INTEGRATION.md#gateway-implementation-status)
+- [Monitoring service discovery and the optional four-host test](docs/PATIENT_DEVICE_INTEGRATION.md#discovering-monitoring-services)
+- [Patient indexes and care organizations on separate hosts](docs/PATIENT_DEVICE_INTEGRATION.md#patient-indexes-and-care-organizations-on-separate-hosts)
+- [Controller notices and organization-controlled readings](docs/PATIENT_DEVICE_INTEGRATION.md#monitoring-notices-and-access-to-readings)
+- [Requests for record access and break-glass](docs/PATIENT_DEVICE_INTEGRATION.md#access-requests-and-emergency-access)
+- [Fabric audit evidence and implant traceability](docs/PATIENT_DEVICE_INTEGRATION.md#ledger-and-clinical-traceability)
+
+The patient's provider stores the assignment history for human and veterinary
+care. Existing patient-delegated operations require the exact patient and
+action. The Gateway also supports a standalone clinical permission for an
+eligible professional to manage their organization's equipment. A device can
+have one active patient assignment within its provider. Disassociation
+closes the assignment and preserves its history.
+
+The Gateway loads its available inventory from `PATIENT_DEVICE_CATALOG_JSON`.
+Each registration supplies the provider DID as `issuer`, the device as a
+`urn:uuid` `reference`, and `patientKinds` containing `person`, `animal`,
+or both. It can also supply a `name` and a coded `type` as a
+`system|code` value. The deployed OpenAPI describes the list, catalogue,
+association and disassociation requests under
+`DeviceUseStatement/_association`.
+
+For collection imports, the operator binds the sender's authenticated
+`did:web` to the device in its `observationSenderDid` setting. The Gateway
+checks the sender, device and index provider against that registration.
+The sender delivers an R4 collection of vital-sign Observations for one
+patient and device through a signed `Communication/_batch`, using the
+Medical Devices topic and an inline FHIR JSON attachment. The Gateway
+preserves the attachment and the Observation status, and verifies all
+capture times against the assignment history before writing readings.
+A notification with only an attachment URL records the reference in the
+patient index. The provider serves the measurements through its own API.
+
+When the Gateway imports a reading, it resolves the device assignment at
+capture time and records the encrypted Observation in that patient's own
+index section. Patient-controlled grants can read registered personal devices.
+The equipment owner authorizes routine access to its measurements. A valid
+Break Glass grant authorizes temporary read access to the patient's monitoring
+history, including readings from equipment owned by another organization.
+Routine device readings stay off-chain.
+
+To withdraw an incorrectly assigned reading from device history, use the
+current revision returned by `Observation/_patient-device`. The withdrawal
+requires an Observation update grant for the exact patient and device. The
+Gateway preserves the encrypted source and saves an audit receipt.
+
 ## Documentation
 
 Start with [the documentation index](docs/README.md):

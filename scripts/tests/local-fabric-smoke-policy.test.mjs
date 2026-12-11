@@ -66,3 +66,8 @@ test('an explicit prepared peer selects only that owned container, preserving th
     }
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
+
+test('the image proof CLI forwards the explicit owned Fabric tools container', () => {
+  const orchestration = readFileSync(resolve(root, 'scripts/local-fabric-image-proof.mjs'), 'utf8');
+  assert.match(orchestration, /fabricToolsContainer:\s*process\.env\.FABRIC_TOOLS_CONTAINER\b/u);
+});

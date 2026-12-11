@@ -308,11 +308,17 @@ describe('HostingManager - Offer/Order Flow', () => {
       claims[SchemaOrgOrganizationClaim.AlternateName] || claims[SchemaOrgOrganizationClaim.IdentifierValue],
     );
     const licences = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(tenantVaultId, getEnvSectionId('device-licenses'));
+    const actorIdentifier = buildStableActorIdentifier({ contactKind: 'phone', contact: safe.phoneE164 });
     expect(licences.map(doc => doc.content)).toContainEqual(expect.objectContaining({
       activationCode, issuedToPhone: safe.phoneE164,
-      activatedBy: buildStableActorIdentifier({ contactKind: 'phone', contact: safe.phoneE164 }),
+      activatedBy: actorIdentifier,
     }));
     expect(licences.map(doc => doc.content)).not.toContainEqual(expect.objectContaining({ issuedToEmail: expect.any(String) }));
+    const tenantCollection = tenantUtils.generateTenantCollectionNameFromClaims(claims);
+    const employees = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(tenantCollection, getEnvSectionId('employees'));
+    expect(employees.map(doc => doc.content)).toContainEqual(expect.objectContaining({
+      claims: expect.objectContaining({ [SchemaOrgPersonClaim.SameAs]: actorIdentifier }),
+    }));
   });
 
   it('assigns the exact delivered postal code when the pending record has a server-owned VC binding', async () => {

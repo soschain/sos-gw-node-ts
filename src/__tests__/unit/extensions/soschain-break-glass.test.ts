@@ -90,8 +90,9 @@ describe('SOSChain break-glass audit and controller notice', () => {
       expect(registerArtifactBundle).toHaveBeenCalledTimes(3);
       const firstPayload = registerArtifactBundle.mock.calls[0][0].payload;
       expect(firstPayload).toMatchObject({
-        type: 'BreakGlassEmergencyConsent', routeSector: 'health-care', subjectKind: 'human',
-        reasonCode: 'life-threatening', controllerNotification: 'pending',
+        artifactType: 'BreakGlassEmergencyConsent', meta: { attributes: {
+          routeSector: 'health-care', subjectKind: 'human', reasonCode: 'life-threatening', controllerNotification: 'pending',
+        } },
       });
       expect(JSON.stringify(firstPayload)).not.toContain('Immediate access');
       expect(JSON.stringify(firstPayload)).not.toContain('did:web:soschain.example:individual:123');

@@ -12,6 +12,107 @@
 
 - Document how signed requests and SMART access tokens distinguish the acting identity from the token issuer.
 
+- Explicitly reject printed-card break-glass requests when the issuing index cannot resolve an active patient.
+
+- Route registered individual-member DIDs through individual credential verification when issuing scoped device-reading tokens.
+- Recheck a registered caregiver's exact device-reading grant against current consent for the patient and device during federated verification.
+- Link authorized routine observation pages to the configured FHIR capability description of the active device.
+- Verify a manufacturer service's published FHIR model, version and observation codes in the optional four-host discovery check.
+- Include authorized active devices with declared observation codes in monitoring source discovery before their first reading.
+- Check signed monitoring collections against the specific observation codes configured for the registered device before importing any readings.
+- Verify expected manufacturer products and services from the opt-in four-host discovery command through the tenant's public catalogue.
+- Commit all new observations from a signed device collection together and roll back the import if a reading identifier conflicts.
+- Honor routine device permissions saved under the currently verified printed card while issuing and verifying grants for the indexed patient.
+- Deactivate consent from its readback projection using the original stored evidence.
+
+- Resolve printed human and veterinary cards to the indexed patient for consented routine device reads.
+
+- Verify remote clinic workforce and current controller consent for routine, read-only grants for a single patient device.
+
+- Keep existing device assignments closable when a unit is retired. Reject new assignments and owner reservations for retired units.
+
+- Commit protected clinic monitoring start and end Communications with the device assignment and expose them to the authorized patient controller.
+
+- Bind the responder’s clinic to federated Break Glass verification from a manufacturer and require active clinic workforce and incident consent at the patient index.
+
+- Verify remote clinic workforce at the patient index when issuing a patient-wide Break Glass grant and when the responder lists or reads monitoring.
+- Add an opt-in `test:multi-host:local` command for Root CA discovery and federated authorization suites.
+- Report the exact Root CA scope when its published dataset is unavailable or advertises no ICA discovery endpoints.
+
+- Route federated SMART verification from one custodian to the configured verifier for each human or animal index issuer. Reject a foreign issuer absent from the custodian’s index trust map.
+- Store each protected index entry once per PostgreSQL document, while preserving any uniqueness requirement across documents. Human and veterinary card enrollment can write repeated index entries.
+- Store Communication participant indexes as lookup fields so multiple readings can be recorded for the same patient channel on PostgreSQL.
+- Let an active patient-wide Break Glass grant discover retained monitoring across equipment owners, including devices removed from the catalogue. Keep discovery and readback bound to the incident's patient.
+- Let a patient controller or qualified clinician discover registered devices with retained readings after disassociation, within the reader's existing ownership permissions.
+- Allow a current clinical workforce member with a patient-bound treatment grant to read the requested device readings captured under their organization, including after equipment reclassification.
+- Call the configured owner Gateway when listing available equipment, reserving before assignment and releasing after closure. Verify signed receipts before accepting each result.
+- Add a signed equipment reservation endpoint on the owner's Gateway and require owner coordination when a remote clinician applies an assignment grant.
+- Recheck current clinic registration and role before using a remote grant to list, associate or remove organization equipment.
+- Use a trusted clinic workforce receipt when issuing a patient-bound clinical assignment grant for a remotely registered professional.
+- Verify a clinic's signed workforce receipt against the requesting patient index and both original proofs.
+- Let a trusted patient index request a signed verification of a clinic's registered client and current workforce credential.
+- Resolve each Gateway origin in the optional federation check from the participant's hosted DID and require the DID's jurisdiction and sector to match the topology.
+- Require the registered tenant jurisdiction on both federated verification routes and reject inactive custodians before checking client credentials.
+- Recheck federated Break Glass consent at the patient index and bind the incident and consent to the signed Clearing House exchange.
+- Route federated SMART verification through the authenticated custodian tenant’s Clearing House trust and retain the original index token’s registered holder.
+- Bind Break Glass from a printed human or veterinary card to the active indexed patient before recording the audit or issuing the read-only emergency token.
+- Preserve existing veterinary Break Glass requests for explicitly named sections of the printed card.
+
+- Resolve a printed human or veterinary card in an authenticated clinical device assignment request. Bind the grant to the exact active patient’s canonical index identity.
+- Check the active patient and the employee’s human or veterinary care role before issuing or revalidating a clinical device assignment grant.
+- Add `test:multi-host:discovery` to check the published Root CA, ICA and four distinct Gateway tenant routes on demand.
+- Provide a complete four-participant topology example and an opt-in local CLI test with multiple ICAs in the same Root CA scope.
+- Discover each expected tenant through the ICAs published for its jurisdiction and sector. Allow an explicit ICA pin when more than one authority lists the same tenant.
+- Define four-Gateway acceptance for device catalogue discovery, manufacturer access checks and emergency grants, including the Root CA and ICA trust path.
+- Document the optional four-Gateway monitoring-service discovery profile and the current boundaries between catalogues, equipment assignments and protected readings.
+- Coordinate organization equipment shared across explicitly configured patient indexes. Reserve before opening the patient assignment and release only after closure is persisted.
+- Add protected owner-side storage for equipment reservations by patient index. Test concurrent reservation, restart readback and handover in PostgreSQL.
+- Quote zero CAD for workforce seats when the host has selected only the virtual test payment method. Reject virtual confirmation for an Offer with a nonzero or invalid price.
+- Store the stable actor alias on new phone-based organization controllers. During client registration, accept a historical phone alias only when it matches the current controller's licensed phone exactly.
+- Persist patient device assignments, observations and withdrawal records through the configured PostgreSQL vault during local Fabric operation.
+- Preserve the Break Glass event type and hashed audit evidence in the Fabric artifact fields used for committed readback.
+- Use the shared SOS SDK Break Glass consent lifecycle, require an accepted audit write before issuing access, and validate the stored incident and controller acknowledgement before readback.
+
+- Allow verified break-glass responders, including registered paramedics in human care, to read the authorized patient's device list and monitoring records across equipment owners for the life of the emergency grant.
+- Apply the shared human and veterinary care occupation rules to clinical equipment assignments, including supervised health care assistants.
+- Index the patient-device security policy and document the two auditable paths for emergency record access and controller notification.
+- Limit Personal equipment changes to personal devices. Check the stored assignment's owner inside the removal transaction so a catalogue change cannot transfer authority to end it.
+- Preserve the organization's identity in each protected device assignment and index organization observations separately from personal observations, including readings received after a handover or catalogue change.
+- Deny reads and withdrawals of organization-equipment observations under patient-delegated or controller grants. Reject observation access when the device registration is unavailable.
+- Issue and recheck standalone clinical device assignment SMART scopes for registered, eligible professionals. The association routes accept one patient and one operation and restrict this authority to the professional's organization equipment.
+- Allow a device registration to identify the organization that operates the device independently of the patient's index provider and the service that sends readings. A catalogue lookup scoped to that organization returns only its explicitly registered devices.
+- Check a verified professional's organization before offering, associating or disassociating equipment registered to an organization. Return the equipment's registered organization with authorized device choices.
+- Require a supported professional DID structure when resolving organization authority for registered equipment.
+
+- Match phone- and email-addressed patient device grants to the verified professional’s registered contact identifier during SMART issuance and current consent checks.
+
+- Revalidate professional device-reading SMART grants against the current observation consent for the selected patient and device.
+
+- Run the local image proof against the explicitly selected Fabric tools container for an isolated ledger.
+- Reject concurrent duplicate patient device assignments across Gateway adapters sharing the same in-memory vault.
+- Resolve Observation patient and device claims from the provider's saved assignment history for trusted in-process reading sources.
+- Persist these readings as encrypted Observation claims. Retrying an identical reading commits one record, while changing a reading under the same device identifier is rejected.
+- Add a paged read of device observations for the exact patient and device in the current SMART grant, including readings retained after disassociation.
+- Store imported device observations in the assigned patient's individual index section.
+- Filter device history by the selected device before paging so other devices cannot consume its page or create an extra continuation.
+- Validate the patient and captured time of every reading in a trusted device collection before storing its observations.
+- Require a catalogue binding for the authenticated organization that sends a device reading collection.
+- Import patient-assigned FHIR R4 vital-sign collections submitted as signed Medical Devices Communications.
+- Withdraw incorrectly assigned device observations with an exact patient and device grant. Retain encrypted source measurements and store a protected audit receipt atomically.
+
+- Add the Gateway's provider-scoped patient device association service,
+  encrypted transactional storage and SMART authorization checks. Keep dated
+  assignment history across a device handover. When the host supplies
+  its device inventory, the Gateway checks the controller's current licence
+  or revalidates the professional presentation and current patient consent
+  before listing or changing an association. Configure devices by provider
+  and patient type with `PATIENT_DEVICE_CATALOG_JSON`. Authorized presenters
+  can request available devices without receiving details of other patients.
+  Recognize an explicit device permission in a grouped Personal scope and
+  recheck active professional Consent for both association and disassociation.
+  Reuse the shared SDK's association lifecycle in the Gateway runtime and
+  the Demo vault.
+
 - Accept configured ES384, Ed25519 and ML-DSA holder proofs for professional wallet credentials when the issuer SDK supports them. Allow tenant ES384 credential signing and an issuer certificate that matches its P-384 key.
 
 - Encrypt queued jobs and polling responses in memory, and encrypt new polling
