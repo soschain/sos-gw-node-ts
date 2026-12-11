@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Serve host and tenant catalogue artifacts as `application/ld+json` when requested through `Accept`, with `application/json` as the default.
+
 - Include linked research distributions in tenant catalogue and dataset discovery when their access URL matches a published service for the same dataset.
 
 - Use the W3C DCAT namespace in host and tenant catalogue JSON-LD so RDF consumers resolve standard DCAT terms.

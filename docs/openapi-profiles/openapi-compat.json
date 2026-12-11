@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-05T10:15:41.149Z",
+    "x-profile-generated-at": "2026-12-11T05:04:28.440Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -4206,7 +4206,19 @@
         ],
         "responses": {
           "200": {
-            "description": "DCAT catalog artifact"
+            "description": "DCAT catalog artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/ld+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "503": {
             "description": "Host not available"
@@ -4306,7 +4318,19 @@
         ],
         "responses": {
           "200": {
-            "description": "DCAT catalog artifact"
+            "description": "DCAT catalog artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/ld+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "404": {
             "description": "Tenant not found"

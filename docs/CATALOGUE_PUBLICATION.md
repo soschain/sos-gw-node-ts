@@ -96,6 +96,10 @@ dataset. The Distribution links to that service, which applies its own access
 rules when somebody uses the URL. The catalogue omits Distribution links
 without a matching service.
 
+The host and tenant `/dsp/catalog/dcat.json` artifacts accept
+`Accept: application/ld+json`. They serve the same catalogue document as
+the default `application/json` response.
+
 ## Read the host's signed offer
 
 With the host's legal participant credential available, configure the public
