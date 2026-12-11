@@ -37,3 +37,19 @@ test('clinical profile imports and re-exports use independent contracts and SDK 
   }
   assert.deepEqual(violations, [])
 })
+
+test('emergency access SDK imports are available in the production dependency tree', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
+  const lock = JSON.parse(await readFile(new URL('../../package-lock.json', import.meta.url), 'utf8'))
+  for (const entry of [
+    'sos-data-utils-ts/emergency-clinical-access',
+    'sos-sdk-core-ts/patient-device-association-directory',
+    'sos-sdk-node-ts/emergency-access',
+  ]) {
+    const packageName = entry.split('/')[0]
+    assert.match(manifest.dependencies[packageName] ?? '', /^\d+\.\d+\.\d+$/, `${packageName} is required at runtime`)
+    assert.equal(lock.packages[''].dependencies[packageName], manifest.dependencies[packageName])
+    assert.notEqual(lock.packages[`node_modules/${packageName}`].dev, true, `${packageName} must survive npm ci --omit=dev`)
+    assert.doesNotThrow(() => import.meta.resolve(entry))
+  }
+})
