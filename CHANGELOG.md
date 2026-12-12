@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Explain the Gateway's DIDComm messaging, post-quantum signature and key establishment profiles, and public DCAT catalogues in the README.
+
 - Pin the released SOS data and SDK versions required by the existing Gateway runtime, including the Node SDK in production installs.
 
 - Add exact domain and sector discovery for organization permission recipients, backed by issuer verification and the active Fabric organization hosting binding.
