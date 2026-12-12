@@ -64,7 +64,7 @@ describe('SubjectIndexAccessManager', () => {
     'releases only the permitted section after protected audit for %s', async target => {
       const { manager, request, vault, protectConfidentialData } = await setup(rule(target));
       await expect(manager.evaluate(request)).resolves.toEqual({ status: 'matched', subjectReference: subject,
-        indexProviderDid: providerDid, grantedScopes: [scope] });
+        indexProviderDid: providerDid, grantedScopes: [scope], grantedSections: [section] });
       expect(protectConfidentialData).toHaveBeenCalledWith(expect.objectContaining({
         content: expect.objectContaining({ claims: expect.objectContaining({
           'AuditEvent.outcome': '0', 'AuditEvent.agent.who': request.actor.id,

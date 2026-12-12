@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Return an authorized subject summary after index consent and audit have completed. Include only resources with explicit membership in the permitted section and patient.
+
 - Add authenticated subject index discovery for configured source applications, including exact organization revalidation and explicit professional role and identifier mappings.
 
 - Evaluate current controller consent for internal subject-index resolution and commit a protected audit before returning the matched subject and permitted read scopes.

@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-12T00:23:12.066Z",
+    "x-profile-generated-at": "2026-12-12T00:29:36.737Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -3243,7 +3243,7 @@
         },
         "responses": {
           "200": {
-            "description": "Authorized match, no exact link, or ambiguous candidates."
+            "description": "Authorized match with the consented clinical summary, no exact link, or ambiguous candidates."
           },
           "401": {
             "description": "Missing or invalid service credential."

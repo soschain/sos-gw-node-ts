@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HealthcareConsentPurposes, type ConsentRule } from 'fhir-data-utils-ts';
+import { HealthcareConsentPurposes, ResourceTypesFhirR4, type ConsentRule } from 'fhir-data-utils-ts';
 import { buildScopeSmartCompositionAccess, deriveGrantedSmartScopes } from 'sos-data-utils-ts/consent-smart-scopes';
 import { isIso3166CountryCode, isIso3166SubdivisionForCountry } from 'sos-data-utils-ts/iso-jurisdictions';
 import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
@@ -7,6 +7,7 @@ import type { ConfidentialStorageDoc, RecordBase } from 'sos-data-utils-ts/confi
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { ITenantsManager } from './ITenantsManager';
+import { buildConsolidatedIpsBundleDocument } from '../utils/ips-bundle';
 import { getIndividualSectionId } from '../utils/individual-sections';
 
 type VerifiedIndexProfessional = Readonly<{
@@ -46,7 +47,7 @@ const DENIED = { status: 'denied' } as const;
  */
 export class SubjectIndexAccessManager {
   constructor(
-    private readonly vault: Pick<IVaultRepository, 'getContainersInSection' | 'put'>,
+    private readonly vault: Pick<IVaultRepository, 'getContainersInSection' | 'listContainersInSection' | 'put'>,
     private readonly kms: Pick<IKmsService, 'protectConfidentialData'>,
     private readonly tenants: Pick<ITenantsManager, 'getCollectionName' | 'getTenantDid' | 'isTenantOperational'>,
     private readonly clock = () => new Date(),
@@ -62,11 +63,31 @@ export class SubjectIndexAccessManager {
     if (patients.size === 0) return { status: 'no-link' } as const;
     if (patients.size > 1) return { status: 'ambiguous' } as const;
     const [patient] = patients.values();
-    return this.evaluate({ ...input, patient });
+    const match = await this.evaluate({ ...input, patient });
+    if (match.status !== 'matched') return match;
+    const bundle = await buildConsolidatedIpsBundleDocument({
+      vaultRepository: this.vault,
+      tenantVaultId: patient.tenantVaultId,
+      subject: patient.subjectReference,
+      scope: 'individual',
+      requiredSections: match.grantedSections,
+      excludedSections: [],
+      requiredTypes: [],
+      exactSectionMembership: true,
+    });
+    const summary = {
+      resourceType: ResourceTypesFhirR4.Bundle,
+      type: 'document' as const,
+      entry: bundle.entry.map(({ fullUrl, resource }: Record<string, any>) => {
+        const { meta, ...publicResource } = resource;
+        return { fullUrl, resource: publicResource };
+      }),
+    };
+    return { ...match, summary };
   }
 
   async evaluate(input: SubjectIndexAccess): Promise<
-    typeof DENIED | { status: 'matched'; subjectReference: string; indexProviderDid: string; grantedScopes: string[] }
+    typeof DENIED | { status: 'matched'; subjectReference: string; indexProviderDid: string; grantedScopes: string[]; grantedSections: string[] }
   > {
     const { actor, patient, purpose, sections } = input;
     const { tenantVaultId, subjectReference, providerDid, sector } = patient;
@@ -90,11 +111,12 @@ export class SubjectIndexAccessManager {
       || purpose === HealthcareConsentPurposes.EmergencyTreatment;
     const exactSections = sections.length > 0 && sections.every(value => /^[^,|*\s]+\|[^,|*\s]+$/.test(value));
     let grantedScopes: string[] = [];
+    let grantedSections: string[] = [];
     if (validEvidence && supportedPurpose && exactSections) {
       const rules = await this.vault.getContainersInSection<ConsentRule & RecordBase>(
         tenantVaultId, getIndividualSectionId(subjectReference, 'rules'),
       );
-      ({ grantedScopes } = deriveGrantedSmartScopes(rules, {
+      ({ grantedScopes, grantedSections } = deriveGrantedSmartScopes(rules, {
         requestedScopes: buildScopeSmartCompositionAccess({ subjectDid: subjectReference, sections: [...sections] }),
         actor: {
           actorKind: 'professional',
@@ -132,6 +154,6 @@ export class SubjectIndexAccessManager {
       throw new Error('subject_index_audit_write_failed');
     }
 
-    return allowed ? { status: 'matched', indexProviderDid: providerDid, subjectReference, grantedScopes } : DENIED;
+    return allowed ? { status: 'matched', indexProviderDid: providerDid, subjectReference, grantedScopes, grantedSections } : DENIED;
   }
 }

@@ -98,7 +98,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest();
  *               $ref: '#/components/examples/SubjectIndexMatch'
  *     responses:
  *       '200':
- *         description: Authorized match, no exact link, or ambiguous candidates.
+ *         description: Authorized match with the consented clinical summary, no exact link, or ambiguous candidates.
  *       '401':
  *         description: Missing or invalid service credential.
  *       '403':
@@ -150,7 +150,12 @@ export function createSubjectIndexMatchRouter(options: SubjectIndexMatchOptions)
       });
       if (result.status === 'denied') return deny();
       if (result.status !== 'matched') return res.json({ status: result.status });
-      return res.json({ status: result.status, subjectReference: result.subjectReference, indexProviderDid: result.indexProviderDid });
+      return res.json({
+        status: result.status,
+        subjectReference: result.subjectReference,
+        indexProviderDid: result.indexProviderDid,
+        summary: result.summary,
+      });
     } catch {
       return res.status(503).json({ status: 'unavailable' });
     }

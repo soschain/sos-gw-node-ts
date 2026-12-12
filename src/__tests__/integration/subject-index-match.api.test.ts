@@ -4,6 +4,8 @@ import request from 'supertest';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
+import { HealthcarePermissionSummarySections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareActorRoles, ISCO08_CODING_SYSTEM } from 'sos-data-utils-ts/healthcare-roles';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
@@ -24,7 +26,8 @@ const fixedTime = Date.parse('2026-12-11T17:20:00Z');
 function fixture(resolver?: SubjectIndexMatchOptions['resolve']) {
   const resolve = jest.fn<SubjectIndexMatchOptions['resolve']>()
     .mockResolvedValue({ status: 'matched', indexProviderDid: 'did:web:index.example.test',
-      subjectReference: 'did:web:index.example.test:individual:multibase:zSubject', grantedScopes: ['private-scope'] });
+      subjectReference: 'did:web:index.example.test:individual:multibase:zSubject', grantedScopes: ['private-scope'],
+      grantedSections: ['LOINC|48765-2'], summary: { resourceType: 'Bundle', type: 'document', entry: [] } });
   const verifyOrganization = jest.fn<SubjectIndexMatchOptions['verifyOrganization']>().mockResolvedValue(example.organization);
   const app = express();
   app.use(createSubjectIndexMatchRouter({
@@ -46,6 +49,7 @@ it('authenticates the caller and forwards only bound evidence to the provider', 
   expect(response.status).toBe(200);
   expect(response.body).toEqual({
     status: 'matched', indexProviderDid: 'did:web:index.example.test', subjectReference: 'did:web:index.example.test:individual:multibase:zSubject',
+    summary: { resourceType: 'Bundle', type: 'document', entry: [] },
   });
   expect(verifyOrganization).toHaveBeenCalledWith({ domain: 'clinic.example.test', jurisdiction: 'CA-BC', sector: 'health-care' });
   expect(resolve).toHaveBeenCalledWith(expect.objectContaining({
@@ -86,7 +90,7 @@ it('returns a bare denial or unavailable result without any candidate or excepti
 });
 
 
-it('evaluates current regional consent through HTTP and commits decryptable permit and deny audits', async () => {
+it('reads only the permitted clinical section through HTTP and commits decryptable permit and deny audits', async () => {
   const vault = new VaultMemRepository();
   const indexDid = 'did:web:index.example.test';
   const subjectReference = `${indexDid}:individual:multibase:zSubject`;
@@ -119,10 +123,38 @@ it('evaluates current regional consent through HTTP and commits decryptable perm
     };
     const consentSection = getIndividualSectionId(subjectReference, 'rules');
     await vault.put(vaultId, [rule], consentSection);
+    const allergies = HealthcarePermissionSummarySections.AllergiesAndIntolerances.attributeValue;
+    const medications = HealthcarePermissionSummarySections.HistoryOfMedicationUse.attributeValue;
+    await vault.put(vaultId, [
+      { id: 'allergy-composition', 'Composition.subject': subjectReference, 'Composition.section': allergies },
+      {
+        id: 'medication-composition', 'Composition.subject': subjectReference, 'Composition.section': medications,
+        'Composition.author': 'Practitioner/withheld-author',
+      },
+    ], getIndividualSectionId(subjectReference, 'composition'));
+    await vault.put(vaultId, [{
+      id: 'allowed-allergy', 'Composition.section': allergies,
+      'AllergyIntolerance.patient': subjectReference, 'AllergyIntolerance.code-text': 'Synthetic allergy',
+    }, {
+      id: 'unclassified-allergy', 'AllergyIntolerance.patient': subjectReference,
+    }, {
+      id: 'misfiled-allergy', 'Composition.section': allergies,
+      'AllergyIntolerance.patient': 'Patient/different-subject',
+    }], getIndividualSectionId(subjectReference, DataCollectionIds.allergies));
+    await vault.put(vaultId, [{
+      id: 'withheld-medication', 'Composition.section': medications, 'MedicationStatement.subject': subjectReference,
+    }], getIndividualSectionId(subjectReference, DataCollectionIds.medications));
     const post = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', authorization).send(example);
     const permitted = await post();
     expect(permitted.status).toBe(200);
-    expect(permitted.body).toEqual({ status: 'matched', subjectReference, indexProviderDid: indexDid });
+    expect(permitted.body).toMatchObject({
+      status: 'matched', subjectReference, indexProviderDid: indexDid,
+      summary: { resourceType: 'Bundle', type: 'document', entry: [
+        { resource: { resourceType: 'Composition', section: [{ code: { coding: [{ code: '48765-2' }] } }] } },
+        { resource: { resourceType: 'AllergyIntolerance', id: 'allowed-allergy', code: { text: 'Synthetic allergy' } } },
+      ] },
+    });
+    expect(JSON.stringify(permitted.body.summary)).not.toMatch(/withheld-|unclassified-allergy|misfiled-allergy|Composition\.section/);
 
     await vault.put(vaultId, [{ ...rule, [ClaimConsent.status]: ConsentStatuses.Inactive }], consentSection);
     const denied = await post();
