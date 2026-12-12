@@ -3,7 +3,7 @@ import type { GatewayError } from '@hyperledger/fabric-gateway';
 import { readSubjectIdentifierLedgerPayload } from 'sos-data-utils-ts/subject-identity';
 import { ManageAsset } from './manageAsset';
 
-const MULTIBASE_URN_PATTERN = /^urn:multibase:z[1-9A-HJ-NP-Za-km-z]+$/;
+export const SUBJECT_IDENTIFIER_ASSET_ID_PATTERN = /^urn:multibase:z[1-9A-HJ-NP-Za-km-z]+$/;
 
 export type SubjectIdentifierIndexProviderPayload = Readonly<{ indexProviderDid: string }>;
 
@@ -21,7 +21,7 @@ export class ManageAssetSubjectIdentifier extends ManageAsset {
     mspId: string,
     assetId: string,
   ): Promise<SubjectIdentifierIndexProviderPayload | undefined> {
-    if (!MULTIBASE_URN_PATTERN.test(assetId)) {
+    if (!SUBJECT_IDENTIFIER_ASSET_ID_PATTERN.test(assetId)) {
       throw new TypeError('Subject identifier asset id must be an urn:multibase value');
     }
     const missingAssetMessage = `SubjectIdentifier ${assetId} does not exist`;

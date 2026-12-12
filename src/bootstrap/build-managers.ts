@@ -368,7 +368,9 @@ export function buildManagers(options: {
   const researchStudyConsentManager = new ResearchStudyConsentManager({ vaultRepository, kmsService, tenantManager });
   const groupManager = new GroupManager({ vaultRepository, kmsService, tenantManager });
   const consentManager = new ConsentManager({ vaultRepository, blockchainAdapter, tenantsCacheManager: tenantManager });
-  const subjectIdentityLedger = buildSubjectIdentityLedgerPortFromEnv();
+  const subjectIdentityLedger = buildSubjectIdentityLedgerPortFromEnv(
+    config.dbProvider === 'mem' && verifierProvider === 'mem' && isLocalDemoSecurityMode() ? 'memory' : 'fabric',
+  );
   const subjectIdentityManager = new SubjectIdentityManager(
     vaultRepository,
     kmsService,

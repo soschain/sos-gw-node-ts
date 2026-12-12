@@ -1,4 +1,5 @@
 // Flow contract: the GW derives the opaque alias privately and Fabric receives only that alias plus the configured provider DID.
+import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
 import { describe, expect, it, jest } from '@jest/globals';
 import {
   buildSubjectIdentityLedgerPort,
@@ -33,6 +34,30 @@ describe('buildSubjectIdentityLedgerPort', () => {
     expect(manager.deleteSubjectIdentifier).toHaveBeenCalledWith(
       'Org1MSP', 'urn:multibase:zOpaque', 'did:web:index.example.org',
     );
+  });
+
+  it('uses an isolated routing directory for all-local Demo with the same opaque alias contract', async () => {
+    const previous = { ...process.env };
+    try {
+      Object.assign(process.env, {
+        NODE_ENV: 'test', NETWORK_MODE: 'test', DEPLOYMENT_ENV: 'test', SECURITY_MODE: 'demo',
+        SUBJECT_IDENTIFIER_LEDGER_ENABLED: 'true', SUBJECT_INDEX_PROVIDER_DID: 'did:web:index.example.org',
+      });
+      const assetId = buildSubjectIdentifierAssetId({ codingSystem: 'urn:example:case', jurisdiction: 'CA-BC', codeValue: 'synthetic' });
+      const port = buildSubjectIdentityLedgerPortFromEnv('memory')!;
+      await expect(port.resolveProvider!(assetId)).resolves.toBeUndefined();
+      await port.upsert({ assetId });
+      await port.upsert({ assetId });
+      await expect(port.resolveProvider!(assetId)).resolves.toEqual({ indexProviderDid: 'did:web:index.example.org' });
+      await expect(buildSubjectIdentityLedgerPortFromEnv('memory')!.resolveProvider!(assetId)).resolves.toBeUndefined();
+      await expect(port.upsert({ assetId: 'synthetic-raw' })).rejects.toThrow(/urn:multibase/);
+      await port.delete({ assetId });
+      await expect(port.resolveProvider!(assetId)).resolves.toBeUndefined();
+      process.env.NETWORK_MODE = 'test-network';
+      expect(() => buildSubjectIdentityLedgerPortFromEnv('memory')).toThrow(/local Demo/);
+    } finally {
+      process.env = previous;
+    }
   });
 
   it('fails closed when enabled runtime identity is incomplete', () => {
