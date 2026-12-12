@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic chart identifier through authenticated Subject/_batch. 3. Revalidate source authority over the configured ICA transport. 4. Return only a valid authorized clinical summary. 5. Revoke consent and prove HTTP denial and persisted encrypted audit without carrying source identifiers.
+// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic chart identifier through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return only an authorized clinical summary. 5. Revoke consent and prove HTTP denial and persisted encrypted audit without carrying source identifiers.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -44,8 +44,10 @@ const summaryText = 'Synthetic routine allergy';
 const browserRunner = process.env.SUBJECT_INDEX_BROWSER_FIXTURE;
 type BrowserFixture = Readonly<{
   issuer: string;
+  icaUrl: string;
   attach(app: Awaited<ReturnType<typeof startServer>>['app']): Promise<void>;
   verify(authorized: boolean): Promise<void>;
+  verifyIcaReadback(): void;
   close(): Promise<void>;
 }>;
 const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
@@ -67,6 +69,7 @@ it('resolves and reads a linked identifier through the actual Gateway and denies
     if (browserRunner) {
       const fixture = await import(browserRunner);
       browser = await fixture.startEhrBrowserFixture({ example, organization, serviceToken: token, icaToken, summaryText });
+      expect(browser?.icaUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/organization-domains\/resolve$/u);
     }
     Object.assign(process.env, {
       NODE_ENV: 'test', NETWORK_MODE: 'test', DEPLOYMENT_ENV: 'test', SECURITY_MODE: 'demo',
@@ -76,7 +79,7 @@ it('resolves and reads a linked identifier through the actual Gateway and denies
       ORG_HOST_ID_VALUE: 'A0011223344', ORG_HOST_ADMIN_EMAIL: 'admin@host.com', ORG_HOST_ADMIN_UID: 'host-admin-001',
       ORG_HOST_ADMIN_ROLE: 'ISCO-08|1111',
       SUBJECT_IDENTIFIER_LEDGER_ENABLED: 'true', SUBJECT_INDEX_PROVIDER_DID: provider,
-      SUBJECT_INDEX_ICA_LOOKUP_URL: `http://127.0.0.1:${(ica.address() as AddressInfo).port}/organization-domains/resolve`,
+      SUBJECT_INDEX_ICA_LOOKUP_URL: browser?.icaUrl ?? `http://127.0.0.1:${(ica.address() as AddressInfo).port}/organization-domains/resolve`,
       SUBJECT_INDEX_ICA_LOOKUP_TOKEN: icaToken, SUBJECT_INDEX_MATCH_SERVICE_TOKEN: token,
       SUBJECT_INDEX_MATCH_PROFILES_JSON: JSON.stringify({
         [browser?.issuer ?? example.identity.issuer]: {
@@ -162,6 +165,7 @@ it('resolves and reads a linked identifier through the actual Gateway and denies
     await vaultRepository.put(vaultId, [{ ...rule, [ClaimConsent.status]: ConsentStatuses.Inactive }], getIndividualSectionId(subject, 'rules'));
     if (browser) {
       await browser.verify(false);
+      browser.verifyIcaReadback();
     } else {
       const denied = await match();
       expect(denied.status).toBe(403);
