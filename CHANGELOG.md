@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Resolve an opaque Subject Identifier internally to its registered index provider while distinguishing Fabric errors from a missing record.
+
 - Pin the released SOS data and SDK versions required by the existing Gateway runtime, including the Node SDK in production installs.
 
 - Add exact domain and sector discovery for organization permission recipients, backed by issuer verification and the active Fabric organization hosting binding.
