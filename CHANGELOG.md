@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Evaluate current controller consent for internal subject-index resolution and commit a protected audit before returning the matched subject and permitted read scopes.
+
 - Resolve an opaque Subject Identifier internally to its registered index provider while distinguishing Fabric errors from a missing record.
 
 - Pin the released SOS data and SDK versions required by the existing Gateway runtime, including the Node SDK in production installs.

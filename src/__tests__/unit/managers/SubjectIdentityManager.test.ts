@@ -138,6 +138,22 @@ describe('SubjectIdentityManager', () => {
     }));
   });
 
+  it('resolves the provider-private identity pointer only for its current linked identifier', async () => {
+    const { manager, repository, kms } = fixture();
+    const pointer = { id: entry.id, status: 'active', jwe: { ciphertext: 'synthetic' } };
+    repository.get.mockResolvedValueOnce(pointer).mockResolvedValueOnce({ id: entry.id, status: 'active', content: entry });
+    kms.unprotectConfidentialData.mockResolvedValue({ cardId });
+
+    await expect(manager.findCurrentIdentityCard(tenantVaultId, entry.id!)).resolves.toBe(cardId);
+    expect(kms.unprotectConfidentialData).toHaveBeenCalledWith(expect.objectContaining({ id: entry.id }), tenantVaultId);
+
+    repository.get.mockResolvedValueOnce(pointer).mockResolvedValueOnce(undefined);
+    await expect(manager.findCurrentIdentityCard(tenantVaultId, entry.id!)).resolves.toBeUndefined();
+
+    repository.get.mockResolvedValue({ id: entry.id, status: 'inactive', content: { cardId } });
+    await expect(manager.findCurrentIdentityCard(tenantVaultId, entry.id!)).resolves.toBeUndefined();
+  });
+
   it('matches an exact public card without hashing it or reading the private identifier index', async () => {
     const { manager, repository } = fixture();
     repository.getContainersInSection.mockResolvedValue([{ id: entry.id, content: entry }]);

@@ -4,7 +4,7 @@ import { ManageAssetSubjectIdentifier } from '../blockchain/fabric/v3/manageAsse
 type SubjectIdentityFabricManager = Pick<
   ManageAssetSubjectIdentifier,
   'upsertSubjectIdentifier' | 'deleteSubjectIdentifier'
->;
+> & Partial<Pick<ManageAssetSubjectIdentifier, 'resolveIndexProvider'>>;
 
 const INDEX_PROVIDER_DID_PATTERN = /^did:web:[A-Za-z0-9._%-]+(?::[A-Za-z0-9._%-]+)*$/;
 
@@ -33,7 +33,9 @@ export function buildSubjectIdentityLedgerPort(input: {
     chaincodeName: input.chaincodeName || process.env.LEDGER_SUBJECT_IDENTIFIER_CHAINCODE,
   });
 
+  const resolve = manager.resolveIndexProvider?.bind(manager, mspId);
   return {
+    ...(resolve ? { resolveProvider: resolve } : {}),
     async upsert({ assetId }) {
       await manager.upsertSubjectIdentifier(mspId, assetId, { indexProviderDid });
     },

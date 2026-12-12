@@ -347,6 +347,7 @@ async function startServer(options?: StartServerOptions) {
     identityTokenManager,
     openIdAuthManager,
     subjectIdentityManager,
+    resolveSubjectIndexMatch,
     medicationStatementManager,
     appointmentManager,
     locationManager,
@@ -939,7 +940,8 @@ async function startServer(options?: StartServerOptions) {
 
   return {
     app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter,
-    credentialLedgerAdapter, kmsService, recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
+    credentialLedgerAdapter, kmsService, resolveSubjectIndexMatch,
+    recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
   };
 }
 

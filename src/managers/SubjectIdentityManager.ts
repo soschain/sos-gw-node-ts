@@ -34,6 +34,7 @@ export type SubjectIdentityLedgerPort = Readonly<{
     assetId: string;
   }>): Promise<void>;
   delete(input: Readonly<{ assetId: string }>): Promise<void>;
+  resolveProvider?(assetId: string): Promise<{ indexProviderDid: string } | undefined>;
 }>;
 
 /**
@@ -51,6 +52,24 @@ export class SubjectIdentityManager implements IJobProcessor {
     private readonly tenantsManager: Pick<ITenantsManager, 'getCollectionName' | 'getTenantDid'>,
     private readonly ledger?: SubjectIdentityLedgerPort,
   ) {}
+
+  /** Internal provider lookup for the same opaque key used by the encrypted identity link. */
+  async findCurrentIdentityCard(tenantVaultId: string, assetId: string): Promise<string | undefined> {
+    const collection = await this.tenantsManager.getCollectionName(tenantVaultId);
+    if (!collection) throw new Error('subject_identity_vault_unavailable');
+    const pointer = await this.vaultRepository.get<ConfidentialStorageDoc>(collection, assetId, SUBJECT_MATCH_INDEX_SECTION);
+    if (pointer?.status !== 'active') return undefined;
+    const { cardId } = pointer.content ?? await this.kmsService.unprotectConfidentialData<{ cardId: string }>(pointer, tenantVaultId);
+    if (typeof cardId !== 'string' || !cardId) throw new Error('subject_identity_pointer_invalid');
+    const doc = await this.vaultRepository.get<ConfidentialStorageDoc>(
+      collection, assetId, getIndividualSectionId(cardId, SUBJECT_IDENTITIES_SECTION),
+    );
+    if (doc?.status !== 'active') return undefined;
+    const entry = (doc.content as BundleEntry | undefined) ?? await this.kmsService.unprotectConfidentialData<BundleEntry>(doc, tenantVaultId);
+    const link = readSubjectIdentityBundleEntry(entry);
+    if (link.assetId !== assetId || link.cardId !== cardId) throw new Error('subject_identity_link_conflict');
+    return cardId;
+  }
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     const thid = String(job.content?.thid || '').trim();

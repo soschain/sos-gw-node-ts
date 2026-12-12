@@ -12,8 +12,9 @@ import {
  * in this port.
  */
 describe('buildSubjectIdentityLedgerPort', () => {
-  it('maps Subject writes and erasure to the Fabric wrapper', async () => {
+  it('maps Subject routing reads, writes and erasure to the Fabric wrapper', async () => {
     const manager = {
+      resolveIndexProvider: jest.fn(async (_mspId: string, _assetId: string) => ({ indexProviderDid: 'did:web:index.example.org' })),
       upsertSubjectIdentifier: jest.fn(async (_mspId: string, _assetId: string, _payload: unknown) => ({})),
       deleteSubjectIdentifier: jest.fn(async (_mspId: string, _assetId: string, _providerDid: string) => ({})),
     };
@@ -23,6 +24,8 @@ describe('buildSubjectIdentityLedgerPort', () => {
 
     await port.upsert({ assetId: 'urn:multibase:zOpaque' });
     await port.delete({ assetId: 'urn:multibase:zOpaque' });
+    await expect(port.resolveProvider?.('urn:multibase:zOpaque')).resolves.toEqual({ indexProviderDid: 'did:web:index.example.org' });
+    expect(manager.resolveIndexProvider).toHaveBeenCalledWith('Org1MSP', 'urn:multibase:zOpaque');
 
     expect(manager.upsertSubjectIdentifier).toHaveBeenCalledWith('Org1MSP', 'urn:multibase:zOpaque', {
       indexProviderDid: 'did:web:index.example.org',
