@@ -50,9 +50,10 @@ describe('buildSubjectIdentityLedgerPort', () => {
     })).toThrow(/did:web/);
   });
 
-  it('uses only the VetChain provider DID variable', () => {
+  it('uses an explicit provider DID and retains the historical veterinary setting', () => {
     const previous = { ...process.env };
     try {
+      delete process.env.SUBJECT_INDEX_PROVIDER_DID;
       Object.assign(process.env, {
         SUBJECT_IDENTIFIER_LEDGER_ENABLED: 'true',
         LEDGER_MSP_ID: 'VetChainMSP',
@@ -65,6 +66,8 @@ describe('buildSubjectIdentityLedgerPort', () => {
         indexProviderDid: 'did:web:index.vetchain.app',
       });
       expect(buildSubjectIdentityLedgerPortFromEnv()).toBeDefined();
+      process.env.SUBJECT_INDEX_PROVIDER_DID = 'did:web:human-index.example.org';
+      expect(resolveSubjectIdentityProviderFromEnv()).toEqual({ indexProviderDid: 'did:web:human-index.example.org' });
     } finally {
       process.env = previous;
     }

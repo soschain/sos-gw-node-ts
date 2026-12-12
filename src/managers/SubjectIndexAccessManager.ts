@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HealthcareConsentPurposes, ResourceTypesFhirR4, type ConsentRule } from 'fhir-data-utils-ts';
+import { ClaimConsent, ConsentDecisions, HealthcareConsentPurposes, ResourceTypesFhirR4, type ConsentRule } from 'fhir-data-utils-ts';
 import { buildScopeSmartCompositionAccess, deriveGrantedSmartScopes } from 'sos-data-utils-ts/consent-smart-scopes';
 import { isIso3166CountryCode, isIso3166SubdivisionForCountry } from 'sos-data-utils-ts/iso-jurisdictions';
 import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
@@ -8,6 +8,7 @@ import type { IVaultRepository } from '../database/repositories/vault/vault.repo
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { ITenantsManager } from './ITenantsManager';
 import { buildConsolidatedIpsBundleDocument } from '../utils/ips-bundle';
+import { getClaimValue } from '../utils/claims';
 import { getIndividualSectionId } from '../utils/individual-sections';
 
 type VerifiedIndexProfessional = Readonly<{
@@ -116,7 +117,13 @@ export class SubjectIndexAccessManager {
       const rules = await this.vault.getContainersInSection<ConsentRule & RecordBase>(
         tenantVaultId, getIndividualSectionId(subjectReference, 'rules'),
       );
-      ({ grantedScopes, grantedSections } = deriveGrantedSmartScopes(rules, {
+      // Legacy permits without a purpose continue to cover regular treatment.
+      // Emergency consumption requires a controller permit naming that purpose.
+      const eligibleRules = purpose === HealthcareConsentPurposes.EmergencyTreatment
+        ? rules.filter(rule => getClaimValue(rule, ClaimConsent.decision) !== ConsentDecisions.Permit
+          || getClaimValue(rule, ClaimConsent.purpose) === purpose)
+        : rules;
+      ({ grantedScopes, grantedSections } = deriveGrantedSmartScopes(eligibleRules, {
         requestedScopes: buildScopeSmartCompositionAccess({ subjectDid: subjectReference, sections: [...sections] }),
         actor: {
           actorKind: 'professional',

@@ -1,4 +1,5 @@
 export const SUBJECT_INDEX_MATCH_EXAMPLE = {
+  launch: { clientId: 'synthetic-treatment-client', purpose: 'TREAT' },
   identity: { issuer: 'https://ehr.example.test', subject: 'synthetic-actor' },
   organization: {
     domain: 'clinic.example.test', organizationDid: 'did:web:clinic.example.test', jurisdiction: 'CA-BC',

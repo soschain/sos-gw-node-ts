@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-12T00:29:36.737Z",
+    "x-profile-generated-at": "2026-12-12T00:34:06.282Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2313,6 +2313,10 @@
       },
       "SubjectIndexMatch": {
         "value": {
+          "launch": {
+            "clientId": "synthetic-treatment-client",
+            "purpose": "TREAT"
+          },
           "identity": {
             "issuer": "https://ehr.example.test",
             "subject": "synthetic-actor"
@@ -3227,6 +3231,7 @@
               "schema": {
                 "type": "object",
                 "required": [
+                  "launch",
                   "identity",
                   "organization",
                   "assignment",

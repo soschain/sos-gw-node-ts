@@ -1,4 +1,4 @@
-// Flow contract: 1. Authenticate the portal service before resolving patient evidence. 2. Recheck the exact ICA organization and its expiry and map only approved source role and identifier codes. 3. Evaluate provider Consent and audit before exposing a match. 4. Withhold patient details on denial or unavailable evidence.
+// Flow contract: 1. Authenticate the portal service before resolving patient evidence. 2. Bind the launch purpose to the registered SMART client, recheck the exact ICA organization and its expiry and map only approved source role and identifier codes. 3. Evaluate provider Consent and audit before exposing a match. 4. Withhold patient details on denial or unavailable evidence.
 import express from 'express';
 import request from 'supertest';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
@@ -21,6 +21,7 @@ import { SUBJECT_INDEX_MATCH_EXAMPLE as example } from '../../api-examples/subje
 import { createSubjectIndexMatchRouter, type SubjectIndexMatchOptions } from '../../routes/subject-index-match';
 
 const authorization = 'Bearer synthetic-index-service-test-credential';
+const emergencyLaunch = { clientId: 'synthetic-emergency-client', purpose: HealthcareConsentPurposes.EmergencyTreatment };
 const fixedTime = Date.parse('2026-12-11T17:20:00Z');
 
 function fixture(resolver?: SubjectIndexMatchOptions['resolve']) {
@@ -34,7 +35,9 @@ function fixture(resolver?: SubjectIndexMatchOptions['resolve']) {
     serviceToken: authorization.slice(7), network: 'test-network', now: () => fixedTime, resolve: resolver ?? resolve, verifyOrganization,
     profiles: {
       [example.identity.issuer]: {
-        sector: 'health-care', sections: ['LOINC|48765-2'],
+        sector: 'health-care',
+        clientPurposes: { [example.launch.clientId]: HealthcareConsentPurposes.Treatment, [emergencyLaunch.clientId]: emergencyLaunch.purpose },
+        sections: ['LOINC|48765-2'],
         roles: { 'http://snomed.info/sct|59058001': 'ISCO-08|2211' },
         identifierSystems: { [example.identifiers[0].system]: { codingSystem: example.identifiers[0].codingSystem, jurisdiction: 'CA-AB' } },
       },
@@ -56,6 +59,7 @@ it('authenticates the caller and forwards only bound evidence to the provider', 
     actor: expect.objectContaining({ jurisdiction: 'CA-BC', role: `${ISCO08_CODING_SYSTEM}|2211` }),
     identifiers: [{ codingSystem: example.identifiers[0].codingSystem, jurisdiction: 'CA-AB', codeValue: example.identifiers[0].value }],
     sections: ['LOINC|48765-2'],
+    purpose: HealthcareConsentPurposes.Treatment,
   }));
 });
 
@@ -75,6 +79,17 @@ it('denies unauthorized clients, unknown roles, forged namespace and ICA mismatc
   verifyOrganization.mockResolvedValueOnce({ ...example.organization, jurisdiction: 'CA-ON' });
   expect((await post().set('Authorization', authorization).send(example)).status).toBe(403);
   expect(resolve).not.toHaveBeenCalled();
+});
+
+it('prevents a routine or unknown SMART client from asserting emergency purpose', async () => {
+  const { app, resolve } = fixture();
+  const post = (launch: typeof example.launch) => request(app).post('/ehr-patient-matches/resolve')
+    .set('Authorization', authorization).send({ ...example, launch });
+  expect((await post({ ...emergencyLaunch, clientId: example.launch.clientId })).status).toBe(403);
+  expect((await post({ ...emergencyLaunch, clientId: 'unregistered-client' })).status).toBe(403);
+  expect((await post(emergencyLaunch)).status).toBe(200);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ purpose: HealthcareConsentPurposes.EmergencyTreatment }));
 });
 
 it('returns a bare denial or unavailable result without any candidate or exception details', async () => {
@@ -144,7 +159,8 @@ it('reads only the permitted clinical section through HTTP and commits decryptab
     await vault.put(vaultId, [{
       id: 'withheld-medication', 'Composition.section': medications, 'MedicationStatement.subject': subjectReference,
     }], getIndividualSectionId(subjectReference, DataCollectionIds.medications));
-    const post = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', authorization).send(example);
+    const post = (launch = example.launch) => request(app).post('/ehr-patient-matches/resolve')
+      .set('Authorization', authorization).send({ ...example, launch });
     const permitted = await post();
     expect(permitted.status).toBe(200);
     expect(permitted.body).toMatchObject({
@@ -160,13 +176,25 @@ it('reads only the permitted clinical section through HTTP and commits decryptab
     const denied = await post();
     expect(denied.status).toBe(403);
     expect(denied.body).toEqual({ status: 'denied' });
+    const legacyRule = { ...rule, [ClaimConsent.purpose]: '' };
+    await vault.put(vaultId, [legacyRule], consentSection);
+    expect((await post(emergencyLaunch)).status).toBe(403);
+    const emergencyRule = { ...rule, [ClaimConsent.purpose]: HealthcareConsentPurposes.EmergencyTreatment };
+    await vault.put(vaultId, [emergencyRule], consentSection);
+    expect((await post()).status).toBe(403);
+    const emergency = await post(emergencyLaunch);
+    expect(emergency.status).toBe(200);
+    expect(emergency.body.summary).toMatchObject({ entry: [{ resource: { resourceType: 'Composition' } }, { resource: { id: 'allowed-allergy' } }] });
+
     const audit = await vault.getContainersInSection<ConfidentialStorageDoc>(indexCollection,
       getIndividualSectionId(subjectReference, 'index_audit'));
-    expect(audit).toHaveLength(2);
+    expect(audit).toHaveLength(5);
     expect(audit.every(record => record.jwe && !record.content)).toBe(true);
     const receipts = await Promise.all(audit.map(record =>
       kms.unprotectConfidentialData<{ claims: Record<string, string> }>(record, vaultId)));
-    expect(receipts.map(receipt => receipt.claims['AuditEvent.outcome']).sort()).toEqual(['0', '4']);
+    expect(receipts.map(receipt => receipt.claims['AuditEvent.outcome']).sort()).toEqual(['0', '0', '4', '4', '4']);
+    expect(receipts.some(receipt => receipt.claims['AuditEvent.outcome'] === '0'
+      && receipt.claims['AuditEvent.purposeOfEvent'] === HealthcareConsentPurposes.EmergencyTreatment)).toBe(true);
     expect(JSON.stringify(receipts)).not.toContain(example.identifiers[0].value);
   } finally {
     kms.destroy();

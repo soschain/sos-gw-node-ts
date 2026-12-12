@@ -10,7 +10,9 @@ type VerifiedOrganization = OrganizationQuery & Readonly<{
   network: string;
   verifiedUntil: string;
 }>;
+type ClinicalPurpose = typeof HealthcareConsentPurposes.Treatment | typeof HealthcareConsentPurposes.EmergencyTreatment;
 type SubjectIndexProfile = Readonly<{
+  clientPurposes: Readonly<Record<string, ClinicalPurpose>>;
   sector: string;
   sections: readonly string[];
   roles: Readonly<Record<string, string>>;
@@ -28,6 +30,10 @@ export type SubjectIndexMatchOptions = Readonly<{
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function isClinicalPurpose(value: unknown): value is ClinicalPurpose {
+  return value === HealthcareConsentPurposes.Treatment || value === HealthcareConsentPurposes.EmergencyTreatment;
 }
 
 function identifierCandidates(input: unknown, profile: SubjectIndexProfile) {
@@ -92,7 +98,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest();
  *         application/json:
  *           schema:
  *             type: object
- *             required: [identity, organization, assignment, identifiers]
+ *             required: [launch, identity, organization, assignment, identifiers]
  *           examples:
  *             synthetic:
  *               $ref: '#/components/examples/SubjectIndexMatch'
@@ -127,6 +133,9 @@ export function createSubjectIndexMatchRouter(options: SubjectIndexMatchOptions)
       if (typeof issuer !== 'string' || !Object.hasOwn(options.profiles, issuer)
         || typeof subject !== 'string' || !subject.trim() || subject.length > 255) return deny();
       const profile = options.profiles[issuer];
+      const { clientId, purpose } = record(body?.launch) ?? {};
+      if (typeof clientId !== 'string' || !isClinicalPurpose(purpose)
+        || !Object.hasOwn(profile.clientPurposes, clientId) || profile.clientPurposes[clientId] !== purpose) return deny();
       const organization = readOrganization(body?.organization);
       const role = professionalRole(record(body?.assignment), profile);
       const identifiers = identifierCandidates(body?.identifiers, profile);
@@ -146,7 +155,7 @@ export function createSubjectIndexMatchRouter(options: SubjectIndexMatchOptions)
           organizationDid: verified.organizationDid, sector, jurisdiction, role, verifiedEmail: email,
           verifiedUntil: new Date(Math.min(Date.parse(verified.verifiedUntil), Date.parse(organization.verifiedUntil))).toISOString(),
         },
-        identifiers, purpose: HealthcareConsentPurposes.Treatment, sections: profile.sections,
+        identifiers, purpose, sections: profile.sections,
       });
       if (result.status === 'denied') return deny();
       if (result.status !== 'matched') return res.json({ status: result.status });
@@ -178,7 +187,10 @@ export function configureSubjectIndexMatchRouter(
   const profiles = record(JSON.parse(profilesJson));
   if (!profiles || !Object.keys(profiles).length || !Object.values(profiles).every(value => {
     const profile = record(value);
-    return profile && typeof profile.sector === 'string' && Array.isArray(profile.sections)
+    const clients = record(profile?.clientPurposes);
+    return profile && typeof profile.sector === 'string' && clients && Object.keys(clients).length > 0
+      && Object.entries(clients).every(([id, purpose]) => id.length <= 255 && id.trim() === id && !!id && isClinicalPurpose(purpose))
+      && Array.isArray(profile.sections)
       && profile.sections.length > 0 && profile.sections.length <= 32
       && profile.sections.every(section => typeof section === 'string' && /^[^,|*\s]+\|[^,|*\s]+$/.test(section))
       && record(profile.roles) && Object.values(profile.roles as object).every(role => typeof role === 'string' && isValidIsco08RoleCode(role))

@@ -61,11 +61,11 @@ export function buildSubjectIdentityLedgerPortFromEnv(): SubjectIdentityLedgerPo
 }
 
 /**
- * VetChain owns the single provider DID variable. Product aliases and numeric
- * organization identifiers are intentionally not accepted at this boundary.
+ * Resolve the registered index provider DID. Existing veterinary deployments
+ * can continue to use their historical configuration key.
  */
 export function resolveSubjectIdentityProviderFromEnv(): { indexProviderDid: string } {
   return {
-    indexProviderDid: process.env.VET_INDEX_PROVIDER_DID || '',
+    indexProviderDid: process.env.SUBJECT_INDEX_PROVIDER_DID || process.env.VET_INDEX_PROVIDER_DID || '',
   };
 }

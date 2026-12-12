@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Bind subject-index clinical purpose to the registered SMART client. Emergency reads require an explicit current controller permit for emergency treatment.
+
 - Return an authorized subject summary after index consent and audit have completed. Include only resources with explicit membership in the permitted section and patient.
 
 - Add authenticated subject index discovery for configured source applications, including exact organization revalidation and explicit professional role and identifier mappings.
