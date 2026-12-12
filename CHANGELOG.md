@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Document the FAPI-derived DIDComm/JOSE request and reply flow, X.509 certificate-chain scope, DSP discovery and European catalogue profiles.
+
 - Explain the Gateway's DIDComm messaging, post-quantum signature and key establishment profiles, and public DCAT catalogues in the README.
 
 - Pin the released SOS data and SDK versions required by the existing Gateway runtime, including the Node SDK in production installs.
