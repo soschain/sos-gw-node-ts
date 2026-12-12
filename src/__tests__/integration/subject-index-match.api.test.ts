@@ -1,0 +1,142 @@
+// Flow contract: 1. Authenticate the portal service before resolving patient evidence. 2. Recheck the exact ICA organization and its expiry and map only approved source role and identifier codes. 3. Evaluate provider Consent and audit before exposing a match. 4. Withhold patient details on denial or unavailable evidence.
+import express from 'express';
+import request from 'supertest';
+import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
+import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { HealthcareActorRoles, ISCO08_CODING_SYSTEM } from 'sos-data-utils-ts/healthcare-roles';
+import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
+import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
+import { AdapterCryptoSdkNode } from '../../gdc-backend-utils-node/adapters/node/crypto';
+import { SubjectIndexAccessManager } from '../../managers/SubjectIndexAccessManager';
+import { TenantsCacheManager } from '../../managers/TenantsCacheManager';
+import { InMemoryEnvelopeAdapter } from '../../services/kms-envelope-adapter';
+import { InMemoryWrappedKeyRepository } from '../../services/wrapped-key-repository';
+import { KmsService } from '../../services/KmsService';
+import { getIndividualSectionId } from '../../utils/individual-sections';
+import { jest } from '@jest/globals';
+import { SUBJECT_INDEX_MATCH_EXAMPLE as example } from '../../api-examples/subject-index.examples';
+import { createSubjectIndexMatchRouter, type SubjectIndexMatchOptions } from '../../routes/subject-index-match';
+
+const authorization = 'Bearer synthetic-index-service-test-credential';
+const fixedTime = Date.parse('2026-12-11T17:20:00Z');
+
+function fixture(resolver?: SubjectIndexMatchOptions['resolve']) {
+  const resolve = jest.fn<SubjectIndexMatchOptions['resolve']>()
+    .mockResolvedValue({ status: 'matched', indexProviderDid: 'did:web:index.example.test',
+      subjectReference: 'did:web:index.example.test:individual:multibase:zSubject', grantedScopes: ['private-scope'] });
+  const verifyOrganization = jest.fn<SubjectIndexMatchOptions['verifyOrganization']>().mockResolvedValue(example.organization);
+  const app = express();
+  app.use(createSubjectIndexMatchRouter({
+    serviceToken: authorization.slice(7), network: 'test-network', now: () => fixedTime, resolve: resolver ?? resolve, verifyOrganization,
+    profiles: {
+      [example.identity.issuer]: {
+        sector: 'health-care', sections: ['LOINC|48765-2'],
+        roles: { 'http://snomed.info/sct|59058001': 'ISCO-08|2211' },
+        identifierSystems: { [example.identifiers[0].system]: { codingSystem: example.identifiers[0].codingSystem, jurisdiction: 'CA-AB' } },
+      },
+    },
+  }));
+  return { app, resolve, verifyOrganization };
+}
+
+it('authenticates the caller and forwards only bound evidence to the provider', async () => {
+  const { app, resolve, verifyOrganization } = fixture();
+  const response = await request(app).post('/ehr-patient-matches/resolve').set('Authorization', authorization).send(example);
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({
+    status: 'matched', indexProviderDid: 'did:web:index.example.test', subjectReference: 'did:web:index.example.test:individual:multibase:zSubject',
+  });
+  expect(verifyOrganization).toHaveBeenCalledWith({ domain: 'clinic.example.test', jurisdiction: 'CA-BC', sector: 'health-care' });
+  expect(resolve).toHaveBeenCalledWith(expect.objectContaining({
+    actor: expect.objectContaining({ jurisdiction: 'CA-BC', role: `${ISCO08_CODING_SYSTEM}|2211` }),
+    identifiers: [{ codingSystem: example.identifiers[0].codingSystem, jurisdiction: 'CA-AB', codeValue: example.identifiers[0].value }],
+    sections: ['LOINC|48765-2'],
+  }));
+});
+
+it('denies unauthorized clients, unknown roles, forged namespace and ICA mismatch without resolving the patient', async () => {
+  const { app, resolve, verifyOrganization } = fixture();
+  const post = () => request(app).post('/ehr-patient-matches/resolve');
+  expect((await post().send(example)).status).toBe(401);
+  expect((await post().set('Authorization', authorization).send({
+    ...example, assignment: { ...example.assignment, codes: [{ system: 'client:unspecified', code: 'doctor' }] },
+  })).status).toBe(403);
+  expect((await post().set('Authorization', authorization).send({
+    ...example, identifiers: [{ ...example.identifiers[0], jurisdiction: 'CA-BC' }],
+  })).status).toBe(403);
+  expect((await post().set('Authorization', authorization).send({
+    ...example, organization: { ...example.organization, network: 'network' },
+  })).status).toBe(403);
+  verifyOrganization.mockResolvedValueOnce({ ...example.organization, jurisdiction: 'CA-ON' });
+  expect((await post().set('Authorization', authorization).send(example)).status).toBe(403);
+  expect(resolve).not.toHaveBeenCalled();
+});
+
+it('returns a bare denial or unavailable result without any candidate or exception details', async () => {
+  const { app, resolve } = fixture();
+  resolve.mockResolvedValueOnce({ status: 'denied' }).mockRejectedValueOnce(new Error('private identifier'));
+  const post = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', authorization).send(example);
+  const denied = await post();
+  expect(denied.status).toBe(403);
+  expect(denied.body).toEqual({ status: 'denied' });
+  const unavailable = await post();
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.body).toEqual({ status: 'unavailable' });
+});
+
+
+it('evaluates current regional consent through HTTP and commits decryptable permit and deny audits', async () => {
+  const vault = new VaultMemRepository();
+  const indexDid = 'did:web:index.example.test';
+  const subjectReference = `${indexDid}:individual:multibase:zSubject`;
+  const vaultId = 'health-care_index';
+  const indexCollection = 'physical_subject_index';
+  const tenantCache = new TenantsCacheManager(vault, () => kms, 'index');
+  const kms: KmsService = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), tenantCache, {
+    wrappedKeyRepository: new InMemoryWrappedKeyRepository(), envelopeAdapter: new InMemoryEnvelopeAdapter(),
+  });
+  try {
+    await kms.init();
+    await kms.provisionKeys(vaultId);
+    const manager = new SubjectIndexAccessManager(vault, kms, {
+      getCollectionName: async () => indexCollection,
+      getTenantDid: async () => indexDid,
+      isTenantOperational: async () => true,
+    }, () => new Date(fixedTime));
+    const { app } = fixture(input => manager.resolve(input, async () => ({
+      subjectReference, providerDid: indexDid, sector: 'health-care', tenantVaultId: vaultId,
+    })));
+    const rule = {
+      id: 'summary-consent',
+      [ClaimConsent.subject]: subjectReference,
+      [ClaimConsent.status]: ConsentStatuses.Active,
+      [ClaimConsent.decision]: ConsentDecisions.Permit,
+      [ClaimConsent.actorIdentifier]: 'urn:iso:3166-2:CA-BC',
+      [ClaimConsent.actorRole]: HealthcareActorRoles.GeneralistMedicalPractitioner,
+      [ClaimConsent.action]: buildScopeSmartCompositionAccess({ subjectDid: subjectReference, sections: ['LOINC|48765-2'] }),
+      [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment,
+    };
+    const consentSection = getIndividualSectionId(subjectReference, 'rules');
+    await vault.put(vaultId, [rule], consentSection);
+    const post = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', authorization).send(example);
+    const permitted = await post();
+    expect(permitted.status).toBe(200);
+    expect(permitted.body).toEqual({ status: 'matched', subjectReference, indexProviderDid: indexDid });
+
+    await vault.put(vaultId, [{ ...rule, [ClaimConsent.status]: ConsentStatuses.Inactive }], consentSection);
+    const denied = await post();
+    expect(denied.status).toBe(403);
+    expect(denied.body).toEqual({ status: 'denied' });
+    const audit = await vault.getContainersInSection<ConfidentialStorageDoc>(indexCollection,
+      getIndividualSectionId(subjectReference, 'index_audit'));
+    expect(audit).toHaveLength(2);
+    expect(audit.every(record => record.jwe && !record.content)).toBe(true);
+    const receipts = await Promise.all(audit.map(record =>
+      kms.unprotectConfidentialData<{ claims: Record<string, string> }>(record, vaultId)));
+    expect(receipts.map(receipt => receipt.claims['AuditEvent.outcome']).sort()).toEqual(['0', '4']);
+    expect(JSON.stringify(receipts)).not.toContain(example.identifiers[0].value);
+  } finally {
+    kms.destroy();
+  }
+});

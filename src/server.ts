@@ -37,6 +37,7 @@ if (!isTestEnv && (
 }
 
 import { Worker } from './worker';
+import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
 import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-device-association-runtime';
@@ -808,6 +809,10 @@ async function startServer(options?: StartServerOptions) {
       issue: ageWalletManager.issue.bind(ageWalletManager),
     },
   }) : undefined;
+  const subjectIndexMatchRouter = configureSubjectIndexMatchRouter(
+    resolveSubjectIndexMatch, config.networkMode === 'network' ? 'network' : 'test-network',
+  );
+  if (subjectIndexMatchRouter) app.use('/', subjectIndexMatchRouter);
   registerCoreRouters({
     app,
     discoveryRouter,

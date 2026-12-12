@@ -29,6 +29,7 @@ function classifyPath(p) {
 
   // Extension-oriented or non-core verticals.
   if (
+    p === '/ehr-patient-matches/resolve' ||
     p.includes('/Observation/') ||
     p.endsWith('/Communication/_patient-device-monitoring') ||
     p.includes('/organization/org.schema/Catalog/') ||
@@ -171,6 +172,9 @@ function deriveSpec(spec, targetProfile) {
   }
 
   clone.paths = kept;
+  if (!kept['/ehr-patient-matches/resolve'] && clone.components?.examples) {
+    delete clone.components.examples.SubjectIndexMatch;
+  }
   if (targetProfile !== 'extension' && clone.components?.examples) {
     delete clone.components.examples.OfferingCatalogPublication;
     delete clone.components.examples.OfferingCatalogUpsert;

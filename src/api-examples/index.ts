@@ -5,3 +5,4 @@ export * from './communication.examples';
 export * from './composition.examples';
 
 export * from './patient-device-association.examples';
+export * from './subject-index.examples';
