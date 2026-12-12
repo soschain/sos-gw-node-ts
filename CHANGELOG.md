@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Require a controller-selected identifier discovery purpose before external chart resolution. Preserve the choice on legacy updates and remove its routing alias after explicit withdrawal.
+
 - Run subject-index routing in the all-local Demo with an isolated in-memory opaque identifier directory and the same consent and audit managers.
 
 - Bind subject-index clinical purpose to the registered SMART client. Emergency reads require an explicit current controller permit for emergency treatment.

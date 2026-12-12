@@ -110,6 +110,7 @@ it('resolves and reads a linked identifier through the actual Gateway and denies
     const linkedIdentifier = buildSubjectIdentityBundleEntry({
       subjectKind: 'person', cardId: subject, codingSystem: source.codingSystem,
       jurisdiction: source.jurisdiction, codeValue: source.value,
+      discoveryPurposes: [HealthcareConsentPurposes.Treatment],
     });
 
     const thid = 'link-smart-runtime-patient';

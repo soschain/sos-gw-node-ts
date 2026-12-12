@@ -393,7 +393,7 @@ export function buildManagers(options: {
         if (!tenantVaultId.startsWith(`${sector}_`) || !await tenantManager.isTenantOperational(tenantVaultId)) {
           throw new Error('subject_index_provider_route_unavailable');
         }
-        const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId);
+        const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId, request.purpose);
         if (!card) return undefined;
         const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
         if (!patient) return undefined;
