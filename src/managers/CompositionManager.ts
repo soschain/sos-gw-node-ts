@@ -302,6 +302,7 @@ export class CompositionManager implements IJobProcessor {
     }
 
     if (this.isIpsBundleDocumentRequest(search.searchResourceType, search.requestedBundleType, search.searchTypes)) {
+      const individualSummary = context.isSummaryOperation && context.scope === SUBJECT_SECTION_INDIVIDUAL;
       const consolidatedBundle = await buildConsolidatedIpsBundleDocument({
         vaultRepository: this.vaultRepository,
         tenantVaultId: search.tenantVaultId,
@@ -310,11 +311,12 @@ export class CompositionManager implements IJobProcessor {
         requiredSections: search.searchSections,
         excludedSections: search.excludedSearchSections,
         requiredTypes: search.searchTypes,
+        nativeR4: individualSummary && context.normalizedFormat === 'org.hl7.fhir.r4',
       });
       const projectedBundle = projectSummaryBundleByFormat(
         consolidatedBundle,
         context.normalizedFormat,
-        context.isSummaryOperation && context.scope === SUBJECT_SECTION_INDIVIDUAL,
+        individualSummary,
       );
 
       return buildTransactionResponse(job, {

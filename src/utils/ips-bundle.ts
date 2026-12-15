@@ -1,6 +1,8 @@
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
-import { CodingSystem, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { buildFlatClaimResourceEntry, CodingSystem, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { observationFlatGraphToFhirR4 } from 'fhir-data-utils-ts/converters';
+import { ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { buildFhirResourceFromIndexedClaims } from './fhir-resource-rehydration';
 import { getClaimValue } from './claims';
@@ -34,7 +36,56 @@ type BuildConsolidatedIpsBundleDocumentParams = {
   requiredSections: string[];
   excludedSections: string[];
   requiredTypes: string[];
+  nativeR4?: boolean;
 };
+
+type ClinicalDocumentEntries = Map<string, { fullUrl?: string; resource: Record<string, any> }>;
+
+function restoreNativeObservationComponents(
+  entries: ClinicalDocumentEntries,
+  sourceRecords: Map<string, Record<string, any>>,
+  sectionRefs: Map<string, Set<string>>,
+): void {
+  const observationType = ResourceTypesFhirR4.Observation;
+  const byReference = new Map<string, string | undefined>();
+  for (const [key, { resource }] of entries) {
+    const reference = `${resource.resourceType}/${resource.id}`;
+    byReference.set(reference, byReference.has(reference) ? undefined : key);
+  }
+  const components = new Set<string>();
+
+  for (const entry of entries.values()) {
+    const { resource } = entry;
+    if (resource.resourceType !== observationType || !resource.hasMember?.length || resource.component?.length) continue;
+    const members: string[] = resource.hasMember.map(({ reference }: { reference: string }) => reference);
+    const memberKeys = members.map(reference => byReference.get(reference));
+    const children = memberKeys.map(memberKey => memberKey ? entries.get(memberKey)?.resource : undefined);
+    const parentSubject = getClaimValue(resource.meta?.claims, ObservationClaim.Subject);
+    if (!parentSubject || !children.every((child, index): child is Record<string, any> => {
+      const memberKey = memberKeys[index];
+      return Boolean(child && memberKey && child.resourceType === observationType && !child.status
+        && !child.hasMember?.length && !child.component?.length
+        && sourceRecords.get(memberKey)?.audit?.componentParentRecordId === resource.id
+        && getClaimValue(child.meta?.claims, ObservationClaim.Subject) === parentSubject);
+    })) continue;
+
+    const graph = [resource, ...children].map(observation => buildFlatClaimResourceEntry({
+      entryId: observation.id,
+      resourceType: observationType,
+      claims: Object.fromEntries(Object.entries(observation.meta.claims).filter((entry): entry is [string, string] =>
+        entry[0].startsWith(`${observationType}.`) && typeof entry[1] === 'string')),
+    }));
+    const restored = observationFlatGraphToFhirR4(graph, resource.id);
+    const { hasMember: _members, ...native } = resource;
+    entry.resource = { ...native, component: restored.component };
+    for (const memberKey of memberKeys) if (memberKey) components.add(memberKey);
+  }
+
+  for (const key of components) {
+    entries.delete(key);
+    for (const references of sectionRefs.values()) references.delete(key);
+  }
+}
 
 function ensureSection(sectionRefs: Map<string, Set<string>>, sectionToken: string): void {
   if (!sectionRefs.has(sectionToken)) {
@@ -129,7 +180,7 @@ export async function buildConsolidatedIpsBundleDocument(
   const compositionRecords = await params.vaultRepository.listContainersInSection(params.tenantVaultId, compositionSectionId);
 
   const sectionRefs = new Map<string, Set<string>>();
-  const bundleEntries = new Map<string, { fullUrl?: string; resource: Record<string, any> }>();
+  const bundleEntries: ClinicalDocumentEntries = new Map();
   const sectionProvenanceRecords = new Map<string, Record<string, any>>();
   const authorRefs = new Set<string>();
   const attesters = new Map<string, { mode: string; party: { reference: string }; time?: string }>();
@@ -168,7 +219,7 @@ export async function buildConsolidatedIpsBundleDocument(
           // sections. The resource's own Composition.section claim is the
           // authoritative membership authored during document ingestion.
           if (!belongsToSection(resourceRecord, sectionToken, allowImplicitSectionMembership)) continue;
-          const resource = buildFhirResourceFromIndexedClaims(projectionConfig.resourceType, resourceRecord);
+          const resource = buildFhirResourceFromIndexedClaims(projectionConfig.resourceType, resourceRecord, params.nativeR4);
           const entryKey = resolveBundleEntryKey(undefined, resource);
           // One identifier is one logical clinical resource. Repeated vault
           // rows are historical storage versions; the latest listed row is
@@ -190,6 +241,7 @@ export async function buildConsolidatedIpsBundleDocument(
   for (const provenanceRecord of sectionProvenanceRecords.values()) {
     collectCompositionProvenance(provenanceRecord, authorRefs, attesters, compositionDates);
   }
+  if (params.nativeR4) restoreNativeObservationComponents(bundleEntries, sectionProvenanceRecords, sectionRefs);
 
   const documentReferenceSectionId = getSubjectScopedSectionId(params.subject, params.scope, DataCollectionIds.documentReferences);
   const documentReferenceRecords = await params.vaultRepository.listContainersInSection(params.tenantVaultId, documentReferenceSectionId);
@@ -382,6 +434,7 @@ function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, an
     const source = value as Record<string, unknown>;
     const projected: Record<string, unknown> = {};
     for (const [key, field] of Object.entries(source)) {
+      if (Array.isArray(field) && field.length === 0) continue;
       if (key === 'reference' && typeof field === 'string') {
         const fullUrl = referenceUrls.get(field);
         if (fullUrl === undefined && referenceUrls.has(field)) {

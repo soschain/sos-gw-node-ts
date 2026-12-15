@@ -1298,6 +1298,21 @@ describe('Composition Bundle _search API (integration)', () => {
       for (const entry of completeSummary.entry) {
         expect(entry.fullUrl).toMatch(/^urn:uuid:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu);
         expect(entry.resource).not.toHaveProperty('meta.claims');
+        const { resource } = entry;
+        if (resource.resourceType === 'Immunization') {
+          expect(resource).not.toHaveProperty('recordedDate');
+          expect(resource).not.toHaveProperty('code');
+          expect(resource.vaccineCode.coding).not.toHaveLength(0);
+        }
+        if (resource.resourceType === 'Consent') {
+          expect(resource).not.toHaveProperty('subject');
+          expect(resource).not.toHaveProperty('code');
+          expect(resource).not.toHaveProperty('recordedDate');
+          expect(resource.patient.reference).toBe(subjectDid);
+        }
+        if (resource.resourceType === 'Observation') {
+          expect(resource.component).not.toEqual([]);
+        }
       }
       for (const section of completeComposition.section) {
         for (const entry of section.entry ?? []) {
@@ -1312,8 +1327,7 @@ describe('Composition Bundle _search API (integration)', () => {
         '30954-2': Array(6).fill('Observation'),
         '47519-4': ['Procedure'],
         '46264-8': ['DeviceUseStatement'],
-        // The three native observations include one panel with two reduced component records.
-        '8716-3': Array(5).fill('Observation'),
+        '8716-3': Array(3).fill('Observation'),
         '29762-2': Array(2).fill('Observation'),
         '104605-1': ['Flag'],
         '81338-6': ['Consent', 'DocumentReference'],
@@ -1337,6 +1351,14 @@ describe('Composition Bundle _search API (integration)', () => {
         }),
       );
       expect(completeComposition?.section).toHaveLength(16);
+      const allergy = completeSummary.entry.find((entry: any) => entry.resource.resourceType === 'AllergyIntolerance').resource;
+      expect(allergy.clinicalStatus.coding[0]).toMatchObject({
+        system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active',
+      });
+      const condition = completeSummary.entry.find((entry: any) => entry.resource.resourceType === 'Condition').resource;
+      expect(condition.verificationStatus.coding[0]).toMatchObject({
+        system: 'http://terminology.hl7.org/CodeSystem/condition-ver-status', code: 'confirmed',
+      });
       for (const section of completeComposition.section) {
         const code = section?.code?.coding?.[0]?.code;
         const types = (section?.entry || [])
@@ -1367,13 +1389,13 @@ describe('Composition Bundle _search API (integration)', () => {
       }
       for (const sourcePanel of sourcePanels) {
         const parent = resourceByReference.get(`${ResourceTypesFhirR4.Observation}/${sourcePanel.id}`);
-        expect(parent?.hasMember).toHaveLength(sourcePanel.component!.length);
-        const children = parent!.hasMember!.map(member => resourceByReference.get(member.reference));
+        expect(parent).not.toHaveProperty('hasMember');
+        expect(parent?.component).toHaveLength(sourcePanel.component!.length);
+        expect(summaryEntries.some(entry => entry.resource.id.startsWith(`${sourcePanel.id}-component-`))).toBe(false);
         for (const component of sourcePanel.component!) {
           const coding = component.code.coding[0];
-          const child = children.find(resource => resource?.code?.coding?.some(candidate =>
+          const child = parent?.component?.find(component => component.code.coding.some(candidate =>
             candidate.system === coding.system && candidate.code === coding.code));
-          expect(child?.resourceType).toBe(ResourceTypesFhirR4.Observation);
           expect(child?.valueQuantity).toMatchObject({
             value: component.valueQuantity.value,
             system: component.valueQuantity.system,
