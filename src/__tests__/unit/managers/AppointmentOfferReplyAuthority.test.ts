@@ -1,4 +1,4 @@
-// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision.
+// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision. Initial discovery returns the published Place and Service, and only the future free times on their exact calendar.
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { HealthcareActorRoleCodes, HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
@@ -16,7 +16,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentReplacementAuthority } from '../../../utils/appointment-scheduling-authority';
+import { requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -128,7 +128,7 @@ it('holds the selected published slot through the registered donor worker and re
     resourceType: 'Appointment', repository, kms, tenantManager: tenants,
     appointmentInbox: { reservations, authorize: job => requireAppointmentInboxAuthority({ ...dependencies, job }) },
     appointmentAvailability: {
-      reservations, authorize: (job, { organizationDid }) => requireAppointmentReplacementAuthority({ ...dependencies, job, organizationDid }),
+      reservations, authorize: (job, selection) => requireAppointmentAvailabilityAuthority({ ...dependencies, job, selection }),
     },
     appointmentDonorReservations: {
       reservations, authorize: (job, selection) => requireAppointmentDonorReservationAuthority({ ...dependencies, job, ...selection }),
@@ -160,6 +160,31 @@ it('holds the selected published slot through the registered donor worker and re
     'Slot.schedule': [schedule], 'Slot.start': ['2099-01-03T10:00:00Z'], 'Slot.end': ['2099-01-03T11:00:00Z'] } });
 
   const base = submitted.job as unknown as Parameters<typeof manager.process>[0];
+  const directory = { tenantId: 'collection-centre', sector, jurisdiction: 'CA' };
+  const discover = { ...base, action: '_availability', content: { ...base.content!, body: { directory } } };
+  await repository.put(clinicVault, [{ id: 'public-free-slot', sequence: 1, status: 'active',
+    jwe: { payload: { claims: { 'Slot.identifier': ['public-free-slot'], 'Slot.status': ['free'],
+      'Slot.schedule': [schedule], 'Slot.start': ['2099-01-05T10:00:00Z'], 'Slot.end': ['2099-01-05T11:00:00Z'] } } },
+    indexed: { attributes: [{ name: 'Slot.status', value: 'free' }, { name: 'Slot.schedule', value: schedule }] },
+  }, { id: 'private-slot', sequence: 1, status: 'active',
+    jwe: { payload: { claims: { 'Slot.identifier': ['private-slot'], 'Slot.status': ['free'],
+      'Slot.schedule': ['Schedule/internal-calendar'], 'Slot.start': ['2099-01-05T10:00:00Z'], 'Slot.end': ['2099-01-05T11:00:00Z'] } } },
+    indexed: { attributes: [{ name: 'Slot.status', value: 'free' }, { name: 'Slot.schedule', value: 'Schedule/internal-calendar' }] },
+  }], 'slots');
+  await put('schedules', 'internal-calendar', { claims: { 'Schedule.identifier': ['internal-calendar'],
+    'Schedule.active': ['true'], 'Schedule.actor': ['HealthcareService/private-service', location] } });
+  await expect(manager.process(discover)).resolves.toMatchObject({ body: { type: 'searchset', data: [
+    { resource: { resourceType: 'Place', id: 'donation-room' } },
+    { resource: { resourceType: 'Service', id: 'plasma' } },
+    { meta: { organizationDid, serviceReference: service, locationReference: location }, resource: { resourceType: 'Slot', id: 'public-free-slot' } },
+  ] } });
+  const foreign = { ...discover, content: { ...discover.content, body: { directory: { ...directory, jurisdiction: 'ES' } } } };
+  await expect(manager.process(foreign)).rejects.toThrow(/authority/i);
+  const unsignedDiscovery = { ...discover, authenticatedTransport: undefined };
+  await expect(manager.process(unsignedDiscovery)).rejects.toThrow(/authority/i);
+  // Remove the independent discovery fixture before exercising the reservation and replacement below.
+  await repository.delete(clinicVault, 'public-free-slot', 'slots');
+
   const selection = { appointmentId: examples.resourceUuid, organizationDid, locationReference: location, serviceReference: service,
     scheduleReference: schedule, slotReference: slot };
   const booking = { ...base, action: '_reserve', content: { ...base.content!, body: selection } };

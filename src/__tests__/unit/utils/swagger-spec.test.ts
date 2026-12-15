@@ -1,5 +1,5 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint. The registered donor can discover the signed booking and protected polling routes. Replacement availability exposes a protected polling endpoint.
-import { APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint. The registered donor can discover the signed booking and protected polling routes. Replacement availability exposes a protected polling endpoint. The availability action resolves the published marketplace lookup example.
+import { APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
 import { generateSwaggerSpec } from '../../../utils/swagger-spec';
 import { testClaimsRegisterTenantExpanded } from '../../data/organization.data';
 
@@ -28,6 +28,14 @@ describe('Swagger Spec Generation', () => {
     expect(poll?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
     expect(submit?.['x-signed-body-example'].$ref).toBe(`#/components/examples/${exampleName}`);
     expect(spec.components.examples[exampleName].value).toEqual(example);
+  });
+
+  it('documents the published marketplace selector on the donor availability action', async () => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/_availability`]?.post;
+    expect(submit?.['x-signed-marketplace-example'].$ref).toBe('#/components/examples/AppointmentMarketplace');
+    expect(spec.components.examples.AppointmentMarketplace.value).toEqual(APPOINTMENT_MARKETPLACE_EXAMPLE);
   });
 
   it('documents the centre decision and resolves its arrival example', async () => {

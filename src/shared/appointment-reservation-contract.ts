@@ -22,13 +22,29 @@ const reservationExample = {
 export const APPOINTMENT_DONOR_RESERVATION_EXAMPLE: AppointmentDonorReservationRequest = Object.freeze({
   ...reservationExample, organizationDid: examples.didWeb,
 });
-export type AppointmentAvailabilityRequest = AppointmentReplacementLookup & Readonly<{ organizationDid: string }>;
-export const APPOINTMENT_AVAILABILITY_EXAMPLE: AppointmentAvailabilityRequest = Object.freeze({
+export type AppointmentReplacementRequest = AppointmentReplacementLookup & Readonly<{ organizationDid: string }>;
+export type AppointmentMarketplaceDirectory = Readonly<{ tenantId: string; jurisdiction: string; sector: string }>;
+export type AppointmentAvailabilityRequest = AppointmentReplacementRequest | Readonly<{ directory: AppointmentMarketplaceDirectory }>;
+
+export const APPOINTMENT_AVAILABILITY_EXAMPLE: AppointmentReplacementRequest = Object.freeze({
   appointmentId: reservationExample.appointmentId, organizationDid: examples.didWeb, expectedRevision: 1,
+});
+export const APPOINTMENT_MARKETPLACE_EXAMPLE = Object.freeze({
+  directory: { tenantId: examples.tenantId, jurisdiction: 'ES-MD', sector: examples.sector },
 });
 
 export function readAppointmentAvailabilityRequest(body: unknown): AppointmentAvailabilityRequest {
-  const request = object(body, ['organizationDid', 'appointmentId', 'expectedRevision']);
+  const request = object(body, ['organizationDid', 'appointmentId', 'expectedRevision', 'directory']);
+  if ('directory' in request) {
+    if (Object.keys(request).length !== 1) return invalid();
+    const directory = object(request.directory, ['tenantId', 'jurisdiction', 'sector']);
+    const { jurisdiction, sector, tenantId } = directory;
+    if (typeof jurisdiction !== 'string' || !/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/u.test(jurisdiction)
+      || typeof sector !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/u.test(sector)
+      || typeof tenantId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$/u.test(tenantId)
+      || tenantId.toLowerCase() === 'host') return invalid();
+    return { directory: { tenantId, jurisdiction, sector } };
+  }
   const { expectedRevision } = request;
   if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) return invalid();
   return { organizationDid: did(request.organizationDid), appointmentId: identifier(request.appointmentId), expectedRevision };
@@ -124,6 +140,9 @@ export const APPOINTMENT_CENTRE_ARRIVAL_EXAMPLE: AppointmentOfferReply = Object.
 export const appointmentOpenApiExamples = Object.freeze({
   AppointmentReservationSelection: {
     summary: 'Selection carried inside the signed DIDComm body', value: APPOINTMENT_OFFER_EXAMPLE,
+  },
+  AppointmentMarketplace: {
+    summary: 'Initial published appointment availability inside the signed DIDComm body', value: APPOINTMENT_MARKETPLACE_EXAMPLE,
   },
   AppointmentAvailability: {
     summary: 'Replacement availability carried inside the signed DIDComm body', value: APPOINTMENT_AVAILABILITY_EXAMPLE,

@@ -286,6 +286,15 @@ A repeated reply for the same revision returns the committed result. An older
 reply cannot alter a replacement appointment or a Slot since reserved by
 another donor.
 
+To discover initial times, submit `Appointment/_availability` on the donor's
+individual provider with a `directory` containing the target centre's tenant
+ID, jurisdiction and sector. The centre must resolve on the same Gateway.
+The registered donor receives only active published Places and Services and
+future free Slots on their matching calendars. Slot entries carry the service
+and Place references. Poll with the original bearer on the returned route.
+These results do not grant the donor access to organization search routes.
+The reservation action rechecks all selection references and current capacity.
+
 In the donor-initiated flow, Personal sends signed and encrypted DIDComm to
 the selected card's individual provider at `Appointment/_reserve`. The
 request includes the centre DID, Appointment ID, published service, Location,
