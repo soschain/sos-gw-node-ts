@@ -1,3 +1,4 @@
+import { asyncResponseStoreId } from '../services/async-job-submission';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { getTenantVaultId } from '../utils/tenant';
 import type { Worker } from '../worker';
@@ -124,7 +125,7 @@ export class QueueAdapterGcpPubSub implements QueueAdapter {
       return;
     }
 
-    const thid = envelope.request.content!.thid as string;
+    const thid = asyncResponseStoreId(envelope.request) as string;
     let finalResult: StoredJob;
     try {
       const encryptedResult = await this.worker.process(envelope.jobName, envelope.request);

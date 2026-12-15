@@ -43,6 +43,8 @@ import { IdentityTokenManager } from '../managers/IdentityTokenManager';
 import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
+import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
+import { requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentSchedulingAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -149,6 +151,7 @@ export function buildManagers(options: {
   importDeviceCollection?: DeviceCollectionImport;
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
   hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>;
+  resolveAppointmentRecipient?: AppointmentRecipientResolver;
   resolveClinicalDevicePatient?: NonNullable<ConstructorParameters<typeof OpenIdAuthManager>[5]>['resolveClinicalDevicePatient'];
 }) {
   const { config, vaultRepository, kmsService, tenantManager, storageAdapter, logger, cryptographyService } = options;
@@ -341,10 +344,30 @@ export function buildManagers(options: {
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );
   const medicationStatementManager = new MedicationStatementManager(vaultRepository, tenantManager, blockchainAdapter);
-  const appointmentManager = new SchedulingManager({ resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager });
+  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
+  const resolveSubject = options.resolveAppointmentRecipient;
+  const appointmentManager = new SchedulingManager({
+    resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager,
+    protectAppointmentReservations: true,
+    ...(resolveSubject && { appointmentInbox: {
+      reservations: appointmentReservations,
+      authorize: job => requireAppointmentInboxAuthority({ job, resolveSubject, vaultRepository, kmsService, tenantManager }),
+    }, appointmentReplies: {
+      reservations: appointmentReservations,
+      authorize: (job, request) => requireAppointmentReplyAuthority({
+        job, organizationDid: request.organizationDid, resolveSubject, vaultRepository, kmsService, tenantManager,
+      }),
+    }, appointmentOffers: {
+      reservations: appointmentReservations,
+      authorize: (job, request) => requireAppointmentSchedulingAuthority({
+        job, recipient: request.recipient, serviceReference: request.serviceReference, resolveSubject,
+        vaultRepository, kmsService, tenantManager,
+      }),
+    } }),
+  });
   const locationManager = new SchedulingManager({ resourceType: 'Location', repository: vaultRepository, kms: kmsService, tenantManager });
   const scheduleManager = new SchedulingManager({ resourceType: 'Schedule', repository: vaultRepository, kms: kmsService, tenantManager });
-  const slotManager = new SchedulingManager({ resourceType: 'Slot', repository: vaultRepository, kms: kmsService, tenantManager });
+  const slotManager = new SchedulingManager({ resourceType: 'Slot', repository: vaultRepository, kms: kmsService, tenantManager, protectAppointmentReservations: true });
   const appointmentResponseManager = new SchedulingManager({ resourceType: 'AppointmentResponse', repository: vaultRepository, kms: kmsService, tenantManager, notificationManager: createNotificationManagerFromEnv() });
   const encounterManager = new CareCoordinationManager({ resourceType: 'Encounter', repository: vaultRepository, kms: kmsService, tenantManager });
   const serviceRequestManager = new CareCoordinationManager({ resourceType: 'ServiceRequest', repository: vaultRepository, kms: kmsService, tenantManager });
@@ -399,6 +422,7 @@ export function buildManagers(options: {
     openIdAuthManager,
     medicationStatementManager,
     appointmentManager,
+    appointmentReservations,
     locationManager,
     scheduleManager,
     slotManager,

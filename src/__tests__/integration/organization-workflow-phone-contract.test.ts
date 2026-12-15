@@ -1,4 +1,4 @@
-// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof.
+// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the appointment-offer worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof.
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
 import {LicenseManager} from '../../managers/LicenseManager';
@@ -25,6 +25,14 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
+import {requireAppointmentSchedulingAuthority} from '../../utils/appointment-scheduling-authority';
+import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
+import { SchedulingManager } from '../../managers/SchedulingManager';
+import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
+import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
+import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { GatewayClaim } from '../../shared/gateway-claim-contract';
+import { ClaimsDirectoryServiceSchemaorg as CatalogService, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
 import {admitIndividualRegistration} from '../../utils/individual-registration-admission';
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints';
 import {normalizeCodeSystemAndValue} from '../../utils/normalize-codeAndSystem';
@@ -117,7 +125,7 @@ async function fixture(){
    };
    const groups=new GroupManager({vaultRepository:repository,kmsService:kms,tenantManager:tenants});
    const consents=new ResearchStudyConsentManager({vaultRepository:repository,kmsService:kms,tenantManager:tenants});
-   const plan=(groupId:string,subjectRegistration=false)=>buildOrganizationControllerWorkflowAssignment({networkKind:'test-network',controller:{authorityKind:'organization-controller',organizationReference,accountId:SAFE.resourceUuid},member:{accountId:SAFE.resourceUuid,practitionerRoleReference:memberReference,role},groupKind:subjectRegistration?OrganizationWorkflowGroupKinds.SubjectRegistration:OrganizationWorkflowGroupKinds.EncounterOperations,groupReference:`Group/${groupId}`,capabilities:subjectRegistration?[buildOrganizationSubjectRegisterCapability(organizationReference)]:[OrganizationWorkflowCapabilities.EncounterCruds,OrganizationWorkflowCapabilities.EncounterHistoryCruds],assignedAt:new Date().toISOString()});
+   const plan=(groupId:string,subjectRegistration=false,scheduling=false)=>buildOrganizationControllerWorkflowAssignment({networkKind:'test-network',controller:{authorityKind:'organization-controller',organizationReference,accountId:SAFE.resourceUuid},member:{accountId:SAFE.resourceUuid,practitionerRoleReference:memberReference,role},groupKind:subjectRegistration?OrganizationWorkflowGroupKinds.SubjectRegistration:scheduling?OrganizationWorkflowGroupKinds.SchedulingOperations:OrganizationWorkflowGroupKinds.EncounterOperations,groupReference:`Group/${groupId}`,capabilities:subjectRegistration?[buildOrganizationSubjectRegisterCapability(organizationReference)]:scheduling?[OrganizationWorkflowCapabilities.AppointmentCruds,OrganizationWorkflowCapabilities.ScheduleCruds,OrganizationWorkflowCapabilities.SlotCruds]:[OrganizationWorkflowCapabilities.EncounterCruds,OrganizationWorkflowCapabilities.EncounterHistoryCruds],assignedAt:new Date().toISOString()});
    const assign=async(value:ReturnType<typeof plan>)=>{
     expect(((await groups.process(workflowJob('Group',[value.group]))).body as any).data[0].response.status).toBe('201');
     expect(((await groups.process(workflowJob('Group',[value.membership]))).body as any).data[0].response.status).toBe('200');
@@ -134,7 +142,7 @@ async function fixture(){
    const creatorBinding=creatorBindings.find(binding=>binding.actorDids?.includes(employeeDid)&&binding.dcrClientIds?.includes(device.resource.client_id));
    if(!creatorBinding)throw new Error('actual_registered_creator_binding_missing');
    const expectedProfessionalCreator={actorDid:employeeDid,clientId:device.resource.client_id,authorIdentifier:creatorBinding.authorIdentifier,ownerIdentifier:creatorBinding.ownerIdentifier,role:normalizeCodeSystemAndValue(role)};
-   return {repository,kms,tenants,groups,consents,workflowJob,plan,assign,admission,expectedProfessionalCreator,vaultId,employeeResourceId,memberReference,controllerDid,employeeDid,cleanup:()=>{process.env=previousEnv}};
+   return {repository,kms,tenants,groups,consents,workflowJob,plan,assign,admission,admittedJob,organizationReference,expectedProfessionalCreator,vaultId,employeeResourceId,memberReference,controllerDid,employeeDid,cleanup:()=>{process.env=previousEnv}};
  }catch(error){process.env=previousEnv;throw error}
 }
 async function ready(){const value=await fixture();cleanups.push(value.cleanup);return value}
@@ -203,4 +211,98 @@ it('the current controller may revoke the exact stale grant and legacy status-on
  expect(await f.repository.getContainersInSection(f.vaultId,ORGANIZATION_WORKFLOW_CONSENT_SECTION)).toEqual(before);
  const patch={request:{method:'PATCH',url:`Consent/${value.authorization.resource.id}`},resource:{resourceType:'Consent',id:value.authorization.resource.id,meta:{claims:{[ClaimConsent.status]:ConsentStatuses.Inactive}}}};
  expect(((await f.consents.process(f.workflowJob('Consent',[patch]))).body as any).data[0].response.status).toBe('200');
+});
+
+it('binds an appointment offer to current organization scheduling authority and a registered recipient',async()=>{
+ const f=await ready();
+ const job={...f.admittedJob,section:'organization',format:'org.hl7.fhir.api',resourceType:'Appointment',action:'_reserve'};
+ const centreDid=String(f.admittedJob.content!.aud);
+ const recipient={providerDid:centreDid,locator:`${centreDid}:card`};
+ const resolver=jest.fn(async()=>({kind:'person' as const,reference:`${SAFE.didWeb}:individual`}));
+ const serviceReference=`HealthcareService/${SAFE.resourceUuid}`;
+ f.tenants.isTenantOperational.mockResolvedValue(true);
+ f.tenants.findTenantVaultIdByDid=jest.fn(async did=>did===recipient.providerDid?f.vaultId:undefined);
+ f.tenants.getTenantDid.mockImplementation(async id=>id===f.vaultId?String(f.admittedJob.content!.aud):undefined);
+ const authorize=()=>requireAppointmentSchedulingAuthority({
+  job,recipient,serviceReference,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants,resolveSubject:resolver,
+ });
+ const unrelated=f.plan(SAFE.demoOrganizationUuids.healthCare);
+ expect(((await f.assign(unrelated)).body as any).data[0].response.status).toBe('201');
+ await expect(authorize()).rejects.toThrow(/scheduling authority/i);
+ expect(resolver).not.toHaveBeenCalled();
+ const grant=f.plan(SAFE.demoOrganizationUuids.publicHealth,false,true);
+ expect(((await f.assign(grant)).body as any).data[0].response.status).toBe('201');
+
+ await expect(authorize()).resolves.toEqual({
+  vaultId:f.vaultId,organizationReference:f.organizationReference,serviceReference,
+  subjectReference:`${SAFE.didWeb}:individual`,requestedBy:'centre',recipientVaultId:f.vaultId,publication:{issuerDid:centreDid,jurisdiction:'ES-MD'},
+ });
+ const {authenticatedTransport:_unverified,...unsignedJob}=job;
+ await expect(requireAppointmentSchedulingAuthority({
+  job:unsignedJob,recipient,serviceReference,vaultRepository:f.repository,kmsService:f.kms,
+  tenantManager:f.tenants,resolveSubject:resolver,
+ })).rejects.toThrow(/scheduling authority/i);
+ const consentId=(grant.authorization.resource as {id:string}).id;
+ await f.repository.delete(f.vaultId,consentId,ORGANIZATION_WORKFLOW_CONSENT_SECTION);
+ await expect(authorize()).rejects.toThrow(/scheduling authority/i);
+});
+
+it('holds a published slot from a current scheduling job and the registry’s canonical recipient', async()=>{
+ const f=await ready();
+ f.tenants.isTenantOperational.mockResolvedValue(true);
+ const issuerDid=String(f.admittedJob.content!.aud);
+ f.tenants.findTenantVaultIdByDid=jest.fn(async did=>did===issuerDid?f.vaultId:undefined);
+ const plan=f.plan(SAFE.demoOrganizationUuids.publicHealth,false,true);
+ expect(((await f.assign(plan)).body as any).data[0].response.status).toBe('201');
+
+ const subjectId=SAFE.demoOrganizationUuids.healthCare;
+ const registeredSubject=buildIndividualDidWeb({providerDidWeb:issuerDid,secureIdTypeIndividual:SecureIdTypesIndividual.Uuid,
+   secureIdValueIndividual:buildSecureIdValueIndividual({secureIdTypeIndividual:SecureIdTypesIndividual.Uuid,privateIdValueIndividual:subjectId})});
+ f.kms.unprotectConfidentialData.mockImplementation(async document=>document.content??document.jwe?.payload);
+ await f.repository.put(f.vaultId,[{id:subjectId,status:'active',sequence:1,jwe:{payload:{
+   claims:{[GatewayClaim.OrganizationDid]:registeredSubject},
+ }}}],getEnvSectionId('individual'));
+ const resolver=createPatientDeviceAssociationSubjectResolver({repository:f.repository,kms:f.kms,
+   resolveProvider:async vaultId=>vaultId===f.vaultId?{collection:f.vaultId,issuer:issuerDid}:undefined});
+ const resolveSubject=async (input:Parameters<typeof resolver>[0])=>(await resolver({...input,allowPrintedCard:true}))?.target;
+
+ const locationReference='Location/donation-room',serviceReference='HealthcareService/plasma',
+   scheduleReference='Schedule/plasma-calendar',slotReference='Slot/collection-hour';
+ const put=async(section:string,id:string,content:Record<string,unknown>)=>
+   f.repository.put(f.vaultId,[{id,status:'active',sequence:1,content}],section);
+ await put('healthcare-services','plasma',{claims:{
+   'HealthcareService.identifier':['plasma'],'HealthcareService.active':['true'],'HealthcareService.appointment-required':['true'],
+   'HealthcareService.organization':[f.organizationReference],'HealthcareService.location':[locationReference],'HealthcareService.service-type':['plasma'],
+ }});
+ await put('locations','donation-room',{claims:{'Location.identifier':['donation-room'],
+   'Location.status':['active'],'Location.organization':[f.organizationReference]}});
+ await put('schedules','plasma-calendar',{claims:{'Schedule.identifier':['plasma-calendar'],'Schedule.active':['true'],
+   'Schedule.actor':[serviceReference,locationReference]}});
+ const start=Date.now()+86_400_000;
+ await put('slots','collection-hour',{claims:{'Slot.identifier':['collection-hour'],'Slot.status':['free'],'Slot.schedule':[scheduleReference],
+   'Slot.start':[new Date(start).toISOString()],'Slot.end':[new Date(start+3_600_000).toISOString()]}});
+ await put('places','donation-room',{resource:{resourceType:'Place',id:'donation-room',meta:{claims:{
+   [Place.identifier]:['donation-room'],[Place.ownerIdentifier]:[issuerDid],[Place.addressRegion]:['ES-MD'],
+ }}}});
+ await put('services','plasma',{resource:{resourceType:'Service',id:'plasma',meta:{claims:{
+   [CatalogService.identifier]:['plasma'],[CatalogService.providerIdentifier]:[f.organizationReference.slice('Organization/'.length)],
+   [CatalogService.placeIdentifier]:['donation-room'],[CatalogService.serviceType]:['plasma'],
+ }}}});
+
+ const reservations=new SchedulingAppointmentReservation(f.repository,f.kms,f.tenants);
+ const manager=new SchedulingManager({resourceType:'Appointment',repository:f.repository,kms:f.kms,tenantManager:f.tenants,
+   appointmentOffers:{reservations,authorize:(job,request)=>requireAppointmentSchedulingAuthority({job,recipient:request.recipient,
+     serviceReference:request.serviceReference,resolveSubject,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants})}});
+ const body={appointmentId:'offer-one',locationReference,serviceReference,scheduleReference,slotReference,
+   recipient:{providerDid:issuerDid,locator:registeredSubject}};
+ const job={...f.admittedJob,section:'organization',format:'org.hl7.fhir.api',resourceType:'Appointment',action:'_reserve',
+   content:{...f.admittedJob.content!,body}};
+ await expect(manager.process({...job,content:{...job.content,body:{...body,subjectReference:registeredSubject}}}))
+   .rejects.toThrow(/invalid appointment reservation selection/i);
+ const offered=await manager.process(job);
+ expect(offered.body).toMatchObject({data:[{meta:{revision:1},resource:{id:body.appointmentId,meta:{claims:{
+   'Appointment.subject':[registeredSubject],'Appointment.status':['pending'],'Appointment.slot':[slotReference],
+ }}}}]});
+ const replay=await manager.process(job);
+ expect(replay.body).toEqual(offered.body);
 });
