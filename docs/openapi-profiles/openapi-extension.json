@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-15T20:11:04.149Z",
+    "x-profile-generated-at": "2026-12-15T22:36:28.495Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2347,6 +2347,26 @@
               "codingSystem": "org.hl7.terminology.CodeSystem.v2-0203.JHN",
               "jurisdiction": "CA-AB",
               "value": "synthetic-patient-id"
+            }
+          ]
+        }
+      },
+      "AppointmentNoticeSearch": {
+        "summary": "Subject and appointment notice categories inside the signed DIDComm body",
+        "value": {
+          "resourceType": "Parameters",
+          "parameter": [
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|notification"
+            },
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|reminder"
+            },
+            {
+              "name": "subject",
+              "valueString": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
             }
           ]
         }
@@ -12920,6 +12940,83 @@
           }
         },
         "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Search individual Communications including appointment notices",
+        "description": "Appointment notices require the exact canonical subject and a signed and encrypted request from the registered controller. The response applies the requested participant and category filters.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentNoticeSearch"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search-response": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Poll the individual Communication search result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Protected Communication searchset or OperationOutcome."
+          },
+          "202": {
+            "description": "Search still processing."
+          }
+        },
+        "x-profile": "core"
       }
     },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_reserve": {

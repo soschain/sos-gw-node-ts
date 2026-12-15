@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-11T10:15:00.802Z",
+    "x-profile-generated-at": "2026-12-15T22:36:28.482Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2208,6 +2208,26 @@
               }
             ]
           }
+        }
+      },
+      "AppointmentNoticeSearch": {
+        "summary": "Subject and appointment notice categories inside the signed DIDComm body",
+        "value": {
+          "resourceType": "Parameters",
+          "parameter": [
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|notification"
+            },
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|reminder"
+            },
+            {
+              "name": "subject",
+              "valueString": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
+            }
+          ]
         }
       },
       "IncidentDeviceCapture": {
@@ -10677,6 +10697,83 @@
           },
           "500": {
             "description": "Job failed or response decode failed."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Search individual Communications including appointment notices",
+        "description": "Appointment notices require the exact canonical subject and a signed and encrypted request from the registered controller. The response applies the requested participant and category filters.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentNoticeSearch"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search-response": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Poll the individual Communication search result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Protected Communication searchset or OperationOutcome."
+          },
+          "202": {
+            "description": "Search still processing."
           }
         },
         "x-profile": "core"

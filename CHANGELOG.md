@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
+
 - Close the process-owned Redis replay client during Gateway shutdown. Verify protected Subject enrollment, replay denial and withdrawal in the strict local-network index journey.
 
 - Start the subject identifier chaincode with the Fabric Node shim. Treat a peer-confirmed missing alias as absent even when the Fabric client error originates in another JavaScript realm.

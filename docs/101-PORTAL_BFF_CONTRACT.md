@@ -362,7 +362,7 @@ result. A replacement has its own confirmation, even when it returns to a
 previously used Slot. Poll with the original bearer on the protected route.
 
 The donor's Communications inbox can read managed appointment notices through
-individual `Communication/_search`. Use a FHIR Parameters body with the exact
+individual `org.hl7.fhir.api/Communication/_search`. Use a FHIR Parameters body with the exact
 canonical subject and the notification category, signed by the subject's
 registered controller. The search applies the verified device and licence and
 the usual Communication filters. Each notice contains an Appointment

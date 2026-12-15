@@ -1,6 +1,6 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
-// TDD contract: a RelatedPerson created through Communication retains the verified local author boundary.
+// The individual claims-first Communication search returns the exact subject’s stored Communication. A RelatedPerson created through Communication retains the verified local author boundary.
 import { invokeExpress } from './helpers/invokeExpress';
 import { startServer, resetServerConfig } from '../../server';
 import { getTenantVaultId, generateTenantCollectionNameFromClaims } from '../../utils/tenant';
@@ -11,6 +11,7 @@ import { initializeTenantServicesConfig } from '../../utils/services';
 import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { getEnvSectionId } from '../../utils/section-env';
 import { configureAuthenticatedTestActor } from './helpers/authenticated-test-actor';
+import { buildCommunicationParticipantSearchParameters } from 'fhir-data-utils-ts/communication-participant-search';
 import { extractBundleSearchResources } from "sos-sdk-core-ts/gateway-response-reader";
 
 /**
@@ -90,6 +91,19 @@ describe('RelatedPerson Communication and search API', () => {
         }] } },
       })).status).toBe(202);
       await poll(app, `${communicationPath}/_batch-response`, createThid);
+
+      const noticePath = communicationPath.replace('org.hl7.fhir.r4', 'org.hl7.fhir.api');
+      const noticeThid = 'individual-communication-search-test';
+      expect((await invokeExpress(app, {
+        method: 'POST', url: `${noticePath}/_search`,
+        headers: { 'content-type': 'application/json', authorization: authenticatedActor.authorizationHeader },
+        body: { thid: noticeThid, body: buildCommunicationParticipantSearchParameters({ subject }) },
+      })).status).toBe(202);
+      const communications = extractBundleSearchResources(await poll(app, `${noticePath}/_search-response`, noticeThid));
+      expect(communications).toEqual([expect.objectContaining({
+        resourceType: 'Communication', meta: { claims: expect.objectContaining({ 'Communication.subject': subject }) },
+      })]);
+
 
       const searchPath = `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/RelatedPerson`;
       const searchThid = 'related-entity-search-test';
