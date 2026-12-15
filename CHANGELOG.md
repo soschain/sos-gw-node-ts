@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Store governed appointment Communications atomically with managed slot and attendance changes. Exact registered-donor Communication searches can read these notices through the subject’s provider.
+
 - Record registered donor attendance on the booked Slot as a separate AppointmentResponse. Individual and organization Appointment searches expose the confirmation for the current reservation.
 
 - Check the published Node SDK pin in the production dependency manifest used by the Gateway runtime.
