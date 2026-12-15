@@ -1,4 +1,4 @@
-// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the appointment-offer worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof.
+// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority.
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
 import {LicenseManager} from '../../managers/LicenseManager';
@@ -318,5 +318,21 @@ it('holds a published slot from a current scheduling job and the registry’s ca
  }}}}]});
  const slot=await f.repository.get(f.vaultId,'collection-hour','slots');
  expect((await f.kms.unprotectConfidentialData(slot as any,f.vaultId)) as any).toMatchObject({claims:{'Slot.status':['free']}});
+
+ const requested=await reservations.reserve({appointmentId:'donor-request',locationReference,scheduleReference,slotReference},
+   async()=>({vaultId:f.vaultId,organizationReference:f.organizationReference,serviceReference,
+     subjectReference:registeredSubject,requestedBy:'subject'}));
+ const decision=(response:string,expectedRevision:number)=>({...withdraw,content:{...withdraw.content,body:{
+   appointmentId:'donor-request',slotReference,expectedRevision,response,
+ }}});
+ const booked=await manager.process(decision('accepted',requested.revision));
+ expect(booked.body).toMatchObject({data:[{meta:{revision:2},resource:{meta:{claims:{'Appointment.status':['booked']}}}}]});
+ const arrived=await manager.process(decision('arrived',2));
+ expect(arrived.body).toMatchObject({data:[{meta:{revision:3},resource:{meta:{claims:{'Appointment.status':['arrived']}}}}]});
+ const fulfilled=await manager.process(decision('fulfilled',3));
+ expect(fulfilled.body).toMatchObject({data:[{meta:{revision:4},resource:{meta:{claims:{'Appointment.status':['fulfilled']}}}}]});
+ const retainedSlot=await f.repository.get(f.vaultId,'collection-hour','slots');
+ expect((await f.kms.unprotectConfidentialData(retainedSlot as any,f.vaultId)) as any).toMatchObject({claims:{'Slot.status':['busy']}});
+
 
 });

@@ -304,6 +304,13 @@ That request supplies the Appointment ID, Slot reference, current revision and
 paths cancel the Appointment and release its exact Slot in one transaction.
 The protected polling response carries the committed revision.
 
+An authorized centre employee also uses the exact-revision organization
+action to accept a donor's proposed booking with `accepted`, check in a booked
+donor with `arrived`, and complete an arrived appointment with `fulfilled`.
+Acceptance makes the tentative Slot busy. Check-in and completion preserve
+the busy Slot and cannot change another appointment. Read back the committed
+revision after each update before offering the next action.
+
 To list these offers, use a registered controller session to search individual
 `Appointment/_search` by the exact canonical `Appointment.subject` alone. The
 Gateway follows protected references in that subject's provider vault and
