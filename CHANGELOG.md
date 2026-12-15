@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Use the centre’s verified published Place for appointment discovery, reservation and replacement when a separate FHIR Location is absent. Require any stored Location for that identifier to be active and match the authorized organization.
+
 - Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
 
 - Serve a native FHIR R4 summary for SMART index requests that select the format. Resolve the patient's document-local reference and project current consented sections.
