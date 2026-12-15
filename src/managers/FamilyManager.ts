@@ -1086,7 +1086,7 @@ export class FamilyManager {
       ...readOfferPaymentContext(finalizedContent.claims),
     };
     const paymentCommunication = await buildPaymentCommunication(paymentContext);
-    const invoiceBundle = buildGatewayInvoiceBundle({
+    const invoiceBundle = await buildGatewayInvoiceBundle({
       invoiceId: String(
         paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice]
         || paymentCommunication.claims[SchemaOrgOrderClaim.AcceptedOfferIdentifier]
@@ -1488,7 +1488,7 @@ export class FamilyManager {
       paymentConfirmed: true,
       ...readOfferPaymentContext(matchedOfferClaims),
     });
-    const invoiceBundle = buildGatewayInvoiceBundle({
+    const invoiceBundle = await buildGatewayInvoiceBundle({
       invoiceId: String(
         paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice]
         || verification.invoiceId

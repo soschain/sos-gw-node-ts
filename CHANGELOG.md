@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Return a readable PDF attachment from organization and individual Offer/Order invoice confirmations.
+
 - Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
 
 - Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.

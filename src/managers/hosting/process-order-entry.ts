@@ -378,7 +378,7 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
     ...readOfferPaymentContext(processedClaims),
   });
   paymentCommunication.claims[GatewayClaim.OrganizationDid] = tenantDid;
-  const invoiceBundle = buildGatewayInvoiceBundle({
+  const invoiceBundle = await buildGatewayInvoiceBundle({
     invoiceId: String(
       paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice]
       || paymentCommunication.claims[SchemaOrgOrderClaim.AcceptedOfferIdentifier]
@@ -543,7 +543,7 @@ export async function processActivatedTenantOrderEntry(
   });
   paymentCommunication.claims[SchemaOrgOrganizationClaim.AlternateName] = tenantId;
 
-  const invoiceBundle = buildGatewayInvoiceBundle({
+  const invoiceBundle = await buildGatewayInvoiceBundle({
     invoiceId: String(
       paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice]
       || verification.invoiceId

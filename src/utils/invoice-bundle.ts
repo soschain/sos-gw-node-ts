@@ -1,5 +1,6 @@
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { Buffer } from 'buffer';
+import { breakTextIntoLines, PDFDocument, StandardFonts } from 'pdf-lib';
 import { hashUblInvoiceXml } from './ubl-invoice';
 
 type InvoiceBundleInput = Readonly<{
@@ -24,17 +25,51 @@ function encodeBase64(value: string): string {
   return Buffer.from(value, 'utf8').toString('base64');
 }
 
-function buildInvoicePdfBase64(input: InvoiceBundleInput): string {
-  const pdfText = [
-    '%PDF-1.4',
+async function buildInvoicePdfBase64(input: InvoiceBundleInput): Promise<string> {
+  const document = await PDFDocument.create({ updateMetadata: false });
+  document.setTitle(`Invoice ${input.invoiceId}`);
+  const issueDate = new Date(input.issuedAt);
+  if (Number.isFinite(issueDate.getTime())) {
+    document.setCreationDate(issueDate);
+    document.setModificationDate(issueDate);
+  }
+
+  const font = await document.embedFont(StandardFonts.Helvetica);
+  const supportedCharacters = new Set(font.getCharacterSet());
+  const issuer = input.issuerReference || input.issuerDisplay;
+  const amount = [input.amount, input.currency].filter(Boolean).join(' ');
+  const fields = [
     `Invoice ${input.invoiceId}`,
     `Issued ${input.issuedAt}`,
-    `Amount ${input.amount || ''} ${input.currency || ''}`.trim(),
-    `Payment ${input.paymentMethod || ''}`.trim(),
-    input.paymentUrl || '',
-    '%%EOF',
-  ].filter(Boolean).join('\n');
-  return encodeBase64(pdfText);
+    ...(issuer ? [`Issuer ${issuer}`] : []),
+    `Recipient ${input.recipientReference || input.subjectReference}`,
+    ...(amount ? [`Amount ${amount}`] : []),
+    ...(input.paymentMethod ? [`Payment ${input.paymentMethod}`] : []),
+    ...(input.paymentUrl ? [input.paymentUrl] : []),
+  ];
+
+  const fontSize = 12;
+  const margin = 48;
+  const pageSize: [number, number] = [595, 842];
+  let page = document.addPage(pageSize);
+  let y = page.getHeight() - margin;
+  for (const field of fields) {
+    // Identifiers stay reversible even when the standard font lacks a character.
+    const printable = Array.from(field, character => {
+      const codePoint = character.codePointAt(0)!;
+      return supportedCharacters.has(codePoint) ? character : `\\u{${codePoint.toString(16)}}`;
+    }).join('');
+    const lines = breakTextIntoLines(printable, [''], page.getWidth() - 2 * margin, line => font.widthOfTextAtSize(line, fontSize));
+    for (const line of lines) {
+      if (y < margin) {
+        page = document.addPage(pageSize);
+        y = page.getHeight() - margin;
+      }
+      page.drawText(line, { x: margin, y, size: fontSize, font });
+      y -= 18;
+    }
+  }
+  return document.saveAsBase64();
 }
 
 function buildInvoiceJson(input: InvoiceBundleInput): string {
@@ -76,9 +111,9 @@ function buildInvoiceXml(input: InvoiceBundleInput): string {
  * - one `DocumentReference` carrying the PDF representation
  * - one `DocumentReference` carrying the structured JSON and UBL/XML payload
  */
-export function buildGatewayInvoiceBundle(
+export async function buildGatewayInvoiceBundle(
   input: InvoiceBundleInput,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const structuredJson = buildInvoiceJson(input);
   const structuredXml = buildInvoiceXml(input);
   const xmlHash = hashUblInvoiceXml(structuredXml).hashHex;
@@ -120,7 +155,7 @@ export function buildGatewayInvoiceBundle(
           content: [{
             attachment: {
               contentType: 'application/pdf',
-              data: buildInvoicePdfBase64(input),
+              data: await buildInvoicePdfBase64(input),
               title: `${input.invoiceId}.pdf`,
               language: 'en',
               creation: input.issuedAt,
