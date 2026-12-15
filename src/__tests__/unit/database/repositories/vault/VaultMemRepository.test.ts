@@ -1,4 +1,4 @@
-// Flow contract: independent SOS record and job contracts preserve payload, route and lifecycle boundaries.
+// Flow contract: vault records retain separate sections; a bounded transaction commits a slot and its appointment together, competing offers cannot both acquire the slot, and failed or out-of-scope writes leave all sections intact.
 // src/__tests__/unit/database/repositories/vault/VaultMemRepository.test.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
@@ -12,6 +12,47 @@ describe('VaultMemRepository', () => {
   beforeEach(() => {
     // We instantiate the actual class we want to test.
     repository = new VaultMemRepository();
+  });
+
+  it('commits only one of two concurrent attempts to reserve the same slot across sections', async () => {
+    type ReservationRecord = RecordBase & { appointmentId: string };
+    const collection = 'test-vault';
+    const slot = { sectionId: 'slots', documentId: 'slot-one' };
+    const appointment = (id: string) => ({ sectionId: 'appointments', documentId: id });
+    const reserve = (appointmentId: string) => repository.transactVaultDocuments<ReservationRecord, boolean>(
+      collection, [slot, appointment(appointmentId)], async transaction => {
+        if (transaction.read(slot)) return false;
+        transaction.write(slot, { id: slot.documentId, appointmentId });
+        transaction.write(appointment(appointmentId), { id: appointmentId, appointmentId });
+        return true;
+      });
+
+    const results = await Promise.all([reserve('first-appointment'), reserve('second-appointment')]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const winner = results[0] ? 'first-appointment' : 'second-appointment';
+    expect(await repository.get(collection, slot.documentId, slot.sectionId)).toEqual({ id: slot.documentId, appointmentId: winner });
+    expect(await repository.listContainersInSection(collection, 'appointments')).toEqual([{ id: winner, appointmentId: winner }]);
+  });
+
+  it('rolls back buffered writes when the operation fails or writes outside the declared set', async () => {
+    const collection = 'test-vault';
+    const slot = { sectionId: 'slots', documentId: 'slot-one' };
+    const appointment = { sectionId: 'appointments', documentId: 'appointment-one' };
+    const original = { id: slot.documentId, state: 'free' };
+    await repository.put(collection, [original], slot.sectionId);
+    await expect(repository.transactVaultDocuments<RecordBase & { state?: string }, void>(collection, [slot, appointment], async transaction => {
+      transaction.write(slot, { ...original, state: 'busy' });
+      transaction.write(appointment, { id: appointment.documentId });
+      throw new Error('transaction-aborted');
+    })).rejects.toThrow('transaction-aborted');
+    expect(await repository.get(collection, slot.documentId, slot.sectionId)).toEqual(original);
+    expect(await repository.get(collection, appointment.documentId, appointment.sectionId)).toBeUndefined();
+
+    await expect(repository.transactVaultDocuments(collection, [slot], async transaction => {
+      transaction.write(slot, { id: slot.documentId });
+      transaction.write(appointment, { id: appointment.documentId });
+    })).rejects.toThrow('outside the declared');
+    expect(await repository.get(collection, slot.documentId, slot.sectionId)).toEqual(original);
   });
 
   it('should create a new vault and confirm it exists', async () => {

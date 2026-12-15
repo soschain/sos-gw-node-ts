@@ -1,5 +1,6 @@
 import type { CollectionReference, DocumentReference, Firestore } from 'firebase-admin/firestore';
-import { IVaultRepository, type VaultQueryOptions } from '../../../database/repositories/vault/vault.repository';
+import { IVaultRepository, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../../../database/repositories/vault/vault.repository';
+import { collectVaultDocumentWrites, declaredVaultDocuments } from '../vault/vault-document-transaction';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
 import { stripUndefinedDeep } from 'sos-data-utils-ts/json-projection';
 import { getEnvSectionId } from '../../../utils/section-env';
@@ -166,6 +167,35 @@ export class FirestoreVaultRepository extends IVaultRepository {
       console.error(`[FirestoreVaultRepository] 'put' operation failed for collection '${collectionName}':`, error);
       return false;
     }
+  }
+
+  async transactVaultDocuments<T extends RecordBase, R>(
+    collectionName: string,
+    addresses: readonly VaultDocumentAddress[],
+    apply: (transaction: VaultDocumentTransaction<T>) => Promise<R>,
+  ): Promise<R> {
+    const declared = declaredVaultDocuments(addresses);
+    if (!declared.length) return (await collectVaultDocumentWrites(declared, [], apply)).result;
+    const references = declared.map(({ sectionId, documentId }) => this.documentsCollectionRef(collectionName, sectionId).doc(documentId));
+    return this.db.runTransaction(async transaction => {
+      const snapshots = await transaction.getAll(...references);
+      const documents = await Promise.all(snapshots.map(async snapshot => {
+        const record = snapshot.data() as T | undefined;
+        return record ? hydrateConfidentialStorageDocFromPersistence(record, this.blobStore) : undefined;
+      }));
+      const { result, sections } = await collectVaultDocumentWrites(declared, documents, apply);
+      for (const [sectionId, records] of sections) {
+        const section = this.sectionDocRef(collectionName, sectionId);
+        transaction.set(section, { id: sectionId, updatedAt: new Date().toISOString() }, { merge: true });
+        for (const record of records) {
+          const persisted = await externalizeConfidentialStorageDocForPersistence(record, this.blobStore, {
+            inlineDocumentMaxBytes: resolveFirestoreInlineDocumentMaxBytes(),
+          });
+          transaction.set(section.collection('documents').doc(record.id), stripUndefinedDeep({ ...persisted }));
+        }
+      }
+      return result;
+    });
   }
 
   async get<T extends RecordBase>(collectionName: string, docId: string, sectionId: string = DEFAULT_SECTION): Promise<T | undefined> {

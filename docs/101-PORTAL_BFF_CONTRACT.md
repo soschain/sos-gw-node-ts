@@ -248,6 +248,14 @@ authorization in isolation. Every BFF operation also verifies the active
 wallet/DCR, routed tenant, current membership, requested purpose/action and any
 subject scope. Changing a portal route never changes those facts.
 
+The Gateway vault supports a bounded transaction across sections of one
+physical tenant vault. A scheduling operation can read a declared Slot and
+Appointment and commit their updates together. The local memory adapter,
+Firestore and PostgreSQL use the same contract. The transaction stays within
+the tenant that owns the capacity. A projection into another tenant requires
+its own authorized delivery and readback after the commit. The current
+generic scheduling batch still processes entries independently.
+
 ## Terminology boundary
 
 Portal terminology is server-only and uses `terminology-sdk-node-ts`:

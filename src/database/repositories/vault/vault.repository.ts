@@ -4,6 +4,13 @@
 import type { ConsentRule } from "fhir-data-utils-ts";
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
 
+export type VaultDocumentAddress = Readonly<{ sectionId: string; documentId: string }>;
+
+export interface VaultDocumentTransaction<T extends RecordBase> {
+    read(address: VaultDocumentAddress): T | undefined;
+    write(address: VaultDocumentAddress, document: T): void;
+}
+
 export type VaultQueryOptions = {
     hydrate?: boolean;
 };
@@ -48,6 +55,14 @@ export abstract class IVaultRepository {
     abstract getContainersInSection<T extends RecordBase>(collectionName: string, sectionId: string, excludeRecordTypes?: string[]): Promise<T[]>;
     /** Writes one or more records. */
     abstract put<T extends RecordBase>(collectionName: string, containers: T[], sectionId?: string): Promise<boolean>;
+    /** Atomically writes declared documents across sections of one physical vault.
+     * The callback may be retried by the database and must have no external side effects.
+     */
+    abstract transactVaultDocuments<T extends RecordBase, R>(
+        collectionName: string,
+        addresses: readonly VaultDocumentAddress[],
+        apply: (transaction: VaultDocumentTransaction<T>) => Promise<R>,
+    ): Promise<R>;
     /** Reads a single record by its ID (latest version). */
     abstract get<T extends RecordBase>(collectionName: string, containerId: string, sectionId?: string): Promise<T | undefined>;
     /** Retrieves all versions of a record by its ID. */
