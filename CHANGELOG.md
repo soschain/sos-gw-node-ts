@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add atomic donor acceptance and decline to the internal reservation manager. Verify the recipient and current revision and update the Appointment and Slot together.
+
 - Return the current managed appointment revision in organization `Appointment/_search` results so a centre can reload and safely reschedule a reservation.
 
 - Expose signed appointment offers and time changes for enrolled schedulers with current workflow authority. Resolve the registered recipient and active public Service and Place before holding capacity. Protect managed holds from generic batch edits.

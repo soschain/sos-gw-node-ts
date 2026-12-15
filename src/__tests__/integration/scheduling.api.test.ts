@@ -1,4 +1,4 @@
-// Flow contract: authenticated scheduling HTTP operations write and search protected claims; an internal reservation uses that same vault and authoritative HTTP readback returns the committed Appointment, its current reservation revision, and the Slot state.
+// Flow contract: authenticated scheduling HTTP operations write and search protected claims; an internal reservation uses that same vault and authoritative HTTP readback returns the committed Appointment, its current reservation revision, and the Slot state after the donor accepts.
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 // Flow contract: an authenticated clinic actor writes and searches claims-first scheduling and public directory resources through the real asynchronous GW VET HTTP boundary.
 import { afterEach, expect, it, jest } from '@jest/globals';
@@ -341,6 +341,20 @@ it('reads back an internal service reservation through the authenticated schedul
       resource: replaced.appointment,
       meta: { revision: 2 },
     })]);
+    const donorReply = await appointmentReservations.respondToOffer({
+      appointmentId: 'centre-offer', slotReference: 'Slot/replacement-hour', expectedRevision: replaced.revision,
+      response: 'accepted',
+    }, async () => ({ vaultId, organizationReference, subjectReference: 'Animal/donor' }));
+    expect(donorReply.revision).toBe(3);
+    const booked = await submit('Appointment', '_search', 'read-back-accepted-offer', {
+      data: [{ resource: resource('Appointment', 'search', { 'Appointment.identifier': 'centre-offer' }) }],
+    });
+    expect(booked.data[0].resource.meta.claims['Appointment.status']).toEqual(['booked']);
+    expect(booked.data[0].meta.revision).toBe(3);
+    const occupied = await submit('Slot', '_search', 'read-back-accepted-slot', {
+      data: [{ resource: resource('Slot', 'search', { 'Slot.identifier': 'replacement-hour' }) }],
+    });
+    expect(occupied.data[0].resource.meta.claims['Slot.status']).toEqual(['busy']);
     const encrypted = await vaultRepository.get(collectionName, 'centre-offer', 'appointments') as { jwe?: unknown; content?: unknown };
     expect(encrypted.jwe).toBeDefined();
     expect(encrypted.content).toBeUndefined();

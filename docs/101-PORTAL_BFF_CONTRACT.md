@@ -278,6 +278,15 @@ service, location, schedule and slot. The Gateway derives actors and dates.
 An appointment-offer request uses organizational scheduling authority. Clinical
 record permissions continue to govern clinical access.
 
+The internal offer reply operation checks the recipient and current appointment
+revision against the same organization vault. Acceptance changes the
+Appointment to booked and the held Slot to busy in one transaction. Declining
+changes the Appointment to cancelled and releases its hold in that transaction.
+A repeated reply for the same revision returns the committed result. An older
+reply cannot alter a replacement appointment or a Slot since reserved by
+another donor. Portal delivery and the authenticated recipient endpoint remain
+separate integration work.
+
 The generic scheduling batch still processes individual entries and rejects
 writes to a managed appointment or a Slot with an active reservation. A
 projection into another Gateway requires a separate authorized delivery and
