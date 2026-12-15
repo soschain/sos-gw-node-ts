@@ -19,6 +19,7 @@ import { TWIN_COMPOSITION_SECTION_RESOURCE_CONFIG } from '../managers/TwinCompos
 import { canonicalizeFhirClaims } from './claims';
 import { SupportedFhirIngestionFormat } from './fhir-ingestion';
 import { randomUUID } from 'crypto';
+import { validate as validateUuid } from 'uuid';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { FhirIpsCreatorKinds, type ClinicalCreatorBinding } from 'sos-data-utils-ts/clinical-creator-contract';
 import { buildFhirIpsCreatorProvenance, resolveClinicalCreatorBinding } from 'sos-sdk-core-ts/clinical-creator';
@@ -355,10 +356,59 @@ function isClinicalCreatorBinding(value: unknown): value is ClinicalCreatorBindi
     && typeof record.role === 'string';
 }
 
+function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, any> {
+  const referenceUrls = new Map<string, string | undefined>();
+  const usedUrls = new Set<string>();
+  const entries = (bundle.entry as Array<{ fullUrl: string; resource: Record<string, any> }>).map(entry => {
+    const { fullUrl: previousUrl, resource } = entry;
+    const absolute = previousUrl.startsWith('urn:uuid:')
+      ? validateUuid(previousUrl.slice(9))
+      : URL.canParse(previousUrl) && !previousUrl.includes('/_history/');
+    const fullUrl = absolute && !usedUrls.has(previousUrl) ? previousUrl : `urn:uuid:${randomUUID()}`;
+    usedUrls.add(fullUrl);
+    // Clinical sections can reference the stored business identifier, while a
+    // native resource can reference the same entry by its logical resource ID.
+    const aliases = new Set([previousUrl, resolveBundleEntryKey(undefined, resource), `${resource.resourceType}/${resource.id}`]);
+    for (const alias of aliases) {
+      referenceUrls.set(alias, referenceUrls.has(alias) ? undefined : fullUrl);
+    }
+    return { fullUrl, resource };
+  });
+
+  function projectValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(projectValue);
+    if (!value || typeof value !== 'object') return value;
+
+    const source = value as Record<string, unknown>;
+    const projected: Record<string, unknown> = {};
+    for (const [key, field] of Object.entries(source)) {
+      if (key === 'reference' && typeof field === 'string') {
+        const fullUrl = referenceUrls.get(field);
+        if (fullUrl === undefined && referenceUrls.has(field)) {
+          throw new Error('FHIR R4 summary has an ambiguous document reference.');
+        }
+        projected[key] = fullUrl ?? field;
+      } else if (key === 'meta' && typeof source.resourceType === 'string' && field && typeof field === 'object') {
+        const { claims: _operationalClaims, ...meta } = field as Record<string, unknown>;
+        if (Object.keys(meta).length) projected.meta = projectValue(meta);
+      } else {
+        projected[key] = projectValue(field);
+      }
+    }
+    return projected;
+  }
+
+  return { ...bundle, entry: entries.map(entry => ({ ...entry, resource: projectValue(entry.resource) })) };
+}
+
 export function projectSummaryBundleByFormat(
   bundle: Record<string, any>,
   format: SupportedFhirIngestionFormat,
+  individualSummary: boolean,
 ): Record<string, any> {
+  if (format === 'org.hl7.fhir.r4' && individualSummary) {
+    return nativeR4SummaryDocument(bundle);
+  }
   if (format !== 'org.hl7.fhir.api') {
     return bundle;
   }

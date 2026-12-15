@@ -311,7 +311,11 @@ export class CompositionManager implements IJobProcessor {
         excludedSections: search.excludedSearchSections,
         requiredTypes: search.searchTypes,
       });
-      const projectedBundle = projectSummaryBundleByFormat(consolidatedBundle, context.normalizedFormat);
+      const projectedBundle = projectSummaryBundleByFormat(
+        consolidatedBundle,
+        context.normalizedFormat,
+        context.isSummaryOperation && context.scope === SUBJECT_SECTION_INDIVIDUAL,
+      );
 
       return buildTransactionResponse(job, {
         resourceType: ResourceTypesFhirR4.Bundle,

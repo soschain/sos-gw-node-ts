@@ -1292,7 +1292,18 @@ describe('Composition Bundle _search API (integration)', () => {
         ?.resource;
       expect(completeSummary.identifier).toEqual({ system: CodingSystem.uuid, value: expect.stringMatching(/^urn:uuid:[0-9a-f-]{36}$/u) });
       expect(completeSummary.timestamp).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/u));
-      expect(completeComposition.identifier).toEqual({ value: completeSummary.entry[0].fullUrl });
+      expect(completeComposition.identifier.value).toMatch(/^urn:uuid:ips-composition-/u);
+      const nativeEntryUrls = new Set(completeSummary.entry.map((entry: any) => entry.fullUrl));
+      expect(nativeEntryUrls.size).toBe(completeSummary.entry.length);
+      for (const entry of completeSummary.entry) {
+        expect(entry.fullUrl).toMatch(/^urn:uuid:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu);
+        expect(entry.resource).not.toHaveProperty('meta.claims');
+      }
+      for (const section of completeComposition.section) {
+        for (const entry of section.entry ?? []) {
+          expect(nativeEntryUrls.has(entry.reference)).toBe(true);
+        }
+      }
       const expectedSectionTypes: Record<string, string[]> = {
         '11450-4': ['Condition', 'Condition'],
         '48765-2': ['AllergyIntolerance'],
@@ -1433,6 +1444,7 @@ describe('Composition Bundle _search API (integration)', () => {
         .map((section: any) => section?.code?.coding?.[0]?.code)
         .sort();
       expect(returnedScopedSectionCodes).toEqual(['10160-0', '11450-4']);
+      expect(scopedComposition).not.toHaveProperty('meta.claims');
 
       const returnedScopedResourceTypes = (scopedSummary?.entry || [])
         .map((bundleEntry: any) => bundleEntry?.resource?.resourceType);

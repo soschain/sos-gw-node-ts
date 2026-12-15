@@ -29,10 +29,24 @@ import {
   EXAMPLE_RELATED_PERSON_ROLE,
   EXAMPLE_SUBJECT_DID,
 } from 'sos-data-utils-ts/gateway-flow-examples';
-import { buildConsolidatedIpsBundleDocument, getClinicalCreatorBindingsSectionId } from '../../../utils/ips-bundle';
+import { buildConsolidatedIpsBundleDocument, getClinicalCreatorBindingsSectionId, projectSummaryBundleByFormat } from '../../../utils/ips-bundle';
 import { getSubjectScopedSectionId } from '../../../utils/individual-sections';
 
 describe('IPS Bundle personal provenance export', () => {
+  it('rejects a native summary reference that could select either of two entries', () => {
+    const reference = EXAMPLE_ALLERGY_IDENTIFIER;
+    const bundle = {
+      entry: [
+        { fullUrl: 'Composition/projection', resource: { resourceType: 'Composition', id: 'projection',
+          section: [{ entry: [{ reference }] }] } },
+        { fullUrl: reference, resource: { resourceType: 'AllergyIntolerance', id: 'first' } },
+        { fullUrl: reference, resource: { resourceType: 'AllergyIntolerance', id: 'second' } },
+      ],
+    };
+    expect(() => projectSummaryBundleByFormat(bundle, 'org.hl7.fhir.r4', true))
+      .toThrow('FHIR R4 summary has an ambiguous document reference.');
+  });
+
   it('keeps the individual author and member attester with its RelatedPerson resource', async () => {
     const tenantVaultId = 'health-care_test-tenant';
     const memberAuthor = `urn:uuid:${EXAMPLE_KYC_CONTROLLER_UUID}`;

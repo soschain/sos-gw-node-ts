@@ -511,6 +511,13 @@ describe('CompositionManager', () => {
     expect(data[0].type).toBe('Bundle-summary-response-v1.0');
     expect(data[0].resource.resourceType).toBe('Bundle');
     expect(data[0].resource.type).toBe('document');
+    const compositionEntry = data[0].resource.entry[0];
+    expect(compositionEntry.fullUrl).toMatch(/^urn:uuid:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu);
+    expect(compositionEntry.resource).not.toHaveProperty('meta.claims');
+
+    const apiResponse = await manager.process({ ...job, format: 'org.hl7.fhir.api' } as JobRequest);
+    expect((apiResponse.body as any).data[0].resource.entry[0].resource.meta.claims)
+      .toHaveProperty(['Composition.subject'], subjectDid);
   });
 
   it('rejects digitaltwin materialization for an operational subject DID', async () => {
