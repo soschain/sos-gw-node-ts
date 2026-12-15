@@ -5,6 +5,7 @@ import type { IVaultRepository } from '../database/repositories/vault/vault.repo
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { ITenantsManager } from '../managers/ITenantsManager';
 import { SCHEDULING_WORKFLOW_ACTION } from '../managers/ResearchStudyConsentManager';
+import { OrganizationWorkflowCapabilities } from 'sos-data-utils-ts/organization-workflow-access';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
 import { individualMemberAssurance, loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
@@ -13,6 +14,7 @@ import type { AppointmentAvailabilityRequest } from '../shared/appointment-reser
 import type { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
 import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReplacementAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
 import { requireProfessionalOrganizationWorkflow, type RegisteredDidcommTransportEvidence } from './individual-registration-admission';
+import { isVerifiedJobActorTenantController } from './authenticated-job-actor';
 import { getTenantVaultId } from './tenant';
 
 export type AppointmentRecipientSelector = Readonly<{ providerDid: string; locator: string }>;
@@ -30,21 +32,48 @@ type CentreAuthorityInput = Readonly<{
   tenantManager: ITenantsManager;
 }>;
 
-async function requireCentreSchedulingAuthority(input: CentreAuthorityInput, action: '_reserve' | '_respond' | '_search') {
+async function resolveRoutedAppointmentCentre(
+  input: CentreAuthorityInput,
+  action: '_reserve' | '_respond' | '_search' | '_batch',
+  deny: () => never,
+  catalog = false,
+) {
   const { job, tenantManager } = input;
-  const catalog = action === '_search';
   const validResource = catalog
     ? job.format === 'org.schema' && (job.resourceType === 'Place' || job.resourceType === 'Service')
     : job.format === 'org.hl7.fhir.api' && job.resourceType === 'Appointment';
-  if (job.section !== 'organization' || !validResource || job.action !== action || !job.tenantId || !job.sector) denyScheduling();
+  if (job.section !== 'organization' || !validResource || job.action !== action || !job.tenantId || !job.sector) deny();
   const vaultId = getTenantVaultId(job.sector, job.tenantId);
   const jurisdiction = await tenantManager.getTenantJurisdiction(vaultId);
   const issuerDid = await tenantManager.getTenantDid(vaultId);
   if (!issuerDid || !jurisdiction || !await tenantManager.isTenantOperational(vaultId)
-    || jurisdiction.toUpperCase() !== job.jurisdiction?.toUpperCase()) denyScheduling();
-  await requireProfessionalOrganizationWorkflow({ ...input, capabilityFor: () => SCHEDULING_WORKFLOW_ACTION, deny: denyScheduling });
-
+    || jurisdiction.toUpperCase() !== job.jurisdiction?.toUpperCase()) deny();
   return { vaultId, organizationReference: `Organization/${job.tenantId}`, issuerDid, jurisdiction };
+}
+
+async function requireCentreSchedulingAuthority(input: CentreAuthorityInput, action: '_reserve' | '_respond' | '_search') {
+  const centre = await resolveRoutedAppointmentCentre(input, action, denyScheduling, action === '_search');
+  await requireProfessionalOrganizationWorkflow({ ...input, capabilitiesFor: () => [SCHEDULING_WORKFLOW_ACTION], deny: denyScheduling });
+  return centre;
+}
+
+/** Scope the regular calendar read and batch writes to the routed organization. */
+export async function requireOrganizationAppointmentAuthority(input: CentreAuthorityInput): Promise<void> {
+  const { job, tenantManager } = input;
+  const deny = (): never => { throw new ManagerError('Current organization appointment authority is required.', IssueType.Forbidden); };
+  const action = job.action;
+  if (action !== '_search' && action !== '_batch') return deny();
+  const { vaultId } = await resolveRoutedAppointmentCentre(input, action, deny);
+  const document = await tenantManager.getDidDocument(vaultId);
+  if (isVerifiedJobActorTenantController(job, document?.controller)) return;
+
+  await requireProfessionalOrganizationWorkflow({
+    ...input,
+    capabilitiesFor: () => action === '_search'
+      ? [OrganizationWorkflowCapabilities.AppointmentReadSearch, SCHEDULING_WORKFLOW_ACTION]
+      : [SCHEDULING_WORKFLOW_ACTION],
+    deny,
+  });
 }
 
 export async function requirePublishedAppointmentDirectoryAuthority(input: CentreAuthorityInput) {

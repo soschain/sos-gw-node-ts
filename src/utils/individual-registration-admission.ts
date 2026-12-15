@@ -96,7 +96,7 @@ export async function admitIndividualRegistration(input: {
 
   const professionalCreator = await requireProfessionalOrganizationWorkflow({
     job, vaultRepository: repository, kmsService: kms, tenantManager: input.tenantManager,
-    capabilityFor: organization => `organization/Subject.c?organization=${organization}`,
+    capabilitiesFor: organization => [`organization/Subject.c?organization=${organization}`],
     deny,
   });
   return { sector, professionalCreator };
@@ -108,7 +108,7 @@ export async function requireProfessionalOrganizationWorkflow(input: {
   vaultRepository: IVaultRepository;
   kmsService: IKmsService;
   tenantManager: ITenantsManager;
-  capabilityFor: (organizationReference: string) => string;
+  capabilitiesFor: (organizationReference: string) => readonly string[];
   deny: () => never;
 }): Promise<NonNullable<IndividualRegistrationAdmission['professionalCreator']>> {
   const { job, vaultRepository: repository, kmsService: kms, deny } = input;
@@ -181,6 +181,7 @@ export async function requireProfessionalOrganizationWorkflow(input: {
   const practitioner = canonicalPractitionerRoleFromAuthor(binding.authorIdentifier);
   if (!practitioner) return deny();
   const organization = `Organization/${tenantId}`;
+  const allowedActions = input.capabilitiesFor(organization);
   const consentDocuments = await repository.listContainersInSection<any>(collectionName, ORGANIZATION_WORKFLOW_CONSENT_SECTION);
   const readClaims = async (document: any): Promise<FlatClaims | undefined> => readClaimsOnlyContent(await kms.unprotectConfidentialData<unknown>(document, tenantVaultId));
   for (const document of consentDocuments) {
@@ -192,7 +193,7 @@ export async function requireProfessionalOrganizationWorkflow(input: {
       || one(ClaimConsent.manager) !== organization || one(ClaimConsent.controller) !== organization
       || one(ClaimConsent.actorIdentifier) !== practitioner || one(ClaimConsent.grantee) !== practitioner
       || normalizeCodeSystemAndValue(one(ClaimConsent.actorRole)) !== normalizeCodeSystemAndValue(identity.role)
-      || one(ClaimConsent.action) !== input.capabilityFor(organization)) continue;
+      || !allowedActions.includes(one(ClaimConsent.action) ?? '')) continue;
     const start = one(ClaimConsent.periodStart);
     const end = one(ClaimConsent.periodEnd);
     if ((start && (!Number.isFinite(Date.parse(start)) || Date.parse(start) > Date.now()))

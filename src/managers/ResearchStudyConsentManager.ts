@@ -15,7 +15,7 @@ import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { getClinicalCreatorBindingsSectionId } from '../utils/clinical-creator-binding';
 import { createOperationOutcome } from '../utils/outcome';
 import { getTenantVaultId } from '../utils/tenant';
-import { isVerifiedBearerBoundToActorDid } from '../utils/authenticated-job-actor';
+import { isVerifiedJobActorTenantController } from '../utils/authenticated-job-actor';
 import {
   buildClaimsOnlyResource,
   claimsOnlyContent,
@@ -173,11 +173,8 @@ export class ResearchStudyConsentManager implements IJobProcessor {
   }
 
   private async requireController(job: JobRequest, vaultId: string): Promise<void> {
-    const issuer = String(job.content?.iss || '').trim();
     const didDocument = await this.deps.tenantManager.getDidDocument(vaultId);
-    const controllers = normalizeReferences(didDocument?.controller);
-    const principal=job.content?.meta?.bearer?.jwt?.payload;
-    if (!issuer || !controllers.includes(issuer) || !isVerifiedBearerBoundToActorDid(principal,issuer)) {
+    if (!isVerifiedJobActorTenantController(job, didDocument?.controller)) {
       throw new ManagerError('ResearchStudy Consent activation requires the authenticated current tenant controller.', IssueType.Forbidden);
     }
   }
@@ -305,6 +302,7 @@ export class ResearchStudyConsentManager implements IJobProcessor {
     const action = singleClaim(claims, ClaimConsent.action);
     if (action !== ENCOUNTER_WORKFLOW_ACTION
       && action !== SCHEDULING_WORKFLOW_ACTION
+      && action !== OrganizationWorkflowCapabilities.AppointmentReadSearch
       && action !== SUBJECT_COMPOSITION_CONTRIBUTION_ACTION
       && action !== OrganizationWorkflowCapabilities.CommunicationRequestCreate
       && !isOrganizationSubjectRegistrationAction(action, organizationReference)) {
@@ -545,11 +543,6 @@ function singleClaim(claims: FlatClaims, name: string): string {
     throw new ManagerError(`ResearchStudy Consent requires exactly one '${name}' value.`, IssueType.Invalid);
   }
   return values[0];
-}
-
-function normalizeReferences(value: unknown): string[] {
-  const values = Array.isArray(value) ? value : value ? [value] : [];
-  return values.map((item) => typeof item === 'string' ? item.trim() : String((item as any)?.id || '').trim()).filter(Boolean);
 }
 
 function isClinicalCreatorBinding(value: unknown): value is ClinicalCreatorBinding {

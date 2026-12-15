@@ -279,6 +279,14 @@ proposal expiry from the owning vault. The Gateway maps the planned outcome to
 appointment and slot claims and commits the revision, capacity and scheduled
 notices in the same transaction.
 
+Organization Appointment search accepts the current controller or a registered
+employee with an active organization appointment-viewing or scheduling grant.
+Employee access is checked against the current device, licence, organization
+Consent and Group membership. Appointment-viewing authority covers this
+organization calendar only. For employees, Appointment batch writes and
+managed changes require the scheduling grant. The individual appointment
+route uses its existing card authorization.
+
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned
 `Appointment/_reserve-response` URL. The active professional device, employee
