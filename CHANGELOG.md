@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Require a current matching collection service and public Place before returning whole-blood and plasma alerts.
+
 - Send FHIR R5 id-only subscription signals for active public CommunicationRequests on one exact tenant-scoped dataset.
 
 - Bind public notification discovery to the active publisher tenant and alert validity interval. Include the registered publisher DID in discovery results.

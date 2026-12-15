@@ -121,3 +121,11 @@ payload contains the resource reference only. The receiver authenticates the
 configured subscription, rereads the source and verifies the current
 recipient's opt-in and audience. No subscriber data enters the Gateway for
 this profile.
+
+
+Whole-blood and plasma discovery joins the publishing tenant’s active coded
+HealthcareService to its published Service and its current Place in the
+jurisdiction. A plasma-only listing cannot deliver whole-blood alerts. Taking
+the collection service offline or withdrawing its directory listing removes
+its notice from public discovery. The portal uses that discovery response
+when it verifies the publisher after a rest-hook signal.

@@ -43,6 +43,7 @@ import { TenantStatusService } from '../services/TenantStatusService';
 import { CommunicationRequestClaim, DocumentReferenceClaim } from 'fhir-data-utils-ts/claims';
 import { PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
+import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '../services/PublishedDonationServiceAuthority';
 const STATUS_LIST_BITS = 16384;
 const STATUS_LIST_PURPOSE = 'revocation' as const;
 const STATUS_LIST_INDEX = 0;
@@ -1705,6 +1706,10 @@ export function createDiscoveryRouter(
       const tenantJurisdiction = String(await tenantsCacheManager.getTenantJurisdiction(vaultId) || '').toUpperCase();
       if (!tenantJurisdiction) continue;
       const datasetPrefix = `${tenantJurisdiction.toLowerCase()}_${sector}${sector === 'public-health' ? '_' : '_public_'}`;
+      const requiresDonationAuthority = datasetNames.some(dataset => dataset.startsWith(datasetPrefix) && donationServiceTypeForDataset(dataset));
+      const donationTypes = requiresDonationAuthority
+        ? await publishedDonationServiceTypes(vaultRepository, kmsService, {collectionName, vaultId, issuerDid, jurisdiction: tenantJurisdiction})
+        : undefined;
       const records = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'care-communication-requests');
       const documentRecords = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'organization-document-references');
       const documents = new Map<string, FlatClaims>();
@@ -1728,8 +1733,10 @@ export function createDiscoveryRouter(
           const many = (name: string) => (Array.isArray(claims[name]) ? claims[name] as unknown[] : claims[name] === undefined ? [] : [claims[name]]).map(String);
           const datasetName = one(PublicAlertOperationalClaim.DatasetName).toLowerCase();
           const publishedAt = one(CommunicationRequestClaim.AuthoredOn);
+          const donationType = donationServiceTypeForDataset(datasetName);
           const validUntil = one(CommunicationRequestClaim.OccurrencePeriodEnd);
           if (!requested.has(datasetName) || !datasetName.startsWith(datasetPrefix)
+            || (donationType && !donationTypes?.has(donationType))
             || one(CommunicationRequestClaim.InformationProvider) !== issuerReference
             || one(CommunicationRequestClaim.Status) !== 'active'
             || !(Date.parse(publishedAt) <= now && now < Date.parse(validUntil))) continue;
