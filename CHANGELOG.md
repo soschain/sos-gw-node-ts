@@ -12,6 +12,8 @@
 
 - Exercise regional and country consent, a nonmatching subdivision, and revoked consent in the subject index runtime integration test.
 
+- Apply the shared service booking decision and capacity policies to appointment replies and rescheduling while retaining the current claims and atomic vault updates.
+
 - Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
 
 - Serve a native FHIR R4 summary for SMART index requests that select the format. Resolve the patient's document-local reference and project current consented sections.

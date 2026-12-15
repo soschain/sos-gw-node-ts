@@ -272,6 +272,11 @@ The registered scheduling workforce can search the organization’s schema.org
 Gateway applies the same publication checks used by appointment availability.
 The controller's directory management routes retain their existing authority.
 
+The appointment adapter uses the shared service booking policy for the
+provider and recipient decisions. It maps the outcome to the existing
+appointment and slot claims and stores the revision, capacity and scheduled
+notices together in the owning vault transaction.
+
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned
 `Appointment/_reserve-response` URL. The active professional device, employee
