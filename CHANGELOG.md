@@ -30,7 +30,11 @@
 
 - Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
 
-- Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.
+- Use the shared versioned booking decision and hold checks when the centre or donor responds to an appointment.
+
+- Label new appointment proposal and decline notices consistently in Communications.
+
+- Let verified scheduling workers search published booking Places and Services for appointment proposals. Directory writes stay controller-only.
 
 - Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
 
