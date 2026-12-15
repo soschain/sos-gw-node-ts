@@ -28,7 +28,7 @@ import { getSubjectScopedSectionId } from '../../utils/individual-sections';
 import { ResourceTypesFhirR4 } from "fhir-data-utils-ts/constants";
 import { FhirCodeSystem } from 'fhir-data-utils-ts/observation-claims';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
-import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { CodingSystem, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { CompositionAttesterModes, DocumentReferenceClaim } from "fhir-data-utils-ts/claims";
 import { testTenant1TenantId } from '../data/organization.data';
 import {
@@ -1290,6 +1290,9 @@ describe('Composition Bundle _search API (integration)', () => {
       const completeComposition = completeSummary?.entry
         ?.find((bundleEntry: any) => bundleEntry?.resource?.resourceType === 'Composition')
         ?.resource;
+      expect(completeSummary.identifier).toEqual({ system: CodingSystem.uuid, value: expect.stringMatching(/^urn:uuid:[0-9a-f-]{36}$/u) });
+      expect(completeSummary.timestamp).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/u));
+      expect(completeComposition.identifier).toEqual({ value: completeSummary.entry[0].fullUrl });
       const expectedSectionTypes: Record<string, string[]> = {
         '11450-4': ['Condition', 'Condition'],
         '48765-2': ['AllergyIntolerance'],

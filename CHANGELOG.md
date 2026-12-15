@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add an identifier and generation timestamp to native IPS documents returned by summary reads. Serialize the Composition identifier as one FHIR Identifier.
+
 - Document the FAPI-derived DIDComm/JOSE request and reply flow, X.509 certificate-chain scope, DSP discovery and European catalogue profiles.
 
 - Explain the Gateway's DIDComm messaging, post-quantum signature and key establishment profiles, and public DCAT catalogues in the README.

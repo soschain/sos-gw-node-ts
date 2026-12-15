@@ -1,6 +1,6 @@
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
-import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { CodingSystem, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { buildFhirResourceFromIndexedClaims } from './fhir-resource-rehydration';
 import { getClaimValue } from './claims';
@@ -271,7 +271,7 @@ export async function buildConsolidatedIpsBundleDocument(
   const compositionResource: Record<string, any> = {
     resourceType: ResourceTypesFhirR4.Composition,
     id: compositionId,
-    identifier: [{ value: compositionIdentifier }],
+    identifier: { value: compositionIdentifier },
     status: 'final',
     meta: {
       claims: compositionClaims,
@@ -301,6 +301,8 @@ export async function buildConsolidatedIpsBundleDocument(
   return {
     resourceType: ResourceTypesFhirR4.Bundle,
     type: 'document',
+    identifier: { system: CodingSystem.uuid, value: `urn:uuid:${randomUUID()}` },
+    timestamp: new Date().toISOString(),
     entry: [
       {
         fullUrl: compositionIdentifier,
