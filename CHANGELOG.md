@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Render the exact licence quantity and known order total in the PDF and UBL 2.4 invoice attachments. Omit the XML attachment when the order has no usable invoice amount or currency.
+
 - Return a readable PDF attachment from organization and individual Offer/Order invoice confirmations.
 
 - Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.

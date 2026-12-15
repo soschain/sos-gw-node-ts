@@ -1099,7 +1099,9 @@ export class FamilyManager {
         paymentCommunication.claims['org.schema.Order.invoiceIssuedAt']
         || new Date().toISOString(),
       ),
-      amount: String(finalizedContent.claims[SchemaOrgOfferClaim.Price] || ''),
+      quantity: Number(familySeats) || undefined,
+      itemName: 'Member licences',
+      amount: String(finalizedContent.claims[SchemaOrgOfferClaim.Price] ?? ''),
       currency: String(finalizedContent.claims[SchemaOrgOfferClaim.PriceCurrency] || ''),
       paymentMethod: claims[SchemaOrgOrderClaim.PaymentMethod] as string | undefined,
       paymentUrl: claims[SchemaOrgOrderClaim.PaymentUrl] as string | undefined,
@@ -1501,7 +1503,9 @@ export class FamilyManager {
         paymentCommunication.claims['org.schema.Order.invoiceIssuedAt']
         || new Date().toISOString(),
       ),
-      amount: String(matchedOfferClaims[SchemaOrgOfferClaim.Price] || ''),
+      quantity: quantity || undefined,
+      itemName: 'Member licences',
+      amount: String(matchedOfferClaims[SchemaOrgOfferClaim.Price] ?? ''),
       currency: String(matchedOfferClaims[SchemaOrgOfferClaim.PriceCurrency] || ''),
       paymentMethod: verification.paymentMethod,
       paymentUrl: verification.paymentUrl,

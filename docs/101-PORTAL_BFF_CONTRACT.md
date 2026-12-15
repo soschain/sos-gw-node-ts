@@ -222,6 +222,22 @@ personal user never inherit controller authority from the screen they opened.
 The reusable standalone administration template and compatibility mapping are
 defined in [Host and tenant administration](HOST_AND_TENANT_ADMINISTRATION.md).
 
+## Licence order invoices
+
+The Gateway's licence order confirmation projects the invoice as a FHIR R4
+compatibility Bundle with a readable PDF and structured JSON. For an order
+with a usable monetary total and currency, it also supplies UBL 2.4 Invoice
+XML. The XML uses the issued invoice identifier, issuer, buyer and licence
+quantity from the order flow. The existing attachment hash covers the exact
+UTF-8 XML bytes returned to the caller. Zero is a valid total. A legacy
+confirmation with incomplete pricing still returns its PDF and JSON.
+
+The XML projection was verified against the OASIS Invoice XSD for synthetic
+zero-total member and priced employee licences. Jurisdiction-specific
+invoicing profiles, signed invoice credentials and the optional R5 export
+have separate acceptance criteria.
+[OASIS UBL 2.4](https://docs.oasis-open.org/ubl/UBL-2.4.html)
+
 ## Scheduling and care boundary
 
 Scheduling is split by operation, not profession title:

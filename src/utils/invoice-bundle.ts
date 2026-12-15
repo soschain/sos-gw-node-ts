@@ -10,6 +10,8 @@ type InvoiceBundleInput = Readonly<{
   issuerDisplay?: string;
   recipientReference?: string;
   issuedAt: string;
+  quantity?: number;
+  itemName?: string;
   amount?: string;
   currency?: string;
   paymentMethod?: string;
@@ -43,6 +45,8 @@ async function buildInvoicePdfBase64(input: InvoiceBundleInput): Promise<string>
     `Issued ${input.issuedAt}`,
     ...(issuer ? [`Issuer ${issuer}`] : []),
     `Recipient ${input.recipientReference || input.subjectReference}`,
+    ...(input.itemName ? [input.itemName] : []),
+    ...(input.quantity ? [`Quantity ${input.quantity}`] : []),
     ...(amount ? [`Amount ${amount}`] : []),
     ...(input.paymentMethod ? [`Payment ${input.paymentMethod}`] : []),
     ...(input.paymentUrl ? [input.paymentUrl] : []),
@@ -76,6 +80,8 @@ function buildInvoiceJson(input: InvoiceBundleInput): string {
   return JSON.stringify({
     invoiceId: input.invoiceId,
     issuedAt: input.issuedAt,
+    quantity: input.quantity,
+    itemName: input.itemName,
     amount: input.amount,
     currency: input.currency,
     paymentMethod: input.paymentMethod,
@@ -87,16 +93,47 @@ function buildInvoiceJson(input: InvoiceBundleInput): string {
   });
 }
 
-function buildInvoiceXml(input: InvoiceBundleInput): string {
+function escapeXmlText(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function buildInvoiceXml(input: InvoiceBundleInput): string | undefined {
+  const amount = normalizeText(input.amount);
+  const currency = normalizeText(input.currency);
+  const issueDate = input.issuedAt.slice(0, 10);
+  if (!amount || !/^\d+(?:\.\d+)?$/.test(amount) || !currency || !/^[A-Z]{3}$/.test(currency)
+    || !/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) return undefined;
+
+  const buyer = input.recipientReference || input.subjectReference;
+  const quantity = input.quantity;
   return [
-    '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">',
-    `  <ID>${input.invoiceId}</ID>`,
-    `  <IssueDate>${input.issuedAt.slice(0, 10)}</IssueDate>`,
-    `  <DocumentCurrencyCode>${input.currency || ''}</DocumentCurrencyCode>`,
-    `  <Note>${input.paymentMethod || ''}</Note>`,
-    `  <AccountingCustomerParty><Party><EndpointID>${input.recipientReference || input.subjectReference}</EndpointID></Party></AccountingCustomerParty>`,
-    `  <AccountingSupplierParty><Party><EndpointID>${input.issuerReference || ''}</EndpointID></Party></AccountingSupplierParty>`,
-    `  <LegalMonetaryTotal><PayableAmount currencyID="${input.currency || ''}">${input.amount || ''}</PayableAmount></LegalMonetaryTotal>`,
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"',
+    '  xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"',
+    '  xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">',
+    '  <cbc:UBLVersionID>2.4</cbc:UBLVersionID>',
+    `  <cbc:ID>${escapeXmlText(input.invoiceId)}</cbc:ID>`,
+    `  <cbc:IssueDate>${issueDate}</cbc:IssueDate>`,
+    ...(input.paymentMethod ? [`  <cbc:Note>${escapeXmlText(input.paymentMethod)}</cbc:Note>`] : []),
+    `  <cbc:DocumentCurrencyCode>${currency}</cbc:DocumentCurrencyCode>`,
+    '  <cac:AccountingSupplierParty>',
+    '    <cac:Party>',
+    ...(input.issuerReference ? [`      <cbc:EndpointID>${escapeXmlText(input.issuerReference)}</cbc:EndpointID>`] : []),
+    ...(input.issuerDisplay ? [`      <cac:PartyName><cbc:Name>${escapeXmlText(input.issuerDisplay)}</cbc:Name></cac:PartyName>`] : []),
+    '    </cac:Party>',
+    '  </cac:AccountingSupplierParty>',
+    `  <cac:AccountingCustomerParty><cac:Party><cbc:EndpointID>${escapeXmlText(buyer)}</cbc:EndpointID></cac:Party></cac:AccountingCustomerParty>`,
+    '  <cac:LegalMonetaryTotal>',
+    `    <cbc:LineExtensionAmount currencyID="${currency}">${amount}</cbc:LineExtensionAmount>`,
+    `    <cbc:PayableAmount currencyID="${currency}">${amount}</cbc:PayableAmount>`,
+    '  </cac:LegalMonetaryTotal>',
+    '  <cac:InvoiceLine>',
+    '    <cbc:ID>1</cbc:ID>',
+    ...(quantity && Number.isSafeInteger(quantity) && quantity > 0
+      ? [`    <cbc:InvoicedQuantity unitCode="C62">${quantity}</cbc:InvoicedQuantity>`] : []),
+    `    <cbc:LineExtensionAmount currencyID="${currency}">${amount}</cbc:LineExtensionAmount>`,
+    `    <cac:Item><cbc:Name>${escapeXmlText(input.itemName || 'Licence')}</cbc:Name></cac:Item>`,
+    '  </cac:InvoiceLine>',
     '</Invoice>',
   ].join('\n');
 }
@@ -116,7 +153,6 @@ export async function buildGatewayInvoiceBundle(
 ): Promise<Record<string, unknown>> {
   const structuredJson = buildInvoiceJson(input);
   const structuredXml = buildInvoiceXml(input);
-  const xmlHash = hashUblInvoiceXml(structuredXml).hashHex;
   return {
     resourceType: ResourceTypesFhirR4.Bundle,
     type: 'collection',
@@ -182,16 +218,16 @@ export async function buildGatewayInvoiceBundle(
                 creation: input.issuedAt,
               },
             },
-            {
+            ...(structuredXml ? [{
               attachment: {
                 contentType: 'application/xml',
                 data: encodeBase64(structuredXml),
                 title: `${input.invoiceId}.xml`,
                 language: 'en',
                 creation: input.issuedAt,
-                hash: xmlHash,
+                hash: hashUblInvoiceXml(structuredXml).hashHex,
               },
-            },
+            }] : []),
           ],
         },
       },
