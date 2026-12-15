@@ -1,5 +1,5 @@
 import swaggerJSDoc from 'swagger-jsdoc';
-import { APPOINTMENT_OFFER_EXAMPLE, APPOINTMENT_REPLY_EXAMPLE } from '../shared/appointment-reservation-contract';
+import { appointmentOpenApiExamples } from '../shared/appointment-reservation-contract';
 
 export type SwaggerSpec = Record<string, any>;
 
@@ -27,14 +27,7 @@ export async function generateSwaggerSpec(): Promise<SwaggerSpec> {
   swaggerDefinition.components.schemas.AsyncPollPending.example = examples.ASYNC_POLL_PENDING_RESPONSE;
   swaggerDefinition.components.schemas.AsyncPollSecureResponse.example = examples.ASYNC_POLL_SECURE_RESPONSE_FORM;
 
-  swaggerDefinition.components.examples.AppointmentOfferReply = {
-    summary: 'Donor response carried inside the signed DIDComm body',
-    value: APPOINTMENT_REPLY_EXAMPLE,
-  };
-  swaggerDefinition.components.examples.AppointmentReservationSelection = {
-    summary: 'Selection carried inside the signed DIDComm body',
-    value: APPOINTMENT_OFFER_EXAMPLE,
-  };
+  Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
   swaggerDefinition.components.examples.OrganizationRegistrationPlaintextMessage.value =
     examples.ORGANIZATION_REGISTRATION_REQUEST;
   swaggerDefinition.components.examples.OfferingCatalogPublication.value = examples.OFFERING_CATALOG_PUBLICATION_EXAMPLE;

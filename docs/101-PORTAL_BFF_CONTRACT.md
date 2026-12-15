@@ -286,6 +286,38 @@ A repeated reply for the same revision returns the committed result. An older
 reply cannot alter a replacement appointment or a Slot since reserved by
 another donor.
 
+To discover initial times, submit `Appointment/_availability` on the donor's
+individual provider with a `directory` containing the target centre's tenant
+ID, jurisdiction and sector. The centre must resolve on the same Gateway.
+The registered donor receives only active published Places and Services and
+future free Slots on their matching calendars. Slot entries carry the service
+and Place references. Poll with the original bearer on the returned route.
+These results do not grant the donor access to organization search routes.
+The reservation action rechecks all selection references and current capacity.
+
+In the donor-initiated flow, Personal sends signed and encrypted DIDComm to
+the selected card's individual provider at `Appointment/_reserve`. The
+request includes the centre DID, Appointment ID, published service, Location,
+Schedule and available Slot. Include the department reference when the service
+belongs to that department. Use the provider-issued individual-controller
+SMART token for the signing client. The Gateway derives the subject from its
+registered licence. The centre must be active on the same Gateway, and its
+published catalogue and current calendar must agree on the service and room.
+The worker writes a proposed Appointment and holds capacity as tentative.
+Professional can accept that request. Personal can request a replacement using
+the same Appointment ID, previous Slot and current revision. Poll the response
+with the same bearer and an encrypted thread on the returned route.
+
+For a time change, request individual `Appointment/_availability` with the
+centre DID, Appointment ID and current revision. The registered card's
+provider returns a protected searchset of up to 50 future free Slots on the
+appointment's published calendar. Each result includes the service, Location
+and department needed for that selection. The result is a snapshot. The
+subsequent reservation rechecks availability, releases the previous Slot and
+holds the new Slot in the same transaction. The new time requires centre
+acceptance.
+
+
 For an offer from an organization hosted on the same Gateway, the recipient's
 BFF submits signed, encrypted DIDComm to its own provider's individual
 `Appointment/_respond` action. It sends the organization DID, Appointment ID,
@@ -295,6 +327,50 @@ client that signs the request. The Gateway derives the donor from its current
 controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
 verified bearer used for submission. The response carries the committed
 Appointment and revision.
+
+A donor can use `response: cancelled` on a booked appointment or a request they
+made. An authorized centre employee uses the organization's own
+`Appointment/_respond` action to withdraw a pending offer or cancel a booking.
+That request supplies the Appointment ID, Slot reference, current revision and
+`response: cancelled`. The current scheduling grant determines the centre. Both
+paths cancel the Appointment and release its exact Slot in one transaction.
+The protected polling response carries the committed revision.
+
+An authorized centre employee also uses the exact-revision organization
+action to accept a donor's proposed booking with `accepted`, check in a booked
+donor with `arrived`, and complete an arrived appointment with `fulfilled`.
+Acceptance makes the tentative Slot busy. Check-in and completion preserve
+the busy Slot and cannot change another appointment. Read back the committed
+revision after each update before offering the next action.
+
+Personal confirms attendance for a future booked time with individual
+`Appointment/_confirm-attendance`. Supply the centre DID, Appointment ID,
+Slot and current revision in signed DIDComm. The response is a distinct
+`AppointmentResponse`; the appointment stays booked at the same revision.
+A retry for the same booking returns the original response. Personal and
+Professional see the attendance timestamp on the current Appointment search
+result. A replacement has its own confirmation, even when it returns to a
+previously used Slot. Poll with the original bearer on the protected route.
+
+The donor's Communications inbox can read managed appointment notices through
+individual `Communication/_search`. Use a FHIR Parameters body with the exact
+canonical subject and the notification category, signed by the subject's
+registered controller. The search applies the verified device and licence and
+the usual Communication filters. Each notice contains an Appointment
+reference, sender, recipient and sent time. The notice commits with its
+reservation change in the centre vault and is visible through the exact
+subject's protected appointment reference. A retry preserves the same
+Communication. The projection covers appointments managed on the same Gateway.
+
+The Gateway schedules an in-portal reminder Task at 30 days, seven days,
+one day and one hour before the booked time when the window is still in the
+future. The reminder worker checks the appointment revision, held Slot and
+current subject before writing the reminder Communication. Completing
+the Task and writing the reminder commit together. Moving or cancelling a
+booking cancels its pending Tasks, and accepting its replacement starts
+a new set. The recipient inbox queries both FHIR notification and reminder
+categories. The existing external delivery adapters require their own
+channel preferences and authorization.
 
 To list these offers, use a registered controller session to search individual
 `Appointment/_search` by the exact canonical `Appointment.subject` alone. The

@@ -1,4 +1,4 @@
-// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the appointment-offer worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof.
+// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority.
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
 import {LicenseManager} from '../../managers/LicenseManager';
@@ -25,7 +25,7 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
-import {requireAppointmentSchedulingAuthority} from '../../utils/appointment-scheduling-authority';
+import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority} from '../../utils/appointment-scheduling-authority';
 import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../managers/SchedulingManager';
 import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
@@ -291,6 +291,8 @@ it('holds a published slot from a current scheduling job and the registry’s ca
 
  const reservations=new SchedulingAppointmentReservation(f.repository,f.kms,f.tenants);
  const manager=new SchedulingManager({resourceType:'Appointment',repository:f.repository,kms:f.kms,tenantManager:f.tenants,
+   appointmentReplies:{reservations,authorize:async()=>{throw new Error('recipient route required')},
+     authorizeCentre:job=>requireAppointmentCentreReplyAuthority({job,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants})},
    appointmentOffers:{reservations,authorize:(job,request)=>requireAppointmentSchedulingAuthority({job,recipient:request.recipient,
      serviceReference:request.serviceReference,resolveSubject,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants})}});
  const body={appointmentId:'offer-one',locationReference,serviceReference,scheduleReference,slotReference,
@@ -305,4 +307,32 @@ it('holds a published slot from a current scheduling job and the registry’s ca
  }}}}]});
  const replay=await manager.process(job);
  expect(replay.body).toEqual(offered.body);
+ const withdraw={...job,action:'_respond',content:{...job.content,body:{
+   appointmentId:body.appointmentId,slotReference,expectedRevision:1,response:'cancelled',
+ }}};
+ const {authenticatedTransport:_unverified,...unsignedWithdrawal}=withdraw;
+ await expect(manager.process(unsignedWithdrawal)).rejects.toThrow(/scheduling authority/i);
+ const cancelled=await manager.process(withdraw);
+ expect(cancelled.body).toMatchObject({data:[{meta:{revision:2},resource:{id:body.appointmentId,meta:{claims:{
+   'Appointment.status':['cancelled'],
+ }}}}]});
+ const slot=await f.repository.get(f.vaultId,'collection-hour','slots');
+ expect((await f.kms.unprotectConfidentialData(slot as any,f.vaultId)) as any).toMatchObject({claims:{'Slot.status':['free']}});
+
+ const requested=await reservations.reserve({appointmentId:'donor-request',locationReference,scheduleReference,slotReference},
+   async()=>({vaultId:f.vaultId,organizationReference:f.organizationReference,serviceReference,
+     subjectReference:registeredSubject,requestedBy:'subject'}));
+ const decision=(response:string,expectedRevision:number)=>({...withdraw,content:{...withdraw.content,body:{
+   appointmentId:'donor-request',slotReference,expectedRevision,response,
+ }}});
+ const booked=await manager.process(decision('accepted',requested.revision));
+ expect(booked.body).toMatchObject({data:[{meta:{revision:2},resource:{meta:{claims:{'Appointment.status':['booked']}}}}]});
+ const arrived=await manager.process(decision('arrived',2));
+ expect(arrived.body).toMatchObject({data:[{meta:{revision:3},resource:{meta:{claims:{'Appointment.status':['arrived']}}}}]});
+ const fulfilled=await manager.process(decision('fulfilled',3));
+ expect(fulfilled.body).toMatchObject({data:[{meta:{revision:4},resource:{meta:{claims:{'Appointment.status':['fulfilled']}}}}]});
+ const retainedSlot=await f.repository.get(f.vaultId,'collection-hour','slots');
+ expect((await f.kms.unprotectConfidentialData(retainedSlot as any,f.vaultId)) as any).toMatchObject({claims:{'Slot.status':['busy']}});
+
+
 });

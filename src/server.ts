@@ -49,6 +49,8 @@ import { loadRegisteredIndividualMemberAuthority } from './services/registered-i
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { normalizeConsentActorRole } from './utils/consent';
 import { getTenantVaultId } from './utils/tenant';
+import { getEnvSectionId } from './utils/section-env';
+import { AppointmentReminderWorker } from './services/AppointmentReminderWorker';
 import { hasCurrentBreakGlassConsent } from './security/break-glass';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
@@ -926,11 +928,23 @@ async function startServer(options?: StartServerOptions) {
           console.log(`[GW-API] Listening on ${config.apiHostname}:${config.port}`);
         });
 
+  const appointmentReminderWorker = server ? new AppointmentReminderWorker({
+    listTenantVaultIds: async () => {
+      const records = await vaultRepository.listContainersInSection(hostCollectionName, getEnvSectionId('tenants'));
+      return records.filter(record => record.id !== 'host').map(record => record.id);
+    },
+    runDueForTenant: vaultId => appointmentReservations.runDueAppointmentReminders(vaultId),
+    reportError: error => console.warn('[GW-API] Could not process appointment reminders', error),
+    intervalMs: 30_000,
+  }) : undefined;
+  appointmentReminderWorker?.start();
+
   let shutdownPromise: Promise<void> | undefined;
   const shutdown = (): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       try {
+        await appointmentReminderWorker?.stop();
         if (metricsServer) {
           await new Promise<void>((resolve, reject) => {
             metricsServer.close(error => error ? reject(error) : resolve());

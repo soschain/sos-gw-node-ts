@@ -91,6 +91,8 @@ import {
   type ResearchAssetVersionMapping,
 } from '../utils/research-asset-versioning';
 import { createOperationOutcome } from '../utils/outcome';
+import { normalizeCommunicationStorageClaims, readCommunicationStorageClaims } from '../utils/communication-storage-claims';
+import type { AppointmentCommunicationRecord } from './AppointmentCommunications';
 import { PublicHealthStatisticsContributionPaths } from 'sos-data-utils-ts/public-health-statistics-policy';
 import {
   PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE,
@@ -267,6 +269,8 @@ export type DeviceCollectionImport = (input: Readonly<{
   collection: Record<string, unknown>;
 }>) => Promise<void>;
 
+type AppointmentNoticeReader = (job: JobRequest, subjectReference: string) => Promise<AppointmentCommunicationRecord[]>;
+
 interface CommunicationManagerOptions {
   tenantsCacheManager: ITenantsManager;
   vaultRepository: IVaultRepository;
@@ -276,6 +280,7 @@ interface CommunicationManagerOptions {
   taskManager?: IJobProcessor;
   blockchainAdapter?: IBlockchainAdapter;
   importDeviceCollection?: DeviceCollectionImport;
+  readAppointmentNotices?: AppointmentNoticeReader;
 }
 
 const COMMUNICATION_RESOURCE_TYPE = 'Communication' as const;
@@ -330,8 +335,9 @@ export class CommunicationManager implements IJobProcessor {
   private readonly taskManager?: IJobProcessor;
   private readonly blockchainAdapter?: IBlockchainAdapter;
   private readonly importDeviceCollection?: DeviceCollectionImport;
+  private readonly readAppointmentNotices?: AppointmentNoticeReader;
 
-  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection }: CommunicationManagerOptions) {
+  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices }: CommunicationManagerOptions) {
     this.tenantsCacheManager = tenantsCacheManager;
     this.vaultRepository = vaultRepository;
     this.kmsService = kmsService;
@@ -340,6 +346,7 @@ export class CommunicationManager implements IJobProcessor {
     this.taskManager = taskManager;
     this.blockchainAdapter = blockchainAdapter;
     this.importDeviceCollection = importDeviceCollection;
+    this.readAppointmentNotices = readAppointmentNotices;
   }
 
   /**
@@ -514,6 +521,22 @@ export class CommunicationManager implements IJobProcessor {
       this.extractSearchBody(job),
     );
     const records = await this.searchCommunicationChannelRecords(tenantVaultId, criteria);
+    if (this.readAppointmentNotices && job.section === SUBJECT_SECTION_INDIVIDUAL && job.format === Format.FHIR_API
+      && !criteria.anySubject && criteria.subjectActorIds.length === 1) {
+      const knownIds = new Set(records.map(record => String(record.id)));
+      const notices = await this.readAppointmentNotices(job, criteria.subjectActorIds[0]);
+      for (const record of notices) {
+        if (!knownIds.has(record.id) && matchesCommunicationParticipantSearch({
+          subject: record[CommunicationClaim.Subject], sender: record[CommunicationClaim.Sender],
+          recipients: record[CommunicationClaim.Recipient], sent: record[CommunicationClaim.Sent],
+          category: record[CommunicationClaim.Category], topic: record[CommunicationClaim.Topic],
+        }, criteria)) {
+          records.push(record);
+          knownIds.add(record.id);
+        }
+      }
+      records.sort((left, right) => String(left[CommunicationClaim.Sent] ?? '').localeCompare(String(right[CommunicationClaim.Sent] ?? '')));
+    }
     const pagedRecords = paginateCommunicationParticipantMatches(records, criteria);
     const data: Array<BundleEntryResponse | ErrorEntry> = pagedRecords.map((record) => ({
       response: { status: String(HttpStatusCodes.Ok) },
@@ -987,7 +1010,7 @@ export class CommunicationManager implements IJobProcessor {
       };
       requireClaimsOnlyResourceShape(claimsOnlyResource, COMMUNICATION_RESOURCE_TYPE, 'Communication');
     }
-    const claims = this.normalizeCommunicationStorageClaims(rawClaims);
+    const claims = normalizeCommunicationStorageClaims(rawClaims);
     const plaintextAttributes = [
       ...buildCommunicationParticipantIndexAttributes({
         subject: claims[CommunicationClaim.Subject],
@@ -1013,7 +1036,7 @@ export class CommunicationManager implements IJobProcessor {
       : undefined;
     if (current) {
       const currentContent = await this.kmsService.unprotectConfidentialData<unknown>(current, tenantVaultId);
-      this.readCommunicationStorageClaims(currentContent);
+      readCommunicationStorageClaims(currentContent);
     }
     const document: ConfidentialStorageDoc = {
       id: messageId,
@@ -2963,7 +2986,7 @@ export class CommunicationManager implements IJobProcessor {
         }
         if (!this.matchesProtectedCommunicationGroups(storedRecord, protectedEqualityGroups)) continue;
         const content = await this.kmsService.unprotectConfidentialData<unknown>(storedRecord, tenantVaultId);
-        const claims = this.readCommunicationStorageClaims(content);
+        const claims = readCommunicationStorageClaims(content);
         const record: Record<string, any> = { id: storedRecord.id, ...claims };
         if (!matchesCommunicationParticipantSearch({
           subject: record?.[CommunicationClaim.Subject],
@@ -3046,29 +3069,6 @@ export class CommunicationManager implements IJobProcessor {
     ), Format.FHIR_API);
   }
 
-  private normalizeCommunicationStorageClaims(rawClaims: Record<string, unknown> | undefined): Record<string, string> {
-    if (!rawClaims || typeof rawClaims !== 'object' || Array.isArray(rawClaims)) {
-      throw new ManagerError('Communication requires resource.meta.claims.', IssueType.Required);
-    }
-    const normalized = canonicalizeFhirClaims(
-      normalizeContextualizedClaims(rawClaims as Record<string, any>),
-      Format.FHIR_API,
-    );
-    const allowed = new Set<string>(['@context', '@type', ...Object.values(CommunicationClaim)]);
-    const result: Record<string, string> = {};
-    for (const [name, value] of Object.entries(normalized)) {
-      if (!allowed.has(name) && name.startsWith(`${COMMUNICATION_RESOURCE_TYPE}.`)) {
-        throw new ManagerError(`Unsupported Communication claim '${name}'.`, IssueType.Invalid);
-      }
-      if (!allowed.has(name)) continue;
-      if (typeof value !== 'string' || !value.trim()) {
-        throw new ManagerError(`Communication claim '${name}' must be a non-empty string.`, IssueType.Invalid);
-      }
-      result[name] = value.trim();
-    }
-    return result;
-  }
-
   private projectNativeCommunicationStorageClaims(
     entry: any,
     fhirResource: FhirCommunication,
@@ -3149,22 +3149,6 @@ export class CommunicationManager implements IJobProcessor {
       stored.some((attribute) => attribute.name === expected.name && attribute.value === expected.value)));
   }
 
-  private readCommunicationStorageClaims(content: unknown): Record<string, string> {
-    if (!content || typeof content !== 'object' || Array.isArray(content)) {
-      throw new ManagerError(
-        'Historical native Communication requires an explicit recoverable migration.',
-        IssueType.Invalid,
-      );
-    }
-    const value = content as Record<string, unknown>;
-    if (Object.keys(value).length !== 1 || !value.claims || typeof value.claims !== 'object' || Array.isArray(value.claims)) {
-      throw new ManagerError(
-        'Historical native Communication requires an explicit recoverable migration.',
-        IssueType.Invalid,
-      );
-    }
-    return this.normalizeCommunicationStorageClaims(value.claims as Record<string, unknown>);
-  }
 
   private joinSearchResponseRecipients(value: unknown): string | undefined {
     if (Array.isArray(value)) {

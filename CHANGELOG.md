@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
+
 - Serve a native FHIR R4 summary for SMART index requests that select the format. Resolve the patient's document-local reference and project current consented sections.
 
 - Check the published Node SDK pin in the production dependency manifest used by the Gateway runtime.
@@ -18,12 +20,28 @@
 
 - Resolve an opaque Subject Identifier internally to its registered index provider while distinguishing Fabric errors from a missing record.
 
+- Schedule registered appointment reminder Tasks for the four standard in-portal windows. Complete each due Task with one Communication for the current booked Slot and retire pending Tasks when the booking changes.
+
+- Store governed appointment Communications atomically with managed slot and attendance changes. Exact registered-donor Communication searches can read these notices through the subject’s provider.
+
+- Record registered donor attendance on the booked Slot as a separate AppointmentResponse. Individual and organization Appointment searches expose the confirmation for the current reservation.
+
+- Serve published booking Places, Services and future free Slots through the registered individual availability action. Check the centre directory against the local tenant registry.
+
+- Expose signed replacement availability for the current donor, Appointment revision and published service calendar. The existing reservation action holds the new Slot and releases the previous one atomically.
+
+- Accept signed slot requests from registered donors at individual `Appointment/_reserve`. Same-Gateway published services hold the selected Slot for the exact licensed subject and expose the request to their centre and provider.
+
+- Allow authorized schedulers to accept managed donor requests and record arrival and fulfilment through organization `Appointment/_respond`. Arrival and fulfilment retain the consumed Slot.
+
 - Add an identifier and generation timestamp to native IPS documents returned by summary reads. Serialize the Composition identifier as one FHIR Identifier.
 - Project individual `Subject/$summary` responses requested as FHIR R4 with absolute entry URLs and matching in-document references. Omit internal `meta.claims` from those responses.
 - Use native clinical elements and required status code systems in individual FHIR R4 summary responses. Reassemble reduced Observation components using the stored parent relationship and omit empty arrays in the document.
 - Resolve the active, exact-subject patient record at the current provider for individual FHIR R4 summaries with authorized clinical entries. Include a document-local Patient reference without exposing the provider's storage identifier.
 - Populate the title of a governed Composition section with its shared clinical catalog label in individual FHIR R4 summaries.
 - Export legacy ISCO-08 professional provenance codings with the HL7 Terminology system URI in individual FHIR R4 summaries.
+
+- Cancel managed appointments and withdraw pending offers through the authenticated appointment reply routes. The cancellation releases the exact Slot in the same transaction.
 
 - Show a verified controller’s current managed offers in exact individual Appointment search. Resolve protected references from the donor’s provider vault and read the authoritative centre Appointment and revision.
 

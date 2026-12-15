@@ -2,6 +2,7 @@ import swaggerJSDoc from 'swagger-jsdoc';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { appointmentOpenApiExamples } from '../src/shared/appointment-reservation-contract.ts';
 
 const require = createRequire(import.meta.url);
 const { options, swaggerDefinition } = require('../swagger.config.cjs');
@@ -10,6 +11,7 @@ const { options, swaggerDefinition } = require('../swagger.config.cjs');
 const examples = await import('../src/__tests__/data/example-payloads.ts');
 const apiExamples = await import('../src/api-examples/index.ts');
 swaggerDefinition.components.examples.SubjectIndexMatch = { value: apiExamples.SUBJECT_INDEX_MATCH_EXAMPLE };
+Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
 const incidentDeviceExamples = await import('sos-data-utils-ts/gateway-resource-flow-examples');
 swaggerDefinition.components.examples.IncidentDeviceCapture = { value: incidentDeviceExamples.INCIDENT_DEVICE_CAPTURE_EXAMPLE };
 swaggerDefinition.components.examples.IncidentDeviceWithdraw = { value: incidentDeviceExamples.INCIDENT_DEVICE_WITHDRAW_EXAMPLE };
