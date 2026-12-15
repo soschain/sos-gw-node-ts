@@ -7,17 +7,23 @@ import { AppointmentResponseStatuses, AppointmentStatuses } from 'sos-data-utils
 import type { AppointmentOfferReply, AppointmentReservationSelection } from '../managers/SchedulingAppointmentReservation';
 import type { AppointmentRecipientSelector } from '../utils/appointment-scheduling-authority';
 
-export type AppointmentOfferRequest = AppointmentReservationSelection & Readonly<{
-  serviceReference: string;
-  recipient: AppointmentRecipientSelector;
-}>;
+type AppointmentServiceSelection = AppointmentReservationSelection & Readonly<{ serviceReference: string }>;
+export type AppointmentOfferRequest = AppointmentServiceSelection & Readonly<{ recipient: AppointmentRecipientSelector }>;
+export type AppointmentDonorReservationRequest = AppointmentServiceSelection & Readonly<{ organizationDid: string }>;
 
-export const APPOINTMENT_OFFER_EXAMPLE: AppointmentOfferRequest = Object.freeze({
+const reservationExample = {
   appointmentId: examples.resourceUuid,
   locationReference: 'Location/donation-room',
   serviceReference: 'HealthcareService/plasma',
   scheduleReference: 'Schedule/plasma-calendar',
   slotReference: 'Slot/plasma-one',
+};
+
+export const APPOINTMENT_DONOR_RESERVATION_EXAMPLE: AppointmentDonorReservationRequest = Object.freeze({
+  ...reservationExample, organizationDid: examples.didWeb,
+});
+export const APPOINTMENT_OFFER_EXAMPLE: AppointmentOfferRequest = Object.freeze({
+  ...reservationExample,
   recipient: {
     providerDid: examples.subjectCardProviders.humanIndexDid,
     locator: buildIndividualDidWeb({ providerDidWeb: examples.subjectCardProviders.humanIndexDid,
@@ -47,10 +53,21 @@ function did(value: unknown): string {
   return typeof value === 'string' && /^did:web:[^\s/#?]{1,1000}$/u.test(value) ? value : invalid();
 }
 
+const selectionFields = ['appointmentId', 'locationReference', 'departmentReference', 'serviceReference',
+  'scheduleReference', 'slotReference', 'replacement'];
+
 export function readAppointmentOfferRequest(body: unknown): AppointmentOfferRequest {
-  const request = object(body, ['appointmentId', 'locationReference', 'departmentReference', 'serviceReference',
-    'scheduleReference', 'slotReference', 'recipient', 'replacement']);
+  const request = object(body, [...selectionFields, 'recipient']);
   const recipient = object(request.recipient, ['providerDid', 'locator']);
+  return { ...readSelection(request), recipient: { providerDid: did(recipient.providerDid), locator: did(recipient.locator) } };
+}
+
+export function readAppointmentDonorReservationRequest(body: unknown): AppointmentDonorReservationRequest {
+  const request = object(body, [...selectionFields, 'organizationDid']);
+  return { ...readSelection(request), organizationDid: did(request.organizationDid) };
+}
+
+function readSelection(request: Record<string, unknown>): AppointmentServiceSelection {
   const replacement = request.replacement === undefined ? undefined
     : object(request.replacement, ['previousSlotReference', 'expectedRevision']);
   if (replacement && (typeof replacement.expectedRevision !== 'number'
@@ -61,7 +78,6 @@ export function readAppointmentOfferRequest(body: unknown): AppointmentOfferRequ
     serviceReference: identifier(request.serviceReference, 'HealthcareService'),
     scheduleReference: identifier(request.scheduleReference, 'Schedule'),
     slotReference: identifier(request.slotReference, 'Slot'),
-    recipient: { providerDid: did(recipient.providerDid), locator: did(recipient.locator) },
     ...(request.departmentReference === undefined ? {} : { departmentReference: identifier(request.departmentReference, 'Organization') }),
     ...(replacement ? { replacement: { previousSlotReference: identifier(replacement.previousSlotReference, 'Slot'),
       expectedRevision: replacement.expectedRevision as number } } : {}),
@@ -96,6 +112,9 @@ export const APPOINTMENT_CENTRE_ARRIVAL_EXAMPLE: AppointmentOfferReply = Object.
 export const appointmentOpenApiExamples = Object.freeze({
   AppointmentReservationSelection: {
     summary: 'Selection carried inside the signed DIDComm body', value: APPOINTMENT_OFFER_EXAMPLE,
+  },
+  AppointmentDonorReservation: {
+    summary: 'Donor slot selection carried inside the signed DIDComm body', value: APPOINTMENT_DONOR_RESERVATION_EXAMPLE,
   },
   AppointmentOfferReply: {
     summary: 'Donor response carried inside the signed DIDComm body', value: APPOINTMENT_REPLY_EXAMPLE,

@@ -1,5 +1,5 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint.
-import { APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint. The registered donor can discover the signed booking and protected polling routes.
+import { APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
 import { generateSwaggerSpec } from '../../../utils/swagger-spec';
 import { testClaimsRegisterTenantExpanded } from '../../data/organization.data';
 
@@ -13,6 +13,18 @@ describe('Swagger Spec Generation', () => {
     expect(submit?.['x-signed-body-example'].$ref).toBe('#/components/examples/AppointmentOfferReply');
     expect(spec.components.examples.AppointmentOfferReply.value).toEqual(APPOINTMENT_REPLY_EXAMPLE);
     expect(spec.paths[`${prefix}/_respond-response`]?.post.responses['200']).toBeDefined();
+  });
+
+  it('documents a signed donor slot request and its protected polling route', async () => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/_reserve`]?.post;
+    const poll = spec.paths[`${prefix}/_reserve-response`]?.post;
+    expect(submit?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
+    expect(poll?.requestBody.content['application/json']).toBeUndefined();
+    expect(poll?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
+    expect(submit?.['x-signed-body-example'].$ref).toBe('#/components/examples/AppointmentDonorReservation');
+    expect(spec.components.examples.AppointmentDonorReservation.value).toEqual(APPOINTMENT_DONOR_RESERVATION_EXAMPLE);
   });
 
   it('documents the centre decision and resolves its arrival example', async () => {

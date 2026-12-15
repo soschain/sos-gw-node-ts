@@ -1,10 +1,14 @@
-// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry.
+// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot.
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { HealthcareActorRoleCodes, HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { buildIndividualDidWeb, buildIndividualMemberDidWeb, buildSecureIdValueIndividual, buildSecureIdValueMember } from 'sos-data-utils-ts/hosted-did';
 import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/repository-privacy';
 import { deriveDeterministicEcJwkPair } from '../../utils/deterministic-jwt-fixtures';
+import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { ClaimsDirectoryServiceSchemaorg as Service, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
+import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
+import { SchedulingManager } from '../../../managers/SchedulingManager';
 import type { IKmsService } from '../../../gdc-backend-utils-node/models/IKmsService';
 import { computeJwkThumbprint, toBaseJwk } from '../../../gdc-backend-utils-node/jwk-thumbprint';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
@@ -12,7 +16,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { requireAppointmentInboxAuthority, requireAppointmentReplyAuthority } from '../../../utils/appointment-scheduling-authority';
+import { requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -32,7 +36,11 @@ const actorDid = buildIndividualMemberDidWeb({
 });
 const signingKey = deriveDeterministicEcJwkPair({ seed: clientId, purpose: subjectId }).publicJwk;
 const repository = new VaultMemRepository();
-const kms = { unprotectConfidentialData: async (document: any) => document.jwe?.payload } as unknown as IKmsService;
+const kms = {
+  protectAttributesNameAndValue: async (attributes: unknown) => attributes,
+  protectConfidentialData: async ({ content, ...document }: ConfidentialStorageDoc) => ({ ...document, jwe: { payload: content } }),
+  unprotectConfidentialData: async (document: ConfidentialStorageDoc) => document.jwe?.payload,
+} as unknown as IKmsService;
 const registry = {
   getTenantDid: async (vaultId: string) => vaultId === homeVault ? recipientProvider : organizationDid,
   getTenantJurisdiction: async () => 'CA',
@@ -107,4 +115,69 @@ it('resolves a signed appointment search only to the current licensed home subje
     ...search.job, authenticatedTransport: undefined,
   } } as any)).rejects.toThrow(/authority/i);
   expect(resolveSubject).not.toHaveBeenCalled();
+});
+
+it('holds the selected published slot through the registered donor worker and reads it back through the same provider', async () => {
+  const submitted = await request();
+  const tenants = {
+    ...registry, tenantExists: async () => true, getCollectionName: async (vaultId: string) => vaultId,
+  };
+  const reservations = new SchedulingAppointmentReservation(repository, kms, tenants);
+  const dependencies = { vaultRepository: repository, kmsService: kms, tenantManager: tenants, resolveSubject };
+  const manager = new SchedulingManager({
+    resourceType: 'Appointment', repository, kms, tenantManager: tenants,
+    appointmentInbox: { reservations, authorize: job => requireAppointmentInboxAuthority({ ...dependencies, job }) },
+    appointmentDonorReservations: {
+      reservations, authorize: (job, selection) => requireAppointmentDonorReservationAuthority({ ...dependencies, job, ...selection }),
+    },
+  });
+  const put = async (section: string, id: string, payload: object) =>
+    repository.put(clinicVault, [{ id, sequence: 1, status: 'active', jwe: { payload } }], section);
+  const owner = 'Organization/collection-centre';
+  const location = 'Location/donation-room';
+  const service = 'HealthcareService/plasma';
+  const schedule = 'Schedule/plasma-calendar';
+  const slot = 'Slot/plasma-one';
+  await put('places', 'donation-room', { resource: { resourceType: 'Place', id: 'donation-room', meta: { claims: {
+    [Place.identifier]: ['donation-room'], [Place.ownerIdentifier]: [organizationDid], [Place.addressCountry]: ['CA'],
+  } } } });
+  await put('services', 'plasma', { resource: { resourceType: 'Service', id: 'plasma', meta: { claims: {
+    [Service.identifier]: ['plasma'], [Service.providerIdentifier]: ['collection-centre'],
+    [Service.placeIdentifier]: ['donation-room'], [Service.serviceType]: ['plasma'],
+  } } } });
+  await put('healthcare-services', 'plasma', { claims: {
+    'HealthcareService.identifier': ['plasma'], 'HealthcareService.active': ['true'], 'HealthcareService.organization': [owner],
+    'HealthcareService.location': [location], 'HealthcareService.appointment-required': ['true'], 'HealthcareService.service-type': ['plasma'],
+  } });
+  await put('locations', 'donation-room', { claims: { 'Location.identifier': ['donation-room'], 'Location.status': ['active'],
+    'Location.organization': [owner] } });
+  await put('schedules', 'plasma-calendar', { claims: { 'Schedule.identifier': ['plasma-calendar'], 'Schedule.active': ['true'],
+    'Schedule.actor': [service, location] } });
+  await put('slots', 'plasma-one', { claims: { 'Slot.identifier': ['plasma-one'], 'Slot.status': ['free'],
+    'Slot.schedule': [schedule], 'Slot.start': ['2099-01-03T10:00:00Z'], 'Slot.end': ['2099-01-03T11:00:00Z'] } });
+
+  const base = submitted.job as unknown as Parameters<typeof manager.process>[0];
+  const selection = { appointmentId: examples.resourceUuid, organizationDid, locationReference: location, serviceReference: service,
+    scheduleReference: schedule, slotReference: slot };
+  const booking = { ...base, action: '_reserve', content: { ...base.content!, body: selection } };
+  await expect(manager.process({ ...booking, content: { ...booking.content, body: { ...selection, subjectReference: 'Patient/foreign' } } }))
+    .rejects.toThrow(/invalid appointment reservation selection/i);
+  await expect(manager.process({ ...booking, content: { ...booking.content, body: { ...selection, organizationDid: recipientProvider } } }))
+    .rejects.toThrow(/authority/i);
+  const unsigned = { ...booking, authenticatedTransport: undefined };
+  await expect(manager.process(unsigned)).rejects.toThrow(/authority/i);
+  const booked = await manager.process(booking);
+  expect(booked.body).toMatchObject({ data: [{ meta: { revision: 1 }, resource: { id: selection.appointmentId, meta: { claims: {
+    'Appointment.subject': [subjectDid], 'Appointment.status': ['proposed'], 'Appointment.slot': [slot],
+  } } } }] });
+  await expect(manager.process(booking)).resolves.toMatchObject({ body: booked.body });
+  const held = await repository.get<ConfidentialStorageDoc>(clinicVault, 'plasma-one', 'slots');
+  expect(held?.jwe?.payload.claims['Slot.status']).toEqual(['busy-tentative']);
+
+  const browse = { ...base, action: '_search', content: { ...base.content!, body: { resourceType: 'Bundle', type: 'batch',
+    data: [{ resource: { resourceType: 'Appointment', id: 'search', meta: { claims: { 'Appointment.subject': subjectDid } } } }],
+  } } };
+  await expect(manager.process(browse)).resolves.toMatchObject({ body: { data: [{
+    meta: { organizationDid, revision: 1 }, resource: { id: selection.appointmentId },
+  }] } });
 });

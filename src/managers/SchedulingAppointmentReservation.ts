@@ -111,7 +111,7 @@ export class SchedulingAppointmentReservation {
       throw new ManagerError('Invalid appointment revision or replacement slot.', IssueType.Invalid);
     }
 
-    if (authority.requestedBy === 'centre' && authority.recipientVaultId && authority.publication) {
+    if (authority.recipientVaultId && authority.publication) {
       // Persist the opaque reference before the centre commits. A rejected or interrupted
       // reservation leaves no visible offer because readback checks the centre's actual record.
       await this.recordRecipientOffer(appointmentId, authority.recipientVaultId, subjectReference,
