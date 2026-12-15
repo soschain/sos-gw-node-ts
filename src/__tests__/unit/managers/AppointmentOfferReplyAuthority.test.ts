@@ -1,4 +1,4 @@
-// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision. Initial discovery returns the published Place and Service, and only the future free times on their exact calendar.
+// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision. Initial discovery returns the published Place and Service, and only the future free times on their exact calendar. Attendance creates a distinct response for the booked slot and is never carried to a replacement.
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { HealthcareActorRoleCodes, HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
@@ -16,7 +16,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority } from '../../../utils/appointment-scheduling-authority';
+import { requireAppointmentAttendanceAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -127,6 +127,9 @@ it('holds the selected published slot through the registered donor worker and re
   const manager = new SchedulingManager({
     resourceType: 'Appointment', repository, kms, tenantManager: tenants,
     appointmentInbox: { reservations, authorize: job => requireAppointmentInboxAuthority({ ...dependencies, job }) },
+    appointmentAttendance: {
+      reservations, authorize: (job, { organizationDid }) => requireAppointmentAttendanceAuthority({ ...dependencies, job, organizationDid }),
+    },
     appointmentAvailability: {
       reservations, authorize: (job, selection) => requireAppointmentAvailabilityAuthority({ ...dependencies, job, selection }),
     },
@@ -239,5 +242,43 @@ it('holds the selected published slot through the registered donor worker and re
   await expect(manager.process(lookup(1))).rejects.toThrow(/revision/i);
   const released = await repository.get<ConfidentialStorageDoc>(clinicVault, 'plasma-one', 'slots');
   expect(released?.jwe?.payload.claims['Slot.status']).toEqual(['free']);
+
+
+  const movedSlot = `Slot/${replacementSlot}`;
+  const centre = async () => ({ vaultId: clinicVault, organizationReference: owner, kind: 'centre' as const });
+  const accepted = await reservations.respondToOffer({
+    appointmentId: selection.appointmentId, slotReference: movedSlot, expectedRevision: 2, response: 'accepted',
+  }, centre);
+  const confirm = { ...base, action: '_confirm-attendance', content: { ...base.content!, body: {
+    organizationDid, appointmentId: selection.appointmentId, slotReference: movedSlot, expectedRevision: accepted.revision,
+  } } };
+  const unsignedConfirmation = { ...confirm, authenticatedTransport: undefined };
+  const foreignSlot = { ...confirm, content: { ...confirm.content, body: { ...confirm.content.body, slotReference: slot } } };
+  const confirmed = await manager.process(confirm);
+  expect(confirmed.body).toMatchObject({ type: 'transaction-response', data: [{
+    resource: { resourceType: 'AppointmentResponse', meta: { claims: {
+      'AppointmentResponse.appointment': [`Appointment/${selection.appointmentId}`], 'AppointmentResponse.actor': [subjectDid],
+      'AppointmentResponse.part-status': ['accepted'], 'AppointmentResponse._lastUpdated': [expect.any(String)],
+    } } }, meta: { revision: 3, slotReference: movedSlot },
+  }] });
+  await expect(manager.process(confirm)).resolves.toMatchObject({ body: confirmed.body });
+  await expect(manager.process(unsignedConfirmation)).rejects.toThrow(/authority/i);
+  await expect(manager.process(foreignSlot)).rejects.toThrow(/revision/i);
+  const afterConfirmation = await manager.process(browse);
+  expect(afterConfirmation.body).toMatchObject({ data: [{
+    meta: { organizationDid, revision: 3, attendanceConfirmedAt: expect.any(String), canConfirmAttendance: false },
+    resource: { meta: { claims: { 'Appointment.status': ['booked'], 'Appointment.slot': [movedSlot] } } },
+  }] });
+  const staffSearch = { ...browse, tenantId: 'collection-centre', section: 'organization', content: { ...browse.content,
+    body: { data: [{ resource: { meta: { claims: {} } } }] },
+  } };
+  await expect(manager.process(staffSearch)).resolves.toMatchObject({ body: { data: [{ meta: { revision: 3,
+    attendanceConfirmedAt: expect.any(String) } }] } });
+  await manager.process({ ...booking, content: { ...booking.content, body: {
+    ...selection, replacement: { previousSlotReference: movedSlot, expectedRevision: 3 },
+  } } });
+  await expect(manager.process(confirm)).rejects.toThrow(/revision/i);
+  const afterMove = (await manager.process(browse)).body as { data: Array<{ meta: Record<string, unknown> }> };
+  expect(afterMove.data[0].meta).not.toHaveProperty('attendanceConfirmedAt');
 
 });

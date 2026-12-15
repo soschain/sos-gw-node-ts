@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-15T19:36:10.460Z",
+    "x-profile-generated-at": "2026-12-15T19:42:14.045Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2352,6 +2352,15 @@
           "scheduleReference": "Schedule/plasma-calendar",
           "slotReference": "Slot/plasma-one",
           "organizationDid": "did:web:example.invalid:example-tenant"
+        }
+      },
+      "AppointmentAttendance": {
+        "summary": "Attendance confirmation carried inside the signed DIDComm body",
+        "value": {
+          "organizationDid": "did:web:example.invalid:example-tenant",
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "slotReference": "Slot/plasma-one",
+          "expectedRevision": 2
         }
       },
       "AppointmentOfferReply": {
@@ -12604,6 +12613,105 @@
           },
           "202": {
             "description": "Decision still processing."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Confirm the donor will attend the current booked appointment",
+        "description": "Submit the exact booked Appointment, Slot and revision. The registered individual provider records an AppointmentResponse for the current donor and reserved time.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentAttendance"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          },
+          "403": {
+            "description": "Registered and encrypted transport is required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the protected attendance confirmation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted result with the committed AppointmentResponse and unchanged booking revision",
+            "or an OperationOutcome.": null
+          },
+          "202": {
+            "description": "Attendance confirmation still processing."
           }
         },
         "x-profile": "extension"

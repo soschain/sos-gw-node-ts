@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
-import { AppointmentResponseStatuses, AppointmentStatuses, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
+import { AppointmentResponseStatuses, AppointmentStatuses, buildAppointmentResponseResource, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
 import {
   ClaimsDirectoryOrganizationSchemaorg as Department, ClaimsDirectoryServiceSchemaorg as CatalogService,
   ClaimsPlaceSchemaorg as Place, normalizeDirectoryFlatClaimsResource,
@@ -51,6 +51,8 @@ export type AppointmentOfferReplyAuthority = Readonly<Pick<AppointmentReservatio
 export type AppointmentCentreReplyAuthority = Readonly<Pick<AppointmentOfferReplyAuthority,
   'vaultId' | 'organizationReference'> & { kind: 'centre' }>;
 
+export type AppointmentAttendanceSelection = Readonly<Pick<AppointmentOfferReply, 'appointmentId' | 'slotReference' | 'expectedRevision'>>;
+
 export type AppointmentReplacementLookup = Readonly<{ appointmentId: string; expectedRevision: number }>;
 export type AppointmentReplacementAuthority = AppointmentOfferReplyAuthority
   & Readonly<{ publication: NonNullable<AppointmentReservationAuthority['publication']> }>;
@@ -65,6 +67,9 @@ type BookingCalendar = Readonly<{
 
 export const APPOINTMENT_RESERVATION_CHANNEL = 'appointment-reservation';
 export const APPOINTMENT_SLOT_RESERVATION_SECTION = 'appointment-slot-reservations';
+
+const attendanceSection = 'appointment-attendance-responses';
+const attendanceTime = 'AppointmentResponse._lastUpdated';
 
 const appointmentSubject = 'Appointment.subject';
 const serviceClaims = new Set<string>(Object.values(Service));
@@ -294,6 +299,85 @@ export class SchedulingAppointmentReservation {
     );
   }
 
+  /** Records the donor's attendance response against the current booked slot without moving it. */
+  async confirmAttendance(selection: AppointmentAttendanceSelection, authority: AppointmentOfferReplyAuthority) {
+    const { vaultId, organizationReference, subjectReference } = authority;
+    const { appointmentId, slotReference, expectedRevision } = selection;
+    const collection = await this.getOperationalCollection(vaultId);
+    const appointment = address('appointments', appointmentId);
+    const slot = referencedAddress('slots', 'Slot', slotReference);
+    const hold = address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId);
+    const observedHold = await this.repository.get<ConfidentialStorageDoc>(collection, hold.documentId, hold.sectionId);
+    const holdSequence = observedHold?.sequence;
+    const response = attendanceAddress(appointmentId, slotReference, holdSequence ?? 0);
+    return this.repository.transactVaultDocuments(collection, [appointment, slot, hold, response],
+      async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
+        const current = tx.read(appointment);
+        if (current?.status !== EntityLifecycleStatus.Active || current.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) {
+          throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
+        }
+        const claims = await this.read(tx, appointment, 'Appointment', vaultId);
+        if (!exact(claims, appointmentSubject, subjectReference) || !claims[Appointment.ParticipantActor]?.includes(organizationReference)) {
+          throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
+        }
+        const currentHold = tx.read(hold);
+        if (current.sequence !== expectedRevision || !exact(claims, Appointment.Slot, slotReference)
+          || !exact(claims, Appointment.Status, AppointmentStatuses.Booked)
+          || currentHold?.status !== EntityLifecycleStatus.Active || currentHold.sequence !== holdSequence) {
+          throw new ManagerError('Appointment reservation revision conflict.', IssueType.Conflict);
+        }
+        const [held, slotClaims] = await Promise.all([
+          this.read(tx, hold, 'Appointment', vaultId), this.read(tx, slot, 'Slot', vaultId),
+        ]);
+        if (!exact(held, Appointment.Identifier, appointmentId) || !exact(held, Appointment.Slot, slotReference)
+          || !exact(slotClaims, Slot.Status, SlotStatuses.Busy)) {
+          throw new ManagerError('Appointment reservation revision conflict.', IssueType.Conflict);
+        }
+        const previous = tx.read(response);
+        if (previous?.status === EntityLifecycleStatus.Active) {
+          return { resource: checkedAttendance(response.documentId, await this.read(tx, response, 'AppointmentResponse', vaultId),
+            appointmentId, subjectReference), revision: current.sequence, slotReference };
+        }
+        if (!(Date.parse(slotClaims[Slot.Start]?.[0] ?? '') > this.now())) {
+          throw new ManagerError('Appointment attendance confirmation has expired.', IssueType.Conflict);
+        }
+        const entry = buildAppointmentResponseResource({
+          id: response.documentId, appointmentReference: `Appointment/${appointmentId}`, actorReference: subjectReference,
+          participantStatus: AppointmentResponseStatuses.Accepted, respondedAt: new Date(this.now()).toISOString(),
+        });
+        const resource = normalizeSchedulingFlatClaimsResource({ resourceType: 'AppointmentResponse', id: entry.id, meta: { claims: entry.meta.claims } });
+        await this.write(tx, response, 'AppointmentResponse', resource.meta.claims, vaultId);
+        return { resource, revision: current.sequence, slotReference };
+      },
+    );
+  }
+
+  /** Reads the attendance marker for the booking's current hold generation. */
+  async readAttendance(appointmentId: string, claims: FlatClaims, collection: string, vaultId: string) {
+    const booked = exact(claims, Appointment.Status, AppointmentStatuses.Booked);
+    const slotReference = claims[Appointment.Slot]?.[0];
+    const subjectReference = claims[appointmentSubject]?.[0];
+    if (!slotReference || !subjectReference || !exact(claims, Appointment.Slot, slotReference)
+      || !exact(claims, appointmentSubject, subjectReference)
+      || !(booked || [AppointmentStatuses.Arrived, AppointmentStatuses.Fulfilled].some(status => exact(claims, Appointment.Status, status)))) {
+      return { canConfirmAttendance: false };
+    }
+    const slot = referencedAddress(APPOINTMENT_SLOT_RESERVATION_SECTION, 'Slot', slotReference);
+    const hold = await this.repository.get<ConfidentialStorageDoc>(collection, slot.documentId, slot.sectionId);
+    if (hold?.status !== EntityLifecycleStatus.Active) return { canConfirmAttendance: false };
+    const held = await this.readStoredClaims(hold, 'Appointment', vaultId);
+    if (!exact(held, Appointment.Identifier, appointmentId) || !exact(held, Appointment.Slot, slotReference)) {
+      return { canConfirmAttendance: false };
+    }
+    const response = attendanceAddress(appointmentId, slotReference, hold.sequence);
+    const stored = await this.repository.get<ConfidentialStorageDoc>(collection, response.documentId, response.sectionId);
+    if (stored?.status !== EntityLifecycleStatus.Active) {
+      return { canConfirmAttendance: booked && Date.parse(claims[Appointment.Date]?.[0] ?? '') > this.now() };
+    }
+    const resource = checkedAttendance(stored.id, await this.readStoredClaims(stored, 'AppointmentResponse', vaultId), appointmentId, subjectReference);
+    return { canConfirmAttendance: false, attendanceConfirmedAt: resource.meta.claims[attendanceTime][0] };
+  }
+
   /** Lists future free times on the published calendar that owns the current reservation. */
   async listReplacementSlots(selection: AppointmentReplacementLookup, authority: AppointmentReplacementAuthority) {
     const { vaultId, organizationReference, subjectReference, publication } = authority;
@@ -495,7 +579,8 @@ export class SchedulingAppointmentReservation {
       const title = service && service.status === EntityLifecycleStatus.Active
         ? (await this.readStoredClaims(service, 'HealthcareService', clinicVault))[Service.Name]?.[0]
         : undefined;
-      offers.push({ appointment: buildAppointment(source.documentId, claims), revision: record.sequence, organizationDid, title });
+      const attendance = await this.readAttendance(source.documentId, claims, clinicCollection, clinicVault);
+      offers.push({ appointment: buildAppointment(source.documentId, claims), revision: record.sequence, organizationDid, title, ...attendance });
     }
     return offers;
   }
@@ -623,6 +708,21 @@ function publicationMatches(input: {
     && publishedService[CatalogService.serviceType]?.some(type => serviceData[Service.ServiceType]?.includes(type))
     && (departmentReference === organizationReference
       || (publishedDepartment && exact(publishedDepartment, Department.parentOrganizationIdentifier, issuerDid))));
+}
+
+function attendanceAddress(appointmentId: string, slotReference: string, holdSequence: number) {
+  const id = createHash('sha256').update(JSON.stringify([appointmentId, slotReference, holdSequence])).digest('hex');
+  return address(attendanceSection, id);
+}
+
+function checkedAttendance(id: string, claims: FlatClaims, appointmentId: string, subjectReference: string) {
+  if (!exact(claims, 'AppointmentResponse.appointment', `Appointment/${appointmentId}`)
+    || !exact(claims, 'AppointmentResponse.actor', subjectReference)
+    || !exact(claims, 'AppointmentResponse.part-status', AppointmentResponseStatuses.Accepted)
+    || claims[attendanceTime]?.length !== 1 || !Number.isFinite(Date.parse(claims[attendanceTime][0]))) {
+    throw new ManagerError('Invalid stored attendance response.', IssueType.Invalid);
+  }
+  return normalizeSchedulingFlatClaimsResource({ resourceType: 'AppointmentResponse', id, meta: { claims } });
 }
 
 function buildAppointment(id: string, claims: FlatClaims) {

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record registered donor attendance on the booked Slot as a separate AppointmentResponse. Individual and organization Appointment searches expose the confirmation for the current reservation.
+
 - Check the published Node SDK pin in the production dependency manifest used by the Gateway runtime.
 
 - Serve published booking Places, Services and future free Slots through the registered individual availability action. Check the centre directory against the local tenant registry.

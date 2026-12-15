@@ -180,6 +180,7 @@ function deriveSpec(spec, targetProfile) {
     delete clone.components.examples.AppointmentAvailability;
     delete clone.components.examples.AppointmentMarketplace;
     delete clone.components.examples.AppointmentOfferReply;
+    delete clone.components.examples.AppointmentAttendance;
     delete clone.components.examples.AppointmentCentreCancellation;
     delete clone.components.examples.AppointmentCentreArrival;
   }

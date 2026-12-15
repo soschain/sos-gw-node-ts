@@ -1,5 +1,5 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint. The registered donor can discover the signed booking and protected polling routes. Replacement availability exposes a protected polling endpoint. The availability action resolves the published marketplace lookup example.
-import { APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint. The registered donor can discover the signed booking and protected polling routes. Replacement availability exposes a protected polling endpoint. The availability action resolves the published marketplace lookup example. The registered attendance route and protected result are published.
+import { APPOINTMENT_ATTENDANCE_EXAMPLE, APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
 import { generateSwaggerSpec } from '../../../utils/swagger-spec';
 import { testClaimsRegisterTenantExpanded } from '../../data/organization.data';
 
@@ -18,6 +18,7 @@ describe('Swagger Spec Generation', () => {
   it.each([
     ['_reserve', 'AppointmentDonorReservation', APPOINTMENT_DONOR_RESERVATION_EXAMPLE],
     ['_availability', 'AppointmentAvailability', APPOINTMENT_AVAILABILITY_EXAMPLE],
+    ['_confirm-attendance', 'AppointmentAttendance', APPOINTMENT_ATTENDANCE_EXAMPLE],
   ])('documents signed donor action %s and its protected polling route', async (action, exampleName, example) => {
     const spec = await generateSwaggerSpec();
     const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';
