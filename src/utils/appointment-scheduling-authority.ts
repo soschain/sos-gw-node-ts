@@ -10,6 +10,7 @@ import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-t
 import { individualMemberAssurance, loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { normalizeConsentActorRole } from './consent';
 import type { AppointmentAvailabilityRequest } from '../shared/appointment-reservation-contract';
+import type { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
 import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReplacementAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
 import { requireProfessionalOrganizationWorkflow, type RegisteredDidcommTransportEvidence } from './individual-registration-admission';
 import { getTenantVaultId } from './tenant';
@@ -80,11 +81,30 @@ type AppointmentRecipientAuthorityInput = Readonly<{
 
 /** Resolve the exact individual licensed to the signed registered device. */
 export async function requireAppointmentInboxAuthority(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
-  const { job, tenantManager } = input;
+  const { job } = input;
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api'
-    || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve', '_availability', '_confirm-attendance'].includes(String(job.action))
-    || !job.tenantId || !job.sector) return denyReply();
+    || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve', '_availability', '_confirm-attendance'].includes(String(job.action))) return denyReply();
+  return requireRegisteredAppointmentRecipient(input);
+}
 
+/** Managed Communications follow the exact card authority used by appointment readback. */
+export async function readRegisteredAppointmentNotices(
+  input: AppointmentRecipientAuthorityInput & Readonly<{
+    subjectReference: string; reservations: Pick<SchedulingAppointmentReservation, 'listNoticesForRecipient'>;
+  }>,
+) {
+  const { job } = input;
+  if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api' || job.resourceType !== 'Communication' || job.action !== '_search') return [];
+  const authority = await requireRegisteredAppointmentRecipient(input).catch(error => {
+    if (error instanceof ManagerError && error.code === IssueType.Forbidden) return undefined;
+    throw error;
+  });
+  return authority?.subjectReference === input.subjectReference ? input.reservations.listNoticesForRecipient(authority) : [];
+}
+
+async function requireRegisteredAppointmentRecipient(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
+  const { job, tenantManager } = input;
+  if (!job.tenantId || !job.sector) return denyReply();
   const actor = job.content?.iss;
   const signedClientId = String((job.content as Record<string, unknown> | undefined)?.client_id ?? '');
   const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;

@@ -15,6 +15,8 @@ import { getIndividualSectionId } from '../utils/individual-sections';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import { flatClaimsToIndexedAttributes, normalizeGovernedFlatClaims, readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
 
+import { AppointmentCommunications, appointmentNoticeAddress, type AppointmentCommunicationEvent } from './AppointmentCommunications';
+
 export type AppointmentReservationSelection = Readonly<{
   appointmentId: string;
   slotReference: string;
@@ -94,13 +96,17 @@ function exact(claims: FlatClaims, key: string, value: string): boolean {
 
 /** Internal operation. The caller supplies authority after authenticating the scheduling actor and card. */
 export class SchedulingAppointmentReservation {
+  private readonly communications: AppointmentCommunications;
+
   constructor(
     private readonly repository: IVaultRepository,
     private readonly kms: IKmsService,
     private readonly tenants: Readonly<Pick<ITenantsManager, 'getCollectionName' | 'isTenantOperational'>
       & Partial<Pick<ITenantsManager, 'getTenantDid' | 'findTenantVaultIdByDid'>>>,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.communications = new AppointmentCommunications(repository, kms);
+  }
 
   async reserve(selection: AppointmentReservationSelection, authorize: () => Promise<AppointmentReservationAuthority | undefined>) {
     const authority = await authorize();
@@ -133,8 +139,12 @@ export class SchedulingAppointmentReservation {
         organizationReference, authority.publication.issuerDid);
     }
 
+    const event = replacement ? 'moved' : authority.requestedBy === 'centre' ? 'offered' : 'requested';
+    const noticeRevision = (replacement?.expectedRevision ?? 0) + 1;
+    const notice = appointmentNoticeAddress(appointmentId, noticeRevision, event);
+    const organization = authority.publication?.issuerDid ?? await this.tenants.getTenantDid?.(vaultId) ?? organizationReference;
     return this.repository.transactVaultDocuments(collectionName,
-      [appointment, slot, hold, service, schedule, location,
+      [appointment, slot, hold, service, schedule, location, notice,
         ...(authority.publication ? [listing, place, ...(department ? [department] : [])] : []),
         ...(previousSlot && previousHold ? [previousSlot, previousHold] : [])],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
@@ -217,6 +227,8 @@ export class SchedulingAppointmentReservation {
         const revision = await this.write(tx, appointment, 'Appointment', claims, vaultId);
         await this.write(tx, slot, 'Slot', { ...currentSlot, [Slot.Status]: [SlotStatuses.BusyTentative] }, vaultId);
         await this.write(tx, hold, 'Appointment', { [Appointment.Identifier]: [appointmentId], [Appointment.Slot]: [slotReference] }, vaultId);
+        await this.communications.write(tx, { vaultId, appointmentId, revision, event, subject: subjectReference,
+          organization, centre: authority.requestedBy === 'centre', sent: new Date(this.now()).toISOString() });
         return { appointment: buildAppointment(appointmentId, claims), revision, end };
       },
     );
@@ -247,7 +259,10 @@ export class SchedulingAppointmentReservation {
     const slot = referencedAddress('slots', 'Slot', slotReference);
     const hold = address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId);
     const status = accept ? AppointmentStatuses.Booked : decline ? AppointmentStatuses.Cancelled : response;
-    return this.repository.transactVaultDocuments(collectionName, [appointment, slot, hold],
+    const event: AppointmentCommunicationEvent = accept ? 'booked' : decline ? 'declined' : cancel ? 'cancelled' : arrive ? 'arrived' : 'fulfilled';
+    const notice = appointmentNoticeAddress(appointmentId, expectedRevision + 1, event);
+    const organization = await this.tenants.getTenantDid?.(vaultId) ?? organizationReference;
+    return this.repository.transactVaultDocuments(collectionName, [appointment, slot, hold, notice],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
         const current = tx.read(appointment);
         if (current?.status !== EntityLifecycleStatus.Active || current.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) {
@@ -294,6 +309,9 @@ export class SchedulingAppointmentReservation {
           await this.write(tx, slot, 'Slot', { ...currentSlot, [Slot.Status]: [accept ? SlotStatuses.Busy : SlotStatuses.Free] }, vaultId);
         }
         if (cancel || decline) await this.write(tx, hold, 'Appointment', held, vaultId, EntityLifecycleStatus.Inactive);
+        const subject = claims[appointmentSubject]?.[0];
+        if (subject) await this.communications.write(tx, { vaultId, appointmentId, revision, event, subject,
+          organization, centre, sent: new Date(this.now()).toISOString() });
         return { appointment: buildAppointment(appointmentId, updated), revision };
       },
     );
@@ -310,7 +328,9 @@ export class SchedulingAppointmentReservation {
     const observedHold = await this.repository.get<ConfidentialStorageDoc>(collection, hold.documentId, hold.sectionId);
     const holdSequence = observedHold?.sequence;
     const response = attendanceAddress(appointmentId, slotReference, holdSequence ?? 0);
-    return this.repository.transactVaultDocuments(collection, [appointment, slot, hold, response],
+    const notice = appointmentNoticeAddress(appointmentId, expectedRevision, 'attendance');
+    const organization = await this.tenants.getTenantDid?.(vaultId) ?? organizationReference;
+    return this.repository.transactVaultDocuments(collection, [appointment, slot, hold, response, notice],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
         const current = tx.read(appointment);
         if (current?.status !== EntityLifecycleStatus.Active || current.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) {
@@ -341,12 +361,15 @@ export class SchedulingAppointmentReservation {
         if (!(Date.parse(slotClaims[Slot.Start]?.[0] ?? '') > this.now())) {
           throw new ManagerError('Appointment attendance confirmation has expired.', IssueType.Conflict);
         }
+        const sent = new Date(this.now()).toISOString();
         const entry = buildAppointmentResponseResource({
           id: response.documentId, appointmentReference: `Appointment/${appointmentId}`, actorReference: subjectReference,
-          participantStatus: AppointmentResponseStatuses.Accepted, respondedAt: new Date(this.now()).toISOString(),
+          participantStatus: AppointmentResponseStatuses.Accepted, respondedAt: sent,
         });
         const resource = normalizeSchedulingFlatClaimsResource({ resourceType: 'AppointmentResponse', id: entry.id, meta: { claims: entry.meta.claims } });
         await this.write(tx, response, 'AppointmentResponse', resource.meta.claims, vaultId);
+        await this.communications.write(tx, { vaultId, appointmentId, revision: current.sequence, event: 'attendance',
+          subject: subjectReference, organization, centre: false, sent });
         return { resource, revision: current.sequence, slotReference };
       },
     );
@@ -548,11 +571,33 @@ export class SchedulingAppointmentReservation {
 
   /** Loads current managed appointments through the verified recipient's protected offer references. */
   async listOffersForRecipient(authority: AppointmentInboxAuthority) {
+    const offers = [];
+    for await (const { source, claims, clinicVault, clinicCollection, organizationDid, record } of this.recipientAppointments(authority)) {
+      const serviceReference = claims[Appointment.ParticipantActor]?.find(actor => actor.startsWith('HealthcareService/'));
+      const serviceId = serviceReference?.slice('HealthcareService/'.length);
+      const service = serviceId && await this.repository.get<ConfidentialStorageDoc>(clinicCollection, serviceId, 'healthcare-services');
+      const title = service && service.status === EntityLifecycleStatus.Active
+        ? (await this.readStoredClaims(service, 'HealthcareService', clinicVault))[Service.Name]?.[0]
+        : undefined;
+      const attendance = await this.readAttendance(source.documentId, claims, clinicCollection, clinicVault);
+      offers.push({ appointment: buildAppointment(source.documentId, claims), revision: record.sequence, organizationDid, title, ...attendance });
+    }
+    return offers;
+  }
+
+  async listNoticesForRecipient(authority: AppointmentInboxAuthority) {
+    const notices = [];
+    for await (const { source, clinicVault, clinicCollection } of this.recipientAppointments(authority)) {
+      notices.push(...await this.communications.readForSubject(clinicCollection, clinicVault, source.documentId, authority.subjectReference));
+    }
+    return notices;
+  }
+
+  private async *recipientAppointments(authority: AppointmentInboxAuthority) {
     const { vaultId, subjectReference } = authority;
     const collection = await this.getOperationalCollection(vaultId);
     const section = getIndividualSectionId(subjectReference, 'appointment-offers');
     const links = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, section);
-    const offers = [];
     for (const link of links) {
       if (link.status !== EntityLifecycleStatus.Active || link.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) continue;
       const linkClaims = await this.readStoredClaims(link, 'Appointment', vaultId);
@@ -573,16 +618,8 @@ export class SchedulingAppointmentReservation {
       const claims = await this.readStoredClaims(record, 'Appointment', clinicVault);
       if (!exact(claims, appointmentSubject, subjectReference)
         || !claims[Appointment.ParticipantActor]?.includes(organizationReference)) continue;
-      const serviceReference = claims[Appointment.ParticipantActor]?.find(actor => actor.startsWith('HealthcareService/'));
-      const serviceId = serviceReference?.slice('HealthcareService/'.length);
-      const service = serviceId && await this.repository.get<ConfidentialStorageDoc>(clinicCollection, serviceId, 'healthcare-services');
-      const title = service && service.status === EntityLifecycleStatus.Active
-        ? (await this.readStoredClaims(service, 'HealthcareService', clinicVault))[Service.Name]?.[0]
-        : undefined;
-      const attendance = await this.readAttendance(source.documentId, claims, clinicCollection, clinicVault);
-      offers.push({ appointment: buildAppointment(source.documentId, claims), revision: record.sequence, organizationDid, title, ...attendance });
+      yield { source, claims, clinicVault, clinicCollection, organizationDid, record };
     }
-    return offers;
   }
 
   private async recordRecipientOffer(

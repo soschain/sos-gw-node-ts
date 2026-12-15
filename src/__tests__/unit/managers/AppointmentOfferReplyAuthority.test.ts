@@ -1,4 +1,4 @@
-// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision. Initial discovery returns the published Place and Service, and only the future free times on their exact calendar. Attendance creates a distinct response for the booked slot and is never carried to a replacement.
+// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision. Initial discovery returns the published Place and Service, and only the future free times on their exact calendar. Attendance creates a distinct response for the booked slot and is never carried to a replacement. The registered donor can read each committed transition as one Communication on the individual provider.
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { HealthcareActorRoleCodes, HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
@@ -8,6 +8,9 @@ import { deriveDeterministicEcJwkPair } from '../../utils/deterministic-jwt-fixt
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { ClaimsDirectoryServiceSchemaorg as Service, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
 import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
+import { CommunicationManager } from '../../../managers/CommunicationManager';
+import { CommunicationCategoryCodes, CommunicationClaim } from 'fhir-data-utils-ts';
+import { buildCommunicationParticipantSearchParameters } from 'fhir-data-utils-ts/communication-participant-search';
 import { SchedulingManager } from '../../../managers/SchedulingManager';
 import type { IKmsService } from '../../../gdc-backend-utils-node/models/IKmsService';
 import { computeJwkThumbprint, toBaseJwk } from '../../../gdc-backend-utils-node/jwk-thumbprint';
@@ -16,7 +19,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { requireAppointmentAttendanceAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority } from '../../../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -280,5 +283,45 @@ it('holds the selected published slot through the registered donor worker and re
   await expect(manager.process(confirm)).rejects.toThrow(/revision/i);
   const afterMove = (await manager.process(browse)).body as { data: Array<{ meta: Record<string, unknown> }> };
   expect(afterMove.data[0].meta).not.toHaveProperty('attendanceConfirmedAt');
+  const cancel = { appointmentId: selection.appointmentId, slotReference: slot, expectedRevision: 4, response: 'cancelled' as const };
+  const cancelAuthority = async () => ({ vaultId: clinicVault, organizationReference: owner, subjectReference: subjectDid });
+  const cancelled = await reservations.respondToOffer(cancel, cancelAuthority);
+  await expect(reservations.respondToOffer(cancel, cancelAuthority)).resolves.toEqual(cancelled);
+
+
+  const inbox = new CommunicationManager({ vaultRepository: repository, kmsService: kms,
+    tenantsCacheManager: tenants as unknown as ConstructorParameters<typeof CommunicationManager>[0]['tenantsCacheManager'],
+    readAppointmentNotices: (job, subjectReference) => readRegisteredAppointmentNotices({ ...dependencies, job, subjectReference, reservations }),
+  });
+  const communicationSearch = { ...base, resourceType: 'Communication', action: '_search', content: { ...base.content!,
+    body: buildCommunicationParticipantSearchParameters({ subject: subjectDid,
+      searchParams: { [CommunicationClaim.Category]: CommunicationCategoryCodes.Notification.attributeValue },
+    }),
+  } };
+  const notices = await inbox.process(communicationSearch);
+  const rows = (notices.body as { data: Array<{ resource: { id: string; meta: { claims: Record<string, string> } } }> }).data;
+  expect(rows).toHaveLength(6);
+  expect(new Set(rows.map(row => row.resource.id)).size).toBe(6);
+  expect(rows.map(row => row.resource.meta.claims[CommunicationClaim.NoteText])).toEqual(expect.arrayContaining([
+    'Appointment requested', 'Appointment time changed', 'Appointment booked', 'Attendance confirmed', 'Appointment cancelled',
+  ]));
+  for (const row of rows) {
+    expect(row.resource.meta.claims).toMatchObject({
+      [CommunicationClaim.Subject]: subjectDid,
+      [CommunicationClaim.ContentReference]: `Appointment/${selection.appointmentId}`,
+    });
+  }
+  const unsignedNotices = { ...communicationSearch, authenticatedTransport: undefined };
+  await expect(inbox.process(unsignedNotices)).resolves.toMatchObject({ body: { data: [] } });
+  const foreignNotices = { ...communicationSearch, content: { ...communicationSearch.content, body: {
+    ...buildCommunicationParticipantSearchParameters({ subject: 'Patient/foreign' }),
+  } } };
+  await expect(inbox.process(foreignNotices)).resolves.toMatchObject({ body: { data: [] } });
+  const alertsOnly = { ...communicationSearch, content: { ...communicationSearch.content, body:
+    buildCommunicationParticipantSearchParameters({ subject: subjectDid,
+      searchParams: { [CommunicationClaim.Category]: CommunicationCategoryCodes.Alert.attributeValue },
+    }),
+  } };
+  await expect(inbox.process(alertsOnly)).resolves.toMatchObject({ body: { data: [] } });
 
 });

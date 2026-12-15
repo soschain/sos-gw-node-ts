@@ -44,7 +44,7 @@ import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
-import { requireAppointmentAttendanceAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -299,6 +299,8 @@ export function buildManagers(options: {
   const twinCompositionManager = new TwinCompositionManager(vaultRepository, compositionManager);
   const documentReferenceManager = new DocumentReferenceManager(vaultRepository, blockchainAdapter, tenantManager);
   const { taskService, taskManager } = buildUnidManagers({ tenantManager });
+  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
+  const resolveSubject = options.resolveAppointmentRecipient;
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -308,6 +310,9 @@ export function buildManagers(options: {
     taskManager,
     blockchainAdapter,
     importDeviceCollection: options.importDeviceCollection,
+    ...(resolveSubject && { readAppointmentNotices: (job, subjectReference) => readRegisteredAppointmentNotices({
+      job, subjectReference, resolveSubject, vaultRepository, kmsService, tenantManager, reservations: appointmentReservations,
+    }) }),
   });
   const subscriptionManager = new SubscriptionManager({
     vaultRepository,
@@ -344,8 +349,6 @@ export function buildManagers(options: {
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );
   const medicationStatementManager = new MedicationStatementManager(vaultRepository, tenantManager, blockchainAdapter);
-  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
-  const resolveSubject = options.resolveAppointmentRecipient;
   const appointmentManager = new SchedulingManager({
     resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager,
     protectAppointmentReservations: true,

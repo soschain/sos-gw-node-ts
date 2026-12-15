@@ -352,6 +352,16 @@ Professional see the attendance timestamp on the current Appointment search
 result. A replacement has its own confirmation, even when it returns to a
 previously used Slot. Poll with the original bearer on the protected route.
 
+The donor's Communications inbox can read managed appointment notices through
+individual `Communication/_search`. Use a FHIR Parameters body with the exact
+canonical subject and the notification category, signed by the subject's
+registered controller. The search applies the verified device and licence and
+the usual Communication filters. Each notice contains an Appointment
+reference, sender, recipient and sent time. The notice commits with its
+reservation change in the centre vault and is visible through the exact
+subject's protected appointment reference. A retry preserves the same
+Communication. The projection covers appointments managed on the same Gateway.
+
 To list these offers, use a registered controller session to search individual
 `Appointment/_search` by the exact canonical `Appointment.subject` alone. The
 Gateway follows protected references in that subject's provider vault and
