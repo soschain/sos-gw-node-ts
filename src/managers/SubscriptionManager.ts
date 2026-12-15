@@ -129,17 +129,17 @@ export class SubscriptionManager implements ISubscriptionProcessor {
   public async captureEvents(job: JobRequest, result?: IDecodedDidcommPayload): Promise<void> {
     if (!job.tenantId || !job.sector) return;
     if (String(job.resourceType) === 'Subscription' || String(job.resourceType) === 'SubscriptionTopic') return;
-    const entries = this.readEntries(job).filter((_, index) => {
-      const responseEntry = ((result?.body as any)?.data || [])[index];
-      return !responseEntry || /^2\d\d$/.test(String(responseEntry?.response?.status || ''));
-    });
+    const responses = (result?.body as any)?.data || [];
+    const entries = this.readEntries(job).map((entry, index) => ({
+      entry, responseStatus: responses[index] ? String(responses[index]?.response?.status || '') : undefined,
+    })).filter(({responseStatus}) => responseStatus === undefined || /^2\d\d$/.test(responseStatus));
     if (!entries.length) return;
     const vaultId = getTenantVaultId(job.sector as string, job.tenantId);
     await this.retryPending(vaultId);
     const subscriptions = await this.readSection(vaultId, SUBSCRIPTIONS_SECTION);
     const topics = await this.readSection(vaultId, TOPICS_SECTION);
 
-    for (const entry of entries) {
+    for (const {entry, responseStatus} of entries) {
       const resource = entry?.resource;
       if (!resource?.resourceType || !resource.id) continue;
       for (const stored of subscriptions) {
@@ -153,7 +153,9 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           console.warn('[SubscriptionManager] Unsupported topic filters; delivery denied.');
           continue;
         }
-        const eventSelection = hasPublicDatasetFilter(subscription)
+        const publicDatasetSubscription = hasPublicDatasetFilter(subscription);
+        if (publicDatasetSubscription && responseStatus === '200' && String(entry?.request?.method || '').toUpperCase() === 'POST') continue;
+        const eventSelection = publicDatasetSubscription
           ? publicDatasetEventSelection(resource, subscription, stored.scope, job)
           : resource;
         if (!matchingTopic || !eventSelection || !matchesSubscriptionEventR5(subscription, matchingTopic, eventSelection)) continue;

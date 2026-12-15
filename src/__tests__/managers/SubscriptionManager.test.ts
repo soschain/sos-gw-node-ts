@@ -251,5 +251,9 @@ describe('public institutional notice rest-hook', () => {
       notificationEvent: [{focus: {reference: 'CommunicationRequest/accepted-publication'}}],
     });
     expect(JSON.stringify(event)).not.toContain(dataset);
+    await manager.captureEvents({ ...base, section: 'organization', resourceType: 'CommunicationRequest',
+      content: { body: { data: [{request: {method: 'POST'}, resource: resources.find(resource => resource.id === 'accepted-publication')}] } },
+    } as any, {body: {data: [{response: {status: '200'}}]}} as any);
+    expect(sent).toHaveLength(2);
   });
 });

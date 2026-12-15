@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Reject human donation publications without a matching catalogued collection service and suppress rest-hook events for idempotent publication retries.
+
 - Require a current matching collection service and public Place before returning whole-blood and plasma alerts.
 
 - Send FHIR R5 id-only subscription signals for active public CommunicationRequests on one exact tenant-scoped dataset.

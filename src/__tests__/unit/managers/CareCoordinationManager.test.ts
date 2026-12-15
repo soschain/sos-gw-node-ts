@@ -123,6 +123,28 @@ describe('CareCoordinationManager', () => {
     expect(protectConfidentialData).not.toHaveBeenCalled();
   });
 
+  it('rejects a human donation publication by a tenant without a matching catalogued collection service', async () => {
+    const put = jest.fn(async () => true);
+    const repository = {get: jest.fn(async () => undefined), put, listContainersInSection: jest.fn(async () => [])} as any;
+    const kms = {
+      protectAttributesNameAndValue: jest.fn(async (attributes: any[]) => attributes),
+      protectConfidentialData: jest.fn(async (document: any) => document),
+      unprotectConfidentialData: jest.fn(async (document: any) => document.content),
+    } as any;
+    const registry = {...tenantManager(), getDidDocument: jest.fn(async () => ({id: 'did:web:publisher.example.invalid'}))};
+    const manager = new CareCoordinationManager({resourceType: 'CommunicationRequest', repository, kms, tenantManager: registry});
+    const publication = resource('CommunicationRequest', 'blood-appeal', {
+      ...publicCommunicationRequestClaims(),
+      [PublicAlertOperationalClaim.DatasetName]: 'ca-bc_health-care_public_blood-donation_whole-blood_o-rh-negative',
+      [CommunicationRequestClaim.AuthoredOn]: new Date(Date.now() - 60000).toISOString(),
+      [CommunicationRequestClaim.OccurrencePeriodStart]: new Date(Date.now() - 60000).toISOString(),
+      [CommunicationRequestClaim.OccurrencePeriodEnd]: new Date(Date.now() + 60000).toISOString(),
+    });
+    const attempted = await manager.process({...job('CommunicationRequest', '_batch', publication), sector: 'health-care'});
+    expect((attempted.body as any).data[0].response.status).toBe('403');
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('persists a public dataset CommunicationRequest without indexing its DocumentReference bytes', async () => {
     const stored: any[] = [];
     const repository = {

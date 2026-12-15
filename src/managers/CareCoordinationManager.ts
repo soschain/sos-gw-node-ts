@@ -28,6 +28,7 @@ import {
   requireClaimsOnlyResourceShape,
   type FlatClaims,
 } from '../utils/fhir-flat-claims';
+import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '../services/PublishedDonationServiceAuthority';
 import { createOperationOutcome } from '../utils/outcome';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
@@ -38,6 +39,7 @@ type TenantRegistry = Readonly<{
   tenantExists(vaultId: string): Promise<boolean>;
   getCollectionName(vaultId: string): Promise<string | undefined>;
   getTenantJurisdiction(vaultId: string): Promise<string | undefined>;
+  getDidDocument(vaultId: string): Promise<Readonly<{id: string}> | undefined>;
 }>;
 
 export type CareCoordinationManagerDependencies = Readonly<{
@@ -139,7 +141,19 @@ export class CareCoordinationManager implements IJobProcessor {
       throw new ManagerError(`Unsupported ${this.deps.resourceType} method.`, IssueType.NotSupported);
     }
     const normalized = this.normalize(entry?.resource);
-    if (this.deps.resourceType === 'CommunicationRequest') validatePublicDatasetRoute(job, normalized.claims);
+    if (this.deps.resourceType === 'CommunicationRequest') {
+      validatePublicDatasetRoute(job, normalized.claims);
+      const serviceType = donationServiceTypeForDataset(normalized.claims[PublicAlertOperationalClaim.DatasetName]?.[0] ?? '');
+      if (serviceType) {
+        const issuerDid = (await this.deps.tenantManager.getDidDocument(storage.vaultId))?.id;
+        const verifiedTypes = issuerDid ? await publishedDonationServiceTypes(this.deps.repository, this.deps.kms, {
+          ...storage, issuerDid, jurisdiction: String(job.jurisdiction),
+        }) : undefined;
+        if (!verifiedTypes?.has(serviceType)) {
+          throw new ManagerError('A current published collection service is required for this donation dataset.', IssueType.Forbidden);
+        }
+      }
+    }
     if (entry?.request?.url && entry.request.url !== `${this.deps.resourceType}/${normalized.id}`) {
       throw new ManagerError(`${this.deps.resourceType} request URL does not match its resource.`, IssueType.Invalid);
     }
