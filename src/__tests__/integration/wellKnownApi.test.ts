@@ -1290,8 +1290,7 @@ describe('DSP Discovery API', () => {
         [SchemaOrgServiceClaim.Category]: 'animal-care',
       },
     }] as any);
-    mockVaultRepository.listContainersInSection.mockImplementation(async (_collection: string, section: string) => section === 'care-communication-requests'
-      ? [{ id: 'notice-1', content: { claims: {
+    const claims = {
         [CommunicationRequestClaim.Status]: ['active'],
         [CommunicationRequestClaim.InformationProvider]: ['Organization/clinic'],
         [CommunicationRequestClaim.Note]: ['Dog blood needed'],
@@ -1300,7 +1299,21 @@ describe('DSP Discovery API', () => {
         [CommunicationRequestClaim.AuthoredOn]: ['2026-10-20T00:00:00.000Z'],
         [CommunicationRequestClaim.OccurrencePeriodEnd]: ['2099-10-21T00:00:00.000Z'],
         [PublicAlertOperationalClaim.DatasetName]: ['ca-bc_animal-care_public_blood-donation_dog_alert'],
-      } } }]
+    };
+    const notices = [
+      { id: 'notice-1', content: { claims } },
+      { id: 'other-issuer', content: { claims: {
+        ...claims, [CommunicationRequestClaim.InformationProvider]: ['Organization/other-clinic'],
+      } } },
+      { id: 'future', content: { claims: {
+        ...claims, [CommunicationRequestClaim.AuthoredOn]: ['2099-10-20T00:00:00.000Z'],
+      } } },
+      { id: 'invalid-expiry', content: { claims: {
+        ...claims, [CommunicationRequestClaim.OccurrencePeriodEnd]: ['invalid'],
+      } } },
+    ];
+    mockVaultRepository.listContainersInSection.mockImplementation(async (_collection: string, section: string) => section === 'care-communication-requests'
+      ? notices
       : section === 'organization-document-references'
         ? [{ id: 'content-1', content: { claims: {
           [DocumentReferenceClaim.ContentType]: ['text/markdown'],
@@ -1317,7 +1330,10 @@ describe('DSP Discovery API', () => {
     const parsed = JSON.parse(response.text);
 
     expect(response.status).toBe(200);
-    expect(parsed.notifications).toEqual([expect.objectContaining({ notificationId: 'notice-1', subject: 'Dog blood needed' })]);
+    expect(parsed.notifications).toEqual([expect.objectContaining({
+      notificationId: 'notice-1', subject: 'Dog blood needed',
+      issuerDid: 'did:web:clinic.example', status: 'active',
+    })]);
     expect(JSON.stringify(parsed)).not.toMatch(/contentData|subscriber|recipient/i);
   });
 });

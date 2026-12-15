@@ -1691,15 +1691,20 @@ export function createDiscoveryRouter(
       return res.status(400).json({ error: 'datasetNames must contain between 1 and 50 valid public topics.' });
     }
     const requested = new Set(datasetNames);
+    const now = Date.now();
     const notifications: any[] = [];
     for (const tenant of await tenantsCacheManager.listAutodiscoverableTenants()) {
       const tenantId = String(tenant?.claims?.[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
       const sector = parseCategory(getTenantServiceClaim(tenant, SchemaOrgServiceClaim.Category));
-      if (!tenantId || !sector) continue;
+      const issuerDid = String(tenant?.didDocument?.id || '').trim();
+      if (!tenantId || !sector || !issuerDid.startsWith('did:')) continue;
+      const issuerReference = `Organization/${tenantId}`;
       const vaultId = getTenantVaultId(sector, tenantId);
       const collectionName = String(tenant?.collectionName || await tenantsCacheManager.getCollectionName(vaultId) || '');
       if (!collectionName) continue;
       const tenantJurisdiction = String(await tenantsCacheManager.getTenantJurisdiction(vaultId) || '').toUpperCase();
+      if (!tenantJurisdiction) continue;
+      const datasetPrefix = `${tenantJurisdiction.toLowerCase()}_${sector}${sector === 'public-health' ? '_' : '_public_'}`;
       const records = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'care-communication-requests');
       const documentRecords = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'organization-document-references');
       const documents = new Map<string, FlatClaims>();
@@ -1722,8 +1727,12 @@ export function createDiscoveryRouter(
           };
           const many = (name: string) => (Array.isArray(claims[name]) ? claims[name] as unknown[] : claims[name] === undefined ? [] : [claims[name]]).map(String);
           const datasetName = one(PublicAlertOperationalClaim.DatasetName).toLowerCase();
+          const publishedAt = one(CommunicationRequestClaim.AuthoredOn);
           const validUntil = one(CommunicationRequestClaim.OccurrencePeriodEnd);
-          if (!requested.has(datasetName) || one(CommunicationRequestClaim.Status) !== 'active' || Date.parse(validUntil) <= Date.now()) continue;
+          if (!requested.has(datasetName) || !datasetName.startsWith(datasetPrefix)
+            || one(CommunicationRequestClaim.InformationProvider) !== issuerReference
+            || one(CommunicationRequestClaim.Status) !== 'active'
+            || !(Date.parse(publishedAt) <= now && now < Date.parse(validUntil))) continue;
           const payloadReference = one(CommunicationRequestClaim.PayloadReference);
           const payloadClaims = documents.get(payloadReference.replace(/^DocumentReference\//u, ''));
           const rawPayloadContentType = payloadClaims?.[DocumentReferenceClaim.ContentType];
@@ -1734,13 +1743,13 @@ export function createDiscoveryRouter(
           if (payloadContentType !== 'text/markdown' || !payloadData) continue;
           notifications.push({
             notificationId: record.id, datasetName,
-            issuerReference: one(CommunicationRequestClaim.InformationProvider),
+            issuerReference, issuerDid, status: 'active',
             issuerName: String(tenant?.claims?.[SchemaOrgOrganizationClaim.Name] || tenantId),
             subject: one(CommunicationRequestClaim.Note),
             bodyMarkdown: Buffer.from(payloadData, 'base64').toString('utf8'),
             attachmentReferences: many(CommunicationRequestClaim.About),
-            locations: [tenantJurisdiction].filter(Boolean),
-            publishedAt: one(CommunicationRequestClaim.AuthoredOn), validUntil,
+            locations: [tenantJurisdiction],
+            publishedAt, validUntil,
           });
         } catch {
           continue;
