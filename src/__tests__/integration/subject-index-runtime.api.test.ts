@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. Revoke consent, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
+// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. In the human emergency case, deny a different province and allow the verified province through a country permission. 6. Revoke the active permission, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -46,7 +46,7 @@ type BrowserFixture = Readonly<{
   icaUrl: string;
   attach(app: Awaited<ReturnType<typeof startServer>>['app']): Promise<void>;
   verify(authorized: boolean): Promise<void>;
-  verifyIcaReadback(): void;
+  verifyIcaReadback(expectedLaunches?: number): void;
   close(): Promise<void>;
 }>;
 const treatments = [
@@ -224,21 +224,44 @@ it.each(treatments)('$name reads the authorized section and loses access after r
         summary: { type: 'document' },
       });
     }
-    await vaultRepository.put(vaultId, [{ ...rule, [ClaimConsent.status]: ConsentStatuses.Inactive }], getIndividualSectionId(subject, 'rules'));
-    if (browser) {
-      await browser.verify(false);
-      browser.verifyIcaReadback();
-    } else {
-      const denied = await match();
-      expect(denied.status).toBe(403);
-      expect(denied.body).toEqual({ status: 'denied' });
+    const assertDecision = async (authorized: boolean) => {
+      if (browser) {
+        await browser.verify(authorized);
+        return;
+      }
+      const result = await match();
+      expect(result.status).toBe(authorized ? 200 : 403);
+      if (authorized) {
+        expect(result.body).toMatchObject({ status: 'matched', summary: { type: 'document' } });
+        expect(result.text).toContain(summaryText);
+        expect(result.text).not.toContain(source.value);
+      } else {
+        expect(result.body).toEqual({ status: 'denied' });
+      }
+    };
+    const rulesSection = getIndividualSectionId(subject, 'rules');
+    const verifyProvinceAndCountry = !animal && nativeSummary;
+    let activeRule = rule;
+    if (verifyProvinceAndCountry) {
+      expect(organization.jurisdiction).toBe('CA-BC');
+      await vaultRepository.put(vaultId, [{ ...rule, [ClaimConsent.actorIdentifier]: 'urn:iso:3166-2:CA-AB' }], rulesSection);
+      await assertDecision(false);
+      activeRule = { ...rule, [ClaimConsent.actorIdentifier]: 'urn:iso:3166:CA' };
+      await vaultRepository.put(vaultId, [activeRule], rulesSection);
+      await assertDecision(true);
     }
+    await vaultRepository.put(vaultId, [{ ...activeRule, [ClaimConsent.status]: ConsentStatuses.Inactive }], rulesSection);
+    await assertDecision(false);
+    const expectedOutcomes = verifyProvinceAndCountry ? ['0', '0', '4', '4'] : ['0', '4'];
+    browser?.verifyIcaReadback(expectedOutcomes.length);
     const audit = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(collection!, getIndividualSectionId(subject, 'index_audit'));
-    expect(audit).toHaveLength(2);
+    expect(audit).toHaveLength(expectedOutcomes.length);
+    expect(audit.every(record => record.jwe && !record.content)).toBe(true);
     const auditClaims = await Promise.all(audit.map(async item =>
       (await kmsService.unprotectConfidentialData<{ claims: Record<string, string> }>(item, vaultId)).claims));
-    expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(['0', '4']);
-    expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual([purpose, purpose]);
+    expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedOutcomes);
+    expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedOutcomes.map(() => purpose));
+    expect(JSON.stringify(auditClaims)).not.toContain(source.value);
   } finally {
     await browser?.close();
     await runtime?.shutdown();
