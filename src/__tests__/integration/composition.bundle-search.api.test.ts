@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: clinical ingestion and consented summary readback preserve the native FHIR document graph and use an absolute coding-system URI for professional provenance.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -12,6 +12,7 @@ import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 import { invokeExpress } from './helpers/invokeExpress';
 import { createHash } from 'crypto';
 import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
+import { Isco08Hl7CodingSystem, readIsco08Code } from 'antifraud-data-utils-ts/isco-08';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
@@ -1318,7 +1319,10 @@ describe('Composition Bundle _search API (integration)', () => {
       });
       expect((documentResources.get(completeComposition.subject.reference) as any).id).not.toBe(patientId);
       expect(documentResources.get(completeComposition.author[0].reference)).toMatchObject({ resourceType: 'Organization' });
-      expect(documentResources.get(completeComposition.attester[0].party.reference)).toMatchObject({ resourceType: 'PractitionerRole' });
+      expect(documentResources.get(completeComposition.attester[0].party.reference)).toMatchObject({
+        resourceType: ResourceTypesFhirR4.PractitionerRole,
+        code: [{ coding: [{ system: Isco08Hl7CodingSystem, code: readIsco08Code(EXAMPLE_HEALTHCARE_ACTOR_ROLE_PHYSICIAN) }] }],
+      });
       expect(completeSummary.identifier).toEqual({ system: CodingSystem.uuid, value: expect.stringMatching(/^urn:uuid:[0-9a-f-]{36}$/u) });
       expect(completeSummary.timestamp).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/u));
       expect(completeComposition.identifier.value).toMatch(/^urn:uuid:ips-composition-/u);

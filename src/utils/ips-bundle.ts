@@ -1,3 +1,4 @@
+import { Isco08Hl7CodingSystem, isIsco08CodingSystem } from 'antifraud-data-utils-ts/isco-08';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { buildFlatClaimResourceEntry, CodingSystem, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
@@ -463,6 +464,9 @@ function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, an
       } else if (key === 'meta' && typeof source.resourceType === 'string' && field && typeof field === 'object') {
         const { claims: _operationalClaims, ...meta } = field as Record<string, unknown>;
         if (Object.keys(meta).length) projected.meta = projectValue(meta);
+      } else if (key === 'system' && typeof source.code === 'string'
+        && typeof field === 'string' && !URL.canParse(field) && isIsco08CodingSystem(field)) {
+        projected.system = Isco08Hl7CodingSystem;
       } else {
         projected[key] = projectValue(field);
       }
