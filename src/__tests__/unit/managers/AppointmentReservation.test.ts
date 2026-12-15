@@ -1,4 +1,4 @@
-// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Discovery, reservation and replacement can project an authorized published Place into the scheduling profile when no FHIR Location exists. An inactive stored Location blocks booking. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity. A donor-created reservation is visible from their own provider and keeps an exact reference across slot changes. Booked reminders are durable, delivered once and withdrawn with the old reservation.
+// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Discovery, reservation and replacement can project an authorized published Place into the scheduling profile when no FHIR Location exists. An inactive stored Location blocks booking. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity. A donor-created reservation is visible from their own provider and keeps an exact reference across slot changes. Booked reminders are durable, delivered once and withdrawn with the old reservation. Proposal and decline notices use appointment proposal terminology.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
 import { CommunicationCategoryCodes, CommunicationClaim, TaskClaim } from 'fhir-data-utils-ts';
@@ -195,6 +195,12 @@ describe('SchedulingAppointmentReservation', () => {
       expectedRevision: offer.revision, response: 'declined' as const,
     };
     const decline = await reservation.respondToOffer(input, async () => authorized);
+    const notices = await repository.listContainersInSection<ConfidentialStorageDoc>(
+      collectionName, `appointment-communications-${selection.appointmentId}`,
+    );
+    expect(notices.map(notice => notice.jwe?.payload.claims[CommunicationClaim.NoteText])).toEqual(
+      expect.arrayContaining(['Appointment proposal', 'Appointment proposal declined']),
+    );
     expect(decline).toMatchObject({ revision: 2, appointment: { meta: { claims: { 'Appointment.status': ['cancelled'] } } } });
     const newSelection = { ...selection, appointmentId: 'new-donor' };
     const newAuthority = { ...authorized, subjectReference: 'Patient/donor-two' };

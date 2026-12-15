@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   BookingCapacityEffects, BookingSlotStatuses, BookingStatuses, canRescheduleBooking,
-  getBookingDecisionPolicy, heldBookingSlotStatus, type BookingDecision, type BookingStatus,
+  getBookingDecisionPolicy, matchesBookingHold, planBookingDecision, type BookingDecision, type BookingStatus,
 } from 'antifraud-data-utils-ts/booking-transitions';
 import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot, TaskClaim } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
@@ -68,10 +68,7 @@ const bookingStatusByAppointmentStatus = new Map<string, BookingStatus>(
 );
 
 function readBookingStatus(claims: FlatClaims): BookingStatus | undefined {
-  const statuses = claims[Appointment.Status];
-  return statuses?.length === 1
-    ? bookingStatusByAppointmentStatus.get(statuses[0])
-    : undefined;
+  return bookingStatusByAppointmentStatus.get(singleClaim(claims, Appointment.Status) ?? '');
 }
 
 export type AppointmentOfferReply<Response extends AppointmentDecision = AppointmentDecision> = Readonly<{
@@ -124,8 +121,13 @@ function referencedAddress(sectionId: string, resourceType: string, reference: s
   return address(sectionId, reference.slice(prefix.length));
 }
 
+function singleClaim(claims: FlatClaims, key: string): string | undefined {
+  const values = claims[key];
+  return values?.length === 1 ? values[0] : undefined;
+}
+
 function exact(claims: FlatClaims, key: string, value: string): boolean {
-  return claims[key]?.length === 1 && claims[key][0] === value;
+  return singleClaim(claims, key) === value;
 }
 
 /** Internal operation. The caller supplies authority after authenticating the scheduling actor and card. */
@@ -293,7 +295,6 @@ export class SchedulingAppointmentReservation {
     const appointment = address('appointments', appointmentId);
     const slot = referencedAddress('slots', 'Slot', slotReference);
     const hold = address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId);
-    const status = appointmentStatusByBookingStatus[policy.to];
     const { event } = decision;
     const commit = policy.capacity === BookingCapacityEffects.Commit;
     const release = policy.capacity === BookingCapacityEffects.Release;
@@ -312,23 +313,29 @@ export class SchedulingAppointmentReservation {
           throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
         }
 
-        if (exact(claims, Appointment.Slot, slotReference) && current.sequence === expectedRevision + 1
-          && exact(claims, Appointment.Status, status)) {
-          return { appointment: buildAppointment(appointmentId, claims), revision: current.sequence };
+        const booking = {
+          reference: appointmentId, slotReference: singleClaim(claims, Appointment.Slot),
+          revision: current.sequence, status: readBookingStatus(claims),
+        };
+        const plan = planBookingDecision(booking, input, policy);
+        if (plan.kind === 'replay') {
+          return { appointment: buildAppointment(appointmentId, claims), revision: plan.revision };
         }
-        const bookingStatus = readBookingStatus(claims);
-        if (current.sequence !== expectedRevision || !exact(claims, Appointment.Slot, slotReference)
-          || !bookingStatus || !policy.from.includes(bookingStatus)) {
+        if (plan.kind === 'conflict') {
           throw new ManagerError('Appointment offer revision conflict.', IssueType.Conflict);
         }
 
-        const capacityStatus = heldBookingSlotStatus(bookingStatus);
-        const slotStatus = capacityStatus === BookingSlotStatuses.Occupied ? SlotStatuses.Busy : SlotStatuses.BusyTentative;
         const holdRecord = tx.read(hold);
         const held = await this.read(tx, hold, 'Appointment', vaultId);
         const currentSlot = await this.read(tx, slot, 'Slot', vaultId);
-        if (holdRecord?.status !== EntityLifecycleStatus.Active || !exact(held, Appointment.Identifier, appointmentId)
-          || !exact(held, Appointment.Slot, slotReference) || !capacityStatus || !exact(currentSlot, Slot.Status, slotStatus)) {
+        const slotStatus = singleClaim(currentSlot, Slot.Status);
+        const heldCapacity = slotStatus === SlotStatuses.Busy ? BookingSlotStatuses.Occupied
+          : slotStatus === SlotStatuses.BusyTentative ? BookingSlotStatuses.Tentative : undefined;
+        if (holdRecord?.status !== EntityLifecycleStatus.Active || !matchesBookingHold(booking, {
+          bookingReference: singleClaim(held, Appointment.Identifier),
+          slotReference: singleClaim(held, Appointment.Slot),
+          status: heldCapacity,
+        }, plan.expectedHoldStatus)) {
           throw new ManagerError('Appointment slot is no longer held for this offer.', IssueType.Conflict);
         }
         const start = Date.parse(currentSlot[Slot.Start]?.[0] ?? '');
@@ -336,7 +343,7 @@ export class SchedulingAppointmentReservation {
           throw new ManagerError('Appointment offer has expired.', IssueType.Conflict);
         }
 
-        const updated = { ...claims, [Appointment.Status]: [status] };
+        const updated = { ...claims, [Appointment.Status]: [appointmentStatusByBookingStatus[plan.status]] };
         const revision = await this.write(tx, appointment, 'Appointment', updated, vaultId);
         if (commit || release) {
           await this.write(tx, slot, 'Slot', { ...currentSlot, [Slot.Status]: [commit ? SlotStatuses.Busy : SlotStatuses.Free] }, vaultId);

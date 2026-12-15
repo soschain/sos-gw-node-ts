@@ -272,10 +272,12 @@ The registered scheduling workforce can search the organization’s schema.org
 Gateway applies the same publication checks used by appointment availability.
 The controller's directory management routes retain their existing authority.
 
-The appointment adapter uses the shared service booking policy for the
-provider and recipient decisions. It maps the outcome to the existing
-appointment and slot claims and stores the revision, capacity and scheduled
-notices together in the owning vault transaction.
+The appointment adapter uses the shared service booking decision and hold
+checks for provider and recipient actions. The shared plan checks the current
+revision and selected Slot, and the Gateway checks the exact active hold and
+proposal expiry from the owning vault. The Gateway maps the planned outcome to
+appointment and slot claims and commits the revision, capacity and scheduled
+notices in the same transaction.
 
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned
@@ -285,10 +287,12 @@ must match. The Gateway resolves the recipient in the selected registered
 provider index on this Gateway and checks the published Service and Place in
 the same reservation transaction. The payload selects an exact recipient,
 service, location, schedule and slot. The Gateway derives actors and dates.
-An appointment-offer request uses organizational scheduling authority. Clinical
-record permissions continue to govern clinical access.
+A verified centre proposes a time using its organizational scheduling
+authority. It can send the proposal to the registered card without prior
+permission from the card controller. Clinical record permissions continue
+to govern clinical access.
 
-The internal offer reply operation checks the recipient and current appointment
+The appointment proposal response operation checks the recipient and current appointment
 revision against the same organization vault. Acceptance changes the
 Appointment to booked and the held Slot to busy in one transaction. Declining
 changes the Appointment to cancelled and releases its hold in that transaction.
@@ -337,10 +341,10 @@ holds the new Slot in the same transaction. The new time requires centre
 acceptance.
 
 
-For an offer from an organization hosted on the same Gateway, the recipient's
+For a proposal from an organization hosted on the same Gateway, the recipient's
 BFF submits signed, encrypted DIDComm to its own provider's individual
 `Appointment/_respond` action. It sends the organization DID, Appointment ID,
-Slot reference, offer revision and accepted or declined decision. Use the
+Slot reference, appointment revision and accepted or declined decision. Use the
 provider-issued individual controller SMART access token for the registered
 client that signs the request. The Gateway derives the donor from its current
 controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
@@ -349,7 +353,7 @@ Appointment and revision.
 
 A donor can use `response: cancelled` on a booked appointment or a request they
 made. An authorized centre employee uses the organization's own
-`Appointment/_respond` action to withdraw a pending offer or cancel a booking.
+`Appointment/_respond` action to withdraw a pending proposal or cancel a booking.
 That request supplies the Appointment ID, Slot reference, current revision and
 `response: cancelled`. The current scheduling grant determines the centre. Both
 paths cancel the Appointment and release its exact Slot in one transaction.
