@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Schedule registered appointment reminder Tasks for the four standard in-portal windows. Complete each due Task with one Communication for the current booked Slot and retire pending Tasks when the booking changes.
+
 - Store governed appointment Communications atomically with managed slot and attendance changes. Exact registered-donor Communication searches can read these notices through the subject’s provider.
 
 - Record registered donor attendance on the booked Slot as a separate AppointmentResponse. Individual and organization Appointment searches expose the confirmation for the current reservation.

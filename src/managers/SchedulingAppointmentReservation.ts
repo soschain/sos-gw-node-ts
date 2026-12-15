@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot } from 'fhir-data-utils-ts/claims';
+import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot, TaskClaim } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { AppointmentResponseStatuses, AppointmentStatuses, buildAppointmentResponseResource, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
 import {
@@ -15,6 +15,8 @@ import { getIndividualSectionId } from '../utils/individual-sections';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import { flatClaimsToIndexedAttributes, normalizeGovernedFlatClaims, readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
 
+import { TaskStatus } from 'sos-data-utils-ts/task-artifact-schema';
+import { AppointmentReminderTasks, appointmentReminderAddresses } from './AppointmentReminderTasks';
 import { AppointmentCommunications, appointmentNoticeAddress, type AppointmentCommunicationEvent } from './AppointmentCommunications';
 
 export type AppointmentReservationSelection = Readonly<{
@@ -97,6 +99,7 @@ function exact(claims: FlatClaims, key: string, value: string): boolean {
 /** Internal operation. The caller supplies authority after authenticating the scheduling actor and card. */
 export class SchedulingAppointmentReservation {
   private readonly communications: AppointmentCommunications;
+  private readonly reminders: AppointmentReminderTasks;
 
   constructor(
     private readonly repository: IVaultRepository,
@@ -106,6 +109,7 @@ export class SchedulingAppointmentReservation {
     private readonly now: () => number = Date.now,
   ) {
     this.communications = new AppointmentCommunications(repository, kms);
+    this.reminders = new AppointmentReminderTasks(repository, kms);
   }
 
   async reserve(selection: AppointmentReservationSelection, authorize: () => Promise<AppointmentReservationAuthority | undefined>) {
@@ -146,7 +150,8 @@ export class SchedulingAppointmentReservation {
     return this.repository.transactVaultDocuments(collectionName,
       [appointment, slot, hold, service, schedule, location, notice,
         ...(authority.publication ? [listing, place, ...(department ? [department] : [])] : []),
-        ...(previousSlot && previousHold ? [previousSlot, previousHold] : [])],
+        ...(previousSlot && previousHold ? [previousSlot, previousHold] : []),
+        ...(replacement ? appointmentReminderAddresses(appointmentId, replacement.expectedRevision).map(entry => entry.address) : [])],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
         const [serviceData, scheduled, locationData, currentSlot] = await Promise.all([
           this.read(tx, service, 'HealthcareService', vaultId),
@@ -213,6 +218,7 @@ export class SchedulingAppointmentReservation {
           }
           await this.write(tx, previousSlot, 'Slot', { ...oldSlot, [Slot.Status]: [SlotStatuses.Free] }, vaultId);
           await this.write(tx, previousHold, 'Appointment', priorClaims, vaultId, EntityLifecycleStatus.Inactive);
+          await this.reminders.cancel(tx, vaultId, appointmentId, replacement.expectedRevision);
         }
         const claims: FlatClaims = {
           ...currentClaims,
@@ -262,7 +268,8 @@ export class SchedulingAppointmentReservation {
     const event: AppointmentCommunicationEvent = accept ? 'booked' : decline ? 'declined' : cancel ? 'cancelled' : arrive ? 'arrived' : 'fulfilled';
     const notice = appointmentNoticeAddress(appointmentId, expectedRevision + 1, event);
     const organization = await this.tenants.getTenantDid?.(vaultId) ?? organizationReference;
-    return this.repository.transactVaultDocuments(collectionName, [appointment, slot, hold, notice],
+    const reminderTasks = appointmentReminderAddresses(appointmentId, accept ? expectedRevision + 1 : expectedRevision);
+    return this.repository.transactVaultDocuments(collectionName, [appointment, slot, hold, notice, ...reminderTasks.map(entry => entry.address)],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
         const current = tx.read(appointment);
         if (current?.status !== EntityLifecycleStatus.Active || current.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) {
@@ -310,11 +317,72 @@ export class SchedulingAppointmentReservation {
         }
         if (cancel || decline) await this.write(tx, hold, 'Appointment', held, vaultId, EntityLifecycleStatus.Inactive);
         const subject = claims[appointmentSubject]?.[0];
+        if (accept && subject) {
+          await this.reminders.schedule(tx, { vaultId, appointmentId, revision, subject, organization, start, now: this.now() });
+        } else {
+          await this.reminders.cancel(tx, vaultId, appointmentId, expectedRevision);
+        }
         if (subject) await this.communications.write(tx, { vaultId, appointmentId, revision, event, subject,
           organization, centre, sent: new Date(this.now()).toISOString() });
         return { appointment: buildAppointment(appointmentId, updated), revision };
       },
     );
+  }
+
+  /** Releases a due in-portal reminder only while the matching booking still holds its slot. */
+  async runDueAppointmentReminders(vaultId: string): Promise<number> {
+    if (!await this.tenants.isTenantOperational(vaultId)) return 0;
+    const collection = await this.tenants.getCollectionName(vaultId);
+    if (!collection) return 0;
+    const organization = await this.tenants.getTenantDid?.(vaultId);
+    if (!organization) return 0;
+    const due = await this.reminders.listDue(collection, vaultId, this.now());
+    let sent = 0;
+    for (const reminder of due) {
+      const { appointmentId } = reminder;
+      const appointment = address('appointments', appointmentId);
+      const observed = await this.repository.get<ConfidentialStorageDoc>(collection, appointmentId, appointment.sectionId);
+      const claims = observed?.status === EntityLifecycleStatus.Active && observed.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL
+        ? await this.readStoredClaims(observed, 'Appointment', vaultId) : undefined;
+      const slotReference = claims?.[Appointment.Slot]?.[0];
+      const slot = slotReference ? referencedAddress('slots', 'Slot', slotReference) : undefined;
+      const hold = slot ? address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId) : undefined;
+      const revision = observed?.sequence ?? 0;
+      const notice = appointmentNoticeAddress(appointmentId, revision, 'reminder', reminder.address.documentId);
+      const window = appointmentReminderAddresses(appointmentId, revision)
+        .find(entry => entry.address.documentId === reminder.address.documentId);
+      const delivered = await this.repository.transactVaultDocuments(collection,
+        [appointment, reminder.address, notice, ...(slot && hold ? [slot, hold] : [])],
+        async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
+          const current = tx.read(appointment);
+          if ((current?.sequence ?? 0) !== revision) return false;
+          const task = await this.reminders.readActive(tx.read(reminder.address), vaultId);
+          const now = this.now();
+          if (!task || task.scheduled > now) return false;
+          const subject = claims?.[appointmentSubject]?.[0];
+          const canDeliver = current?.status === EntityLifecycleStatus.Active && claims && subject && slotReference && slot && hold && window
+            && exact(claims, appointmentSubject, subject) && exact(claims, Appointment.Slot, slotReference)
+            && exact(claims, Appointment.Status, AppointmentStatuses.Booked) && exact(task.claims, TaskClaim.For, subject);
+          if (canDeliver && tx.read(hold)?.status === EntityLifecycleStatus.Active && tx.read(slot)?.status === EntityLifecycleStatus.Active) {
+            const [held, slotClaims] = await Promise.all([
+              this.read(tx, hold, 'Appointment', vaultId), this.read(tx, slot, 'Slot', vaultId),
+            ]);
+            const start = Date.parse(slotClaims[Slot.Start]?.[0] ?? '');
+            if (start > now && task.scheduled === start - window.leadMinutes * 60_000
+              && exact(slotClaims, Slot.Status, SlotStatuses.Busy) && exact(held, Appointment.Identifier, appointmentId)
+              && exact(held, Appointment.Slot, slotReference)) {
+              await this.communications.write(tx, { vaultId, appointmentId, revision, event: 'reminder', instance: reminder.address.documentId,
+                subject, organization, centre: true, sent: new Date(now).toISOString() });
+              await this.reminders.finish(tx, reminder.address, vaultId, task.claims, TaskStatus.Completed);
+              return true;
+            }
+          }
+          await this.reminders.finish(tx, reminder.address, vaultId, task.claims, TaskStatus.Cancelled);
+          return false;
+        });
+      if (delivered) sent++;
+    }
+    return sent;
   }
 
   /** Records the donor's attendance response against the current booked slot without moving it. */
