@@ -9,7 +9,7 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
 import { individualMemberAssurance, loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { normalizeConsentActorRole } from './consent';
-import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
+import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReplacementAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
 import { requireProfessionalOrganizationWorkflow, type RegisteredDidcommTransportEvidence } from './individual-registration-admission';
 import { getTenantVaultId } from './tenant';
 
@@ -81,7 +81,7 @@ type AppointmentRecipientAuthorityInput = Readonly<{
 export async function requireAppointmentInboxAuthority(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
   const { job, tenantManager } = input;
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api'
-    || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve'].includes(String(job.action))
+    || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve', '_availability'].includes(String(job.action))
     || !job.tenantId || !job.sector) return denyReply();
 
   const actor = job.content?.iss;
@@ -130,14 +130,29 @@ export async function requireAppointmentReplyAuthority(
 export async function requireAppointmentDonorReservationAuthority(
   input: AppointmentRecipientAuthorityInput & Readonly<{ organizationDid: string; serviceReference: string }>,
 ): Promise<AppointmentReservationAuthority> {
-  const { job, organizationDid, serviceReference, tenantManager } = input;
+  const { job, serviceReference } = input;
   if (job.action !== '_reserve') return denyReply();
+  const { recipientVaultId, ...authority } = await requireAppointmentPublishedCentre(input);
+  return { ...authority, serviceReference, requestedBy: 'subject', recipientVaultId };
+}
+
+export async function requireAppointmentReplacementAuthority(
+  input: AppointmentRecipientAuthorityInput & Readonly<{ organizationDid: string }>,
+): Promise<AppointmentReplacementAuthority> {
+  if (input.job.action !== '_availability') return denyReply();
+  return requireAppointmentPublishedCentre(input);
+}
+
+async function requireAppointmentPublishedCentre(
+  input: AppointmentRecipientAuthorityInput & Readonly<{ organizationDid: string }>,
+) {
+  const { organizationDid, tenantManager } = input;
   const recipient = await requireAppointmentInboxAuthority(input);
   const centre = await resolveAppointmentCentre(tenantManager, organizationDid);
   const jurisdiction = await tenantManager.getTenantJurisdiction(centre.vaultId);
   if (!jurisdiction) return denyReply();
-  return { ...centre, serviceReference, subjectReference: recipient.subjectReference, requestedBy: 'subject',
-    recipientVaultId: recipient.vaultId, publication: { issuerDid: organizationDid, jurisdiction } };
+  return { ...centre, subjectReference: recipient.subjectReference, recipientVaultId: recipient.vaultId,
+    publication: { issuerDid: organizationDid, jurisdiction } };
 }
 
 async function resolveAppointmentCentre(tenantManager: AppointmentRecipientAuthorityInput['tenantManager'], organizationDid: string) {

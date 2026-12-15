@@ -22,10 +22,10 @@ import {
   APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
 } from './SchedulingAppointmentReservation';
 import {
-  readAppointmentCentreReplyRequest, readAppointmentDonorReservationRequest, readAppointmentOfferRequest, readAppointmentReplyRequest,
-  type AppointmentDonorReservationRequest, type AppointmentOfferRequest, type AppointmentReplyRequest,
+  readAppointmentAvailabilityRequest, readAppointmentCentreReplyRequest, readAppointmentDonorReservationRequest, readAppointmentOfferRequest, readAppointmentReplyRequest,
+  type AppointmentAvailabilityRequest, type AppointmentDonorReservationRequest, type AppointmentOfferRequest, type AppointmentReplyRequest,
 } from '../shared/appointment-reservation-contract';
-import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
+import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReplacementAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
 
@@ -54,6 +54,10 @@ export type SchedulingManagerDependencies = Readonly<{
   appointmentDonorReservations?: Readonly<{
     reservations: Pick<SchedulingAppointmentReservation, 'reserve'>;
     authorize(job: JobRequest, request: AppointmentDonorReservationRequest): Promise<AppointmentReservationAuthority>;
+  }>;
+  appointmentAvailability?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'listReplacementSlots'>;
+    authorize(job: JobRequest, request: AppointmentAvailabilityRequest): Promise<AppointmentReplacementAuthority>;
   }>;
   appointmentOffers?: Readonly<{
     reservations: Pick<SchedulingAppointmentReservation, 'reserve'>;
@@ -102,6 +106,14 @@ export class SchedulingManager implements IJobProcessor {
         const selection = readAppointmentDonorReservationRequest(job.content?.body);
         return reservationResult(job, await donor.reservations.reserve(selection, () => donor.authorize(job, selection)));
       }
+    }
+    const availability = this.deps.appointmentAvailability;
+    if (job.action === '_availability' && this.deps.resourceType === 'Appointment' && job.section === 'individual' && availability) {
+      const selection = readAppointmentAvailabilityRequest(job.content?.body);
+      const slots = await availability.reservations.listReplacementSlots(selection, await availability.authorize(job, selection));
+      return response(job, 'searchset', slots.map(slot => ({
+        ...slot, type: 'Slot', response: { status: String(HttpStatusCodes.Ok) },
+      })));
     }
     const appointmentReplies = this.deps.appointmentReplies;
     if (job.action === '_respond' && this.deps.resourceType === 'Appointment' && appointmentReplies

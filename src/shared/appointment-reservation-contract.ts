@@ -4,7 +4,7 @@ import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/reposito
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { AppointmentResponseStatuses, AppointmentStatuses } from 'sos-data-utils-ts/scheduling';
-import type { AppointmentOfferReply, AppointmentReservationSelection } from '../managers/SchedulingAppointmentReservation';
+import type { AppointmentOfferReply, AppointmentReplacementLookup, AppointmentReservationSelection } from '../managers/SchedulingAppointmentReservation';
 import type { AppointmentRecipientSelector } from '../utils/appointment-scheduling-authority';
 
 type AppointmentServiceSelection = AppointmentReservationSelection & Readonly<{ serviceReference: string }>;
@@ -22,6 +22,18 @@ const reservationExample = {
 export const APPOINTMENT_DONOR_RESERVATION_EXAMPLE: AppointmentDonorReservationRequest = Object.freeze({
   ...reservationExample, organizationDid: examples.didWeb,
 });
+export type AppointmentAvailabilityRequest = AppointmentReplacementLookup & Readonly<{ organizationDid: string }>;
+export const APPOINTMENT_AVAILABILITY_EXAMPLE: AppointmentAvailabilityRequest = Object.freeze({
+  appointmentId: reservationExample.appointmentId, organizationDid: examples.didWeb, expectedRevision: 1,
+});
+
+export function readAppointmentAvailabilityRequest(body: unknown): AppointmentAvailabilityRequest {
+  const request = object(body, ['organizationDid', 'appointmentId', 'expectedRevision']);
+  const { expectedRevision } = request;
+  if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) return invalid();
+  return { organizationDid: did(request.organizationDid), appointmentId: identifier(request.appointmentId), expectedRevision };
+}
+
 export const APPOINTMENT_OFFER_EXAMPLE: AppointmentOfferRequest = Object.freeze({
   ...reservationExample,
   recipient: {
@@ -112,6 +124,9 @@ export const APPOINTMENT_CENTRE_ARRIVAL_EXAMPLE: AppointmentOfferReply = Object.
 export const appointmentOpenApiExamples = Object.freeze({
   AppointmentReservationSelection: {
     summary: 'Selection carried inside the signed DIDComm body', value: APPOINTMENT_OFFER_EXAMPLE,
+  },
+  AppointmentAvailability: {
+    summary: 'Replacement availability carried inside the signed DIDComm body', value: APPOINTMENT_AVAILABILITY_EXAMPLE,
   },
   AppointmentDonorReservation: {
     summary: 'Donor slot selection carried inside the signed DIDComm body', value: APPOINTMENT_DONOR_RESERVATION_EXAMPLE,

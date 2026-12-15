@@ -299,6 +299,16 @@ Professional can accept that request. Personal can request a replacement using
 the same Appointment ID, previous Slot and current revision. Poll the response
 with the same bearer and an encrypted thread on the returned route.
 
+For a time change, request individual `Appointment/_availability` with the
+centre DID, Appointment ID and current revision. The registered card's
+provider returns a protected searchset of up to 50 future free Slots on the
+appointment's published calendar. Each result includes the service, Location
+and department needed for that selection. The result is a snapshot. The
+subsequent reservation rechecks availability, releases the previous Slot and
+holds the new Slot in the same transaction. The new time requires centre
+acceptance.
+
+
 For an offer from an organization hosted on the same Gateway, the recipient's
 BFF submits signed, encrypted DIDComm to its own provider's individual
 `Appointment/_respond` action. It sends the organization DID, Appointment ID,

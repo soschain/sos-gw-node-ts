@@ -1010,7 +1010,7 @@ export function createApiRouter(
     const isProtectedAppointmentPoll = ['individual', 'organization'].includes(String(req.params.section)) && req.params.format === 'org.hl7.fhir.api'
       && String(req.params.resourceType).toLowerCase() === 'appointment'
       && (req.params.actionResponse === '_respond-response'
-        || (req.params.section === 'individual' && req.params.actionResponse === '_reserve-response'));
+        || (req.params.section === 'individual' && ['_reserve-response', '_availability-response'].includes(req.params.actionResponse)));
     const authorization = req.headers.authorization || '';
     if (isProtectedAppointmentPoll && (req.method !== 'POST' || !/^Bearer\s+\S+$/i.test(authorization)
       || parseIncomingContentType(normalizeContentType(req.headers['content-type'])) !== 'secure-form')) {
@@ -5145,6 +5145,49 @@ export function createApiRouter(
    *     responses:
    *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
    *       '202': { description: Reservation still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Find replacement times for a registered appointment
+   *     description: Submit the centre DID, Appointment ID and exact current revision. The registered individual provider searches the appointment’s active published service calendar and returns up to 50 future free Slots.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentAvailability'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the registered donor's replacement times
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier and submitted with the original bearer. }
+   *     responses:
+   *       '200': { description: Encrypted searchset with eligible Slots or an OperationOutcome. }
+   *       '202': { description: Availability still processing. }
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve:
    *   post:
    *     tags: [Appointment]
@@ -5213,9 +5256,9 @@ export function createApiRouter(
     const parsedContentType = parseIncomingContentType(contentType);
     const isAppointment = format === 'org.hl7.fhir.api' && normalizedResourceType === 'appointment';
     const isAppointmentReply = isAppointment && ['individual', 'organization'].includes(section) && normalizedAction === '_respond';
-    const isDonorReservation = isAppointment && section === 'individual' && normalizedAction === '_reserve';
+    const isDonorScheduling = isAppointment && section === 'individual' && ['_reserve', '_availability'].includes(normalizedAction);
     const isCentreOffer = isAppointment && section === 'organization' && normalizedAction === '_reserve';
-    const protectedAppointmentResult = isDonorReservation || isAppointmentReply;
+    const protectedAppointmentResult = isDonorScheduling || isAppointmentReply;
     if ((isCentreOffer || protectedAppointmentResult) && parsedContentType !== 'secure-form') {
       return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'A signed and encrypted appointment operation is required.');
     }

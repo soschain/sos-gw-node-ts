@@ -51,6 +51,10 @@ export type AppointmentOfferReplyAuthority = Readonly<Pick<AppointmentReservatio
 export type AppointmentCentreReplyAuthority = Readonly<Pick<AppointmentOfferReplyAuthority,
   'vaultId' | 'organizationReference'> & { kind: 'centre' }>;
 
+export type AppointmentReplacementLookup = Readonly<{ appointmentId: string; expectedRevision: number }>;
+export type AppointmentReplacementAuthority = AppointmentOfferReplyAuthority
+  & Readonly<{ publication: NonNullable<AppointmentReservationAuthority['publication']> }>;
+
 export type AppointmentInboxAuthority = Readonly<Pick<AppointmentOfferReplyAuthority, 'vaultId' | 'subjectReference'>>;
 
 export const APPOINTMENT_RESERVATION_CHANNEL = 'appointment-reservation';
@@ -136,26 +140,13 @@ export class SchedulingAppointmentReservation {
             this.readDirectory(tx, place, 'Place', vaultId),
             department ? this.readDirectory(tx, department, 'Organization', vaultId) : undefined,
           ]);
-          const { issuerDid, jurisdiction } = authority.publication;
-          const region = publishedPlace?.[Place.addressRegion]?.[0] ?? publishedPlace?.[Place.addressCountry]?.[0];
-          if (!publishedService || !publishedPlace || !exact(publishedPlace, Place.ownerIdentifier, issuerDid)
-            || region?.toUpperCase() !== jurisdiction.toUpperCase()
-            || !exact(publishedService, CatalogService.providerIdentifier, departmentReference.slice('Organization/'.length))
-            || !publishedService[CatalogService.placeIdentifier]?.includes(place.documentId)
-            || !publishedService[CatalogService.serviceType]?.some(type => serviceData[Service.ServiceType]?.includes(type))
-            || (department && (!publishedDepartment || !exact(publishedDepartment, Department.parentOrganizationIdentifier, issuerDid)))) {
+          if (!publicationMatches({ publishedService, publishedPlace, publishedDepartment, serviceData,
+            publication: authority.publication, departmentReference, organizationReference, placeId: place.documentId })) {
             throw new ManagerError('The selected service and Place are not currently published by the organization.', IssueType.Forbidden);
           }
         }
-        if (!exact(serviceData, Service.Active, 'true') || !exact(serviceData, Service.AppointmentRequired, 'true')
-          || !exact(serviceData, Service.Organization, departmentReference)
-          || !serviceData[Service.Location]?.includes(locationReference)
-          || !exact(locationData, 'Location.status', 'active')
-          || ![departmentReference, organizationReference].some(owner => exact(locationData, 'Location.organization', owner))
-          || !exact(scheduled, Schedule.Active, 'true')
-          || scheduled[Schedule.Actor]?.filter(actor => actor.startsWith('Location/')).join() !== locationReference
-          || scheduled[Schedule.Actor]?.filter(actor => actor.startsWith('HealthcareService/')).join() !== serviceReference
-          || !exact(currentSlot, Slot.Schedule, scheduleReference)) {
+        if (!serviceLocationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)
+          || !calendarMatches(scheduled, locationReference, serviceReference) || !exact(currentSlot, Slot.Schedule, scheduleReference)) {
           throw new ManagerError('The slot does not belong to the authorized active service schedule and location.', IssueType.Forbidden);
         }
         const start = currentSlot[Slot.Start]?.[0];
@@ -297,6 +288,90 @@ export class SchedulingAppointmentReservation {
     );
   }
 
+  /** Lists future free times on the published calendar that owns the current reservation. */
+  async listReplacementSlots(selection: AppointmentReplacementLookup, authority: AppointmentReplacementAuthority) {
+    const { vaultId, organizationReference, subjectReference, publication } = authority;
+    const collection = await this.getOperationalCollection(vaultId);
+    const get = ({ documentId, sectionId }: VaultDocumentAddress) =>
+      this.repository.get<ConfidentialStorageDoc>(collection, documentId, sectionId);
+    const current = await get(address('appointments', selection.appointmentId));
+    if (current?.status !== EntityLifecycleStatus.Active || current.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) {
+      throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
+    }
+    const claims = await this.readStoredClaims(current, 'Appointment', vaultId);
+    if (!exact(claims, appointmentSubject, subjectReference) || !claims[Appointment.ParticipantActor]?.includes(organizationReference)) {
+      throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
+    }
+    if (current.sequence !== selection.expectedRevision || ![AppointmentStatuses.Pending, AppointmentStatuses.Proposed, AppointmentStatuses.Booked]
+      .some(status => exact(claims, Appointment.Status, status))) {
+      throw new ManagerError('Appointment reservation revision conflict.', IssueType.Conflict);
+    }
+
+    const slotReference = claims[Appointment.Slot]?.[0] ?? '';
+    const locationReference = claims[Appointment.Location]?.[0] ?? '';
+    const services = claims[Appointment.ParticipantActor]?.filter(actor => actor.startsWith('HealthcareService/'));
+    if (services?.length !== 1 || !exact(claims, Appointment.Slot, slotReference) || !exact(claims, Appointment.Location, locationReference)) {
+      throw new ManagerError('Invalid appointment reservation selection.', IssueType.Invalid);
+    }
+    const [serviceReference] = services;
+    const service = referencedAddress('healthcare-services', 'HealthcareService', serviceReference);
+    const location = referencedAddress('locations', 'Location', locationReference);
+    const [currentSlot, serviceRecord, locationRecord] = await Promise.all([
+      get(referencedAddress('slots', 'Slot', slotReference)), get(service), get(location),
+    ]);
+    if (currentSlot?.status !== EntityLifecycleStatus.Active || serviceRecord?.status !== EntityLifecycleStatus.Active
+      || locationRecord?.status !== EntityLifecycleStatus.Active) return [];
+    const [reservedSlot, serviceData, locationData] = await Promise.all([
+      this.readStoredClaims(currentSlot, 'Slot', vaultId), this.readStoredClaims(serviceRecord, 'HealthcareService', vaultId),
+      this.readStoredClaims(locationRecord, 'Location', vaultId),
+    ]);
+    const scheduleReference = reservedSlot[Slot.Schedule]?.[0] ?? '';
+    const departmentReference = serviceData[Service.Organization]?.[0] ?? '';
+    const department = departmentReference && departmentReference !== organizationReference
+      ? referencedAddress('organizations', 'Organization', departmentReference) : undefined;
+    if (!scheduleReference || !departmentReference || !exact(reservedSlot, Slot.Schedule, scheduleReference)
+      || !serviceLocationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)) return [];
+
+    const [scheduleRecord, publishedService, publishedPlace, publishedDepartment] = await Promise.all([
+      get(referencedAddress('schedules', 'Schedule', scheduleReference)),
+      this.readStoredDirectory(await get(address('services', service.documentId)), 'Service', vaultId),
+      this.readStoredDirectory(await get(address('places', location.documentId)), 'Place', vaultId),
+      department ? this.readStoredDirectory(await get(department), 'Organization', vaultId) : undefined,
+    ]);
+    if (scheduleRecord?.status !== EntityLifecycleStatus.Active
+      || !calendarMatches(await this.readStoredClaims(scheduleRecord, 'Schedule', vaultId), locationReference, serviceReference)
+      || !publicationMatches({ publishedService, publishedPlace, publishedDepartment, serviceData,
+        publication, departmentReference, organizationReference, placeId: location.documentId })) return [];
+
+    const filters = await this.kms.protectAttributesNameAndValue([
+      { name: Slot.Schedule, value: scheduleReference, type: 'string' },
+      { name: Slot.Status, value: SlotStatuses.Free, type: 'string' },
+    ], vaultId);
+    const candidates = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, 'slots');
+    const slots = [];
+    const now = this.now();
+    for (const candidate of candidates) {
+      if (candidate.id === currentSlot.id || candidate.status !== EntityLifecycleStatus.Active
+        || !filters.every(filter => candidate.indexed?.attributes?.some(attribute => attribute.name === filter.name && attribute.value === filter.value))) continue;
+      const row = await get(address('slots', candidate.id));
+      if (row?.status !== EntityLifecycleStatus.Active) continue;
+      const data = await this.readStoredClaims(row, 'Slot', vaultId);
+      const start = Date.parse(data[Slot.Start]?.[0] ?? '');
+      const end = Date.parse(data[Slot.End]?.[0] ?? '');
+      if (!exact(data, Slot.Schedule, scheduleReference) || !exact(data, Slot.Status, SlotStatuses.Free)
+        || data[Slot.Start]?.length !== 1 || data[Slot.End]?.length !== 1 || !(start > now && end > start)) continue;
+      slots.push({
+        resource: normalizeSchedulingFlatClaimsResource({ resourceType: 'Slot', id: row.id, meta: { claims: {
+          [Slot.Schedule]: [scheduleReference], [Slot.Status]: [SlotStatuses.Free], [Slot.Start]: data[Slot.Start], [Slot.End]: data[Slot.End],
+        } } }),
+        meta: { locationReference, serviceReference, ...(department && { departmentReference }) },
+        start,
+      });
+    }
+    return slots.sort((left, right) => left.start - right.start || left.resource.id.localeCompare(right.resource.id))
+      .slice(0, 50).map(({ resource, meta }) => ({ resource, meta }));
+  }
+
   /** Loads current managed appointments through the verified recipient's protected offer references. */
   async listOffersForRecipient(authority: AppointmentInboxAuthority) {
     const { vaultId, subjectReference } = authority;
@@ -365,12 +440,16 @@ export class SchedulingAppointmentReservation {
     tx: VaultDocumentTransaction<ConfidentialStorageDoc>, address: VaultDocumentAddress,
     resourceType: 'Organization' | 'Place' | 'Service', vaultId: string,
   ): Promise<FlatClaims | undefined> {
-    const record = tx.read(address);
+    return this.readStoredDirectory(tx.read(address), resourceType, vaultId);
+  }
+
+  private async readStoredDirectory(record: ConfidentialStorageDoc | undefined,
+    resourceType: 'Organization' | 'Place' | 'Service', vaultId: string): Promise<FlatClaims | undefined> {
     if (record?.status !== EntityLifecycleStatus.Active) return undefined;
     const content = await this.kms.unprotectConfidentialData<{ resource?: unknown }>(record, vaultId);
     if (!content?.resource) return undefined;
     const resource = normalizeDirectoryFlatClaimsResource(content.resource);
-    return resource.resourceType === resourceType && resource.id === address.documentId ? resource.meta.claims : undefined;
+    return resource.resourceType === resourceType && resource.id === record.id ? resource.meta.claims : undefined;
   }
 
   private async read(
@@ -413,6 +492,42 @@ export class SchedulingAppointmentReservation {
     }, vaultId));
     return sequence;
   }
+}
+
+function serviceLocationMatches(service: FlatClaims, location: FlatClaims, locationReference: string,
+  departmentReference: string, organizationReference: string): boolean {
+  return exact(service, Service.Active, 'true') && exact(service, Service.AppointmentRequired, 'true')
+    && exact(service, Service.Organization, departmentReference) && Boolean(service[Service.Location]?.includes(locationReference))
+    && exact(location, 'Location.status', 'active')
+    && [departmentReference, organizationReference].some(owner => exact(location, 'Location.organization', owner));
+}
+
+function calendarMatches(schedule: FlatClaims, locationReference: string, serviceReference: string): boolean {
+  return exact(schedule, Schedule.Active, 'true')
+    && schedule[Schedule.Actor]?.filter(actor => actor.startsWith('Location/')).join() === locationReference
+    && schedule[Schedule.Actor]?.filter(actor => actor.startsWith('HealthcareService/')).join() === serviceReference;
+}
+
+function publicationMatches(input: {
+  publishedService?: FlatClaims;
+  publishedPlace?: FlatClaims;
+  publishedDepartment?: FlatClaims;
+  serviceData: FlatClaims;
+  publication: AppointmentReplacementAuthority['publication'];
+  departmentReference: string;
+  organizationReference: string;
+  placeId: string;
+}): boolean {
+  const { publishedService, publishedPlace, publishedDepartment, serviceData, publication, departmentReference, organizationReference, placeId } = input;
+  const { issuerDid, jurisdiction } = publication;
+  const region = publishedPlace?.[Place.addressRegion]?.[0] ?? publishedPlace?.[Place.addressCountry]?.[0];
+  return Boolean(publishedService && publishedPlace && exact(publishedPlace, Place.ownerIdentifier, issuerDid)
+    && region?.toUpperCase() === jurisdiction.toUpperCase()
+    && exact(publishedService, CatalogService.providerIdentifier, departmentReference.slice('Organization/'.length))
+    && publishedService[CatalogService.placeIdentifier]?.includes(placeId)
+    && publishedService[CatalogService.serviceType]?.some(type => serviceData[Service.ServiceType]?.includes(type))
+    && (departmentReference === organizationReference
+      || (publishedDepartment && exact(publishedDepartment, Department.parentOrganizationIdentifier, issuerDid))));
 }
 
 function buildAppointment(id: string, claims: FlatClaims) {
