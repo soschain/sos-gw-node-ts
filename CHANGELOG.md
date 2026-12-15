@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Expose signed replacement availability for the current donor, Appointment revision and published service calendar. The existing reservation action holds the new Slot and releases the previous one atomically.
+
 - Accept signed slot requests from registered donors at individual `Appointment/_reserve`. Same-Gateway published services hold the selected Slot for the exact licensed subject and expose the request to their centre and provider.
 
 - Allow authorized schedulers to accept managed donor requests and record arrival and fulfilment through organization `Appointment/_respond`. Arrival and fulfilment retain the consumed Slot.

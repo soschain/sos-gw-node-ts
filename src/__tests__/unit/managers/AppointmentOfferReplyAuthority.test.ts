@@ -1,4 +1,4 @@
-// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot.
+// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision.
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { HealthcareActorRoleCodes, HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
@@ -16,7 +16,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority } from '../../../utils/appointment-scheduling-authority';
+import { requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentReplacementAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -127,6 +127,9 @@ it('holds the selected published slot through the registered donor worker and re
   const manager = new SchedulingManager({
     resourceType: 'Appointment', repository, kms, tenantManager: tenants,
     appointmentInbox: { reservations, authorize: job => requireAppointmentInboxAuthority({ ...dependencies, job }) },
+    appointmentAvailability: {
+      reservations, authorize: (job, { organizationDid }) => requireAppointmentReplacementAuthority({ ...dependencies, job, organizationDid }),
+    },
     appointmentDonorReservations: {
       reservations, authorize: (job, selection) => requireAppointmentDonorReservationAuthority({ ...dependencies, job, ...selection }),
     },
@@ -180,4 +183,36 @@ it('holds the selected published slot through the registered donor worker and re
   await expect(manager.process(browse)).resolves.toMatchObject({ body: { data: [{
     meta: { organizationDid, revision: 1 }, resource: { id: selection.appointmentId },
   }] } });
+
+  const replacementSlot = 'plasma-two';
+  const nextSlotClaims = {
+    'Slot.identifier': [replacementSlot], 'Slot.status': ['free'], 'Slot.schedule': [schedule],
+    'Slot.start': ['2099-01-04T10:00:00Z'], 'Slot.end': ['2099-01-04T11:00:00Z'],
+  };
+  await repository.put(clinicVault, [
+    { id: replacementSlot, sequence: 1, status: 'active', jwe: { payload: { claims: nextSlotClaims } },
+      indexed: { attributes: [{ name: 'Slot.status', value: 'free' }, { name: 'Slot.schedule', value: schedule }] } },
+    { id: 'foreign-slot', sequence: 1, status: 'active', jwe: { payload: { claims: { ...nextSlotClaims,
+      'Slot.identifier': ['foreign-slot'], 'Slot.schedule': ['Schedule/whole-blood'],
+    } } }, indexed: { attributes: [{ name: 'Slot.status', value: 'free' }, { name: 'Slot.schedule', value: 'Schedule/whole-blood' }] } },
+  ], 'slots');
+  const lookup = (expectedRevision: number) => ({ ...base, action: '_availability', content: { ...base.content!, body: {
+    organizationDid, appointmentId: selection.appointmentId, expectedRevision,
+  } } });
+  await expect(manager.process(lookup(1))).resolves.toMatchObject({ body: { type: 'searchset', data: [
+    { meta: { locationReference: location, serviceReference: service }, resource: { resourceType: 'Slot', id: replacementSlot } },
+  ] } });
+  await expect(manager.process(lookup(2))).rejects.toThrow(/revision/i);
+  const unsignedLookup = { ...lookup(1), authenticatedTransport: undefined };
+  await expect(manager.process(unsignedLookup)).rejects.toThrow(/authority/i);
+  const moved = await manager.process({ ...booking, content: { ...booking.content, body: {
+    ...selection, slotReference: `Slot/${replacementSlot}`, replacement: { previousSlotReference: slot, expectedRevision: 1 },
+  } } });
+  expect(moved.body).toMatchObject({ data: [{ meta: { revision: 2 }, resource: { id: selection.appointmentId, meta: { claims: {
+    'Appointment.status': ['proposed'], 'Appointment.slot': [`Slot/${replacementSlot}`],
+  } } } }] });
+  await expect(manager.process(lookup(1))).rejects.toThrow(/revision/i);
+  const released = await repository.get<ConfidentialStorageDoc>(clinicVault, 'plasma-one', 'slots');
+  expect(released?.jwe?.payload.claims['Slot.status']).toEqual(['free']);
+
 });
