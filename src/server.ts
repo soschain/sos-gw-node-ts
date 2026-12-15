@@ -349,6 +349,7 @@ async function startServer(options?: StartServerOptions) {
     subjectIdentityManager,
     medicationStatementManager,
     appointmentManager,
+    appointmentReservations,
     locationManager,
     scheduleManager,
     slotManager,
@@ -939,7 +940,7 @@ async function startServer(options?: StartServerOptions) {
 
   return {
     app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter,
-    credentialLedgerAdapter, kmsService, recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
+    credentialLedgerAdapter, kmsService, appointmentReservations, recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
   };
 }
 

@@ -253,8 +253,18 @@ physical tenant vault. A scheduling operation can read a declared Slot and
 Appointment and commit their updates together. The local memory adapter,
 Firestore and PostgreSQL use the same contract. The transaction stays within
 the tenant that owns the capacity. A projection into another tenant requires
-its own authorized delivery and readback after the commit. The current
-generic scheduling batch still processes entries independently.
+its own authorized delivery and readback after the commit.
+
+The internal appointment reservation operation resolves the active tenant vault
+and validates the stored HealthcareService, Location, Schedule and Slot against
+a host-provided authorization for that subject and service. It derives the time
+from the Slot and holds capacity while the Appointment remains proposed or
+pending. A move requires the current appointment revision and exact previous
+Slot. It releases that Slot and holds the new one within the same commit.
+
+The generic scheduling batch still processes entries independently. The
+reservation operation has an internal Gateway entry point. The authenticated
+portal route and cross-tenant delivery require separate integration.
 
 ## Terminology boundary
 
