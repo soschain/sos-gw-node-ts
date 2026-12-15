@@ -18,6 +18,11 @@ import { createOperationOutcome } from '../utils/outcome';
 import { getSubjectScopedSectionId } from '../utils/individual-sections';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
+import {
+  APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
+} from './SchedulingAppointmentReservation';
+import { readAppointmentOfferRequest, type AppointmentOfferRequest } from '../shared/appointment-reservation-contract';
+import type { AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 
 type TenantRegistry = Readonly<{
@@ -32,6 +37,11 @@ export type SchedulingManagerDependencies = Readonly<{
   kms: IKmsService;
   tenantManager: TenantRegistry;
   notificationManager?: NotificationManager;
+  protectAppointmentReservations?: boolean;
+  appointmentOffers?: Readonly<{
+    reservations: SchedulingAppointmentReservation;
+    authorize(job: JobRequest, request: AppointmentOfferRequest): Promise<AppointmentReservationAuthority>;
+  }>;
 }>;
 
 const sectionByResource: Record<SchedulingManagerDependencies['resourceType'], string> = {
@@ -57,6 +67,16 @@ export class SchedulingManager implements IJobProcessor {
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     await this.validateRoute(job);
     if (job.action === '_search') return this.search(job);
+    if (job.action === '_reserve' && this.deps.resourceType === 'Appointment'
+      && job.section === 'organization' && this.deps.appointmentOffers) {
+      const offer = readAppointmentOfferRequest(job.content?.body);
+      const { reservations, authorize } = this.deps.appointmentOffers;
+      const result = await reservations.reserve(offer, () => authorize(job, offer));
+      return response(job, 'transaction-response', [{
+        type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
+        meta: { revision: result.revision, end: result.end },
+      }]);
+    }
     if (job.action !== '_batch') throw new ManagerError(`Unsupported ${this.deps.resourceType} action.`, IssueType.NotSupported);
     const data = [];
     for (const entry of entries(job)) {
@@ -92,9 +112,29 @@ export class SchedulingManager implements IJobProcessor {
     };
     const encrypted = await this.deps.kms.protectConfidentialData(document, vaultId);
     const sectionId = resolveSchedulingSection(job, this.deps.resourceType, normalized.meta.claims);
-    if (!(await this.deps.repository.put(collectionName, [encrypted], sectionId))) throw new ManagerError(`${this.deps.resourceType} could not be persisted.`, IssueType.NoStore);
+    await this.persistJobWrite(collectionName, sectionId, encrypted, job.section === 'organization');
     const notification = await this.sendAppointmentResponseEmail(normalized);
     return { type: this.deps.resourceType, response: { status: String(method === 'POST' ? HttpStatusCodes.Created : HttpStatusCodes.Ok) }, resource: normalized, ...(notification ? { notification } : {}) };
+  }
+
+  private async persistJobWrite(collection: string, sectionId: string, encrypted: ConfidentialStorageDoc, organization: boolean) {
+    const { repository, resourceType, protectAppointmentReservations } = this.deps;
+    if (protectAppointmentReservations && organization && (resourceType === 'Appointment' || resourceType === 'Slot')) {
+      const resource = { sectionId, documentId: encrypted.id };
+      const hold = { sectionId: APPOINTMENT_SLOT_RESERVATION_SECTION, documentId: encrypted.id };
+      const addresses = resourceType === 'Slot' ? [resource, hold] : [resource];
+      await repository.transactVaultDocuments<ConfidentialStorageDoc, void>(collection, addresses, async tx => {
+        const managed = resourceType === 'Slot'
+          ? tx.read(hold)?.status === EntityLifecycleStatus.Active
+          : tx.read(resource)?.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+        if (managed) throw new ManagerError('A held slot or reserved appointment requires a scheduling operation.', IssueType.Forbidden);
+        tx.write(resource, encrypted);
+      });
+      return;
+    }
+    if (!await repository.put(collection, [encrypted], sectionId)) {
+      throw new ManagerError(`${resourceType} could not be persisted.`, IssueType.NoStore);
+    }
   }
 
   private async sendAppointmentResponseEmail(resource: ReturnType<typeof normalizeSchedulingFlatClaimsResource>) {

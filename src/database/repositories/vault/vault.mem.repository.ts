@@ -1,7 +1,8 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // File: src/database/repositories/vault/vault.mem.repository.ts
 
-import { IVaultRepository } from './vault.repository';
+import { IVaultRepository, type VaultDocumentAddress, type VaultDocumentTransaction } from './vault.repository';
+import { collectVaultDocumentWrites, declaredVaultDocuments } from './vault-document-transaction';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
 import { InMemoryVault } from '../../../gdc-backend-utils-node/models/repository';
 import { getEnvSectionId } from '../../../utils/section-env';
@@ -112,6 +113,38 @@ export class VaultMemRepository implements IVaultRepository {
     }
     vault.sections.set(sectionId, sectionMap);
     return true;
+  }
+
+  public async transactVaultDocuments<T extends RecordBase, R>(
+    collectionName: string,
+    addresses: readonly VaultDocumentAddress[],
+    apply: (transaction: VaultDocumentTransaction<T>) => Promise<R>,
+  ): Promise<R> {
+    const declared = declaredVaultDocuments(addresses);
+    const read = ({ sectionId, documentId }: VaultDocumentAddress) =>
+      this.dataVaults.get(collectionName)?.sections.get(sectionId)?.get(documentId) as T | undefined;
+    const run = async () => {
+      const current = declared.map(read);
+      const { result, sections } = await collectVaultDocumentWrites(declared, current, apply);
+      if (!sections.size) return result;
+      // Regular puts and deletes can run during the callback as well.
+      if (declared.some((address, index) => read(address) !== current[index])) {
+        throw new Error('Vault transaction conflict.');
+      }
+      const vault = this.dataVaults.get(collectionName) ?? { config: { id: collectionName }, sections: new Map() };
+      for (const [sectionId, records] of sections) {
+        const section = vault.sections.get(sectionId) ?? new Map<string, RecordBase>();
+        for (const record of records) section.set(record.id, record);
+        vault.sections.set(sectionId, section);
+      }
+      this.dataVaults.set(collectionName, vault);
+      return result;
+    };
+    const acquire = (index: number): Promise<R> => {
+      const address = declared[index];
+      return address ? this.runExclusiveDocumentUpdate(collectionName, address.sectionId, address.documentId, () => acquire(index + 1)) : run();
+    };
+    return acquire(0);
   }
 
   /**

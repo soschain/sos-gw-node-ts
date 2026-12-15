@@ -1,6 +1,7 @@
 import { Pool, PoolClient } from 'pg';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
-import { IVaultRepository, type VaultQueryOptions } from '../vault/vault.repository';
+import { IVaultRepository, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../vault/vault.repository';
+import { collectVaultDocumentWrites, declaredVaultDocuments } from '../vault/vault-document-transaction';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { resolvePostgresSchema } from './postgres.schema';
 import type { IConfidentialBlobStore } from '../../storage/IConfidentialBlobStore';
@@ -280,16 +281,43 @@ export class PostgresVaultRepository extends IVaultRepository {
     read(id: string): Promise<T | undefined>;
     write(documents: readonly T[]): Promise<void>;
   }) => Promise<Result>): Promise<Result> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      // The vault upsert locks the parent even when the target record does not exist yet.
-      await this.ensureVaultExists(collectionName, client);
+    return this.inVaultTransaction(collectionName, async client => {
       await this.ensureSectionExists(collectionName, sectionId, client);
-      const result = await apply({
+      return apply({
         read: id => this.getDocument<T>(client, collectionName, id, sectionId),
         write: documents => this.upsertDocuments(client, collectionName, sectionId, documents),
       });
+    });
+  }
+
+  async transactVaultDocuments<T extends RecordBase, R>(
+    collectionName: string,
+    addresses: readonly VaultDocumentAddress[],
+    apply: (transaction: VaultDocumentTransaction<T>) => Promise<R>,
+  ): Promise<R> {
+    const declared = declaredVaultDocuments(addresses);
+    if (!declared.length) return (await collectVaultDocumentWrites(declared, [], apply)).result;
+    return this.inVaultTransaction(collectionName, async client => {
+      const documents: Array<T | undefined> = [];
+      for (const { sectionId, documentId } of declared) {
+        documents.push(await this.getDocument<T>(client, collectionName, documentId, sectionId, true));
+      }
+      const { result, sections } = await collectVaultDocumentWrites(declared, documents, apply);
+      for (const [sectionId, records] of sections) {
+        await this.ensureSectionExists(collectionName, sectionId, client);
+        await this.upsertDocuments(client, collectionName, sectionId, records);
+      }
+      return result;
+    });
+  }
+
+  private async inVaultTransaction<R>(collectionName: string, operation: (client: PoolClient) => Promise<R>): Promise<R> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Serialize vault writes even when a target record does not exist yet.
+      await this.ensureVaultExists(collectionName, client);
+      const result = await operation(client);
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -304,7 +332,7 @@ export class PostgresVaultRepository extends IVaultRepository {
     return this.getDocument<T>(this.pool, collectionName, containerId, sectionId);
   }
 
-  private async getDocument<T extends RecordBase>(executor: Pool | PoolClient, collectionName: string, containerId: string, sectionId: string): Promise<T | undefined> {
+  private async getDocument<T extends RecordBase>(executor: Pool | PoolClient, collectionName: string, containerId: string, sectionId: string, forUpdate = false): Promise<T | undefined> {
     const result = await executor.query<{ payload_json: T }>(
       `
         SELECT payload_json
@@ -314,6 +342,7 @@ export class PostgresVaultRepository extends IVaultRepository {
           AND document_id = $3
           AND deleted_at IS NULL
         LIMIT 1
+        ${forUpdate ? 'FOR UPDATE' : ''}
       `,
       [collectionName, sectionId, containerId],
     );

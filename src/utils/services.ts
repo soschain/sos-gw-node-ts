@@ -332,6 +332,11 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
         ['_batch', '_search'],
       ),
     );
+    services.push(createDidEndpointConfigFromSelector(
+      { sector, section: 'organization', format: 'org.hl7.fhir.api' },
+      ['Appointment'],
+      ['_reserve'],
+    ));
     services.push(
       createDidEndpointConfigFromSelector(
         { sector, section: 'organization', format: 'org.schema' },

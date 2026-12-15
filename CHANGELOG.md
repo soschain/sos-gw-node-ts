@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Expose signed appointment offers and time changes for enrolled schedulers with current workflow authority. Resolve the registered recipient and active public Service and Place before holding capacity. Protect managed holds from generic batch edits.
+
+- Add an internal scheduling operation that holds a verified service slot and records the appointment atomically. Moving the reservation keeps its Appointment identifier and releases the previous slot.
+
+- Add atomic writes across declared document addresses in one Gateway vault so slot capacity and appointment records can commit together when scheduling uses the transaction.
+
 - Document the FAPI-derived DIDComm/JOSE request and reply flow, X.509 certificate-chain scope, DSP discovery and European catalogue profiles.
 
 - Explain the Gateway's DIDComm messaging, post-quantum signature and key establishment profiles, and public DCAT catalogues in the README.

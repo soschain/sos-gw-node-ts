@@ -248,6 +248,36 @@ authorization in isolation. Every BFF operation also verifies the active
 wallet/DCR, routed tenant, current membership, requested purpose/action and any
 subject scope. Changing a portal route never changes those facts.
 
+The Gateway vault supports a bounded transaction across sections of one
+physical tenant vault. A scheduling operation can read a declared Slot and
+Appointment and commit their updates together. The local memory adapter,
+Firestore and PostgreSQL use the same contract. The transaction stays within
+the tenant that owns the capacity. A projection into another tenant requires
+its own authorized delivery and readback after the commit.
+
+The internal appointment reservation operation resolves the active tenant vault
+and validates the stored HealthcareService, Location, Schedule and Slot against
+a host-provided authorization for that subject and service. It derives the time
+from the Slot and holds capacity while the Appointment remains proposed or
+pending. A move requires the current appointment revision and exact previous
+Slot. It releases that Slot and holds the new one within the same commit.
+
+For centre proposals and replacements, the BFF submits signed, encrypted
+DIDComm to organization `Appointment/_reserve` and polls the returned
+`Appointment/_reserve-response` URL. The active professional device, employee
+licence, practitioner-group membership and organizational scheduling grant
+must match. The Gateway resolves the recipient in the selected registered
+provider index on this Gateway and checks the published Service and Place in
+the same reservation transaction. The payload selects an exact recipient,
+service, location, schedule and slot. The Gateway derives actors and dates.
+An appointment-offer request uses organizational scheduling authority. Clinical
+record permissions continue to govern clinical access.
+
+The generic scheduling batch still processes individual entries and rejects
+writes to a managed appointment or a Slot with an active reservation. A
+projection into another Gateway requires a separate authorized delivery and
+readback.
+
 ## Terminology boundary
 
 Portal terminology is server-only and uses `terminology-sdk-node-ts`:
