@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint.
 import { APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
 import { generateSwaggerSpec } from '../../../utils/swagger-spec';
 import { testClaimsRegisterTenantExpanded } from '../../data/organization.data';
@@ -12,6 +12,16 @@ describe('Swagger Spec Generation', () => {
     expect(submit?.requestBody.content['application/json']).toBeUndefined();
     expect(submit?.['x-signed-body-example'].$ref).toBe('#/components/examples/AppointmentOfferReply');
     expect(spec.components.examples.AppointmentOfferReply.value).toEqual(APPOINTMENT_REPLY_EXAMPLE);
+    expect(spec.paths[`${prefix}/_respond-response`]?.post.responses['200']).toBeDefined();
+  });
+
+  it('documents the centre decision and resolves its arrival example', async () => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/_respond`]?.post;
+    expect(submit?.requestBody.content['application/json']).toBeUndefined();
+    expect(submit?.['x-signed-arrival-example'].$ref).toBe('#/components/examples/AppointmentCentreArrival');
+    expect(spec.components.examples.AppointmentCentreArrival.value.response).toBe('arrived');
     expect(spec.paths[`${prefix}/_respond-response`]?.post.responses['200']).toBeDefined();
   });
 

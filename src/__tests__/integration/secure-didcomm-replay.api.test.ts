@@ -1,4 +1,4 @@
-// Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence.
+// Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence. Signed centre decisions and their polling receipts remain bound to the organization route.
 // Scheduling: accept an encrypted registered donor reply envelope on the individual provider route and reject plaintext before queueing.
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
 // Emergency access: 7) record a clinic-owned reading and keep it protected from routine controller readback; 8) verify a signed read-only token with the current persisted emergency Consent and acknowledged controller notice; 9) deny another patient's request, mutation and readback after the emergency Consent expires.
@@ -559,9 +559,10 @@ it('binds appointment reply polling to the original bearer and route', async () 
  expect(JSON.parse(ownPoll.text)).toMatchObject({thid:e.resourceUuid,status:'PENDING'});
 });
 
-it('queues the centre cancellation as signed DIDComm and binds its polling receipt to the submitting route', async () => {
+it.each(['accepted', 'cancelled', 'arrived', 'fulfilled'])(
+ 'queues the centre decision %s as signed DIDComm and binds its polling receipt to the submitting route', async response => {
  const replyRoute=`/${e.tenantId}/cds-es/v1/health-care/organization/org.hl7.fhir.api/Appointment/_respond`;
- const reply={appointmentId:e.resourceUuid,slotReference:'Slot/plasma-one',expectedRevision:2,response:'cancelled'};
+ const reply={appointmentId:e.resourceUuid,slotReference:'Slot/plasma-one',expectedRevision:2,response};
  const headers={'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`};
  const form={request:await envelope(e.resourceUuid,false,'ML-DSA-44',reply)};
  const plain=await invokeExpress(app,{method:'POST',url:replyRoute,

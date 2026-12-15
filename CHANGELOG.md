@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow authorized schedulers to accept managed donor requests and record arrival and fulfilment through organization `Appointment/_respond`. Arrival and fulfilment retain the consumed Slot.
+
 - Add an identifier and generation timestamp to native IPS documents returned by summary reads. Serialize the Composition identifier as one FHIR Identifier.
 - Project individual `Subject/$summary` responses requested as FHIR R4 with absolute entry URLs and matching in-document references. Omit internal `meta.claims` from those responses.
 - Use native clinical elements and required status code systems in individual FHIR R4 summary responses. Reassemble reduced Observation components using the stored parent relationship and omit empty arrays in the document.

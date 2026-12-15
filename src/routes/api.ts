@@ -5058,10 +5058,12 @@ export function createApiRouter(
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond:
    *   post:
    *     tags: [Appointment]
-   *     summary: Withdraw an offer or cancel an appointment owned by the centre
-   *     description: Staff submit the exact Appointment, Slot, current revision and cancelled status. The Gateway verifies current scheduling authority and commits the cancellation and released capacity together.
+   *     summary: Apply a scheduling decision to an appointment owned by the centre
+   *     description: Staff submit the exact Appointment, Slot, revision and decision. Accepted books a donor request, cancelled withdraws an offer or releases its reservation, arrived records check-in, and fulfilled completes the visit after arrival. The Gateway verifies current scheduling authority and preserves consumed capacity at arrival and fulfilment.
    *     x-signed-body-example:
    *       $ref: '#/components/examples/AppointmentCentreCancellation'
+   *     x-signed-arrival-example:
+   *       $ref: '#/components/examples/AppointmentCentreArrival'
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'
@@ -5081,7 +5083,7 @@ export function createApiRouter(
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond-response:
    *   post:
    *     tags: [Appointment]
-   *     summary: Poll the protected centre cancellation
+   *     summary: Poll the protected centre scheduling decision
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'

@@ -68,7 +68,10 @@ export function readAppointmentOfferRequest(body: unknown): AppointmentOfferRequ
   };
 }
 
-export type AppointmentReplyRequest = AppointmentOfferReply & Readonly<{ organizationDid: string }>;
+const donorDecisions = [AppointmentResponseStatuses.Accepted, AppointmentResponseStatuses.Declined, AppointmentStatuses.Cancelled] as const;
+const centreDecisions = [AppointmentResponseStatuses.Accepted, AppointmentStatuses.Cancelled, AppointmentStatuses.Arrived, AppointmentStatuses.Fulfilled] as const;
+
+export type AppointmentReplyRequest = AppointmentOfferReply<typeof donorDecisions[number]> & Readonly<{ organizationDid: string }>;
 
 export const APPOINTMENT_REPLY_EXAMPLE: AppointmentReplyRequest = Object.freeze({
   organizationDid: examples.didWeb,
@@ -85,6 +88,11 @@ export const APPOINTMENT_CENTRE_CANCELLATION_EXAMPLE: AppointmentOfferReply = Ob
   response: AppointmentStatuses.Cancelled,
 });
 
+export const APPOINTMENT_CENTRE_ARRIVAL_EXAMPLE: AppointmentOfferReply = Object.freeze({
+  ...APPOINTMENT_CENTRE_CANCELLATION_EXAMPLE,
+  response: AppointmentStatuses.Arrived,
+});
+
 export const appointmentOpenApiExamples = Object.freeze({
   AppointmentReservationSelection: {
     summary: 'Selection carried inside the signed DIDComm body', value: APPOINTMENT_OFFER_EXAMPLE,
@@ -95,24 +103,27 @@ export const appointmentOpenApiExamples = Object.freeze({
   AppointmentCentreCancellation: {
     summary: 'Centre cancellation carried inside the signed DIDComm body', value: APPOINTMENT_CENTRE_CANCELLATION_EXAMPLE,
   },
+  AppointmentCentreArrival: {
+    summary: 'Centre arrival carried inside the signed DIDComm body', value: APPOINTMENT_CENTRE_ARRIVAL_EXAMPLE,
+  },
 });
 
 export function readAppointmentCentreReplyRequest(body: unknown): AppointmentOfferReply {
   const request = object(body, ['appointmentId', 'slotReference', 'expectedRevision', 'response']);
-  if (request.response !== AppointmentStatuses.Cancelled) return invalid();
-  return appointmentDecision(request);
+  return appointmentDecision(request, centreDecisions);
 }
 
 export function readAppointmentReplyRequest(body: unknown): AppointmentReplyRequest {
   const request = object(body, ['organizationDid', 'appointmentId', 'slotReference', 'expectedRevision', 'response']);
-  return { ...appointmentDecision(request), organizationDid: did(request.organizationDid) };
+  return { ...appointmentDecision(request, donorDecisions), organizationDid: did(request.organizationDid) };
 }
 
-function appointmentDecision(request: Record<string, unknown>): AppointmentOfferReply {
-  const { expectedRevision, response } = request;
-  if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1
-    || (response !== AppointmentResponseStatuses.Accepted && response !== AppointmentResponseStatuses.Declined
-      && response !== AppointmentStatuses.Cancelled)) return invalid();
+function appointmentDecision<Response extends AppointmentOfferReply['response']>(
+  request: Record<string, unknown>, allowed: readonly Response[],
+): AppointmentOfferReply<Response> {
+  const { expectedRevision } = request;
+  const response = allowed.find(candidate => candidate === request.response);
+  if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || !response) return invalid();
   return {
     appointmentId: identifier(request.appointmentId),
     slotReference: identifier(request.slotReference, 'Slot'),
