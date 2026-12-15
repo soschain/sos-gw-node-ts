@@ -3,7 +3,7 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/repository-privacy';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
-import { AppointmentResponseStatuses } from 'sos-data-utils-ts/scheduling';
+import { AppointmentResponseStatuses, AppointmentStatuses } from 'sos-data-utils-ts/scheduling';
 import type { AppointmentOfferReply, AppointmentReservationSelection } from '../managers/SchedulingAppointmentReservation';
 import type { AppointmentRecipientSelector } from '../utils/appointment-scheduling-authority';
 
@@ -78,13 +78,42 @@ export const APPOINTMENT_REPLY_EXAMPLE: AppointmentReplyRequest = Object.freeze(
   response: AppointmentResponseStatuses.Accepted,
 });
 
+export const APPOINTMENT_CENTRE_CANCELLATION_EXAMPLE: AppointmentOfferReply = Object.freeze({
+  appointmentId: APPOINTMENT_OFFER_EXAMPLE.appointmentId,
+  slotReference: APPOINTMENT_OFFER_EXAMPLE.slotReference,
+  expectedRevision: 2,
+  response: AppointmentStatuses.Cancelled,
+});
+
+export const appointmentOpenApiExamples = Object.freeze({
+  AppointmentReservationSelection: {
+    summary: 'Selection carried inside the signed DIDComm body', value: APPOINTMENT_OFFER_EXAMPLE,
+  },
+  AppointmentOfferReply: {
+    summary: 'Donor response carried inside the signed DIDComm body', value: APPOINTMENT_REPLY_EXAMPLE,
+  },
+  AppointmentCentreCancellation: {
+    summary: 'Centre cancellation carried inside the signed DIDComm body', value: APPOINTMENT_CENTRE_CANCELLATION_EXAMPLE,
+  },
+});
+
+export function readAppointmentCentreReplyRequest(body: unknown): AppointmentOfferReply {
+  const request = object(body, ['appointmentId', 'slotReference', 'expectedRevision', 'response']);
+  if (request.response !== AppointmentStatuses.Cancelled) return invalid();
+  return appointmentDecision(request);
+}
+
 export function readAppointmentReplyRequest(body: unknown): AppointmentReplyRequest {
   const request = object(body, ['organizationDid', 'appointmentId', 'slotReference', 'expectedRevision', 'response']);
+  return { ...appointmentDecision(request), organizationDid: did(request.organizationDid) };
+}
+
+function appointmentDecision(request: Record<string, unknown>): AppointmentOfferReply {
   const { expectedRevision, response } = request;
   if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1
-    || (response !== AppointmentResponseStatuses.Accepted && response !== AppointmentResponseStatuses.Declined)) return invalid();
+    || (response !== AppointmentResponseStatuses.Accepted && response !== AppointmentResponseStatuses.Declined
+      && response !== AppointmentStatuses.Cancelled)) return invalid();
   return {
-    organizationDid: did(request.organizationDid),
     appointmentId: identifier(request.appointmentId),
     slotReference: identifier(request.slotReference, 'Slot'),
     expectedRevision, response,

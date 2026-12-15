@@ -175,6 +175,9 @@ function deriveSpec(spec, targetProfile) {
     delete clone.components.examples.OfferingCatalogPublication;
     delete clone.components.examples.OfferingCatalogUpsert;
     delete clone.components.examples.OfferingCatalogReference;
+    delete clone.components.examples.AppointmentReservationSelection;
+    delete clone.components.examples.AppointmentOfferReply;
+    delete clone.components.examples.AppointmentCentreCancellation;
   }
   clone.info = clone.info || {};
   if (targetProfile === 'core') {

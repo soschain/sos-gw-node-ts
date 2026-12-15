@@ -25,7 +25,7 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
-import {requireAppointmentSchedulingAuthority} from '../../utils/appointment-scheduling-authority';
+import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority} from '../../utils/appointment-scheduling-authority';
 import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../managers/SchedulingManager';
 import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
@@ -291,6 +291,8 @@ it('holds a published slot from a current scheduling job and the registry’s ca
 
  const reservations=new SchedulingAppointmentReservation(f.repository,f.kms,f.tenants);
  const manager=new SchedulingManager({resourceType:'Appointment',repository:f.repository,kms:f.kms,tenantManager:f.tenants,
+   appointmentReplies:{reservations,authorize:async()=>{throw new Error('recipient route required')},
+     authorizeCentre:job=>requireAppointmentCentreReplyAuthority({job,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants})},
    appointmentOffers:{reservations,authorize:(job,request)=>requireAppointmentSchedulingAuthority({job,recipient:request.recipient,
      serviceReference:request.serviceReference,resolveSubject,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants})}});
  const body={appointmentId:'offer-one',locationReference,serviceReference,scheduleReference,slotReference,
@@ -305,4 +307,16 @@ it('holds a published slot from a current scheduling job and the registry’s ca
  }}}}]});
  const replay=await manager.process(job);
  expect(replay.body).toEqual(offered.body);
+ const withdraw={...job,action:'_respond',content:{...job.content,body:{
+   appointmentId:body.appointmentId,slotReference,expectedRevision:1,response:'cancelled',
+ }}};
+ const {authenticatedTransport:_unverified,...unsignedWithdrawal}=withdraw;
+ await expect(manager.process(unsignedWithdrawal)).rejects.toThrow(/scheduling authority/i);
+ const cancelled=await manager.process(withdraw);
+ expect(cancelled.body).toMatchObject({data:[{meta:{revision:2},resource:{id:body.appointmentId,meta:{claims:{
+   'Appointment.status':['cancelled'],
+ }}}}]});
+ const slot=await f.repository.get(f.vaultId,'collection-hour','slots');
+ expect((await f.kms.unprotectConfidentialData(slot as any,f.vaultId)) as any).toMatchObject({claims:{'Slot.status':['free']}});
+
 });

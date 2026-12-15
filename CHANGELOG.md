@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Cancel managed appointments and withdraw pending offers through the authenticated appointment reply routes. The cancellation releases the exact Slot in the same transaction.
+
 - Show a verified controller’s current managed offers in exact individual Appointment search. Resolve protected references from the donor’s provider vault and read the authoritative centre Appointment and revision.
 
 - Expose signed donor replies through the individual provider route. Recheck the registered controller, device and clinic and bind polling to the submitting bearer and route.

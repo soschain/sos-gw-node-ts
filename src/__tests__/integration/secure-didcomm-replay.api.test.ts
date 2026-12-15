@@ -79,7 +79,7 @@ beforeEach(async()=>{
  await vault.put(vaultId,[await kms.protectConfidentialData(profile as any,vaultId)],getEnvSectionId('device-profiles'));
  const services=[
   {id:'#digitaltwin:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Composition',actions:['_search'],selector:{sector:'health-care',section:'digitaltwin',format:'org.hl7.fhir.api'}},
-  {id:'#organization:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Appointment',actions:['_reserve'],selector:{sector:'health-care',section:'organization',format:'org.hl7.fhir.api'}},
+  {id:'#organization:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Appointment',actions:['_reserve','_respond'],selector:{sector:'health-care',section:'organization',format:'org.hl7.fhir.api'}},
   {id:'#individual:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Appointment',actions:['_respond'],selector:{sector:'health-care',section:'individual',format:'org.hl7.fhir.api'}},
  ];
  const tenants={tenantExists:async()=>true,getCollectionName:async()=>vaultId,getDidServiceConfig:async()=>services,getTenant:async()=>({status:'active',authorizationStatus:'active',didConfig:{service:services}})};
@@ -557,6 +557,23 @@ it('binds appointment reply polling to the original bearer and route', async () 
  const ownPoll=await invokeExpress(app,poll);
  expect(ownPoll.status).toBe(202);
  expect(JSON.parse(ownPoll.text)).toMatchObject({thid:e.resourceUuid,status:'PENDING'});
+});
+
+it('queues the centre cancellation as signed DIDComm and binds its polling receipt to the submitting route', async () => {
+ const replyRoute=`/${e.tenantId}/cds-es/v1/health-care/organization/org.hl7.fhir.api/Appointment/_respond`;
+ const reply={appointmentId:e.resourceUuid,slotReference:'Slot/plasma-one',expectedRevision:2,response:'cancelled'};
+ const headers={'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`};
+ const form={request:await envelope(e.resourceUuid,false,'ML-DSA-44',reply)};
+ const plain=await invokeExpress(app,{method:'POST',url:replyRoute,
+   headers:{...headers,'content-type':'application/json'},body:{thid:e.resourceUuid,body:reply}});
+ expect(plain.status).toBe(403);
+ const submitted=await invokeExpress(app,{method:'POST',url:replyRoute,headers,body:form});
+ expect(submitted.status).toBe(202);
+ expect(queue.addJob.mock.calls[0][1]).toMatchObject({section:'organization',action:'_respond',content:{body:reply}});
+ const own=await invokeExpress(app,{method:'POST',url:`${replyRoute}-response`,headers,body:form});
+ expect(own.status).toBe(202);
+ const alias=await invokeExpress(app,{method:'POST',url:replyRoute.replace('_respond','_reserve-response'),headers,body:form});
+ expect(alias.status).toBe(404);
 });
 
 describe('signed operational nonce admission',()=>{

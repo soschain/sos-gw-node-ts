@@ -1007,14 +1007,14 @@ export function createApiRouter(
   // --- ASYNC JOB POLLING ENDPOINT (MUST BE DEFINED BEFORE THE GENERIC SUBMISSION ENDPOINT) ---
 
   const pollingHandler = async (req: express.Request, res: express.Response) => {
-    const isDonorReplyPoll = req.params.section === 'individual' && req.params.format === 'org.hl7.fhir.api'
+    const isAppointmentReplyPoll = ['individual', 'organization'].includes(String(req.params.section)) && req.params.format === 'org.hl7.fhir.api'
       && String(req.params.resourceType).toLowerCase() === 'appointment' && req.params.actionResponse === '_respond-response';
     const authorization = req.headers.authorization || '';
-    if (isDonorReplyPoll && (req.method !== 'POST' || !/^Bearer\s+\S+$/i.test(authorization)
+    if (isAppointmentReplyPoll && (req.method !== 'POST' || !/^Bearer\s+\S+$/i.test(authorization)
       || parseIncomingContentType(normalizeContentType(req.headers['content-type'])) !== 'secure-form')) {
       return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Protected appointment reply polling requires the submitting bearer and an encrypted envelope.');
     }
-    let thid = isDonorReplyPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
+    let thid = isAppointmentReplyPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
 
     // Secure submit and poll requests use the same form-encoded JWE contract.
     // The SDK therefore protects `{ thid }` inside `request=<JWE>` instead of
@@ -1047,7 +1047,7 @@ export function createApiRouter(
       );
     }
 
-    const responseId = isDonorReplyPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
+    const responseId = isAppointmentReplyPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
     const job = await asyncResponseStore.get(responseId);
     if (!job) {
       return sendDidcommEarlyError(req, res, 404, IssueType.NotFound);
@@ -5015,7 +5015,7 @@ export function createApiRouter(
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_respond:
    *   post:
    *     tags: [Appointment]
-   *     summary: Accept or decline the current offer for the registered individual
+   *     summary: Accept or decline an offer, or cancel the individual’s booking
    *     description: Submit the exact organization DID, Appointment, Slot, offer revision and decision in signed DIDComm. The individual's provider authenticates the current registered controller. The appointment belongs to an active organization on this Gateway.
    *     x-signed-body-example:
    *       $ref: '#/components/examples/AppointmentOfferReply'
@@ -5055,6 +5055,49 @@ export function createApiRouter(
    *     responses:
    *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
    *       '202': { description: Decision still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Withdraw an offer or cancel an appointment owned by the centre
+   *     description: Staff submit the exact Appointment, Slot, current revision and cancelled status. The Gateway verifies current scheduling authority and commits the cancellation and released capacity together.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentCentreCancellation'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected centre cancellation
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope for the original thread and submitting bearer. }
+   *     responses:
+   *       '200': { description: Encrypted result with the cancelled Appointment and revision or an OperationOutcome. }
+   *       '202': { description: Cancellation still processing. }
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve:
    *   post:
    *     tags: [Appointment]
@@ -5122,9 +5165,9 @@ export function createApiRouter(
     const contentType = normalizeContentType(contentTypeHeader);
     const parsedContentType = parseIncomingContentType(contentType);
     const isAppointment = format === 'org.hl7.fhir.api' && normalizedResourceType === 'appointment';
-    const isDonorReply = isAppointment && section === 'individual' && normalizedAction === '_respond';
+    const isAppointmentReply = isAppointment && ['individual', 'organization'].includes(section) && normalizedAction === '_respond';
     const isCentreOffer = isAppointment && section === 'organization' && normalizedAction === '_reserve';
-    if ((isCentreOffer || isDonorReply) && parsedContentType !== 'secure-form') {
+    if ((isCentreOffer || isAppointmentReply) && parsedContentType !== 'secure-form') {
       return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'A signed and encrypted appointment operation is required.');
     }
     let jobRequest: JobRequest;
@@ -5789,7 +5832,7 @@ export function createApiRouter(
       jobName,
       request: jobRequest,
       pending: { status: 'PENDING', vaultId },
-      ...(isDonorReply && { responseStoreId: appointmentReplyResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
+      ...(isAppointmentReply && { responseStoreId: appointmentReplyResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
     });
 
     // --- 6. Success Response ---

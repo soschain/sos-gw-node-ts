@@ -296,6 +296,14 @@ controller profile, device registration and licence. Poll `Appointment/_respond-
 verified bearer used for submission. The response carries the committed
 Appointment and revision.
 
+A donor can use `response: cancelled` on a booked appointment or a request they
+made. An authorized centre employee uses the organization's own
+`Appointment/_respond` action to withdraw a pending offer or cancel a booking.
+That request supplies the Appointment ID, Slot reference, current revision and
+`response: cancelled`. The current scheduling grant determines the centre. Both
+paths cancel the Appointment and release its exact Slot in one transaction.
+The protected polling response carries the committed revision.
+
 To list these offers, use a registered controller session to search individual
 `Appointment/_search` by the exact canonical `Appointment.subject` alone. The
 Gateway follows protected references in that subject's provider vault and
