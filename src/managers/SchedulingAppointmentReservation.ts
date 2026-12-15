@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto';
+import {
+  BookingCapacityEffects, BookingSlotStatuses, BookingStatuses, canRescheduleBooking,
+  getBookingDecisionPolicy, heldBookingSlotStatus, type BookingDecision, type BookingStatus,
+} from 'antifraud-data-utils-ts/booking-transitions';
 import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot, TaskClaim } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { AppointmentResponseStatuses, AppointmentStatuses, buildAppointmentResponseResource, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
@@ -41,6 +45,34 @@ export type AppointmentReservationAuthority = Readonly<{
 
 type AppointmentDecision = typeof AppointmentResponseStatuses.Accepted | typeof AppointmentResponseStatuses.Declined
   | typeof AppointmentStatuses.Cancelled | typeof AppointmentStatuses.Arrived | typeof AppointmentStatuses.Fulfilled;
+
+const appointmentDecisions = {
+  [AppointmentResponseStatuses.Accepted]: { action: 'accept', event: 'booked' },
+  [AppointmentResponseStatuses.Declined]: { action: 'decline', event: 'declined' },
+  [AppointmentStatuses.Cancelled]: { action: 'cancel', event: 'cancelled' },
+  [AppointmentStatuses.Arrived]: { action: 'arrive', event: 'arrived' },
+  [AppointmentStatuses.Fulfilled]: { action: 'complete', event: 'fulfilled' },
+} as const satisfies Record<AppointmentDecision, Readonly<{ action: BookingDecision; event: AppointmentCommunicationEvent }>>;
+
+const appointmentStatusByBookingStatus = {
+  [BookingStatuses.Requested]: AppointmentStatuses.Proposed,
+  [BookingStatuses.Offered]: AppointmentStatuses.Pending,
+  [BookingStatuses.Confirmed]: AppointmentStatuses.Booked,
+  [BookingStatuses.Arrived]: AppointmentStatuses.Arrived,
+  [BookingStatuses.Completed]: AppointmentStatuses.Fulfilled,
+  [BookingStatuses.Cancelled]: AppointmentStatuses.Cancelled,
+} as const satisfies Record<BookingStatus, string>;
+
+const bookingStatusByAppointmentStatus = new Map<string, BookingStatus>(
+  Object.entries(appointmentStatusByBookingStatus).map(([booking, appointment]) => [appointment, booking as BookingStatus] as const),
+);
+
+function readBookingStatus(claims: FlatClaims): BookingStatus | undefined {
+  const statuses = claims[Appointment.Status];
+  return statuses?.length === 1
+    ? bookingStatusByAppointmentStatus.get(statuses[0])
+    : undefined;
+}
 
 export type AppointmentOfferReply<Response extends AppointmentDecision = AppointmentDecision> = Readonly<{
   appointmentId: string;
@@ -211,9 +243,7 @@ export class SchedulingAppointmentReservation {
             || priorRecord?.status !== EntityLifecycleStatus.Active || !exact(priorClaims, Appointment.Identifier, appointmentId)
             || !exact(priorClaims, Appointment.Slot, replacement.previousSlotReference)
             || ![SlotStatuses.BusyTentative, SlotStatuses.Busy].some(status => exact(oldSlot, Slot.Status, status))
-            || ![AppointmentStatuses.Proposed, AppointmentStatuses.Pending, AppointmentStatuses.Booked].some(
-              status => exact(currentClaims, Appointment.Status, status),
-            )) {
+            || !canRescheduleBooking(readBookingStatus(currentClaims))) {
             throw new ManagerError('The previous appointment slot cannot be released.', IssueType.Conflict);
           }
           await this.write(tx, previousSlot, 'Slot', { ...oldSlot, [Slot.Status]: [SlotStatuses.Free] }, vaultId);
@@ -248,27 +278,25 @@ export class SchedulingAppointmentReservation {
     const centre = 'kind' in authority && authority.kind === 'centre';
     const { vaultId, organizationReference } = authority;
     const { appointmentId, slotReference, expectedRevision, response } = input;
-    const accept = response === AppointmentResponseStatuses.Accepted;
-    const decline = response === AppointmentResponseStatuses.Declined;
-    const cancel = response === AppointmentStatuses.Cancelled;
-    const arrive = response === AppointmentStatuses.Arrived;
-    const fulfil = response === AppointmentStatuses.Fulfilled;
-    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || !(accept || decline || cancel || arrive || fulfil)) {
+    const decision = typeof response === 'string' && Object.hasOwn(appointmentDecisions, response)
+      ? appointmentDecisions[response] : undefined;
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || !decision) {
       throw new ManagerError('Invalid appointment offer reply.', IssueType.Invalid);
     }
-    if (centre ? decline : arrive || fulfil) {
-      throw new ManagerError('Verified appointment decision authority is required for this decision.', IssueType.Forbidden);
-    }
+    const policy = getBookingDecisionPolicy(centre ? 'provider' : 'recipient', decision.action);
+    if (!policy) throw new ManagerError('Verified appointment decision authority is required for this decision.', IssueType.Forbidden);
 
     const collectionName = await this.getOperationalCollection(vaultId);
     const appointment = address('appointments', appointmentId);
     const slot = referencedAddress('slots', 'Slot', slotReference);
     const hold = address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId);
-    const status = accept ? AppointmentStatuses.Booked : decline ? AppointmentStatuses.Cancelled : response;
-    const event: AppointmentCommunicationEvent = accept ? 'booked' : decline ? 'declined' : cancel ? 'cancelled' : arrive ? 'arrived' : 'fulfilled';
+    const status = appointmentStatusByBookingStatus[policy.to];
+    const { event } = decision;
+    const commit = policy.capacity === BookingCapacityEffects.Commit;
+    const release = policy.capacity === BookingCapacityEffects.Release;
     const notice = appointmentNoticeAddress(appointmentId, expectedRevision + 1, event);
     const organization = await this.tenants.getTenantDid?.(vaultId) ?? organizationReference;
-    const reminderTasks = appointmentReminderAddresses(appointmentId, accept ? expectedRevision + 1 : expectedRevision);
+    const reminderTasks = appointmentReminderAddresses(appointmentId, commit ? expectedRevision + 1 : expectedRevision);
     return this.repository.transactVaultDocuments(collectionName, [appointment, slot, hold, notice, ...reminderTasks.map(entry => entry.address)],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
         const current = tx.read(appointment);
@@ -285,39 +313,34 @@ export class SchedulingAppointmentReservation {
           && exact(claims, Appointment.Status, status)) {
           return { appointment: buildAppointment(appointmentId, claims), revision: current.sequence };
         }
-        const pending = exact(claims, Appointment.Status, AppointmentStatuses.Pending);
-        const booked = exact(claims, Appointment.Status, AppointmentStatuses.Booked);
-        const proposed = exact(claims, Appointment.Status, AppointmentStatuses.Proposed);
-        const arrived = exact(claims, Appointment.Status, AppointmentStatuses.Arrived);
-        const canRespond = (accept && (centre ? proposed : pending))
-          || (decline && pending)
-          || (cancel && (booked || proposed || (centre && pending)))
-          || (arrive && booked)
-          || (fulfil && arrived);
-        if (current.sequence !== expectedRevision || !exact(claims, Appointment.Slot, slotReference) || !canRespond) {
+        const bookingStatus = readBookingStatus(claims);
+        if (current.sequence !== expectedRevision || !exact(claims, Appointment.Slot, slotReference)
+          || !bookingStatus || !policy.from.includes(bookingStatus)) {
           throw new ManagerError('Appointment offer revision conflict.', IssueType.Conflict);
         }
 
+        const capacityStatus = heldBookingSlotStatus(bookingStatus);
+        const slotStatus = capacityStatus === BookingSlotStatuses.Occupied ? SlotStatuses.Busy : SlotStatuses.BusyTentative;
         const holdRecord = tx.read(hold);
         const held = await this.read(tx, hold, 'Appointment', vaultId);
         const currentSlot = await this.read(tx, slot, 'Slot', vaultId);
         if (holdRecord?.status !== EntityLifecycleStatus.Active || !exact(held, Appointment.Identifier, appointmentId)
-          || !exact(held, Appointment.Slot, slotReference) || !exact(currentSlot, Slot.Status, booked || arrived ? SlotStatuses.Busy : SlotStatuses.BusyTentative)) {
+          || !exact(held, Appointment.Slot, slotReference) || !capacityStatus || !exact(currentSlot, Slot.Status, slotStatus)) {
           throw new ManagerError('Appointment slot is no longer held for this offer.', IssueType.Conflict);
         }
         const start = Date.parse(currentSlot[Slot.Start]?.[0] ?? '');
-        if (accept && (!Number.isFinite(start) || start <= this.now())) {
+        if (commit && (!Number.isFinite(start) || start <= this.now())) {
           throw new ManagerError('Appointment offer has expired.', IssueType.Conflict);
         }
 
         const updated = { ...claims, [Appointment.Status]: [status] };
         const revision = await this.write(tx, appointment, 'Appointment', updated, vaultId);
-        if (accept || cancel || decline) {
-          await this.write(tx, slot, 'Slot', { ...currentSlot, [Slot.Status]: [accept ? SlotStatuses.Busy : SlotStatuses.Free] }, vaultId);
+        if (commit || release) {
+          await this.write(tx, slot, 'Slot', { ...currentSlot, [Slot.Status]: [commit ? SlotStatuses.Busy : SlotStatuses.Free] }, vaultId);
         }
-        if (cancel || decline) await this.write(tx, hold, 'Appointment', held, vaultId, EntityLifecycleStatus.Inactive);
+        if (release) await this.write(tx, hold, 'Appointment', held, vaultId, EntityLifecycleStatus.Inactive);
         const subject = claims[appointmentSubject]?.[0];
-        if (accept && subject) {
+        if (commit && subject) {
           await this.reminders.schedule(tx, { vaultId, appointmentId, revision, subject, organization, start, now: this.now() });
         } else {
           await this.reminders.cancel(tx, vaultId, appointmentId, expectedRevision);
@@ -483,8 +506,7 @@ export class SchedulingAppointmentReservation {
     if (!exact(claims, appointmentSubject, subjectReference) || !claims[Appointment.ParticipantActor]?.includes(organizationReference)) {
       throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
     }
-    if (current.sequence !== selection.expectedRevision || ![AppointmentStatuses.Pending, AppointmentStatuses.Proposed, AppointmentStatuses.Booked]
-      .some(status => exact(claims, Appointment.Status, status))) {
+    if (current.sequence !== selection.expectedRevision || !canRescheduleBooking(readBookingStatus(claims))) {
       throw new ManagerError('Appointment reservation revision conflict.', IssueType.Conflict);
     }
 
