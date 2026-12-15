@@ -150,6 +150,7 @@ export function buildManagers(options: {
   replayProtectionStore?: IReplayProtectionStore;
   importDeviceCollection?: DeviceCollectionImport;
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
+  hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>;
   resolveAppointmentRecipient?: AppointmentRecipientResolver;
   resolveClinicalDevicePatient?: NonNullable<ConstructorParameters<typeof OpenIdAuthManager>[5]>['resolveClinicalDevicePatient'];
 }) {
@@ -294,7 +295,7 @@ export function buildManagers(options: {
     config,
   );
 
-  const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager, kmsService);
+  const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager, kmsService, options.hasSummaryPatient);
   const twinCompositionManager = new TwinCompositionManager(vaultRepository, compositionManager);
   const documentReferenceManager = new DocumentReferenceManager(vaultRepository, blockchainAdapter, tenantManager);
   const { taskService, taskManager } = buildUnidManagers({ tenantManager });

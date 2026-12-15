@@ -1,6 +1,9 @@
+import { Isco08Hl7CodingSystem, isIsco08CodingSystem } from 'antifraud-data-utils-ts/isco-08';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
-import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { buildFlatClaimResourceEntry, CodingSystem, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { observationFlatGraphToFhirR4 } from 'fhir-data-utils-ts/converters';
+import { ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { buildFhirResourceFromIndexedClaims } from './fhir-resource-rehydration';
 import { getClaimValue } from './claims';
@@ -19,6 +22,7 @@ import { TWIN_COMPOSITION_SECTION_RESOURCE_CONFIG } from '../managers/TwinCompos
 import { canonicalizeFhirClaims } from './claims';
 import { SupportedFhirIngestionFormat } from './fhir-ingestion';
 import { randomUUID } from 'crypto';
+import { validate as validateUuid } from 'uuid';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { FhirIpsCreatorKinds, type ClinicalCreatorBinding } from 'sos-data-utils-ts/clinical-creator-contract';
 import { buildFhirIpsCreatorProvenance, resolveClinicalCreatorBinding } from 'sos-sdk-core-ts/clinical-creator';
@@ -33,7 +37,57 @@ type BuildConsolidatedIpsBundleDocumentParams = {
   requiredSections: string[];
   excludedSections: string[];
   requiredTypes: string[];
+  nativeR4?: boolean;
+  hasCurrentPatient?: () => Promise<boolean>;
 };
+
+type ClinicalDocumentEntries = Map<string, { fullUrl?: string; resource: Record<string, any> }>;
+
+function restoreNativeObservationComponents(
+  entries: ClinicalDocumentEntries,
+  sourceRecords: Map<string, Record<string, any>>,
+  sectionRefs: Map<string, Set<string>>,
+): void {
+  const observationType = ResourceTypesFhirR4.Observation;
+  const byReference = new Map<string, string | undefined>();
+  for (const [key, { resource }] of entries) {
+    const reference = `${resource.resourceType}/${resource.id}`;
+    byReference.set(reference, byReference.has(reference) ? undefined : key);
+  }
+  const components = new Set<string>();
+
+  for (const entry of entries.values()) {
+    const { resource } = entry;
+    if (resource.resourceType !== observationType || !resource.hasMember?.length || resource.component?.length) continue;
+    const members: string[] = resource.hasMember.map(({ reference }: { reference: string }) => reference);
+    const memberKeys = members.map(reference => byReference.get(reference));
+    const children = memberKeys.map(memberKey => memberKey ? entries.get(memberKey)?.resource : undefined);
+    const parentSubject = getClaimValue(resource.meta?.claims, ObservationClaim.Subject);
+    if (!parentSubject || !children.every((child, index): child is Record<string, any> => {
+      const memberKey = memberKeys[index];
+      return Boolean(child && memberKey && child.resourceType === observationType && !child.status
+        && !child.hasMember?.length && !child.component?.length
+        && sourceRecords.get(memberKey)?.audit?.componentParentRecordId === resource.id
+        && getClaimValue(child.meta?.claims, ObservationClaim.Subject) === parentSubject);
+    })) continue;
+
+    const graph = [resource, ...children].map(observation => buildFlatClaimResourceEntry({
+      entryId: observation.id,
+      resourceType: observationType,
+      claims: Object.fromEntries(Object.entries(observation.meta.claims).filter((entry): entry is [string, string] =>
+        entry[0].startsWith(`${observationType}.`) && typeof entry[1] === 'string')),
+    }));
+    const restored = observationFlatGraphToFhirR4(graph, resource.id);
+    const { hasMember: _members, ...native } = resource;
+    entry.resource = { ...native, component: restored.component };
+    for (const memberKey of memberKeys) if (memberKey) components.add(memberKey);
+  }
+
+  for (const key of components) {
+    entries.delete(key);
+    for (const references of sectionRefs.values()) references.delete(key);
+  }
+}
 
 function ensureSection(sectionRefs: Map<string, Set<string>>, sectionToken: string): void {
   if (!sectionRefs.has(sectionToken)) {
@@ -128,7 +182,7 @@ export async function buildConsolidatedIpsBundleDocument(
   const compositionRecords = await params.vaultRepository.listContainersInSection(params.tenantVaultId, compositionSectionId);
 
   const sectionRefs = new Map<string, Set<string>>();
-  const bundleEntries = new Map<string, { fullUrl?: string; resource: Record<string, any> }>();
+  const bundleEntries: ClinicalDocumentEntries = new Map();
   const sectionProvenanceRecords = new Map<string, Record<string, any>>();
   const authorRefs = new Set<string>();
   const attesters = new Map<string, { mode: string; party: { reference: string }; time?: string }>();
@@ -167,7 +221,7 @@ export async function buildConsolidatedIpsBundleDocument(
           // sections. The resource's own Composition.section claim is the
           // authoritative membership authored during document ingestion.
           if (!belongsToSection(resourceRecord, sectionToken, allowImplicitSectionMembership)) continue;
-          const resource = buildFhirResourceFromIndexedClaims(projectionConfig.resourceType, resourceRecord);
+          const resource = buildFhirResourceFromIndexedClaims(projectionConfig.resourceType, resourceRecord, params.nativeR4);
           const entryKey = resolveBundleEntryKey(undefined, resource);
           // One identifier is one logical clinical resource. Repeated vault
           // rows are historical storage versions; the latest listed row is
@@ -188,6 +242,15 @@ export async function buildConsolidatedIpsBundleDocument(
   // materialized document, matching the entry de-duplication above.
   for (const provenanceRecord of sectionProvenanceRecords.values()) {
     collectCompositionProvenance(provenanceRecord, authorRefs, attesters, compositionDates);
+  }
+  if (params.nativeR4) restoreNativeObservationComponents(bundleEntries, sectionProvenanceRecords, sectionRefs);
+  // Only a summary with authorized clinical entries can attest that the
+  // requested subject currently resolves in this vault's patient index.
+  if ([...sectionRefs.values()].some(references => references.size > 0) && await params.hasCurrentPatient?.()) {
+    bundleEntries.set(params.subject, {
+      fullUrl: params.subject,
+      resource: { resourceType: ResourceTypesFhirR4.Patient, id: randomUUID() },
+    });
   }
 
   const documentReferenceSectionId = getSubjectScopedSectionId(params.subject, params.scope, DataCollectionIds.documentReferences);
@@ -271,7 +334,7 @@ export async function buildConsolidatedIpsBundleDocument(
   const compositionResource: Record<string, any> = {
     resourceType: ResourceTypesFhirR4.Composition,
     id: compositionId,
-    identifier: [{ value: compositionIdentifier }],
+    identifier: { value: compositionIdentifier },
     status: 'final',
     meta: {
       claims: compositionClaims,
@@ -286,12 +349,18 @@ export async function buildConsolidatedIpsBundleDocument(
     subject: { reference: params.subject },
     date: compositionClaims['Composition.date'],
     title: 'International Patient Summary',
-    section: compositionSectionTokens.map((sectionToken) => ({
-      code: {
-        coding: [tokenToCoding(sectionToken)],
-      },
-      entry: Array.from(sectionRefs.get(sectionToken) || []).map((reference) => ({ reference })),
-    })),
+    section: compositionSectionTokens.map((sectionToken) => {
+      const coding = tokenToCoding(sectionToken);
+      const title = params.nativeR4
+        ? Object.values(HealthcareCoreSections).find(section =>
+          section.system === coding.system && section.code === coding.code)?.titleEn
+        : undefined;
+      return {
+        ...(title && { title }),
+        code: { coding: [coding] },
+        entry: Array.from(sectionRefs.get(sectionToken) || []).map((reference) => ({ reference })),
+      };
+    }),
     ...(exportedAuthorRefs.size > 0 ? {
       author: Array.from(exportedAuthorRefs).map((reference) => ({ reference })),
     } : {}),
@@ -301,6 +370,8 @@ export async function buildConsolidatedIpsBundleDocument(
   return {
     resourceType: ResourceTypesFhirR4.Bundle,
     type: 'document',
+    identifier: { system: CodingSystem.uuid, value: `urn:uuid:${randomUUID()}` },
+    timestamp: new Date().toISOString(),
     entry: [
       {
         fullUrl: compositionIdentifier,
@@ -353,10 +424,67 @@ function isClinicalCreatorBinding(value: unknown): value is ClinicalCreatorBindi
     && typeof record.role === 'string';
 }
 
+function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, any> {
+  const referenceUrls = new Map<string, string | undefined>();
+  const usedUrls = new Set<string>();
+  const entries = (bundle.entry as Array<{ fullUrl: string; resource: Record<string, any> }>).map(entry => {
+    const { fullUrl: previousUrl, resource } = entry;
+    const absolute = previousUrl.startsWith('urn:uuid:')
+      ? validateUuid(previousUrl.slice(9))
+      : URL.canParse(previousUrl) && !previousUrl.includes('/_history/');
+    const patientUrl = resource.resourceType === ResourceTypesFhirR4.Patient && validateUuid(resource.id)
+      ? `urn:uuid:${resource.id}`
+      : undefined;
+    const preferredUrl = patientUrl ?? (absolute ? previousUrl : undefined);
+    const fullUrl = preferredUrl && !usedUrls.has(preferredUrl) ? preferredUrl : `urn:uuid:${randomUUID()}`;
+    usedUrls.add(fullUrl);
+    // Clinical sections can reference the stored business identifier, while a
+    // native resource can reference the same entry by its logical resource ID.
+    const aliases = new Set([previousUrl, resolveBundleEntryKey(undefined, resource), `${resource.resourceType}/${resource.id}`]);
+    for (const alias of aliases) {
+      referenceUrls.set(alias, referenceUrls.has(alias) ? undefined : fullUrl);
+    }
+    return { fullUrl, resource };
+  });
+
+  function projectValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(projectValue);
+    if (!value || typeof value !== 'object') return value;
+
+    const source = value as Record<string, unknown>;
+    const projected: Record<string, unknown> = {};
+    for (const [key, field] of Object.entries(source)) {
+      if (Array.isArray(field) && field.length === 0) continue;
+      if (key === 'reference' && typeof field === 'string') {
+        const fullUrl = referenceUrls.get(field);
+        if (fullUrl === undefined && referenceUrls.has(field)) {
+          throw new Error('FHIR R4 summary has an ambiguous document reference.');
+        }
+        projected[key] = fullUrl ?? field;
+      } else if (key === 'meta' && typeof source.resourceType === 'string' && field && typeof field === 'object') {
+        const { claims: _operationalClaims, ...meta } = field as Record<string, unknown>;
+        if (Object.keys(meta).length) projected.meta = projectValue(meta);
+      } else if (key === 'system' && typeof source.code === 'string'
+        && typeof field === 'string' && !URL.canParse(field) && isIsco08CodingSystem(field)) {
+        projected.system = Isco08Hl7CodingSystem;
+      } else {
+        projected[key] = projectValue(field);
+      }
+    }
+    return projected;
+  }
+
+  return { ...bundle, entry: entries.map(entry => ({ ...entry, resource: projectValue(entry.resource) })) };
+}
+
 export function projectSummaryBundleByFormat(
   bundle: Record<string, any>,
   format: SupportedFhirIngestionFormat,
+  individualSummary: boolean,
 ): Record<string, any> {
+  if (format === 'org.hl7.fhir.r4' && individualSummary) {
+    return nativeR4SummaryDocument(bundle);
+  }
   if (format !== 'org.hl7.fhir.api') {
     return bundle;
   }

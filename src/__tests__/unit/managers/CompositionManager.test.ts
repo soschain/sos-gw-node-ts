@@ -472,7 +472,9 @@ describe('CompositionManager', () => {
 
   it('supports Subject/$summary with FHIR Parameters format in supported sectors', async () => {
     const subjectDid = 'did:web:api.acme.org:individual:summary-subject-001';
-    mockVaultRepository.getContainersInSection.mockImplementation(async (_vaultId: string, sectionId: string) => {
+    const hasSummaryPatient = jest.fn(async () => true);
+    const summaryManager = new CompositionManager(mockVaultRepository, undefined, undefined, undefined, hasSummaryPatient);
+    mockVaultRepository.listContainersInSection.mockImplementation(async (_vaultId: string, sectionId: string) => {
       if (sectionId === getSubjectScopedSectionId(subjectDid, 'individual', 'composition')) {
         return [
           {
@@ -506,11 +508,24 @@ describe('CompositionManager', () => {
       } as any,
     });
 
-    const response = await manager.process(job);
+    const response = await summaryManager.process(job);
     const data = (response.body as any).data;
     expect(data[0].type).toBe('Bundle-summary-response-v1.0');
     expect(data[0].resource.resourceType).toBe('Bundle');
     expect(data[0].resource.type).toBe('document');
+    const compositionEntry = data[0].resource.entry[0];
+    expect(compositionEntry.fullUrl).toMatch(/^urn:uuid:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu);
+    expect(compositionEntry.resource).not.toHaveProperty('meta.claims');
+    expect(compositionEntry.resource.section).toEqual([expect.objectContaining({
+      title: HealthcareCoreSections.HistoryOfMedicationUse.titleEn,
+    })]);
+    expect(hasSummaryPatient).not.toHaveBeenCalled();
+    expect(data[0].resource.entry).toHaveLength(1);
+
+    const apiResponse = await manager.process({ ...job, format: 'org.hl7.fhir.api' } as JobRequest);
+    const apiComposition = (apiResponse.body as any).data[0].resource.entry[0].resource;
+    expect(apiComposition.meta.claims).toHaveProperty(['Composition.subject'], subjectDid);
+    expect(apiComposition.section[0]).not.toHaveProperty('title');
   });
 
   it('rejects digitaltwin materialization for an operational subject DID', async () => {

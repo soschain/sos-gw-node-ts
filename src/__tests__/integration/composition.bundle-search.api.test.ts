@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: clinical ingestion and consented summary readback preserve the native FHIR document graph and use an absolute coding-system URI for professional provenance.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -12,6 +12,7 @@ import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 import { invokeExpress } from './helpers/invokeExpress';
 import { createHash } from 'crypto';
 import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
+import { Isco08Hl7CodingSystem, readIsco08Code } from 'antifraud-data-utils-ts/isco-08';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
@@ -28,14 +29,16 @@ import { getSubjectScopedSectionId } from '../../utils/individual-sections';
 import { ResourceTypesFhirR4 } from "fhir-data-utils-ts/constants";
 import { FhirCodeSystem } from 'fhir-data-utils-ts/observation-claims';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
-import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { CodingSystem, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { CompositionAttesterModes, DocumentReferenceClaim } from "fhir-data-utils-ts/claims";
 import { testTenant1TenantId } from '../data/organization.data';
 import {
   getDigitalTwinSubjectAliasSectionId,
   getOrCreateDigitalTwinSubjectId,
 } from '../../utils/digital-twin-research-projection';
-import { buildOrganizationDidWeb, buildProfessionalDidWeb } from 'sos-data-utils-ts/hosted-did';
+import { buildIndividualDidWeb, buildOrganizationDidWeb, buildProfessionalDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
+import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import {
   EXAMPLE_HOST_PUBLIC_HOSTNAME,
   EXAMPLE_ROUTE_VERSION,
@@ -1067,7 +1070,27 @@ describe('Composition Bundle _search API (integration)', () => {
       await vaultRepository.put(hostCollectionName, [secureTenantRecord as any], getEnvSectionId('tenants'));
       await tenantManager.getTenant(tenantVaultId);
 
-      const subjectDid = 'did:web:api.acme.org:individual:ips-all-sections-001';
+      const patientId = REPOSITORY_SAFE_EXAMPLES.resourceUuid;
+      const subjectDid = buildIndividualDidWeb({
+        providerDidWeb: tenantConfig.didDocument.id,
+        secureIdTypeIndividual: SecureIdTypesIndividual.Uuid,
+        secureIdValueIndividual: buildSecureIdValueIndividual({
+          secureIdTypeIndividual: SecureIdTypesIndividual.Uuid, privateIdValueIndividual: patientId,
+        }),
+      });
+      const individualCollection = await tenantManager.getCollectionName(tenantVaultId);
+      expect(individualCollection).toEqual(expect.any(String));
+      const patientRecord = await kmsService.protectConfidentialData({
+        id: patientId, sequence: 0, status: 'active', content: { claims: { [GatewayClaim.OrganizationDid]: subjectDid } },
+      }, tenantVaultId);
+      await vaultRepository.put(individualCollection!, [patientRecord], getEnvSectionId('individual'));
+      const assignment = `urn:uuid:${EXAMPLE_KYC_CONTROLLER_UUID}`;
+      await vaultRepository.put(tenantVaultId, [{
+        id: assignment, kind: FhirIpsCreatorKinds.Professional,
+        actorIdentifier: `urn:uuid:${EXAMPLE_KYC_CONTROLLER_USER_UUID}`, authorIdentifier: assignment,
+        ownerIdentifier: EXAMPLE_INTER_TENANT_ACCESS_CONTRACT_PROVIDER_ORGANIZATION_URN,
+        role: EXAMPLE_HEALTHCARE_ACTOR_ROLE_PHYSICIAN, actorDids: [EXAMPLE_PROFESSIONAL_DID],
+      }], getClinicalCreatorBindingsSectionId());
       const ipsBundle = loadIpsAllSectionsFixture(subjectDid);
       const documentReference = {
         resourceType: 'DocumentReference',
@@ -1290,6 +1313,45 @@ describe('Composition Bundle _search API (integration)', () => {
       const completeComposition = completeSummary?.entry
         ?.find((bundleEntry: any) => bundleEntry?.resource?.resourceType === 'Composition')
         ?.resource;
+      const documentResources = new Map(completeSummary.entry.map((entry: any) => [entry.fullUrl, entry.resource]));
+      expect(documentResources.get(completeComposition.subject.reference)).toEqual({
+        resourceType: 'Patient', id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+      });
+      expect((documentResources.get(completeComposition.subject.reference) as any).id).not.toBe(patientId);
+      expect(documentResources.get(completeComposition.author[0].reference)).toMatchObject({ resourceType: 'Organization' });
+      expect(documentResources.get(completeComposition.attester[0].party.reference)).toMatchObject({
+        resourceType: ResourceTypesFhirR4.PractitionerRole,
+        code: [{ coding: [{ system: Isco08Hl7CodingSystem, code: readIsco08Code(EXAMPLE_HEALTHCARE_ACTOR_ROLE_PHYSICIAN) }] }],
+      });
+      expect(completeSummary.identifier).toEqual({ system: CodingSystem.uuid, value: expect.stringMatching(/^urn:uuid:[0-9a-f-]{36}$/u) });
+      expect(completeSummary.timestamp).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/u));
+      expect(completeComposition.identifier.value).toMatch(/^urn:uuid:ips-composition-/u);
+      const nativeEntryUrls = new Set(completeSummary.entry.map((entry: any) => entry.fullUrl));
+      expect(nativeEntryUrls.size).toBe(completeSummary.entry.length);
+      for (const entry of completeSummary.entry) {
+        expect(URL.canParse(entry.fullUrl)).toBe(true);
+        expect(entry.resource).not.toHaveProperty('meta.claims');
+        const { resource } = entry;
+        if (resource.resourceType === 'Immunization') {
+          expect(resource).not.toHaveProperty('recordedDate');
+          expect(resource).not.toHaveProperty('code');
+          expect(resource.vaccineCode.coding).not.toHaveLength(0);
+        }
+        if (resource.resourceType === 'Consent') {
+          expect(resource).not.toHaveProperty('subject');
+          expect(resource).not.toHaveProperty('code');
+          expect(resource).not.toHaveProperty('recordedDate');
+          expect(resource.patient.reference).toBe(completeComposition.subject.reference);
+        }
+        if (resource.resourceType === 'Observation') {
+          expect(resource.component).not.toEqual([]);
+        }
+      }
+      for (const section of completeComposition.section) {
+        for (const entry of section.entry ?? []) {
+          expect(nativeEntryUrls.has(entry.reference)).toBe(true);
+        }
+      }
       const expectedSectionTypes: Record<string, string[]> = {
         '11450-4': ['Condition', 'Condition'],
         '48765-2': ['AllergyIntolerance'],
@@ -1298,8 +1360,7 @@ describe('Composition Bundle _search API (integration)', () => {
         '30954-2': Array(6).fill('Observation'),
         '47519-4': ['Procedure'],
         '46264-8': ['DeviceUseStatement'],
-        // The three native observations include one panel with two reduced component records.
-        '8716-3': Array(5).fill('Observation'),
+        '8716-3': Array(3).fill('Observation'),
         '29762-2': Array(2).fill('Observation'),
         '104605-1': ['Flag'],
         '81338-6': ['Consent', 'DocumentReference'],
@@ -1323,8 +1384,18 @@ describe('Composition Bundle _search API (integration)', () => {
         }),
       );
       expect(completeComposition?.section).toHaveLength(16);
+      const allergy = completeSummary.entry.find((entry: any) => entry.resource.resourceType === 'AllergyIntolerance').resource;
+      expect(allergy.clinicalStatus.coding[0]).toMatchObject({
+        system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active',
+      });
+      const condition = completeSummary.entry.find((entry: any) => entry.resource.resourceType === 'Condition').resource;
+      expect(condition.verificationStatus.coding[0]).toMatchObject({
+        system: 'http://terminology.hl7.org/CodeSystem/condition-ver-status', code: 'confirmed',
+      });
       for (const section of completeComposition.section) {
         const code = section?.code?.coding?.[0]?.code;
+        expect(section.title).toBe(Object.values(HealthcareCoreSections).find(candidate => candidate.code === code)?.titleEn);
+        expect(section.title).toEqual(expect.any(String));
         const types = (section?.entry || [])
           .map((item: any) => resourceTypeByReference.get(item?.reference))
           .filter(Boolean)
@@ -1353,13 +1424,13 @@ describe('Composition Bundle _search API (integration)', () => {
       }
       for (const sourcePanel of sourcePanels) {
         const parent = resourceByReference.get(`${ResourceTypesFhirR4.Observation}/${sourcePanel.id}`);
-        expect(parent?.hasMember).toHaveLength(sourcePanel.component!.length);
-        const children = parent!.hasMember!.map(member => resourceByReference.get(member.reference));
+        expect(parent).not.toHaveProperty('hasMember');
+        expect(parent?.component).toHaveLength(sourcePanel.component!.length);
+        expect(summaryEntries.some(entry => entry.resource.id?.startsWith(`${sourcePanel.id}-component-`))).toBe(false);
         for (const component of sourcePanel.component!) {
           const coding = component.code.coding[0];
-          const child = children.find(resource => resource?.code?.coding?.some(candidate =>
+          const child = parent?.component?.find(component => component.code.coding.some(candidate =>
             candidate.system === coding.system && candidate.code === coding.code));
-          expect(child?.resourceType).toBe(ResourceTypesFhirR4.Observation);
           expect(child?.valueQuantity).toMatchObject({
             value: component.valueQuantity.value,
             system: component.valueQuantity.system,
@@ -1430,6 +1501,7 @@ describe('Composition Bundle _search API (integration)', () => {
         .map((section: any) => section?.code?.coding?.[0]?.code)
         .sort();
       expect(returnedScopedSectionCodes).toEqual(['10160-0', '11450-4']);
+      expect(scopedComposition).not.toHaveProperty('meta.claims');
 
       const returnedScopedResourceTypes = (scopedSummary?.entry || [])
         .map((bundleEntry: any) => bundleEntry?.resource?.resourceType);

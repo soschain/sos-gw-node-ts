@@ -170,6 +170,7 @@ export class CompositionManager implements IJobProcessor {
     private readonly blockchainAdapter?: IBlockchainAdapter,
     private readonly tenantsCacheManager?: ITenantsManager,
     private readonly kmsService?: IKmsService,
+    private readonly hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>,
   ) {
     this.twinCompositionManager = new TwinCompositionManager(vaultRepository);
   }
@@ -302,6 +303,9 @@ export class CompositionManager implements IJobProcessor {
     }
 
     if (this.isIpsBundleDocumentRequest(search.searchResourceType, search.requestedBundleType, search.searchTypes)) {
+      const individualSummary = context.isSummaryOperation && context.scope === SUBJECT_SECTION_INDIVIDUAL;
+      const nativeR4 = individualSummary && context.normalizedFormat === 'org.hl7.fhir.r4';
+      const hasSummaryPatient = this.hasSummaryPatient;
       const consolidatedBundle = await buildConsolidatedIpsBundleDocument({
         vaultRepository: this.vaultRepository,
         tenantVaultId: search.tenantVaultId,
@@ -310,8 +314,16 @@ export class CompositionManager implements IJobProcessor {
         requiredSections: search.searchSections,
         excludedSections: search.excludedSearchSections,
         requiredTypes: search.searchTypes,
+        nativeR4,
+        hasCurrentPatient: nativeR4 && hasSummaryPatient
+          ? () => hasSummaryPatient(search.tenantVaultId, search.searchSubject!)
+          : undefined,
       });
-      const projectedBundle = projectSummaryBundleByFormat(consolidatedBundle, context.normalizedFormat);
+      const projectedBundle = projectSummaryBundleByFormat(
+        consolidatedBundle,
+        context.normalizedFormat,
+        individualSummary,
+      );
 
       return buildTransactionResponse(job, {
         resourceType: ResourceTypesFhirR4.Bundle,
