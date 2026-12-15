@@ -2,6 +2,8 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
+import { ClaimsDirectoryOrganizationSchemaorg as Department, ClaimsDirectoryServiceSchemaorg as CatalogService, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
+import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { IKmsService } from '../../../gdc-backend-utils-node/models/IKmsService';
 
@@ -44,6 +46,45 @@ describe('SchedulingAppointmentReservation', () => {
       record('plasma-two', { 'Slot.identifier': ['plasma-two'], 'Slot.status': ['free'], 'Slot.schedule': [scheduleReference],
         'Slot.start': ['2030-01-03T09:00:00Z'], 'Slot.end': ['2030-01-03T10:00:00Z'] }),
     ], 'slots');
+  });
+
+  it('requires the current published service and Place for an organization offer', async () => {
+    const publication = { issuerDid: examples.didWeb, jurisdiction: 'ES-MD' };
+    const issuer = { ...authorized, publication };
+    const authority = async () => issuer;
+    await expect(reservation.reserve(selection, authority)).rejects.toThrow(/published/i);
+    const listing = (resourceType: string, id: string, claims: Record<string, string[]>) =>
+      ({ id, sequence: 1, status: 'active', jwe: { payload: { resource: { resourceType, id, meta: { claims } } } } });
+    const directoryPlace = listing('Place', 'donation-room', {
+      [Place.identifier]: ['donation-room'], [Place.ownerIdentifier]: [publication.issuerDid], [Place.addressRegion]: ['ES-MD'],
+    });
+    const directoryService = listing('Service', 'plasma', {
+      [CatalogService.identifier]: ['plasma'], [CatalogService.providerIdentifier]: ['collection-department'],
+      [CatalogService.placeIdentifier]: ['donation-room'], [CatalogService.serviceType]: ['collection'],
+    });
+    const department = listing('Organization', 'collection-department', {
+      [Department.identifier]: ['collection-department'], [Department.parentOrganizationIdentifier]: [publication.issuerDid],
+    });
+    await repository.put(collectionName, [directoryPlace], 'places');
+    await repository.put(collectionName, [directoryService], 'services');
+    await repository.put(collectionName, [department], 'organizations');
+    const service = await repository.get<ConfidentialStorageDoc>(collectionName, 'plasma', 'healthcare-services');
+    const location = await repository.get<ConfidentialStorageDoc>(collectionName, 'donation-room', 'locations');
+    if (!service?.jwe || !location?.jwe) throw new Error('missing fixture records');
+    const rewrite = (record: ConfidentialStorageDoc, claims: Record<string, string[]>) => ({
+      ...record, jwe: { payload: { claims: { ...record.jwe?.payload.claims, ...claims } } },
+    });
+    const departmentReference = 'Organization/collection-department';
+    await repository.put(collectionName, [rewrite(service, {
+      'HealthcareService.organization': [departmentReference], 'HealthcareService.service-type': ['collection'],
+    })], 'healthcare-services');
+    await repository.put(collectionName, [rewrite(location, { 'Location.organization': [departmentReference] })], 'locations');
+    const selected = { ...selection, departmentReference };
+    await expect(reservation.reserve(selected, authority)).resolves.toMatchObject({
+      appointment: { meta: { claims: { 'Appointment.actor': [requester, organizationReference, serviceReference] } } },
+    });
+    await repository.put(collectionName, [{ ...directoryService, status: 'inactive' }], 'services');
+    await expect(reservation.reserve({ ...selected, slotReference: 'Slot/plasma-two', appointmentId: 'other' }, authority)).rejects.toThrow(/published/i);
   });
 
   it('creates a single hold from authoritative times, safely replays an offer and moves it in place', async () => {

@@ -94,21 +94,42 @@ export async function admitIndividualRegistration(input: {
     return { sector, verifiedControllerIdentifiers: identifiers };
   }
 
+  const professionalCreator = await requireProfessionalOrganizationWorkflow({
+    job, vaultRepository: repository, kmsService: kms, tenantManager: input.tenantManager,
+    capabilityFor: organization => `organization/Subject.c?organization=${organization}`,
+    deny,
+  });
+  return { sector, professionalCreator };
+}
+
+/** Rechecks the same enrolled professional and live organization workflow grant for each action. */
+export async function requireProfessionalOrganizationWorkflow(input: {
+  job: JobRequest;
+  vaultRepository: IVaultRepository;
+  kmsService: IKmsService;
+  tenantManager: ITenantsManager;
+  capabilityFor: (organizationReference: string) => string;
+  deny: () => never;
+}): Promise<NonNullable<IndividualRegistrationAdmission['professionalCreator']>> {
+  const { job, vaultRepository: repository, kmsService: kms, deny } = input;
+  const sector = String(job.sector || '').trim();
+  const tenantId = String(job.tenantId || '').trim();
+  if (!sector || !tenantId) return deny();
   const actorDid = String(job.content?.iss || '').trim();
   const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
   const signedClientId = String((job.content as any)?.client_id || '').trim();
   if (transport?.kind !== 'registered-didcomm' || transport.actorDid !== actorDid
     || !transport.signingKeyId || !transport.signingKeyThumbprint
-    || !signedClientId || transport.signedClientId !== signedClientId) deny();
+    || !signedClientId || transport.signedClientId !== signedClientId) return deny();
   const bearer = (job.content as any)?.meta?.bearer?.jwt?.payload;
-  if (!isVerifiedBearerBoundToActorDid(bearer, actorDid)) deny();
+  if (!isVerifiedBearerBoundToActorDid(bearer, actorDid)) return deny();
   const identity = parseProfessionalDidIdentity(actorDid);
-  if (!identity || identity.membershipMarker !== 'employee') deny();
+  if (!identity || identity.membershipMarker !== 'employee') return deny();
   const tenantVaultId = getTenantVaultId(sector, tenantId);
   const tenantProviderDid = await input.tenantManager.getTenantDid(tenantVaultId);
-  if (!tenantProviderDid || identity.organizationDid !== tenantProviderDid) deny();
+  if (!tenantProviderDid || identity.organizationDid !== tenantProviderDid) return deny();
   const tenantIdentity = parseTenantUrn(await input.tenantManager.getTenantIdentifierUrn(tenantVaultId) || '');
-  if (!tenantIdentity || tenantIdentity.sector !== sector) deny();
+  if (!tenantIdentity || tenantIdentity.sector !== sector) return deny();
   let expectedOrganizationOwner: string;
   try {
     expectedOrganizationOwner = buildOrganizationAuthorizationUrnCds({
@@ -119,24 +140,24 @@ export async function admitIndividualRegistration(input: {
     return deny();
   }
   const collectionName = await input.tenantManager.getCollectionName(tenantVaultId);
-  if (!collectionName) deny();
+  if (!collectionName) return deny();
   const records = await repository.listContainersInSection<ClinicalCreatorBinding & { id: string }>(tenantVaultId, getClinicalCreatorBindingsSectionId());
   const bindings = records.filter(binding => binding?.kind === 'professional'
     && binding.ownerIdentifier === expectedOrganizationOwner && binding.actorDids?.includes(actorDid)
     && normalizeCodeSystemAndValue(binding.role) === normalizeCodeSystemAndValue(identity.role));
-  if (bindings.length !== 1) deny();
+  if (bindings.length !== 1) return deny();
   const binding = bindings[0];
   const clientId = String((job.content as any)?.client_id || '').trim();
-  if (!clientId || !binding.dcrClientIds?.includes(clientId)) deny();
+  if (!clientId || !binding.dcrClientIds?.includes(clientId)) return deny();
   const profileDocument = await repository.get<any>(tenantVaultId, clientId, getEnvSectionId('device-profiles'));
-  if (profileDocument?.status !== 'active') deny();
+  if (profileDocument?.status !== 'active') return deny();
   const profile = await kms.unprotectConfidentialData<any>(profileDocument, tenantVaultId);
   if (profile?.clientId !== clientId || profile.stableActorIdentifier !== identity.stableActorIdentifier
     || !normalizeUuid(binding.actorIdentifier)
-    || normalizeUuid(profile.subjectId) !== normalizeUuid(binding.actorIdentifier)) deny();
+    || normalizeUuid(profile.subjectId) !== normalizeUuid(binding.actorIdentifier)) return deny();
   const methodIds = Array.isArray(profile.verificationMethodIds) ? profile.verificationMethodIds : [];
   if (methodIds.length > 0 && !methodIds.some((id: unknown) => typeof id === 'string'
-    && id.endsWith(`#${transport.signingKeyId}`))) deny();
+    && id.endsWith(`#${transport.signingKeyId}`))) return deny();
   const profileKeys: unknown[] = Array.isArray(profile.jwks?.keys) ? profile.jwks.keys : [];
   let matchedDeviceKey = false;
   for (const [index, candidate] of profileKeys.entries()) {
@@ -151,14 +172,14 @@ export async function admitIndividualRegistration(input: {
       // A malformed historical key cannot supply active DCR authority.
     }
   }
-  if (!matchedDeviceKey) deny();
+  if (!matchedDeviceKey) return deny();
   if (!(await hasActiveProfessionalIdentityAndLicense({
     tenantVaultId, employeeCollectionName: collectionName, identity,
     vaultRepository: repository, kmsService: kms,
-  }))) deny();
+  }))) return deny();
 
   const practitioner = canonicalPractitionerRoleFromAuthor(binding.authorIdentifier);
-  if (!practitioner) deny();
+  if (!practitioner) return deny();
   const organization = `Organization/${tenantId}`;
   const consentDocuments = await repository.listContainersInSection<any>(collectionName, ORGANIZATION_WORKFLOW_CONSENT_SECTION);
   const readClaims = async (document: any): Promise<FlatClaims | undefined> => readClaimsOnlyContent(await kms.unprotectConfidentialData<unknown>(document, tenantVaultId));
@@ -171,7 +192,7 @@ export async function admitIndividualRegistration(input: {
       || one(ClaimConsent.manager) !== organization || one(ClaimConsent.controller) !== organization
       || one(ClaimConsent.actorIdentifier) !== practitioner || one(ClaimConsent.grantee) !== practitioner
       || normalizeCodeSystemAndValue(one(ClaimConsent.actorRole)) !== normalizeCodeSystemAndValue(identity.role)
-      || one(ClaimConsent.action) !== `organization/Subject.c?organization=${organization}`) continue;
+      || one(ClaimConsent.action) !== input.capabilityFor(organization)) continue;
     const start = one(ClaimConsent.periodStart);
     const end = one(ClaimConsent.periodEnd);
     if ((start && (!Number.isFinite(Date.parse(start)) || Date.parse(start) > Date.now()))
@@ -187,12 +208,9 @@ export async function admitIndividualRegistration(input: {
     const memberDocument: any = await repository.get<any>(collectionName, buildGroupMemberProjectionId(groupId, practitioner), buildGroupMemberSectionId(groupId));
     const member: FlatClaims | undefined = memberDocument ? await readClaims(memberDocument) : undefined;
     if (member?.['Group.member']?.[0] === practitioner) return {
-      sector,
-      professionalCreator: {
-        actorDid, clientId, authorIdentifier: binding.authorIdentifier,
-        ownerIdentifier: expectedOrganizationOwner,
-        role: normalizeCodeSystemAndValue(identity.role),
-      },
+      actorDid, clientId, authorIdentifier: binding.authorIdentifier,
+      ownerIdentifier: expectedOrganizationOwner,
+      role: normalizeCodeSystemAndValue(identity.role),
     };
   }
   return deny();

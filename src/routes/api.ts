@@ -5002,6 +5002,52 @@ export function createApiRouter(
     res.status(202).send();
   });
 
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Offer a published service appointment to a registered recipient
+   *     description: Submit the reservation selection in the signed DIDComm body. The caller must be an enrolled professional with current organization scheduling authority. The Gateway resolves the active recipient and holds the exact published slot. A replacement needs the previous slot and current appointment revision.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentReservationSelection'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted. Poll the returned Location for the protected result. }
+   *       '403': { description: Registered transport and scheduling authority required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected appointment reservation result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [thid]
+   *             properties:
+   *               thid: { type: string }
+   *     responses:
+   *       '200': { description: Encrypted transaction response with the Appointment and revision. }
+   *       '202': { description: Reservation still processing. }
+   */
   router.post(`${cdsRoutePrefix}/:action`, async (req, res) => {
     const normalizedParams = normalizeUnifiedIdentityAuthRouteParams(req.params as unknown as RouteParams);
     req.params = { ...req.params, ...normalizedParams };
@@ -5024,6 +5070,10 @@ export function createApiRouter(
     const contentTypeHeader = String(req.headers['content-type'] || '');
     const contentType = normalizeContentType(contentTypeHeader);
     const parsedContentType = parseIncomingContentType(contentType);
+    if (section === 'organization' && format === 'org.hl7.fhir.api' && normalizedResourceType === 'appointment'
+      && normalizedAction === '_reserve' && parsedContentType !== 'secure-form') {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'A signed and encrypted appointment reservation is required.');
+    }
     let jobRequest: JobRequest;
     let verifiedBearerPayload: Record<string, any> = {};
     let authenticatedTransport: RegisteredDidcommTransportEvidence | undefined;

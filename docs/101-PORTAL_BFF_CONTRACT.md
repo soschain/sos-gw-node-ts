@@ -262,9 +262,21 @@ from the Slot and holds capacity while the Appointment remains proposed or
 pending. A move requires the current appointment revision and exact previous
 Slot. It releases that Slot and holds the new one within the same commit.
 
-The generic scheduling batch still processes entries independently. The
-reservation operation has an internal Gateway entry point. The authenticated
-portal route and cross-tenant delivery require separate integration.
+For centre proposals and replacements, the BFF submits signed, encrypted
+DIDComm to organization `Appointment/_reserve` and polls the returned
+`Appointment/_reserve-response` URL. The active professional device, employee
+licence, practitioner-group membership and organizational scheduling grant
+must match. The Gateway resolves the recipient in the selected registered
+provider index on this Gateway and checks the published Service and Place in
+the same reservation transaction. The payload selects an exact recipient,
+service, location, schedule and slot. The Gateway derives actors and dates.
+An appointment-offer request uses organizational scheduling authority. Clinical
+record permissions continue to govern clinical access.
+
+The generic scheduling batch still processes individual entries and rejects
+writes to a managed appointment or a Slot with an active reservation. A
+projection into another Gateway requires a separate authorized delivery and
+readback.
 
 ## Terminology boundary
 

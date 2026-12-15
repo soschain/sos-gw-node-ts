@@ -54,6 +54,7 @@ import {professionalAssurance} from '../../services/LedgerPresentationVerifier';
 import {BreakGlassService,hasCurrentBreakGlassConsent} from '../../security/break-glass';
 import {getIndividualSectionId} from '../../utils/individual-sections';
 import {Worker} from '../../worker';
+import { APPOINTMENT_OFFER_EXAMPLE } from '../../shared/appointment-reservation-contract';
 import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
 const original=process.env;
 const vaultId=getTenantVaultId(DataspaceSectors.HealthCare,e.tenantId);
@@ -75,7 +76,10 @@ beforeEach(async()=>{
  const senderKem=await crypto.generateKeyPairMlKem();senderEncryptionKey={...senderKem.publicJWKey,dBytes:senderKem.secretKeyBytes};
  const profile={id:clientId,status:'active',sequence:0,content:{clientId,actorDid:e.didWeb,jwks:{keys:[signingKey,wallet.publicJwk,legacyWallet.publicJwk,senderKem.publicJWKey]}}};
  await vault.put(vaultId,[await kms.protectConfidentialData(profile as any,vaultId)],getEnvSectionId('device-profiles'));
- const services=[{id:'#digitaltwin:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Composition',actions:['_search'],selector:{sector:'health-care',section:'digitaltwin',format:'org.hl7.fhir.api'}}];
+ const services=[
+  {id:'#digitaltwin:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Composition',actions:['_search'],selector:{sector:'health-care',section:'digitaltwin',format:'org.hl7.fhir.api'}},
+  {id:'#organization:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Appointment',actions:['_reserve'],selector:{sector:'health-care',section:'organization',format:'org.hl7.fhir.api'}},
+ ];
  const tenants={tenantExists:async()=>true,getCollectionName:async()=>vaultId,getDidServiceConfig:async()=>services,getTenant:async()=>({status:'active',authorizationStatus:'active',didConfig:{service:services}})};
  const token=await buildDeterministicSignedJwt({seed:e.resourceUuid,purpose:e.tenantId,payload:{iss:e.didWeb,sub:e.didWeb,aud:e.httpsBaseUrl,exp:Math.floor(Date.now()/1000)+300}});bearer=token.compactToken;
  queue={addJob:jest.fn(async()=>{})};store=new AsyncResponseStoreMem();jest.spyOn(store,'set');signature=jest.spyOn(crypto,'verifyDetachedJws');
@@ -489,8 +493,8 @@ it.each([
   }
 });
 afterEach(()=>{kms?.destroy();vault?.clear();process.env=original;jest.restoreAllMocks();});
-async function envelope(jti?:string,tamper=false,algorithm:'ML-DSA-44'|'ES384'|'ES256K'='ML-DSA-44'){
- const payload={iss:e.didWeb,aud:e.httpsBaseUrl,thid:e.resourceUuid,...(jti!==undefined?{jti}:{}),client_id:clientId,type:'application/didcomm-plain+json',body:{data:[]}};
+async function envelope(jti?:string,tamper=false,algorithm:'ML-DSA-44'|'ES384'|'ES256K'='ML-DSA-44',body:unknown={data:[]}){
+ const payload={iss:e.didWeb,aud:e.httpsBaseUrl,thid:e.resourceUuid,...(jti!==undefined?{jti}:{}),client_id:clientId,type:'application/didcomm-plain+json',body};
  const signed=algorithm==='ML-DSA-44'?await kms.createCompactJws(payload,signingKey.kid,vaultId,'comm_sig'):(await buildDeterministicSignedJwt({seed:e.resourceUuid,purpose:e.tenantId,payload,alg:algorithm})).compactToken;const parts=signed.split('.');
  const compact=tamper?[parts[0],Content.objectToRawBase64UrlSafe({...payload,aud:e.tenantId}),parts[2]].join('.'):signed;
  return crypto.encryptJweToCompact(compact,{cty:'JWS',skid:senderEncryptionKey.kid,jwk:senderEncryptionKeyPublic()},senderEncryptionKey,await kms.getPublicEncryptionKey(vaultId) as any);
@@ -501,6 +505,20 @@ async function unsignedEnvelope(){
  return crypto.encryptJweToCompact(payload,{skid:senderEncryptionKey.kid,jwk:senderEncryptionKeyPublic()},senderEncryptionKey,await kms.getPublicEncryptionKey(vaultId) as any);
 }
 async function submit(request:string){return invokeExpress(app,{method:'POST',url:route,headers:{'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`},body:{request}});}
+it('authenticates the encrypted appointment reservation and queues only its signed selection', async()=>{
+ const reservationRoute=`/${e.tenantId}/cds-es/v1/health-care/organization/org.hl7.fhir.api/Appointment/_reserve`;
+ const response=await invokeExpress(app,{method:'POST',url:reservationRoute,
+   headers:{'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`},
+   body:{request:await envelope(e.resourceUuid,false,'ML-DSA-44',APPOINTMENT_OFFER_EXAMPLE)},
+ });
+ expect(response.status).toBe(202);
+ expect(response.headers.location).toContain('Appointment/_reserve-response');
+ expect(signature).toHaveBeenCalled();
+ expect(queue.addJob).toHaveBeenCalledTimes(1);
+ expect(queue.addJob.mock.calls[0][1]).toMatchObject({action:'_reserve',content:{body:APPOINTMENT_OFFER_EXAMPLE},
+   authenticatedTransport:{kind:'registered-didcomm',actorDid:e.didWeb,signedClientId:clientId,signingKeyId:signingKey.kid}});
+});
+
 describe('signed operational nonce admission',()=>{
  it('rejects an otherwise valid registered signed request with no authenticated message identifier',async()=>{
   const response=await submit(await envelope());expect(response.status).toBe(400);expect(signature).toHaveBeenCalled();expect(queue.addJob).not.toHaveBeenCalled();expect(store.set).not.toHaveBeenCalled();

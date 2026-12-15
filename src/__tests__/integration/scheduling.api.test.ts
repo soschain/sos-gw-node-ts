@@ -294,6 +294,24 @@ it('reads back an internal service reservation through the authenticated schedul
       submit(resourceType, '_search', `reservation-readback-${resourceType}`, {
         data: [{ resource: resource(resourceType, 'search', { [claim]: id }) }],
       });
+    const denied = await invokeExpress(app, { method: 'POST',
+      url: `/${tenantId}/cds-${jurisdiction}/v1/${sector}/organization/org.hl7.fhir.api/Appointment/_reserve`,
+      headers: { 'content-type': 'application/json', authorization: authenticatedActor.authorizationHeader },
+      body: { thid: 'forged-reservation', iss: authenticatedActor.actorDid, body: { appointmentId: 'forged' },
+        authenticatedTransport: { kind: 'registered-didcomm', actorDid: authenticatedActor.actorDid } },
+    });
+    expect(denied.status).toBe(403);
+    const tampered = await submit('Slot', '_batch', 'attempt-to-release-managed-slot', {
+      data: [{ request: { method: 'PUT' }, resource: fixtures[3] }],
+    });
+    expect(tampered.data[0].response.outcome.issue[0].code).toBe('forbidden');
+    const changed = await submit('Appointment', '_batch', 'attempt-to-edit-managed-appointment', {
+      data: [{ request: { method: 'PUT' }, resource: { ...reserved.appointment, meta: { claims: {
+        ...reserved.appointment.meta.claims, 'Appointment.status': 'cancelled',
+      } } } }],
+    });
+    expect(changed.data[0].response.outcome.issue[0].code).toBe('forbidden');
+
     const result = await search('Appointment', 'Appointment.identifier', 'centre-offer');
     expect(result.data.map((entry: { resource: unknown }) => entry.resource)).toEqual([reserved.appointment]);
     const slots = await search('Slot', 'Slot.identifier', 'free-hour');

@@ -1,6 +1,10 @@
 import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { AppointmentStatuses, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
+import {
+  ClaimsDirectoryOrganizationSchemaorg as Department, ClaimsDirectoryServiceSchemaorg as CatalogService,
+  ClaimsPlaceSchemaorg as Place, normalizeDirectoryFlatClaimsResource,
+} from 'sos-data-utils-ts/place-service-directory';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IVaultRepository, VaultDocumentAddress, VaultDocumentTransaction } from '../database/repositories/vault/vault.repository';
@@ -13,6 +17,7 @@ export type AppointmentReservationSelection = Readonly<{
   slotReference: string;
   scheduleReference: string;
   locationReference: string;
+  departmentReference?: string;
   replacement?: Readonly<{ previousSlotReference: string; expectedRevision: number }>;
 }>;
 
@@ -23,7 +28,11 @@ export type AppointmentReservationAuthority = Readonly<{
   serviceReference: string;
   subjectReference: string;
   requestedBy: 'centre' | 'subject';
+  publication?: Readonly<{ issuerDid: string; jurisdiction: string }>;
 }>;
+
+export const APPOINTMENT_RESERVATION_CHANNEL = 'appointment-reservation';
+export const APPOINTMENT_SLOT_RESERVATION_SECTION = 'appointment-slot-reservations';
 
 const appointmentSubject = 'Appointment.subject';
 const serviceClaims = new Set<string>(Object.values(Service));
@@ -69,7 +78,12 @@ export class SchedulingAppointmentReservation {
     const schedule = referencedAddress('schedules', 'Schedule', scheduleReference);
     const location = referencedAddress('locations', 'Location', locationReference);
     const service = referencedAddress('healthcare-services', 'HealthcareService', serviceReference);
-    const hold = address('appointment-slot-reservations', slot.documentId);
+    const hold = address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId);
+    const departmentReference = selection.departmentReference ?? organizationReference;
+    const department = departmentReference !== organizationReference
+      ? referencedAddress('organizations', 'Organization', departmentReference) : undefined;
+    const listing = address('services', service.documentId);
+    const place = address('places', location.documentId);
     const previousSlot = replacement && referencedAddress('slots', 'Slot', replacement.previousSlotReference);
     const previousHold = previousSlot && address(hold.sectionId, previousSlot.documentId);
     if (replacement && (!Number.isSafeInteger(replacement.expectedRevision) || replacement.expectedRevision < 1
@@ -78,7 +92,9 @@ export class SchedulingAppointmentReservation {
     }
 
     return this.repository.transactVaultDocuments(collectionName,
-      [appointment, slot, hold, service, schedule, location, ...(previousSlot && previousHold ? [previousSlot, previousHold] : [])],
+      [appointment, slot, hold, service, schedule, location,
+        ...(authority.publication ? [listing, place, ...(department ? [department] : [])] : []),
+        ...(previousSlot && previousHold ? [previousSlot, previousHold] : [])],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
         const [serviceData, scheduled, locationData, currentSlot] = await Promise.all([
           this.read(tx, service, 'HealthcareService', vaultId),
@@ -86,10 +102,29 @@ export class SchedulingAppointmentReservation {
           this.read(tx, location, 'Location', vaultId),
           this.read(tx, slot, 'Slot', vaultId),
         ]);
+        if (department && !authority.publication) throw new ManagerError('A verified department publication is required.', IssueType.Forbidden);
+        if (authority.publication) {
+          const [publishedService, publishedPlace, publishedDepartment] = await Promise.all([
+            this.readDirectory(tx, listing, 'Service', vaultId),
+            this.readDirectory(tx, place, 'Place', vaultId),
+            department ? this.readDirectory(tx, department, 'Organization', vaultId) : undefined,
+          ]);
+          const { issuerDid, jurisdiction } = authority.publication;
+          const region = publishedPlace?.[Place.addressRegion]?.[0] ?? publishedPlace?.[Place.addressCountry]?.[0];
+          if (!publishedService || !publishedPlace || !exact(publishedPlace, Place.ownerIdentifier, issuerDid)
+            || region?.toUpperCase() !== jurisdiction.toUpperCase()
+            || !exact(publishedService, CatalogService.providerIdentifier, departmentReference.slice('Organization/'.length))
+            || !publishedService[CatalogService.placeIdentifier]?.includes(place.documentId)
+            || !publishedService[CatalogService.serviceType]?.some(type => serviceData[Service.ServiceType]?.includes(type))
+            || (department && (!publishedDepartment || !exact(publishedDepartment, Department.parentOrganizationIdentifier, issuerDid)))) {
+            throw new ManagerError('The selected service and Place are not currently published by the organization.', IssueType.Forbidden);
+          }
+        }
         if (!exact(serviceData, Service.Active, 'true') || !exact(serviceData, Service.AppointmentRequired, 'true')
-          || !exact(serviceData, Service.Organization, organizationReference)
+          || !exact(serviceData, Service.Organization, departmentReference)
           || !serviceData[Service.Location]?.includes(locationReference)
-          || !exact(locationData, 'Location.status', 'active') || !exact(locationData, 'Location.organization', organizationReference)
+          || !exact(locationData, 'Location.status', 'active')
+          || ![departmentReference, organizationReference].some(owner => exact(locationData, 'Location.organization', owner))
           || !exact(scheduled, Schedule.Active, 'true')
           || scheduled[Schedule.Actor]?.filter(actor => actor.startsWith('Location/')).join() !== locationReference
           || scheduled[Schedule.Actor]?.filter(actor => actor.startsWith('HealthcareService/')).join() !== serviceReference
@@ -158,6 +193,18 @@ export class SchedulingAppointmentReservation {
     );
   }
 
+  private async readDirectory(
+    tx: VaultDocumentTransaction<ConfidentialStorageDoc>, address: VaultDocumentAddress,
+    resourceType: 'Organization' | 'Place' | 'Service', vaultId: string,
+  ): Promise<FlatClaims | undefined> {
+    const record = tx.read(address);
+    if (record?.status !== EntityLifecycleStatus.Active) return undefined;
+    const content = await this.kms.unprotectConfidentialData<{ resource?: unknown }>(record, vaultId);
+    if (!content?.resource) return undefined;
+    const resource = normalizeDirectoryFlatClaimsResource(content.resource);
+    return resource.resourceType === resourceType && resource.id === address.documentId ? resource.meta.claims : undefined;
+  }
+
   private async read(
     tx: VaultDocumentTransaction<ConfidentialStorageDoc>, address: VaultDocumentAddress,
     resourceType: SchedulingResourceType | 'HealthcareService', vaultId: string,
@@ -182,13 +229,13 @@ export class SchedulingAppointmentReservation {
   ): Promise<number> {
     const claims = normalizeSchedulingFlatClaimsResource({ resourceType, id: address.documentId, meta: { claims: input } }).meta.claims;
     const sequence = (tx.read(address)?.sequence ?? 0) + 1;
-    const identifier = address.sectionId === 'appointment-slot-reservations' ? undefined : `${resourceType}.identifier`;
+    const identifier = address.sectionId === APPOINTMENT_SLOT_RESERVATION_SECTION ? undefined : `${resourceType}.identifier`;
     const attributes = await this.kms.protectAttributesNameAndValue(
       flatClaimsToIndexedAttributes(claims, new Set(Object.keys(claims)), identifier).map(attribute => ({ ...attribute, type: 'string' })), vaultId,
     );
     tx.write(address, await this.kms.protectConfidentialData({
       id: address.documentId, sequence, status, content: { claims }, indexed: { attributes },
-      audit: { updated: new Date(this.now()).toISOString() },
+      audit: { updated: new Date(this.now()).toISOString(), channel: APPOINTMENT_RESERVATION_CHANNEL },
     }, vaultId));
     return sequence;
   }
