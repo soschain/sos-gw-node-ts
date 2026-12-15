@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Authorize organization Appointment searches with the current read-only workforce grant or scheduling grant. Keep Appointment batch writes under scheduling authority for employees and preserve the current controller path.
+
 - Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
 
 - Serve a native FHIR R4 summary for SMART index requests that select the format. Resolve the patient's document-local reference and project current consented sections.

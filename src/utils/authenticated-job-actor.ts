@@ -76,6 +76,15 @@ export function isVerifiedBearerBoundToActorDid(
     .some((contact) => stableIdentifierForContact(contact) === expectedIdentifier);
 }
 
+/** The routed tenant's declared controller must match the verified job principal. */
+export function isVerifiedJobActorTenantController(job: JobRequest, controller: unknown): boolean {
+  const issuer = String(job.content?.iss || '').trim();
+  const controllers = Array.isArray(controller) ? controller : [controller];
+  return Boolean(issuer)
+    && controllers.some(value => String(typeof value === 'string' ? value : value?.id || '').trim() === issuer)
+    && isVerifiedBearerBoundToActorDid(job.content?.meta?.bearer?.jwt?.payload, issuer);
+}
+
 /**
  * Returns the operational actor DID authenticated for one queued request.
  * Verified SMART `sub` is authoritative; signed DIDComm `iss` is the fallback.

@@ -1,4 +1,4 @@
-// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority.
+// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority. An active appointment viewer reads only the organization calendar, cannot change it, and loses read access on revocation.
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
 import {LicenseManager} from '../../managers/LicenseManager';
@@ -25,7 +25,7 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
-import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority} from '../../utils/appointment-scheduling-authority';
+import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requireOrganizationAppointmentAuthority} from '../../utils/appointment-scheduling-authority';
 import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../managers/SchedulingManager';
 import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
@@ -40,12 +40,12 @@ import type {ITenantsManager} from '../../managers/ITenantsManager';
 
 const cleanups:(()=>void)[]=[];
 afterEach(()=>{for(const cleanup of cleanups.splice(0))cleanup()});
-async function fixture(){
+async function fixture(role: string = HealthcareActorRoles.Dentist){
  const previousEnv=process.env;process.env={...previousEnv,LEDGER_ENABLED:'false'};
  try{
    const tenantId=SAFE.tenantId,sector='health-care',vaultId=`${sector}_${tenantId}`;
    const providerDid=`${buildAuthorityDidWeb({authority:SAFE.httpsBaseUrl})}:${tenantId}:cds-es-md:v1:${sector}`;
-   const contact={contactKind:'phone' as const,contact:SAFE.phoneE164},role=HealthcareActorRoles.Dentist;
+   const contact={contactKind:'phone' as const,contact:SAFE.phoneE164};
    const stableActor=buildStableActorIdentifier(contact);
    const employeeDid=buildOrganizationEmployeeDidWeb({...contact,organizationDidWeb:providerDid,role});
    const controllerDid=`${providerDid}:employee:${stableActor.replace('urn:multibase:','')}:RESPRSN`;
@@ -145,7 +145,7 @@ async function fixture(){
    return {repository,kms,tenants,groups,consents,workflowJob,plan,assign,admission,admittedJob,organizationReference,expectedProfessionalCreator,vaultId,employeeResourceId,memberReference,controllerDid,employeeDid,cleanup:()=>{process.env=previousEnv}};
  }catch(error){process.env=previousEnv;throw error}
 }
-async function ready(){const value=await fixture();cleanups.push(value.cleanup);return value}
+async function ready(role?: string){const value=await fixture(role);cleanups.push(value.cleanup);return value}
 it('actual phone writer and explicit governed workflow grant authorize subject registration',async()=>{
  const f=await ready(),value=f.plan(SAFE.demoOrganizationUuids.publicHealth,true);
  expect(((await f.assign(value)).body as any).data[0].response.status).toBe('201');
@@ -335,4 +335,66 @@ it('holds a published slot from a current scheduling job and the registry’s ca
  expect((await f.kms.unprotectConfidentialData(retainedSlot as any,f.vaultId)) as any).toMatchObject({claims:{'Slot.status':['busy']}});
 
 
+});
+
+it('allows a current appointment viewer to read bookings without granting write authority', async () => {
+  const role = HealthcareActorRoles.AdministrativeAssistant;
+  const f = await ready(role);
+  f.tenants.isTenantOperational.mockResolvedValue(true);
+  const viewer = buildOrganizationControllerWorkflowAssignment({
+    networkKind: 'test-network',
+    controller: { authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid },
+    member: { accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role },
+    groupKind: OrganizationWorkflowGroupKinds.AppointmentViewing,
+    groupReference: `Group/${SAFE.demoOrganizationUuids.healthCare}`,
+    capabilities: [OrganizationWorkflowCapabilities.AppointmentReadSearch],
+    assignedAt: new Date().toISOString(),
+  });
+  const grant = await f.assign(viewer);
+  expect(grant.body).toMatchObject({ data: [{ response: { status: '201' } }] });
+
+  const appointmentId = SAFE.resourceUuid;
+  const resource = { resourceType: 'Appointment', id: appointmentId, meta: { claims: {
+    'Appointment.status': 'booked',
+    'Appointment.actor': f.memberReference,
+  } } };
+  const controllerJob = f.workflowJob('Appointment', []);
+  const job = { ...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.api', resourceType: 'Appointment' };
+  const write = { ...job, action: '_batch', content: { ...job.content!, body: { data: [{
+    request: { method: 'POST' }, resource,
+  }] } } };
+  const search = { ...job, action: '_search', content: { ...job.content!, body: { data: [] } } };
+  const manager = new SchedulingManager({
+    resourceType: 'Appointment', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
+    authorizeOrganizationAppointment: appointmentJob => requireOrganizationAppointmentAuthority({
+      job: appointmentJob, vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants,
+    }),
+  });
+
+  await expect(manager.process(write)).rejects.toThrow(/appointment.*authority/i);
+  const created = await manager.process({
+    ...write, content: { ...controllerJob.content!, body: write.content.body },
+  });
+  expect(created.body).toMatchObject({ data: [{ response: { status: '201' }, resource: { id: appointmentId } }] });
+  const found = await manager.process(search);
+  expect(found.body).toMatchObject({ data: [{ resource: { id: appointmentId } }] });
+
+  const { authenticatedTransport: _transport, ...unsigned } = search;
+  await expect(manager.process(unsigned)).rejects.toThrow(/appointment.*authority/i);
+  await expect(manager.process({ ...search, tenantId: SAFE.demoOrganizationUuids.publicHealth }))
+    .rejects.toThrow(/appointment.*authority/i);
+  const inactive = { ...viewer.authorization,
+    request: { method: 'PUT', url: `Consent/${viewer.authorization.resource.id}` },
+    resource: { ...viewer.authorization.resource, meta: { claims: {
+      ...viewer.authorization.resource.meta.claims, [ClaimConsent.status]: ConsentStatuses.Inactive,
+    } } },
+  };
+  const revoked = await f.consents.process(f.workflowJob('Consent', [inactive]));
+  expect(revoked.body).toMatchObject({ data: [{ response: { status: '200' } }] });
+  await expect(manager.process(search)).rejects.toThrow(/appointment.*authority/i);
+
+  const management = await f.assign(f.plan(SAFE.demoOrganizationUuids.publicHealth, false, true));
+  expect(management.body).toMatchObject({ data: [{ response: { status: '201' } }] });
+  expect((await manager.process(search)).body).toMatchObject({ data: [{ resource: { id: appointmentId } }] });
+  expect((await manager.process(write)).body).toMatchObject({ data: [{ response: { status: '201' } }] });
 });

@@ -42,6 +42,7 @@ export type SchedulingManagerDependencies = Readonly<{
   tenantManager: TenantRegistry;
   notificationManager?: NotificationManager;
   protectAppointmentReservations?: boolean;
+  authorizeOrganizationAppointment?(job: JobRequest): Promise<void>;
   appointmentInbox?: Readonly<{
     reservations: Pick<SchedulingAppointmentReservation, 'listOffersForRecipient'>;
     authorize(job: JobRequest): Promise<AppointmentInboxAuthority>;
@@ -98,6 +99,10 @@ export class SchedulingManager implements IJobProcessor {
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     await this.validateRoute(job);
+    if (this.deps.resourceType === 'Appointment' && job.section === 'organization'
+      && (job.action === '_search' || job.action === '_batch')) {
+      await this.deps.authorizeOrganizationAppointment?.(job);
+    }
     if (job.action === '_search') return this.search(job);
     if (job.action === '_reserve' && this.deps.resourceType === 'Appointment') {
       const offer = this.deps.appointmentOffers;
