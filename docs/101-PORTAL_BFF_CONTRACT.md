@@ -261,6 +261,11 @@ a host-provided authorization for that subject and service. It derives the time
 from the Slot and holds capacity while the Appointment remains proposed or
 pending. A move requires the current appointment revision and exact previous
 Slot. It releases that Slot and holds the new one within the same commit.
+When a centre reloads a managed appointment, organization
+`Appointment/_search` returns the current revision in the result entry's
+`meta.revision`. Read the previous Slot from the resource's
+`Appointment.slot` claim. Ordinary imported appointment results omit this
+reservation metadata.
 
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned

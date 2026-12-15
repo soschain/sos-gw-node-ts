@@ -1,5 +1,6 @@
-// Flow contract: clinic scheduling resources are validated claims-first, encrypted and searched only through protected indexed attributes.
+// Flow contract: clinic scheduling resources are validated claims-first, encrypted and searched only through protected indexed attributes. Managed organization appointments return their stored revision as response metadata.
 import { describe, expect, it, jest } from '@jest/globals';
+import { APPOINTMENT_RESERVATION_CHANNEL } from '../../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../../managers/SchedulingManager';
 
 describe('SchedulingManager', () => {
@@ -35,6 +36,28 @@ describe('SchedulingManager', () => {
     const search = await manager.process(job(resourceType, '_search', { resourceType, id: 'search', meta: { claims: { [identifierClaim]: id } } }));
     expect((search.body as any).data[0].resource).toMatchObject({ resourceType, id });
     expect(kms.protectAttributesNameAndValue).toHaveBeenLastCalledWith(expect.any(Array), 'animal-care_clinic');
+  });
+
+  it('returns only the managed appointment revision from organization search', async () => {
+    const documents = [
+      { id: 'legacy', sequence: 1, audit: {} },
+      { id: 'managed', sequence: 4, audit: { channel: APPOINTMENT_RESERVATION_CHANNEL, updated: '2026-09-01T10:00:00Z' } },
+    ].map(document => ({
+      ...document,
+      content: { claims: minimumClaims('Appointment', 'Appointment.identifier', document.id) },
+    }));
+    const manager = new SchedulingManager({
+      resourceType: 'Appointment',
+      repository: { listContainersInSection: async () => documents } as any,
+      kms: { protectAttributesNameAndValue: async () => [], unprotectConfidentialData: async (document: typeof documents[number]) => document.content } as any,
+      tenantManager: { tenantExists: async () => true, getCollectionName: async () => 'tenant-collection', getTenantJurisdiction: async () => 'ES' },
+    });
+
+    const results = await manager.process(job('Appointment', '_search', { resourceType: 'Appointment', id: 'search', meta: { claims: {} } }));
+    const [legacy, managed] = (results.body as any).data;
+    expect(legacy.meta).toBeUndefined();
+    expect(managed.meta).toEqual({ revision: 4 });
+    expect(managed.resource.meta).not.toHaveProperty('revision');
   });
 
   it('rejects nested native FHIR fields and unknown claims before persistence', async () => {
