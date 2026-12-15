@@ -1,22 +1,23 @@
-// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic chart identifier through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. Revoke consent, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
+// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. Revoke consent, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
-import { SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { SchemaOrgOrganizationClaim, SchemaOrgPersonClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
-import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
+import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
+import type { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample } from '../../api-examples/subject-index.examples';
 import { startServer, resetServerConfig } from '../../server';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
-import { GatewayClaim } from '../../shared/gateway-claim-contract';
+import { AnimalIndividualRegistration, GatewayClaim } from '../../shared/gateway-claim-contract';
 import { initializeTenantServicesConfig } from '../../utils/services';
 import { getEnvSectionId } from '../../utils/section-env';
 import { getIndividualSectionId } from '../../utils/individual-sections';
@@ -26,9 +27,7 @@ import { testTenant1TenantId } from '../data/organization.data';
 import { configureAuthenticatedTestActor } from './helpers/authenticated-test-actor';
 
 const provider = 'did:web:index.example.test';
-const sector = GatewaySector.HEALTH_CARE;
 const tenantId = testTenant1TenantId;
-const vaultId = getTenantVaultId(sector, tenantId);
 const individualId = '0dd2063e-6d67-4233-b07a-145bd51cef0e';
 const subject = buildIndividualDidWeb({
   providerDidWeb: provider,
@@ -37,10 +36,10 @@ const subject = buildIndividualDidWeb({
     secureIdTypeIndividual: SecureIdTypesIndividual.Uuid, privateIdValueIndividual: individualId,
   }),
 });
-const organization = { ...routineExample.organization, verifiedUntil: '2099-12-11T18:00:00Z' };
 const token = 'synthetic-index-runtime-bff-credential';
 const icaToken = 'synthetic-index-runtime-ica-credential';
-const summaryText = 'Synthetic routine allergy';
+const ownerContact = 'fixture-owner@example.test';
+const excludedMedication = 'Synthetic unshared veterinary treatment';
 const browserRunner = process.env.SUBJECT_INDEX_BROWSER_FIXTURE;
 type BrowserFixture = Readonly<{
   issuer: string;
@@ -50,13 +49,35 @@ type BrowserFixture = Readonly<{
   verifyIcaReadback(): void;
   close(): Promise<void>;
 }>;
-const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
+const treatments = [
+  { name: 'routine physician', kind: 'person', role: HealthcareActorRoles.GeneralistMedicalPractitioner,
+    purpose: HealthcareConsentPurposes.Treatment, byOrganization: false },
+  { name: 'emergency physician', kind: 'person', role: HealthcareActorRoles.GeneralistMedicalPractitioner,
+    purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: false },
+  { name: 'veterinarian in the verified province', kind: 'animal', role: HealthcareActorRoles.Veterinarian,
+    purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: false },
+  { name: 'veterinary assistant at the verified clinic', kind: 'animal', role: HealthcareActorRoles.VeterinaryTechnicianOrAssistant,
+    purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: true },
+] as const;
 
-it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.EmergencyTreatment])('%s reads a linked identifier and denies after revocation', async purpose => {
+it.each(treatments)('$name reads the authorized section and loses access after revocation', async ({ kind, role, purpose, byOrganization }) => {
+  const animal = kind === 'animal';
+  const sector = animal ? DataspaceSectors.AnimalCare : DataspaceSectors.HealthCare;
+  const vaultId = getTenantVaultId(sector, tenantId);
+  const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
+  const organization = { ...routineExample.organization, sector, verifiedUntil: '2099-12-11T18:00:00Z' };
+  const summaryText = animal ? 'Synthetic animal allergy' : 'Synthetic routine allergy';
+  const microchipSystem = 'urn:iso:std:iso:11784-11785';
   const example = {
     ...routineExample,
     launch: { clientId: `${routineExample.launch.clientId}-${purpose}`, purpose },
+    identifiers: animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '', value: '981020000123456' }]
+      : routineExample.identifiers,
+    assignment: animal ? { ...routineExample.assignment, codes: [{
+      system: 'https://clinic.example.test/fhir/CodeSystem/staff-role', code: role.split('|')[1],
+    }] } : routineExample.assignment,
   };
+  const [{ system: roleSystem, code: roleCode }] = example.assignment.codes;
   const previous = { ...process.env };
   const ica = createServer((req, res) => {
     if (req.url !== '/organization-domains/resolve' || req.headers.authorization !== `Bearer ${icaToken}`) {
@@ -72,7 +93,7 @@ it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.Emergenc
   try {
     if (browserRunner) {
       const fixture = await import(browserRunner);
-      browser = await fixture.startEhrBrowserFixture({ example, organization, serviceToken: token, icaToken, summaryText });
+      browser = await fixture.startEhrBrowserFixture({ example, organization, serviceToken: token, icaToken, summaryText, forbiddenText: animal ? [ownerContact, excludedMedication] : [] });
       expect(browser?.icaUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/organization-domains\/resolve$/u);
     }
     Object.assign(process.env, {
@@ -88,7 +109,7 @@ it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.Emergenc
       SUBJECT_INDEX_MATCH_PROFILES_JSON: JSON.stringify({
         [browser?.issuer ?? example.identity.issuer]: {
           sector, clientPurposes: { [example.launch.clientId]: example.launch.purpose }, sections: ['LOINC|48765-2'],
-          roles: { 'http://snomed.info/sct|59058001': HealthcareActorRoles.GeneralistMedicalPractitioner },
+          roles: { [`${roleSystem}|${roleCode}`]: role },
           identifierSystems: { [example.identifiers[0].system]: {
             codingSystem: example.identifiers[0].codingSystem, jurisdiction: example.identifiers[0].jurisdiction,
           } },
@@ -103,19 +124,23 @@ it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.Emergenc
     const claims = { ...testPayloadCreateTenant1.body.data[0].resource.meta.claims, [SchemaOrgServiceClaim.Category]: sector };
     const tenant = await kmsService.protectConfidentialData({
       id: vaultId, sequence: 0, status: 'active',
-      content: { claims, didConfig: { service: initializeTenantServicesConfig(sector) },
+      content: { claims, didConfig: { service: initializeTenantServicesConfig(sector as GatewaySector) },
         didDocument: { id: provider, '@context': 'https://www.w3.org/ns/did/v1' } },
     }, 'host');
     await vaultRepository.put(resolveHostPhysicalCollectionName(), [tenant], getEnvSectionId('tenants'));
     const collection = await tenantManager.getCollectionName(vaultId);
     expect(collection).toEqual(expect.any(String));
     const patient = await kmsService.protectConfidentialData({
-      id: individualId, sequence: 0, status: 'active', content: { claims: { [GatewayClaim.OrganizationDid]: subject } },
+      id: individualId, sequence: 0, status: 'active', content: { claims: {
+        [GatewayClaim.OrganizationDid]: subject,
+        ...(animal && { [SchemaOrgOrganizationClaim.AdditionalType]: AnimalIndividualRegistration.SubjectKind,
+          [SchemaOrgPersonClaim.Email]: ownerContact }),
+      } },
     }, vaultId);
     await vaultRepository.put(collection!, [patient], getEnvSectionId('individual'));
     const source = example.identifiers[0];
     const linkedIdentifier = buildSubjectIdentityBundleEntry({
-      subjectKind: 'person', cardId: subject, codingSystem: source.codingSystem,
+      subjectKind: kind, cardId: subject, codingSystem: source.codingSystem,
       jurisdiction: source.jurisdiction, codeValue: source.value,
       discoveryPurposes: [purpose],
     });
@@ -134,10 +159,12 @@ it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.Emergenc
     expect(written?.body?.data?.[0]?.response?.status).toBe('201');
 
     const section = 'LOINC|48765-2';
+    const medicationSection = 'LOINC|10160-0';
     const rule = {
       id: 'runtime-consent', [ClaimConsent.subject]: subject, [ClaimConsent.status]: ConsentStatuses.Active,
-      [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.actorIdentifier]: 'urn:iso:3166-2:CA-BC',
-      [ClaimConsent.actorRole]: HealthcareActorRoles.GeneralistMedicalPractitioner,
+      [ClaimConsent.decision]: ConsentDecisions.Permit,
+      [ClaimConsent.actorIdentifier]: byOrganization ? organization.organizationDid : `urn:iso:3166-2:${organization.jurisdiction}`,
+      [ClaimConsent.actorRole]: role,
       [ClaimConsent.action]: buildScopeSmartCompositionAccess({ subjectDid: subject, sections: [section] }),
       [ClaimConsent.purpose]: purpose,
     };
@@ -147,12 +174,21 @@ it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.Emergenc
     }
     await vaultRepository.put(vaultId, rules, getIndividualSectionId(subject, 'rules'));
     await vaultRepository.put(vaultId, [{
-      id: 'runtime-composition', 'Composition.subject': subject, 'Composition.section': section,
+      id: 'runtime-composition', 'Composition.subject': subject,
+      'Composition.section': animal ? `${section},${medicationSection}` : section,
     }], getIndividualSectionId(subject, 'composition'));
     await vaultRepository.put(vaultId, [{
       id: 'runtime-allergy', 'Composition.section': section,
       'AllergyIntolerance.patient': subject, 'AllergyIntolerance.code-text': summaryText,
     }], getIndividualSectionId(subject, DataCollectionIds.allergies));
+
+    if (animal) {
+      await vaultRepository.put(vaultId, [{
+        id: 'excluded-medication', 'Composition.section': medicationSection,
+        'MedicationStatement.subject': subject, 'MedicationStatement.status': 'active',
+        'MedicationStatement.medication-text': excludedMedication,
+      }], getIndividualSectionId(subject, DataCollectionIds.medications));
+    }
 
     const match = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', `Bearer ${token}`)
       .send({ ...example, organization });
@@ -162,6 +198,12 @@ it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.Emergenc
     } else {
       const allowed = await match();
       expect(allowed.status).toBe(200);
+      expect(allowed.body?.summary?.entry).toHaveLength(2);
+      expect(allowed.text).not.toContain(source.value);
+      if (animal) {
+        expect(allowed.text).not.toContain(ownerContact);
+        expect(allowed.text).not.toContain(excludedMedication);
+      }
       expect(allowed.body).toMatchObject({
         status: 'matched', subjectReference: subject, indexProviderDid: provider,
         summary: { entry: [
