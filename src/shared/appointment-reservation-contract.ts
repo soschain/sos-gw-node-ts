@@ -1,3 +1,5 @@
+import { CommunicationCategoryCodes, CommunicationClaim } from 'fhir-data-utils-ts';
+import { buildCommunicationParticipantSearchParameters } from 'fhir-data-utils-ts/communication-participant-search';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/repository-privacy';
@@ -151,7 +153,17 @@ export const APPOINTMENT_CENTRE_ARRIVAL_EXAMPLE: AppointmentOfferReply = Object.
   response: AppointmentStatuses.Arrived,
 });
 
+export const APPOINTMENT_NOTICE_SEARCH_EXAMPLE = buildCommunicationParticipantSearchParameters({
+  subject: APPOINTMENT_OFFER_EXAMPLE.recipient.locator,
+  searchParams: { [CommunicationClaim.Category]: [
+    CommunicationCategoryCodes.Notification.attributeValue, CommunicationCategoryCodes.Reminder.attributeValue,
+  ] },
+});
+
 export const appointmentOpenApiExamples = Object.freeze({
+  AppointmentNoticeSearch: {
+    summary: 'Subject and appointment notice categories inside the signed DIDComm body', value: APPOINTMENT_NOTICE_SEARCH_EXAMPLE,
+  },
   AppointmentReservationSelection: {
     summary: 'Selection carried inside the signed DIDComm body', value: APPOINTMENT_OFFER_EXAMPLE,
   },

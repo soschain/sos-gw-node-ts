@@ -59,6 +59,14 @@ const createTestTenantConfig = (
 describe('Service Initialization Utilities', () => {
 
   describe('initializeTenantServicesConfig', () => {
+    it.each([GatewaySector.HEALTH_CARE, 'animal-care' as GatewaySector])('advertises individual Communication searches for %s notices', sector => {
+      const services = initializeTenantServicesConfig(sector);
+      const search = services.find(service => service.selector?.section === SUBJECT_SECTION_INDIVIDUAL
+        && service.selector.format === 'org.hl7.fhir.api' && service.actions?.includes('_search')
+        && service.serviceEndpoint.split(',').includes('Communication'));
+      expect(search).toBeDefined();
+    });
+
     it('advertises organization Communication batches for veterinary appointment messaging', () => {
       const services = initializeTenantServicesConfig('animal-care' as GatewaySector);
 

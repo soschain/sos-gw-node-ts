@@ -5145,6 +5145,43 @@ export function createApiRouter(
    *     responses:
    *       '200': { description: Encrypted result with the cancelled Appointment and revision or an OperationOutcome. }
    *       '202': { description: Cancellation still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search:
+   *   post:
+   *     tags: [Communication]
+   *     summary: Search individual Communications including appointment notices
+   *     description: Appointment notices require the exact canonical subject and a signed and encrypted request from the registered controller. The response applies the requested participant and category filters.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentNoticeSearch'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             $ref: '#/components/schemas/SecureRequest'
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search-response:
+   *   post:
+   *     tags: [Communication]
+   *     summary: Poll the individual Communication search result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             $ref: '#/components/schemas/AsyncPollRequest'
+   *     responses:
+   *       '200': { description: Protected Communication searchset or OperationOutcome. }
+   *       '202': { description: Search still processing. }
+   *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_reserve:
    *   post:
    *     tags: [Appointment]

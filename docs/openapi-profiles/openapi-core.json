@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-11T10:15:00.786Z",
+    "x-profile-generated-at": "2026-12-15T22:36:28.469Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2120,6 +2120,26 @@
               }
             ]
           }
+        }
+      },
+      "AppointmentNoticeSearch": {
+        "summary": "Subject and appointment notice categories inside the signed DIDComm body",
+        "value": {
+          "resourceType": "Parameters",
+          "parameter": [
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|notification"
+            },
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|reminder"
+            },
+            {
+              "name": "subject",
+              "valueString": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
+            }
+          ]
         }
       },
       "IncidentDeviceCapture": {
