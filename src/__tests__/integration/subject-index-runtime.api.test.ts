@@ -1,5 +1,6 @@
-// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. In the human emergency case, deny a different province and allow the verified province through a country permission. 6. Revoke the active permission, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
+// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. In the human emergency case, deny a different province and allow the verified province through a country permission. 6. Revoke the active permission, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers. 7. In Fabric mode, verify the opaque public pointer and withdraw discovery through the private Subject route.
 import { once } from 'node:events';
+import { jest } from '@jest/globals';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
@@ -9,13 +10,14 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
-import { buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
+import { buildSubjectIdentifierAssetId, buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
 import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import type { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample } from '../../api-examples/subject-index.examples';
 import { startServer, resetServerConfig } from '../../server';
+import { ManageAssetSubjectIdentifier } from '../../blockchain/fabric/v3/manageAssetSubjectIdentifier';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 import { AnimalIndividualRegistration, GatewayClaim } from '../../shared/gateway-claim-contract';
 import { initializeTenantServicesConfig } from '../../utils/services';
@@ -41,6 +43,13 @@ const icaToken = 'synthetic-index-runtime-ica-credential';
 const ownerContact = 'fixture-owner@example.test';
 const excludedMedication = 'Synthetic unshared veterinary treatment';
 const browserRunner = process.env.SUBJECT_INDEX_BROWSER_FIXTURE;
+const fabricMode = process.env.SUBJECT_INDEX_RUNTIME_FABRIC === '1';
+if (fabricMode) {
+  // Use Node's native require(esm) interop rather than Jest's CJS loader for
+  // Fabric's installed client and signer. All connections and calls are real.
+  const nativeRequire = process.getBuiltinModule('node:module')!.createRequire(import.meta.url);
+  jest.unstable_mockModule('@hyperledger/fabric-gateway', () => nativeRequire('@hyperledger/fabric-gateway'));
+}
 type BrowserFixture = Readonly<{
   issuer: string;
   icaUrl: string;
@@ -96,9 +105,19 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       browser = await fixture.startEhrBrowserFixture({ example, organization, serviceToken: token, icaToken, summaryText, forbiddenText: animal ? [ownerContact, excludedMedication] : [] });
       expect(browser?.icaUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/organization-domains\/resolve$/u);
     }
+    const mspId = process.env.LEDGER_MSP_ID;
+    const channelName = process.env.LEDGER_GLOBAL_CHANNEL;
+    const chaincodeName = process.env.LEDGER_SUBJECT_IDENTIFIER_CHAINCODE;
+    if (fabricMode) {
+      expect(mspId).toBeTruthy();
+      expect(channelName).toBeTruthy();
+      expect(chaincodeName).toBeTruthy();
+      const peer = process.env.HLF_CONNECTION_PEER || process.env[`HLF_CONNECTION_PEER_${mspId}`];
+      expect(peer).toMatch(/^(?:127\.0\.0\.1|localhost):[1-9]\d*$/u);
+    }
     Object.assign(process.env, {
       NODE_ENV: 'test', NETWORK_MODE: 'test', DEPLOYMENT_ENV: 'test', SECURITY_MODE: 'demo',
-      DB_PROVIDER: 'mem', STORAGE_PROVIDER: 'mem', QUEUE_PROVIDER: 'mem', LEDGER_PROVIDER_DEFAULT: 'mem',
+      DB_PROVIDER: 'mem', STORAGE_PROVIDER: 'mem', QUEUE_PROVIDER: 'mem', LEDGER_PROVIDER_DEFAULT: fabricMode ? 'fabric' : 'mem',
       LEDGER_PROVIDER_MAP: '', SECTORS_ALLOWED: sector, JSON_LEGACY: 'true',
       ORG_HOST_LEGAL_NAME: 'Gateway Host Services', ORG_HOST_JURISDICTION: 'ES', ORG_HOST_ID_TYPE: 'TAX',
       ORG_HOST_ID_VALUE: 'A0011223344', ORG_HOST_ADMIN_EMAIL: 'admin@host.com', ORG_HOST_ADMIN_UID: 'host-admin-001',
@@ -145,18 +164,38 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       discoveryPurposes: [purpose],
     });
 
-    const thid = 'link-smart-runtime-patient';
-    const accepted = await request(app).post(`${identitiesPath}/_batch`).set('Authorization', actor.authorizationHeader)
-      .send({ thid, body: { data: [linkedIdentifier] } });
-    expect(accepted.status).toBe(202);
-    let written;
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const result = await request(app).post(`${identitiesPath}/_batch-response`).set('Authorization', actor.authorizationHeader).send({ thid });
-      if (result.status !== 202) { written = result; break; }
-      await new Promise(resolve => setTimeout(resolve, 35));
+    const writeLink = async (thid: string, entry: typeof linkedIdentifier) => {
+      const accepted = await request(app).post(`${identitiesPath}/_batch`).set('Authorization', actor.authorizationHeader)
+        .send({ thid, body: { data: [entry] } });
+      expect(accepted.status).toBe(202);
+      const intervalMs = fabricMode ? 300 : 35;
+      const deadline = Date.now() + (fabricMode ? 45_000 : 700);
+      let written;
+      do {
+        const result = await request(app).post(`${identitiesPath}/_batch-response`).set('Authorization', actor.authorizationHeader).send({ thid });
+        if (result.status !== 202) { written = result; break; }
+        await new Promise(resolve => setTimeout(resolve, intervalMs));
+      } while (Date.now() < deadline);
+      if (written && written.status !== 200) {
+        const entry = written.body?.body?.data?.[0] || written.body?.data?.[0];
+        const issue = entry?.response?.outcome?.issue?.[0] || written.body?.issue?.[0];
+        throw new Error(`Synthetic Subject write returned ${written.status}: ${issue?.diagnostics ?? issue?.details?.text ?? 'no OperationOutcome diagnostic'}`);
+      }
+      expect(written?.status).toBe(200);
+      expect(written?.body?.data?.[0]?.response?.status).toBe('201');
+    };
+    const assetId = buildSubjectIdentifierAssetId({
+      codingSystem: source.codingSystem, jurisdiction: source.jurisdiction, codeValue: source.value,
+    });
+    const fabric = fabricMode ? new ManageAssetSubjectIdentifier({ channelName: channelName!, chaincodeName }) : undefined;
+    if (fabric) await expect(fabric.resolveIndexProvider(mspId!, assetId)).resolves.toBeUndefined();
+    await writeLink('link-smart-runtime-patient', linkedIdentifier);
+    if (fabric) {
+      const pointer = await fabric.read(mspId!, assetId);
+      expect(pointer).toEqual({ assetId, indexProviderDid: provider, createdAt: expect.any(Number), updatedAt: expect.any(Number) });
+      expect(JSON.stringify(pointer)).not.toContain(source.value);
+      expect(JSON.stringify(pointer)).not.toContain(subject);
     }
-    expect(written?.status).toBe(200);
-    expect(written?.body?.data?.[0]?.response?.status).toBe('201');
 
     const section = 'LOINC|48765-2';
     const medicationSection = 'LOINC|10160-0';
@@ -192,9 +231,10 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     }
 
     const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
+    const verifiedIssuer = browser?.issuer ?? example.identity.issuer;
     const match = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', `Bearer ${token}`)
       .query(nativeSummary ? { summaryFormat: 'org.hl7.fhir.r4' } : {})
-      .send({ ...example, organization });
+      .send({ ...example, identity: { ...example.identity, issuer: verifiedIssuer }, organization });
     if (browser) {
       await browser.attach(app);
       await browser.verify(true);
@@ -262,6 +302,16 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedOutcomes);
     expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedOutcomes.map(() => purpose));
     expect(JSON.stringify(auditClaims)).not.toContain(source.value);
+    if (fabric) {
+      await writeLink('withdraw-smart-runtime-discovery', buildSubjectIdentityBundleEntry({
+        subjectKind: kind, cardId: subject, codingSystem: source.codingSystem,
+        jurisdiction: source.jurisdiction, codeValue: source.value, discoveryPurposes: [],
+      }));
+      await expect(fabric.resolveIndexProvider(mspId!, assetId)).resolves.toBeUndefined();
+      const withdrawn = await match();
+      expect(withdrawn.status).toBe(200);
+      expect(withdrawn.body).toEqual({ status: 'no-link' });
+    }
   } finally {
     await browser?.close();
     await runtime?.shutdown();
@@ -269,4 +319,4 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     process.env = previous;
     resetServerConfig();
   }
-}, browserRunner ? 160_000 : 25_000);
+}, browserRunner || fabricMode ? 160_000 : 25_000);

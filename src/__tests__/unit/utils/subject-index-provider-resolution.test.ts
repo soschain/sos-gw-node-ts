@@ -1,4 +1,5 @@
 // Flow contract: Fabric receives only the opaque subject alias, and resolution returns only a verified routing DID or a confirmed absence.
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, jest } from '@jest/globals';
 import { status } from '@grpc/grpc-js';
 import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
@@ -37,6 +38,10 @@ describe('Subject index provider resolution', () => {
   it.each([
     fabricFailure(status.ABORTED, `error in simulation: transaction returned with failure: ${absence}`),
     fabricFailure(status.UNKNOWN, `chaincode response 500, ${absence}`),
+    Object.assign(runInNewContext("new Error('evaluate failed')"), {
+      code: status.UNKNOWN,
+      details: [{ address: 'peer.example.org:7051', mspId: 'Org1MSP', message: `chaincode response 500, ${absence}` }],
+    }),
   ])('reports a chaincode-confirmed missing asset as absent', async failure => {
     const manager = new ManageAssetSubjectIdentifier({ channelName: 'global' });
     jest.spyOn(manager, 'read').mockRejectedValue(failure);
