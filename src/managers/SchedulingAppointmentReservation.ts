@@ -532,7 +532,10 @@ export class SchedulingAppointmentReservation {
   }
 
   /** Projects only active directory services and their public places and bookable calendars. */
-  async listPublishedBookingDirectory(authority: AppointmentReplacementAuthority) {
+  async listPublishedBookingDirectory(
+    authority: Pick<AppointmentReplacementAuthority, 'vaultId' | 'organizationReference' | 'publication'>,
+    options: { offerCatalogOnly?: true } = {},
+  ) {
     const { vaultId, organizationReference, publication } = authority;
     const collection = await this.getOperationalCollection(vaultId);
     const get = (section: string, id: string) => this.repository.get<ConfidentialStorageDoc>(collection, id, section);
@@ -549,6 +552,7 @@ export class SchedulingAppointmentReservation {
         get('healthcare-services', record.id).then(service => activeClaims(service, 'HealthcareService')),
       ]);
       if (!publishedService || !serviceData || !exact(serviceData, Service.Active, 'true')) continue;
+      if (options.offerCatalogOnly && !exact(serviceData, Service.AppointmentRequired, 'true')) continue;
       const departmentReference = serviceData[Service.Organization]?.[0] ?? '';
       if (!departmentReference.startsWith('Organization/') || !exact(serviceData, Service.Organization, departmentReference)) continue;
       const department = departmentReference !== organizationReference
@@ -580,6 +584,7 @@ export class SchedulingAppointmentReservation {
         meta: { claims: { ...publishedService, [CatalogService.placeIdentifier]: placeIds } } }) });
     }
 
+    if (options.offerCatalogOnly) return [...places.values(), ...services];
     const calendars = new Map<string, BookingCalendar>();
     if (bookable.size) {
       const records = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, 'schedules');

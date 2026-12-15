@@ -1,4 +1,5 @@
 // Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority.
+import {DirectoryManager} from '../../managers/DirectoryManager';
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
 import {LicenseManager} from '../../managers/LicenseManager';
@@ -25,7 +26,7 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
-import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority} from '../../utils/appointment-scheduling-authority';
+import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requirePublishedAppointmentDirectoryAuthority} from '../../utils/appointment-scheduling-authority';
 import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../managers/SchedulingManager';
 import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
@@ -290,6 +291,24 @@ it('holds a published slot from a current scheduling job and the registry’s ca
  }}}});
 
  const reservations=new SchedulingAppointmentReservation(f.repository,f.kms,f.tenants);
+ await put('places','private-room',{resource:{resourceType:'Place',id:'private-room',meta:{claims:{
+   [Place.identifier]:['private-room'],[Place.ownerIdentifier]:[issuerDid],[Place.addressRegion]:['ES-MD'],
+ }}}});
+ const directory=new DirectoryManager({resourceType:'Place',repository:f.repository,kms:f.kms,tenantManager:{
+   ...f.tenants,tenantExists:async vaultId=>vaultId===f.vaultId,getTenant:async()=>({didDocument:{controller:[SAFE.didWeb]}}),
+ },
+   readPublishedAppointmentDirectory: async job=>{
+     const authority=await requirePublishedAppointmentDirectoryAuthority({job,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants});
+     return (await reservations.listPublishedBookingDirectory(authority,{offerCatalogOnly:true})).flatMap(({resource})=>
+       resource.resourceType==='Place'?[resource]:[]);
+   }});
+ const query={...f.admittedJob,section:'organization',format:'org.schema',resourceType:'Place',action:'_search',
+   content:{...f.admittedJob.content!,body:{data:[{resource:{resourceType:'Place',id:'search',meta:{claims:{}}}}]}}};
+ expect((await directory.process(query)).body).toMatchObject({data:[{resource:{id:'donation-room',resourceType:'Place'}}]});
+ const {authenticatedTransport:_unverifiedDirectory,...unsignedDirectory}=query as typeof query & {authenticatedTransport?:unknown};
+ await expect(directory.process(unsignedDirectory)).rejects.toThrow(/scheduling authority/i);
+ await expect(directory.process({...query,action:'_batch'})).rejects.toThrow(/controller/i);
+
  const manager=new SchedulingManager({resourceType:'Appointment',repository:f.repository,kms:f.kms,tenantManager:f.tenants,
    appointmentReplies:{reservations,authorize:async()=>{throw new Error('recipient route required')},
      authorizeCentre:job=>requireAppointmentCentreReplyAuthority({job,vaultRepository:f.repository,kmsService:f.kms,tenantManager:f.tenants})},

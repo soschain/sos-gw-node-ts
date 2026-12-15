@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.
+
 - Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
 
 - Close the process-owned Redis replay client during Gateway shutdown. Verify protected Subject enrollment, replay denial and withdrawal in the strict local-network index journey.
