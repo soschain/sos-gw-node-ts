@@ -22,8 +22,9 @@ import {
   APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
 } from './SchedulingAppointmentReservation';
 import { readAppointmentOfferRequest, readAppointmentReplyRequest, type AppointmentOfferRequest, type AppointmentReplyRequest } from '../shared/appointment-reservation-contract';
-import type { AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
+import type { AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
 
 type TenantRegistry = Readonly<{
   tenantExists(vaultId: string): Promise<boolean>;
@@ -38,6 +39,10 @@ export type SchedulingManagerDependencies = Readonly<{
   tenantManager: TenantRegistry;
   notificationManager?: NotificationManager;
   protectAppointmentReservations?: boolean;
+  appointmentInbox?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'listOffersForRecipient'>;
+    authorize(job: JobRequest): Promise<AppointmentInboxAuthority>;
+  }>;
   appointmentReplies?: Readonly<{
     reservations: Pick<SchedulingAppointmentReservation, 'respondToOffer'>;
     authorize(job: JobRequest, request: AppointmentReplyRequest): Promise<AppointmentOfferReplyAuthority>;
@@ -203,6 +208,23 @@ export class SchedulingManager implements IJobProcessor {
         resource,
         ...(managedReservation ? { meta: { revision: record.sequence } } : {}),
       });
+    }
+    const registered = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+    const subjects = normalized.meta.claims['Appointment.subject'];
+    if (this.deps.resourceType === 'Appointment' && job.section === 'individual' && this.deps.appointmentInbox
+      && registered?.kind === 'registered-didcomm' && subjects?.length === 1 && Object.keys(normalized.meta.claims).length === 1) {
+      const { authorize, reservations } = this.deps.appointmentInbox;
+      const authority = await authorize(job).catch(error => {
+        if (error instanceof ManagerError && error.code === IssueType.Forbidden) return undefined;
+        throw error;
+      });
+      if (authority?.vaultId === vaultId && authority.subjectReference === subjects[0]) {
+        const offers = await reservations.listOffersForRecipient(authority);
+        for (const { appointment, ...meta } of offers) {
+          data.push({ type: 'Appointment-search-response-v1.0', response: { status: String(HttpStatusCodes.Ok) },
+            resource: appointment, meta });
+        }
+      }
     }
     return response(job, 'searchset', data);
   }

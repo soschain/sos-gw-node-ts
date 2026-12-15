@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { AppointmentResponseStatuses, AppointmentStatuses, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
@@ -9,6 +10,8 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IVaultRepository, VaultDocumentAddress, VaultDocumentTransaction } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import type { ITenantsManager } from './ITenantsManager';
+import { getIndividualSectionId } from '../utils/individual-sections';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import { flatClaimsToIndexedAttributes, normalizeGovernedFlatClaims, readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
 
@@ -28,6 +31,7 @@ export type AppointmentReservationAuthority = Readonly<{
   serviceReference: string;
   subjectReference: string;
   requestedBy: 'centre' | 'subject';
+  recipientVaultId?: string;
   publication?: Readonly<{ issuerDid: string; jurisdiction: string }>;
 }>;
 
@@ -40,6 +44,8 @@ export type AppointmentOfferReply = Readonly<{
 
 export type AppointmentOfferReplyAuthority = Readonly<Pick<AppointmentReservationAuthority,
   'vaultId' | 'organizationReference' | 'subjectReference'>>;
+
+export type AppointmentInboxAuthority = Readonly<Pick<AppointmentOfferReplyAuthority, 'vaultId' | 'subjectReference'>>;
 
 export const APPOINTMENT_RESERVATION_CHANNEL = 'appointment-reservation';
 export const APPOINTMENT_SLOT_RESERVATION_SECTION = 'appointment-slot-reservations';
@@ -70,7 +76,8 @@ export class SchedulingAppointmentReservation {
   constructor(
     private readonly repository: IVaultRepository,
     private readonly kms: IKmsService,
-    private readonly tenants: Readonly<{ getCollectionName(vaultId: string): Promise<string | undefined>; isTenantOperational(vaultId: string): Promise<boolean> }>,
+    private readonly tenants: Readonly<Pick<ITenantsManager, 'getCollectionName' | 'isTenantOperational'>
+      & Partial<Pick<ITenantsManager, 'getTenantDid' | 'findTenantVaultIdByDid'>>>,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -96,6 +103,13 @@ export class SchedulingAppointmentReservation {
     if (replacement && (!Number.isSafeInteger(replacement.expectedRevision) || replacement.expectedRevision < 1
       || replacement.previousSlotReference === slotReference)) {
       throw new ManagerError('Invalid appointment revision or replacement slot.', IssueType.Invalid);
+    }
+
+    if (authority.requestedBy === 'centre' && authority.recipientVaultId && authority.publication) {
+      // Persist the opaque reference before the centre commits. A rejected or interrupted
+      // reservation leaves no visible offer because readback checks the centre's actual record.
+      await this.recordRecipientOffer(appointmentId, authority.recipientVaultId, subjectReference,
+        organizationReference, authority.publication.issuerDid);
     }
 
     return this.repository.transactVaultDocuments(collectionName,
@@ -259,6 +273,62 @@ export class SchedulingAppointmentReservation {
     );
   }
 
+  /** Loads current managed appointments through the verified recipient's protected offer references. */
+  async listOffersForRecipient(authority: AppointmentInboxAuthority) {
+    const { vaultId, subjectReference } = authority;
+    const collection = await this.getOperationalCollection(vaultId);
+    const section = getIndividualSectionId(subjectReference, 'appointment-offers');
+    const links = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, section);
+    const offers = [];
+    for (const link of links) {
+      if (link.status !== EntityLifecycleStatus.Active || link.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) continue;
+      const linkClaims = await this.readStoredClaims(link, 'Appointment', vaultId);
+      if (!exact(linkClaims, appointmentSubject, subjectReference)) continue;
+      const [organizationReference, organizationDid] = linkClaims[Appointment.ParticipantActor] ?? [];
+      const [relatedAppointment] = linkClaims[Appointment.SupportingInfo] ?? [];
+      if (!organizationReference?.startsWith('Organization/') || !organizationDid?.startsWith('did:web:')
+        || !relatedAppointment?.startsWith('Appointment/')) continue;
+      const clinicVault = await this.tenants.findTenantVaultIdByDid?.(organizationDid);
+      if (!clinicVault || !await this.tenants.isTenantOperational(clinicVault)
+        || await this.tenants.getTenantDid?.(clinicVault) !== organizationDid) continue;
+      const clinicCollection = await this.tenants.getCollectionName(clinicVault);
+      if (!clinicCollection) continue;
+
+      const source = referencedAddress('appointments', 'Appointment', relatedAppointment);
+      const record = await this.repository.get<ConfidentialStorageDoc>(clinicCollection, source.documentId, source.sectionId);
+      if (record?.status !== EntityLifecycleStatus.Active || record.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) continue;
+      const claims = await this.readStoredClaims(record, 'Appointment', clinicVault);
+      if (!exact(claims, appointmentSubject, subjectReference)
+        || !claims[Appointment.ParticipantActor]?.includes(organizationReference)) continue;
+      const serviceReference = claims[Appointment.ParticipantActor]?.find(actor => actor.startsWith('HealthcareService/'));
+      const serviceId = serviceReference?.slice('HealthcareService/'.length);
+      const service = serviceId && await this.repository.get<ConfidentialStorageDoc>(clinicCollection, serviceId, 'healthcare-services');
+      const title = service && service.status === EntityLifecycleStatus.Active
+        ? (await this.readStoredClaims(service, 'HealthcareService', clinicVault))[Service.Name]?.[0]
+        : undefined;
+      offers.push({ appointment: buildAppointment(source.documentId, claims), revision: record.sequence, organizationDid, title });
+    }
+    return offers;
+  }
+
+  private async recordRecipientOffer(
+    appointmentId: string, recipientVaultId: string, subjectReference: string,
+    organizationReference: string, organizationDid: string,
+  ): Promise<void> {
+    const collection = await this.getOperationalCollection(recipientVaultId);
+    const identifier = createHash('sha256').update(JSON.stringify([organizationDid, subjectReference, appointmentId])).digest('hex');
+    const pointer = address(getIndividualSectionId(subjectReference, 'appointment-offers'), identifier);
+    await this.repository.transactVaultDocuments(collection, [pointer], async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
+      if (tx.read(pointer)?.status === EntityLifecycleStatus.Active) return;
+      await this.write(tx, pointer, 'Appointment', {
+        [Appointment.Identifier]: [identifier],
+        [appointmentSubject]: [subjectReference],
+        [Appointment.ParticipantActor]: [organizationReference, organizationDid],
+        [Appointment.SupportingInfo]: [`Appointment/${appointmentId}`],
+      }, recipientVaultId);
+    });
+  }
+
   private async getOperationalCollection(vaultId: string): Promise<string> {
     const collectionName = await this.tenants.getCollectionName(vaultId);
     if (!collectionName || !await this.tenants.isTenantOperational(vaultId)) {
@@ -287,6 +357,12 @@ export class SchedulingAppointmentReservation {
     if (!record || record.status !== EntityLifecycleStatus.Active) {
       throw new ManagerError(`The selected ${resourceType} record is unavailable.`, IssueType.NotFound);
     }
+    return this.readStoredClaims(record, resourceType, vaultId);
+  }
+
+  private async readStoredClaims(
+    record: ConfidentialStorageDoc, resourceType: SchedulingResourceType | 'HealthcareService', vaultId: string,
+  ): Promise<FlatClaims> {
     const claims = readClaimsOnlyContent(await this.kms.unprotectConfidentialData(record, vaultId));
     if (!claims) throw new ManagerError(`Invalid stored ${resourceType} claims.`, IssueType.Invalid);
     if (resourceType === 'HealthcareService') {
@@ -294,7 +370,7 @@ export class SchedulingAppointmentReservation {
       const { 'HealthcareService.meta.versionId': _version, ...businessClaims } = claims;
       return normalizeGovernedFlatClaims(businessClaims, serviceClaims, resourceType);
     }
-    return normalizeSchedulingFlatClaimsResource({ resourceType, id: address.documentId, meta: { claims } }).meta.claims;
+    return normalizeSchedulingFlatClaimsResource({ resourceType, id: record.id, meta: { claims } }).meta.claims;
   }
 
   private async write(

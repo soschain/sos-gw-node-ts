@@ -44,7 +44,7 @@ import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
-import { requireAppointmentReplyAuthority, requireAppointmentSchedulingAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
+import { requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentSchedulingAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -348,7 +348,10 @@ export function buildManagers(options: {
   const appointmentManager = new SchedulingManager({
     resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager,
     protectAppointmentReservations: true,
-    ...(resolveSubject && { appointmentReplies: {
+    ...(resolveSubject && { appointmentInbox: {
+      reservations: appointmentReservations,
+      authorize: job => requireAppointmentInboxAuthority({ job, resolveSubject, vaultRepository, kmsService, tenantManager }),
+    }, appointmentReplies: {
       reservations: appointmentReservations,
       authorize: (job, request) => requireAppointmentReplyAuthority({
         job, organizationDid: request.organizationDid, resolveSubject, vaultRepository, kmsService, tenantManager,

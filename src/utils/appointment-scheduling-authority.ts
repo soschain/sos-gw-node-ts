@@ -9,7 +9,7 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
 import { individualMemberAssurance, loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { normalizeConsentActorRole } from './consent';
-import type { AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
+import type { AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
 import { requireProfessionalOrganizationWorkflow, type RegisteredDidcommTransportEvidence } from './individual-registration-admission';
 import { getTenantVaultId } from './tenant';
 
@@ -45,27 +45,29 @@ export async function requireAppointmentSchedulingAuthority(input: {
   const subject = providerVault && await tenantManager.isTenantOperational(providerVault)
     && await tenantManager.getTenantDid(providerVault) === recipient.providerDid
     ? await input.resolveSubject({ vaultId: providerVault, subjectDid: recipient.locator }) : undefined;
-  if (!subject) throw new ManagerError('The registered appointment recipient is unavailable.', IssueType.NotFound);
+  if (!providerVault || !subject) throw new ManagerError('The registered appointment recipient is unavailable.', IssueType.NotFound);
   return { vaultId, organizationReference: `Organization/${job.tenantId}`, serviceReference: input.serviceReference,
-    subjectReference: subject.reference, requestedBy: 'centre', publication: { issuerDid, jurisdiction } };
+    subjectReference: subject.reference, requestedBy: 'centre', recipientVaultId: providerVault, publication: { issuerDid, jurisdiction } };
 }
 
 function denyReply(): never {
   throw new ManagerError('Current registered appointment recipient authority is required.', IssueType.Forbidden);
 }
 
-/** Resolve the same-Gateway clinic and the exact individual licensed to the signed donor device. */
-export async function requireAppointmentReplyAuthority(input: Readonly<{
+type AppointmentRecipientAuthorityInput = Readonly<{
   job: JobRequest;
-  organizationDid: string;
   vaultRepository: IVaultRepository;
   kmsService: IKmsService;
   tenantManager: Pick<ITenantsManager, 'getTenantDid' | 'getTenantJurisdiction' | 'isTenantOperational' | 'findTenantVaultIdByDid'>;
   resolveSubject: AppointmentRecipientResolver;
-}>): Promise<AppointmentOfferReplyAuthority> {
-  const { job, organizationDid, tenantManager } = input;
+}>;
+
+/** Resolve the exact individual licensed to the signed registered device. */
+export async function requireAppointmentInboxAuthority(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
+  const { job, tenantManager } = input;
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api'
-    || job.resourceType !== 'Appointment' || job.action !== '_respond' || !job.tenantId || !job.sector) return denyReply();
+    || job.resourceType !== 'Appointment' || (job.action !== '_search' && job.action !== '_respond')
+    || !job.tenantId || !job.sector) return denyReply();
 
   const actor = job.content?.iss;
   const signedClientId = String((job.content as Record<string, unknown> | undefined)?.client_id ?? '');
@@ -92,16 +94,26 @@ export async function requireAppointmentReplyAuthority(input: Readonly<{
   const key = Array.isArray(keys) ? keys.find(candidate => candidate?.kid === transport.signingKeyId) : undefined;
   if (!key || await computeJwkThumbprint(toBaseJwk(key)) !== transport.signingKeyThumbprint) return denyReply();
 
+  const { authorizedSubjectDid: subjectDid, subjectId: licensedId } = registered.licence;
+  if (!subjectDid || !licensedId) return denyReply();
+  const subject = await input.resolveSubject({ vaultId: homeVaultId, subjectDid, licensedId });
+  if (!subject || subject.reference !== subjectDid || bearer.exp <= Date.now() / 1000) return denyReply();
+  return { vaultId: homeVaultId, subjectReference: subject.reference };
+}
+
+/** Resolve the same-Gateway clinic after rechecking the individual controller. */
+export async function requireAppointmentReplyAuthority(
+  input: AppointmentRecipientAuthorityInput & Readonly<{ organizationDid: string }>,
+): Promise<AppointmentOfferReplyAuthority> {
+  const { job, organizationDid, tenantManager } = input;
+  if (job.action !== '_respond') return denyReply();
+  const recipient = await requireAppointmentInboxAuthority(input);
   const clinicVaultId = await tenantManager.findTenantVaultIdByDid?.(organizationDid);
   if (!clinicVaultId || await tenantManager.getTenantDid(clinicVaultId) !== organizationDid
     || !await tenantManager.isTenantOperational(clinicVaultId)) return denyReply();
   const separator = clinicVaultId.indexOf('_');
   if (separator <= 0 || separator === clinicVaultId.length - 1) return denyReply();
 
-  const { authorizedSubjectDid: subjectDid, subjectId: licensedId } = registered.licence;
-  if (!subjectDid || !licensedId) return denyReply();
-  const subject = await input.resolveSubject({ vaultId: homeVaultId, subjectDid, licensedId });
-  if (!subject || subject.reference !== subjectDid || bearer.exp <= Date.now() / 1000) return denyReply();
   return { vaultId: clinicVaultId, organizationReference: `Organization/${clinicVaultId.slice(separator + 1)}`,
-    subjectReference: subject.reference };
+    subjectReference: recipient.subjectReference };
 }
