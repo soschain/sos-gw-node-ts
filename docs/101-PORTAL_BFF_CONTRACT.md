@@ -343,6 +343,15 @@ Acceptance makes the tentative Slot busy. Check-in and completion preserve
 the busy Slot and cannot change another appointment. Read back the committed
 revision after each update before offering the next action.
 
+Personal confirms attendance for a future booked time with individual
+`Appointment/_confirm-attendance`. Supply the centre DID, Appointment ID,
+Slot and current revision in signed DIDComm. The response is a distinct
+`AppointmentResponse`; the appointment stays booked at the same revision.
+A retry for the same booking returns the original response. Personal and
+Professional see the attendance timestamp on the current Appointment search
+result. A replacement has its own confirmation, even when it returns to a
+previously used Slot. Poll with the original bearer on the protected route.
+
 To list these offers, use a registered controller session to search individual
 `Appointment/_search` by the exact canonical `Appointment.subject` alone. The
 Gateway follows protected references in that subject's provider vault and

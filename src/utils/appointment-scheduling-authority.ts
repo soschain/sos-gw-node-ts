@@ -82,7 +82,7 @@ type AppointmentRecipientAuthorityInput = Readonly<{
 export async function requireAppointmentInboxAuthority(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
   const { job, tenantManager } = input;
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api'
-    || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve', '_availability'].includes(String(job.action))
+    || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve', '_availability', '_confirm-attendance'].includes(String(job.action))
     || !job.tenantId || !job.sector) return denyReply();
 
   const actor = job.content?.iss;
@@ -123,6 +123,15 @@ export async function requireAppointmentReplyAuthority(
 ): Promise<AppointmentOfferReplyAuthority> {
   const { job, organizationDid, tenantManager } = input;
   if (job.action !== '_respond') return denyReply();
+  const recipient = await requireAppointmentInboxAuthority(input);
+  return { ...await resolveAppointmentCentre(tenantManager, organizationDid), subjectReference: recipient.subjectReference };
+}
+
+export async function requireAppointmentAttendanceAuthority(
+  input: AppointmentRecipientAuthorityInput & Readonly<{ organizationDid: string }>,
+): Promise<AppointmentOfferReplyAuthority> {
+  const { job, organizationDid, tenantManager } = input;
+  if (job.action !== '_confirm-attendance') return denyReply();
   const recipient = await requireAppointmentInboxAuthority(input);
   return { ...await resolveAppointmentCentre(tenantManager, organizationDid), subjectReference: recipient.subjectReference };
 }

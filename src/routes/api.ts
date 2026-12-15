@@ -1010,7 +1010,7 @@ export function createApiRouter(
     const isProtectedAppointmentPoll = ['individual', 'organization'].includes(String(req.params.section)) && req.params.format === 'org.hl7.fhir.api'
       && String(req.params.resourceType).toLowerCase() === 'appointment'
       && (req.params.actionResponse === '_respond-response'
-        || (req.params.section === 'individual' && ['_reserve-response', '_availability-response'].includes(req.params.actionResponse)));
+        || (req.params.section === 'individual' && ['_reserve-response', '_availability-response', '_confirm-attendance-response'].includes(req.params.actionResponse)));
     const authorization = req.headers.authorization || '';
     if (isProtectedAppointmentPoll && (req.method !== 'POST' || !/^Bearer\s+\S+$/i.test(authorization)
       || parseIncomingContentType(normalizeContentType(req.headers['content-type'])) !== 'secure-form')) {
@@ -5057,6 +5057,49 @@ export function createApiRouter(
    *     responses:
    *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
    *       '202': { description: Decision still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Confirm the donor will attend the current booked appointment
+   *     description: Submit the exact booked Appointment, Slot and revision. The registered individual provider records an AppointmentResponse for the current donor and reserved time.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentAttendance'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected attendance confirmation
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission. }
+   *     responses:
+   *       '200': { description: Encrypted result with the committed AppointmentResponse and unchanged booking revision, or an OperationOutcome. }
+   *       '202': { description: Attendance confirmation still processing. }
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond:
    *   post:
    *     tags: [Appointment]
@@ -5258,7 +5301,7 @@ export function createApiRouter(
     const parsedContentType = parseIncomingContentType(contentType);
     const isAppointment = format === 'org.hl7.fhir.api' && normalizedResourceType === 'appointment';
     const isAppointmentReply = isAppointment && ['individual', 'organization'].includes(section) && normalizedAction === '_respond';
-    const isDonorScheduling = isAppointment && section === 'individual' && ['_reserve', '_availability'].includes(normalizedAction);
+    const isDonorScheduling = isAppointment && section === 'individual' && ['_reserve', '_availability', '_confirm-attendance'].includes(normalizedAction);
     const isCentreOffer = isAppointment && section === 'organization' && normalizedAction === '_reserve';
     const protectedAppointmentResult = isDonorScheduling || isAppointmentReply;
     if ((isCentreOffer || protectedAppointmentResult) && parsedContentType !== 'secure-form') {

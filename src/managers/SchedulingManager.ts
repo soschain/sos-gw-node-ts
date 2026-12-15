@@ -22,8 +22,8 @@ import {
   APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
 } from './SchedulingAppointmentReservation';
 import {
-  readAppointmentAvailabilityRequest, readAppointmentCentreReplyRequest, readAppointmentDonorReservationRequest, readAppointmentOfferRequest, readAppointmentReplyRequest,
-  type AppointmentAvailabilityRequest, type AppointmentDonorReservationRequest, type AppointmentOfferRequest, type AppointmentReplyRequest,
+  readAppointmentAttendanceRequest, readAppointmentAvailabilityRequest, readAppointmentCentreReplyRequest, readAppointmentDonorReservationRequest, readAppointmentOfferRequest, readAppointmentReplyRequest,
+  type AppointmentAttendanceRequest, type AppointmentAvailabilityRequest, type AppointmentDonorReservationRequest, type AppointmentOfferRequest, type AppointmentReplyRequest,
 } from '../shared/appointment-reservation-contract';
 import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReplacementAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
@@ -54,6 +54,10 @@ export type SchedulingManagerDependencies = Readonly<{
   appointmentDonorReservations?: Readonly<{
     reservations: Pick<SchedulingAppointmentReservation, 'reserve'>;
     authorize(job: JobRequest, request: AppointmentDonorReservationRequest): Promise<AppointmentReservationAuthority>;
+  }>;
+  appointmentAttendance?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'confirmAttendance' | 'readAttendance'>;
+    authorize(job: JobRequest, request: AppointmentAttendanceRequest): Promise<AppointmentOfferReplyAuthority>;
   }>;
   appointmentAvailability?: Readonly<{
     reservations: Pick<SchedulingAppointmentReservation, 'listReplacementSlots' | 'listPublishedBookingDirectory'>;
@@ -106,6 +110,14 @@ export class SchedulingManager implements IJobProcessor {
         const selection = readAppointmentDonorReservationRequest(job.content?.body);
         return reservationResult(job, await donor.reservations.reserve(selection, () => donor.authorize(job, selection)));
       }
+    }
+    const attendance = this.deps.appointmentAttendance;
+    if (job.action === '_confirm-attendance' && this.deps.resourceType === 'Appointment'
+      && job.section === 'individual' && attendance) {
+      const selection = readAppointmentAttendanceRequest(job.content?.body);
+      const { resource, ...meta } = await attendance.reservations.confirmAttendance(selection, await attendance.authorize(job, selection));
+      return response(job, 'transaction-response', [{ type: 'AppointmentResponse', resource, meta,
+        response: { status: String(HttpStatusCodes.Ok) } }]);
     }
     const availability = this.deps.appointmentAvailability;
     if (job.action === '_availability' && this.deps.resourceType === 'Appointment' && job.section === 'individual' && availability) {
@@ -237,11 +249,16 @@ export class SchedulingManager implements IJobProcessor {
       if (dateRange && dateClaim && !dateRangeMatches(resource.meta.claims[dateClaim], dateRange)) continue;
       const managedReservation = this.deps.resourceType === 'Appointment' && job.section === 'organization'
         && record.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+      const attendance = managedReservation && this.deps.appointmentAttendance
+        ? await this.deps.appointmentAttendance.reservations.readAttendance(resource.id, resource.meta.claims, collectionName, vaultId)
+        : undefined;
       data.push({
         type: `${this.deps.resourceType}-search-response-v1.0`,
         response: { status: String(HttpStatusCodes.Ok) },
         resource,
-        ...(managedReservation ? { meta: { revision: record.sequence } } : {}),
+        ...(managedReservation ? { meta: { revision: record.sequence,
+          ...(attendance?.attendanceConfirmedAt && { attendanceConfirmedAt: attendance.attendanceConfirmedAt }),
+        } } : {}),
       });
     }
     const registered = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
