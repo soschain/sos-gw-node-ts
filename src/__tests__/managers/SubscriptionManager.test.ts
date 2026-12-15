@@ -1,4 +1,6 @@
 // Flow contract: a tenant registers an exact R5 topic/subscription, successful writes enter a durable outbox, and the BFF rest-hook receives notifications without widening scope.
+import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
+import { PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { SubscriptionManager } from '../../managers/SubscriptionManager';
 import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
 import { mockKmsService } from '../mocks/kms.mock';
@@ -180,5 +182,74 @@ describe('SubscriptionManager independent R5 notification boundary', () => {
     } }] } } } as any);
     expect(f.fetchFn).toHaveBeenCalledTimes(1);
     expect(await f.vaultRepository.getContainersInSection<any>(f.vaultId, section)).toEqual(before);
+  });
+});
+
+describe('public institutional notice rest-hook', () => {
+  it('sends an id-only signal for a successfully published notice on the subscribed dataset', async () => {
+    const vaultRepository = new VaultMemRepository();
+    const tenantId = 'synthetic-blood-centre';
+    const sector = 'health-care';
+    const jurisdiction = 'CA-BC';
+    const vaultId = getTenantVaultId(sector, tenantId);
+    await vaultRepository.createNewVault({ id: vaultId });
+    await vaultRepository.createNewVault({ id: 'synthetic-host-vault' });
+    await vaultRepository.put('synthetic-host-vault', [{id: 'host'}, {id: vaultId}], getEnvSectionId('tenants'));
+    const sent: unknown[] = [];
+    const manager = new SubscriptionManager({ vaultRepository, kmsService: mockKmsService,
+      fetchFn: async (_url, init) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return {ok: true, status: 202};
+      },
+    });
+    const base = {tenantId, sector, jurisdiction, section: 'entity', format: 'org.hl7.fhir.r5', action: '_batch'};
+    const topic = 'https://publisher.example.invalid/SubscriptionTopic/institutional-notices';
+    const dataset = 'ca-bc_health-care_public_blood-donation_whole-blood_o-rh-negative';
+    const filterParameter = PublicAlertOperationalClaim.DatasetName;
+    const register = (resource: any) => manager.process({
+      ...base, resourceType: resource.resourceType, content: {body: {entry: [{resource}]}},
+    } as any);
+    const topicResult = await register({resourceType: 'SubscriptionTopic', id: 'public-notices', url: topic, status: 'active',
+      resourceTrigger: [{resource: 'CommunicationRequest'}],
+      canFilterBy: [{resource: 'CommunicationRequest', filterParameter, comparator: ['eq']}],
+    });
+    const subscriptionResult = await register({resourceType: 'Subscription', id: 'o-negative', status: 'requested', topic,
+      filterBy: [{resourceType: 'CommunicationRequest', filterParameter, comparator: 'eq', value: dataset}],
+      channelType: {code: 'rest-hook'}, endpoint: 'https://bff.example.invalid/subscription-events', content: 'id-only',
+    });
+    expect((topicResult.body as any).data[0].response.status).toBe('201');
+    expect((subscriptionResult.body as any).data[0].response.status).toBe('201');
+    const full = await register({resourceType: 'Subscription', id: 'reject-full', status: 'requested', topic,
+      filterBy: [{resourceType: 'CommunicationRequest', filterParameter, comparator: 'eq', value: dataset}],
+      channelType: {code: 'rest-hook'}, endpoint: 'https://bff.example.invalid/subscription-events', content: 'full-resource',
+    });
+    expect((full.body as any).data[0].response.status).toBe('400');
+    expect(sent).toHaveLength(1);
+    const now = Date.now();
+    const claims = {
+      [PublicAlertOperationalClaim.DatasetName]: [dataset],
+      [CommunicationRequestClaim.Status]: ['active'],
+      [CommunicationRequestClaim.Intent]: ['order'],
+      [CommunicationRequestClaim.InformationProvider]: [`Organization/${tenantId}`],
+      [CommunicationRequestClaim.AuthoredOn]: [new Date(now - 60000).toISOString()],
+      [CommunicationRequestClaim.OccurrencePeriodEnd]: [new Date(now + 60000).toISOString()],
+    };
+    const resources = [
+      {id: 'private-request', meta: {claims: {}}},
+      {id: 'other-group', meta: {claims: {...claims, [PublicAlertOperationalClaim.DatasetName]: [dataset.replace('o-rh-negative','a-rh-positive')]}}},
+      {id: 'unverified', meta: {claims: {...claims, [CommunicationRequestClaim.InformationProvider]: ['Organization/another-centre']}}},
+      {id: 'expired', meta: {claims: {...claims, [CommunicationRequestClaim.OccurrencePeriodEnd]: [new Date(now - 1000).toISOString()]}}},
+      {id: 'accepted-publication', meta: {claims}},
+    ].map(resource => ({resourceType: 'CommunicationRequest', ...resource}));
+    await manager.captureEvents({ ...base, section: 'organization', resourceType: 'CommunicationRequest',
+      content: { body: { data: resources.map(resource => ({resource})) } },
+    } as any);
+    expect(sent).toHaveLength(2);
+    const event = sent[1] as {entry: Array<{resource: {[key: string]: unknown}}>};
+    expect(event.entry).toHaveLength(1);
+    expect(event.entry[0].resource).toMatchObject({type: 'event-notification', topic,
+      notificationEvent: [{focus: {reference: 'CommunicationRequest/accepted-publication'}}],
+    });
+    expect(JSON.stringify(event)).not.toContain(dataset);
   });
 });

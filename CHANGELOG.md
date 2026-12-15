@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Send FHIR R5 id-only subscription signals for active public CommunicationRequests on one exact tenant-scoped dataset.
+
 - Bind public notification discovery to the active publisher tenant and alert validity interval. Include the registered publisher DID in discovery results.
 
 - Document the FAPI-derived DIDComm/JOSE request and reply flow, X.509 certificate-chain scope, DSP discovery and European catalogue profiles.

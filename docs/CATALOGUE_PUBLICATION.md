@@ -108,3 +108,16 @@ terms document URL and its SHA-256 digest together using `HOST_TERMS_URL` and
 `/host/cds-{coverage}/v1/{network}/.well-known/service-offering-hosting.json`.
 The host's `/dsp/catalog/dcat.json` under the same base advertises that URL.
 Use that host catalogue URL as a configured source for ICA discovery.
+
+## Institutional notice subscription profile
+
+The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
+for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
+`content` set to `id-only`. For public notices, the topic allows the
+`CommunicationRequest.public-dataset` filter. The subscription supplies one
+exact dataset value from its own jurisdiction and sector. The Gateway signals
+successful writes of currently active public orders bound to the tenant. The
+payload contains the resource reference only. The receiver authenticates the
+configured subscription, rereads the source and verifies the current
+recipient's opt-in and audience. No subscriber data enters the Gateway for
+this profile.

@@ -2,6 +2,8 @@ import { ResourceTypesFhirR5 } from 'fhir-data-utils-ts';
 import { HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
+import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
+import { assertPublicNotificationDatasetName, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { randomUUID } from 'crypto';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
@@ -87,6 +89,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           await this.store(vaultId, TOPICS_SECTION, resource.id, resource.status, { resource });
         } else {
           this.validateSubscription(resource, String(job.section));
+          if (hasPublicDatasetFilter(resource)) publicDatasetFilter(resource, job.section, job);
           const topic = await this.findTopic(vaultId, resource.topic);
           if (!topic || topic.status !== 'active') throw new Error(`Active SubscriptionTopic not found: ${resource.topic}`);
           this.validateFilters(resource, topic);
@@ -150,7 +153,10 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           console.warn('[SubscriptionManager] Unsupported topic filters; delivery denied.');
           continue;
         }
-        if (!matchingTopic || !matchesSubscriptionEventR5(subscription, matchingTopic, resource)) continue;
+        const eventSelection = hasPublicDatasetFilter(subscription)
+          ? publicDatasetEventSelection(resource, subscription, stored.scope, job)
+          : resource;
+        if (!matchingTopic || !eventSelection || !matchesSubscriptionEventR5(subscription, matchingTopic, eventSelection)) continue;
         const eventNumber = Number(stored.eventCount || 0) + 1;
         const notification = this.buildNotification(subscription, topic, resource, eventNumber);
         stored.eventCount = eventNumber;
@@ -337,4 +343,47 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     }, delay);
     timer.unref?.();
   }
+}
+
+
+function hasPublicDatasetFilter(subscription: any): boolean {
+  return Array.isArray(subscription?.filterBy) && subscription.filterBy.some(
+    (filter: any) => filter?.filterParameter === PublicAlertOperationalClaim.DatasetName,
+  );
+}
+
+/** A public dataset filter is an exact, tenant-scoped id-only signal. */
+function publicDatasetFilter(subscription: any, scope: unknown, job: JobRequest): string {
+  const [filter] = subscription.filterBy;
+  if (scope !== 'entity' || subscription.content !== 'id-only' || subscription.filterBy.length !== 1
+    || !['CommunicationRequest', 'http://hl7.org/fhir/StructureDefinition/CommunicationRequest'].includes(filter.resourceType)
+    || (filter.comparator ?? 'eq') !== 'eq' || filter.modifier !== undefined) {
+    throw new TypeError('Public dataset subscriptions require one exact CommunicationRequest filter and id-only delivery.');
+  }
+  const dataset = assertPublicNotificationDatasetName(filter.value);
+  const prefix = `${String(job.jurisdiction || '').toLowerCase()}_${job.sector}${job.sector === 'public-health' ? '_' : '_public_'}`;
+  if (!dataset.startsWith(prefix)) throw new TypeError('Public dataset is outside the publishing tenant scope.');
+  return dataset;
+}
+
+function publicDatasetEventSelection(resource: any, subscription: any, scope: unknown, job: JobRequest) {
+  if (resource.resourceType !== 'CommunicationRequest' || job.section !== 'organization') return undefined;
+  let dataset: string;
+  try { dataset = publicDatasetFilter(subscription, scope, job); }
+  catch { return undefined; }
+  const one = (claim: string): string | undefined => {
+    const value = resource.meta?.claims?.[claim];
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value) && value.length === 1 && typeof value[0] === 'string') return value[0];
+    return undefined;
+  };
+  const now = Date.now();
+  if (one(PublicAlertOperationalClaim.DatasetName) !== dataset
+    || one(CommunicationRequestClaim.InformationProvider) !== `Organization/${job.tenantId}`
+    || one(CommunicationRequestClaim.Intent) !== 'order' || one(CommunicationRequestClaim.Status) !== 'active'
+    || !(Date.parse(one(CommunicationRequestClaim.AuthoredOn) ?? '') <= now
+      && now < Date.parse(one(CommunicationRequestClaim.OccurrencePeriodEnd) ?? ''))) return undefined;
+  // Match the flat routing claim without adding fields to the persisted resource or the rest-hook payload.
+  const [resourceType, field] = PublicAlertOperationalClaim.DatasetName.split('.');
+  return { resourceType: resource.resourceType, id: resource.id, [resourceType]: { [field]: dataset } };
 }
