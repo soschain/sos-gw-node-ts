@@ -2,6 +2,8 @@
 
 - Check the published Node SDK pin in the production dependency manifest used by the Gateway runtime.
 
+- Serve published booking Places, Services and future free Slots through the registered individual availability action. Check the centre directory against the local tenant registry.
+
 - Expose signed replacement availability for the current donor, Appointment revision and published service calendar. The existing reservation action holds the new Slot and releases the previous one atomically.
 
 - Accept signed slot requests from registered donors at individual `Appointment/_reserve`. Same-Gateway published services hold the selected Slot for the exact licensed subject and expose the request to their centre and provider.

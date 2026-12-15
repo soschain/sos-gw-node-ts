@@ -1,4 +1,4 @@
-// Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence. Signed centre decisions and their polling receipts remain bound to the organization route. A donor reservation requires signed admission and polling with the original bearer and route. Replacement availability is protected on the original donor route.
+// Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence. Signed centre decisions and their polling receipts remain bound to the organization route. A donor reservation requires signed admission and polling with the original bearer and route. Replacement availability is protected on the original donor route. Marketplace discovery uses the same protected donor polling route.
 // Scheduling: accept an encrypted registered donor reply envelope on the individual provider route and reject plaintext before queueing.
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
 // Emergency access: 7) record a clinic-owned reading and keep it protected from routine controller readback; 8) verify a signed read-only token with the current persisted emergency Consent and acknowledged controller notice; 9) deny another patient's request, mutation and readback after the emergency Consent expires.
@@ -57,7 +57,7 @@ import {getIndividualSectionId} from '../../utils/individual-sections';
 import {Worker} from '../../worker';
 import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { initializeTenantServicesConfig } from '../../utils/services';
-import { APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_OFFER_EXAMPLE } from '../../shared/appointment-reservation-contract';
+import { APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_OFFER_EXAMPLE } from '../../shared/appointment-reservation-contract';
 import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
 const original=process.env;
 const vaultId=getTenantVaultId(DataspaceSectors.HealthCare,e.tenantId);
@@ -563,9 +563,10 @@ it('binds appointment reply polling to the original bearer and route', async () 
 });
 
 it.each([
- ['_reserve', APPOINTMENT_DONOR_RESERVATION_EXAMPLE],
- ['_availability', APPOINTMENT_AVAILABILITY_EXAMPLE],
-])('queues a registered donor operation %s and protects the result on its original route', async (action, selection) => {
+ ['reservation', '_reserve', APPOINTMENT_DONOR_RESERVATION_EXAMPLE],
+ ['replacement availability', '_availability', APPOINTMENT_AVAILABILITY_EXAMPLE],
+ ['marketplace availability', '_availability', APPOINTMENT_MARKETPLACE_EXAMPLE],
+])('queues registered donor %s and protects the result on its original route', async (_label, action, selection) => {
  const route=`/${e.tenantId}/cds-es/v1/health-care/individual/org.hl7.fhir.api/Appointment/${action}`;
  const headers={'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`};
  const form={request:await envelope(e.resourceUuid,false,'ML-DSA-44',selection)};

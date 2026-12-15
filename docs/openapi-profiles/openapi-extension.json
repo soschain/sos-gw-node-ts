@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-15T19:29:51.675Z",
+    "x-profile-generated-at": "2026-12-15T19:36:10.460Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2322,6 +2322,16 @@
           "recipient": {
             "providerDid": "did:web:example.invalid:example-tenant:human-index",
             "locator": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
+          }
+        }
+      },
+      "AppointmentMarketplace": {
+        "summary": "Initial published appointment availability inside the signed DIDComm body",
+        "value": {
+          "directory": {
+            "tenantId": "example-tenant",
+            "jurisdiction": "ES-MD",
+            "sector": "animal-care"
           }
         }
       },
@@ -12803,10 +12813,13 @@
         "tags": [
           "Appointment"
         ],
-        "summary": "Find replacement times for a registered appointment",
-        "description": "Submit the centre DID, Appointment ID and exact current revision. The registered individual provider searches the appointment’s active published service calendar and returns up to 50 future free Slots.",
+        "summary": "Find initial or replacement times on published service calendars",
+        "description": "A registered individual provider checks the donor's current device and licence. Submit an exact local centre directory to read its published Places, Services and matching Slots. Alternatively submit a centre DID, Appointment ID and current revision for a replacement search. Each calendar returns up to 50 future free Slots.",
         "x-signed-body-example": {
           "$ref": "#/components/examples/AppointmentAvailability"
+        },
+        "x-signed-marketplace-example": {
+          "$ref": "#/components/examples/AppointmentMarketplace"
         },
         "parameters": [
           {
@@ -12854,7 +12867,7 @@
         "tags": [
           "Appointment"
         ],
-        "summary": "Poll the registered donor's replacement times",
+        "summary": "Poll the registered donor's appointment availability",
         "parameters": [
           {
             "$ref": "#/components/parameters/TenantId"
@@ -12887,7 +12900,8 @@
         },
         "responses": {
           "200": {
-            "description": "Encrypted searchset with eligible Slots or an OperationOutcome."
+            "description": "Encrypted searchset with published directory resources and eligible Slots",
+            "or an OperationOutcome.": null
           },
           "202": {
             "description": "Availability still processing."

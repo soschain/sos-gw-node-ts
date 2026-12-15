@@ -57,6 +57,12 @@ export type AppointmentReplacementAuthority = AppointmentOfferReplyAuthority
 
 export type AppointmentInboxAuthority = Readonly<Pick<AppointmentOfferReplyAuthority, 'vaultId' | 'subjectReference'>>;
 
+type BookingCalendar = Readonly<{
+  locationReference: string;
+  serviceReference: string;
+  departmentReference?: string;
+}>;
+
 export const APPOINTMENT_RESERVATION_CHANNEL = 'appointment-reservation';
 export const APPOINTMENT_SLOT_RESERVATION_SECTION = 'appointment-slot-reservations';
 
@@ -343,33 +349,117 @@ export class SchedulingAppointmentReservation {
       || !publicationMatches({ publishedService, publishedPlace, publishedDepartment, serviceData,
         publication, departmentReference, organizationReference, placeId: location.documentId })) return [];
 
-    const filters = await this.kms.protectAttributesNameAndValue([
-      { name: Slot.Schedule, value: scheduleReference, type: 'string' },
+    return this.listFreeCalendarSlots(collection, vaultId, new Map([[scheduleReference, {
+      locationReference, serviceReference, ...(department && { departmentReference }),
+    }]]), currentSlot.id);
+  }
+
+  /** Projects only active directory services and their public places and bookable calendars. */
+  async listPublishedBookingDirectory(authority: AppointmentReplacementAuthority) {
+    const { vaultId, organizationReference, publication } = authority;
+    const collection = await this.getOperationalCollection(vaultId);
+    const get = (section: string, id: string) => this.repository.get<ConfidentialStorageDoc>(collection, id, section);
+    const activeClaims = async (record: ConfidentialStorageDoc | undefined, type: 'HealthcareService' | 'Location' | 'Schedule') =>
+      record?.status === EntityLifecycleStatus.Active ? this.readStoredClaims(record, type, vaultId) : undefined;
+    const directoryServices = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, 'services');
+    const places = new Map<string, { resource: ReturnType<typeof normalizeDirectoryFlatClaimsResource> }>();
+    const services = [];
+    const bookable = new Map<string, BookingCalendar>();
+    for (const record of directoryServices) {
+      if (record.status !== EntityLifecycleStatus.Active) continue;
+      const [publishedService, serviceData] = await Promise.all([
+        get('services', record.id).then(service => this.readStoredDirectory(service, 'Service', vaultId)),
+        get('healthcare-services', record.id).then(service => activeClaims(service, 'HealthcareService')),
+      ]);
+      if (!publishedService || !serviceData || !exact(serviceData, Service.Active, 'true')) continue;
+      const departmentReference = serviceData[Service.Organization]?.[0] ?? '';
+      if (!departmentReference.startsWith('Organization/') || !exact(serviceData, Service.Organization, departmentReference)) continue;
+      const department = departmentReference !== organizationReference
+        ? referencedAddress('organizations', 'Organization', departmentReference) : undefined;
+      const publishedDepartment = department ? await this.readStoredDirectory(
+        await get(department.sectionId, department.documentId), 'Organization', vaultId,
+      ) : undefined;
+      const placeIds: string[] = [];
+      const serviceReference = `HealthcareService/${record.id}`;
+      for (const placeId of new Set(publishedService[CatalogService.placeIdentifier] ?? [])) {
+        const locationReference = `Location/${placeId}`;
+        const [publishedPlace, locationData] = await Promise.all([
+          get('places', placeId).then(place => this.readStoredDirectory(place, 'Place', vaultId)),
+          get('locations', placeId).then(location => activeClaims(location, 'Location')),
+        ]);
+        if (!publishedPlace || !locationData || !locationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)
+          || !publicationMatches({ publishedService, publishedPlace, publishedDepartment, serviceData,
+            publication, departmentReference, organizationReference, placeId })) continue;
+        placeIds.push(placeId);
+        places.set(placeId, { resource: normalizeDirectoryFlatClaimsResource({ resourceType: 'Place', id: placeId, meta: { claims: publishedPlace } }) });
+        if (exact(serviceData, Service.AppointmentRequired, 'true')) {
+          bookable.set(JSON.stringify([serviceReference, locationReference]), {
+            locationReference, serviceReference, ...(department && { departmentReference }),
+          });
+        }
+      }
+      if (placeIds.length) services.push({ resource: normalizeDirectoryFlatClaimsResource({ resourceType: 'Service', id: record.id,
+        meta: { claims: { ...publishedService, [CatalogService.placeIdentifier]: placeIds } } }) });
+    }
+
+    const calendars = new Map<string, BookingCalendar>();
+    if (bookable.size) {
+      const records = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, 'schedules');
+      for (const record of records) {
+        if (record.status !== EntityLifecycleStatus.Active) continue;
+        const schedule = await activeClaims(await get('schedules', record.id), 'Schedule');
+        const actors = schedule?.[Schedule.Actor] ?? [];
+        const serviceReference = actors.filter(actor => actor.startsWith('HealthcareService/')).join();
+        const locationReference = actors.filter(actor => actor.startsWith('Location/')).join();
+        const calendar = bookable.get(JSON.stringify([serviceReference, locationReference]));
+        if (schedule && calendar && calendarMatches(schedule, locationReference, serviceReference)) calendars.set(`Schedule/${record.id}`, calendar);
+      }
+    }
+    const slots = await this.listFreeCalendarSlots(collection, vaultId, calendars);
+    return [...places.values(), ...services, ...slots.map(({ resource, meta }) => ({
+      resource, meta: { ...meta, organizationDid: publication.issuerDid },
+    }))];
+  }
+
+  private async listFreeCalendarSlots(collection: string, vaultId: string, calendars: ReadonlyMap<string, BookingCalendar>, excludedId?: string) {
+    if (!calendars.size) return [];
+    const [statusFilter, ...scheduleFilters] = await this.kms.protectAttributesNameAndValue([
       { name: Slot.Status, value: SlotStatuses.Free, type: 'string' },
+      ...[...calendars.keys()].map(value => ({ name: Slot.Schedule, value, type: 'string' as const })),
     ], vaultId);
+    const indexedSchedules = new Set(scheduleFilters.map(filter => filter.value));
+    const scheduleAttribute = scheduleFilters[0]?.name;
     const candidates = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, 'slots');
     const slots = [];
     const now = this.now();
     for (const candidate of candidates) {
-      if (candidate.id === currentSlot.id || candidate.status !== EntityLifecycleStatus.Active
-        || !filters.every(filter => candidate.indexed?.attributes?.some(attribute => attribute.name === filter.name && attribute.value === filter.value))) continue;
-      const row = await get(address('slots', candidate.id));
+      if (candidate.id === excludedId || candidate.status !== EntityLifecycleStatus.Active
+        || !candidate.indexed?.attributes?.some(attribute => attribute.name === statusFilter.name && attribute.value === statusFilter.value)
+        || !candidate.indexed.attributes.some(attribute => attribute.name === scheduleAttribute && indexedSchedules.has(attribute.value))) continue;
+      const row = await this.repository.get<ConfidentialStorageDoc>(collection, candidate.id, 'slots');
       if (row?.status !== EntityLifecycleStatus.Active) continue;
       const data = await this.readStoredClaims(row, 'Slot', vaultId);
+      const scheduleReference = data[Slot.Schedule]?.[0] ?? '';
+      const meta = calendars.get(scheduleReference);
       const start = Date.parse(data[Slot.Start]?.[0] ?? '');
       const end = Date.parse(data[Slot.End]?.[0] ?? '');
-      if (!exact(data, Slot.Schedule, scheduleReference) || !exact(data, Slot.Status, SlotStatuses.Free)
+      if (!meta || !exact(data, Slot.Schedule, scheduleReference) || !exact(data, Slot.Status, SlotStatuses.Free)
         || data[Slot.Start]?.length !== 1 || data[Slot.End]?.length !== 1 || !(start > now && end > start)) continue;
       slots.push({
         resource: normalizeSchedulingFlatClaimsResource({ resourceType: 'Slot', id: row.id, meta: { claims: {
           [Slot.Schedule]: [scheduleReference], [Slot.Status]: [SlotStatuses.Free], [Slot.Start]: data[Slot.Start], [Slot.End]: data[Slot.End],
         } } }),
-        meta: { locationReference, serviceReference, ...(department && { departmentReference }) },
-        start,
+        meta, start, scheduleReference,
       });
     }
+    const counts = new Map<string, number>();
     return slots.sort((left, right) => left.start - right.start || left.resource.id.localeCompare(right.resource.id))
-      .slice(0, 50).map(({ resource, meta }) => ({ resource, meta }));
+      .flatMap(({ resource, meta, scheduleReference }) => {
+        const count = counts.get(scheduleReference) ?? 0;
+        if (count >= 50) return [];
+        counts.set(scheduleReference, count + 1);
+        return [{ resource, meta }];
+      });
   }
 
   /** Loads current managed appointments through the verified recipient's protected offer references. */
@@ -497,8 +587,13 @@ export class SchedulingAppointmentReservation {
 function serviceLocationMatches(service: FlatClaims, location: FlatClaims, locationReference: string,
   departmentReference: string, organizationReference: string): boolean {
   return exact(service, Service.Active, 'true') && exact(service, Service.AppointmentRequired, 'true')
-    && exact(service, Service.Organization, departmentReference) && Boolean(service[Service.Location]?.includes(locationReference))
-    && exact(location, 'Location.status', 'active')
+    && exact(service, Service.Organization, departmentReference)
+    && locationMatches(service, location, locationReference, departmentReference, organizationReference);
+}
+
+function locationMatches(service: FlatClaims, location: FlatClaims, locationReference: string,
+  departmentReference: string, organizationReference: string): boolean {
+  return Boolean(service[Service.Location]?.includes(locationReference)) && exact(location, 'Location.status', 'active')
     && [departmentReference, organizationReference].some(owner => exact(location, 'Location.organization', owner));
 }
 

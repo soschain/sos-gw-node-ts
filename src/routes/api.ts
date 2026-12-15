@@ -5148,10 +5148,12 @@ export function createApiRouter(
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability:
    *   post:
    *     tags: [Appointment]
-   *     summary: Find replacement times for a registered appointment
-   *     description: Submit the centre DID, Appointment ID and exact current revision. The registered individual provider searches the appointment’s active published service calendar and returns up to 50 future free Slots.
+   *     summary: Find initial or replacement times on published service calendars
+   *     description: A registered individual provider checks the donor's current device and licence. Submit an exact local centre directory to read its published Places, Services and matching Slots. Alternatively submit a centre DID, Appointment ID and current revision for a replacement search. Each calendar returns up to 50 future free Slots.
    *     x-signed-body-example:
    *       $ref: '#/components/examples/AppointmentAvailability'
+   *     x-signed-marketplace-example:
+   *       $ref: '#/components/examples/AppointmentMarketplace'
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'
@@ -5171,7 +5173,7 @@ export function createApiRouter(
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability-response:
    *   post:
    *     tags: [Appointment]
-   *     summary: Poll the registered donor's replacement times
+   *     summary: Poll the registered donor's appointment availability
    *     parameters:
    *       - $ref: '#/components/parameters/TenantId'
    *       - $ref: '#/components/parameters/Jurisdiction'
@@ -5186,7 +5188,7 @@ export function createApiRouter(
    *             properties:
    *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier and submitted with the original bearer. }
    *     responses:
-   *       '200': { description: Encrypted searchset with eligible Slots or an OperationOutcome. }
+   *       '200': { description: Encrypted searchset with published directory resources and eligible Slots, or an OperationOutcome. }
    *       '202': { description: Availability still processing. }
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve:
    *   post:

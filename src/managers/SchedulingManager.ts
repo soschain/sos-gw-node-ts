@@ -56,7 +56,7 @@ export type SchedulingManagerDependencies = Readonly<{
     authorize(job: JobRequest, request: AppointmentDonorReservationRequest): Promise<AppointmentReservationAuthority>;
   }>;
   appointmentAvailability?: Readonly<{
-    reservations: Pick<SchedulingAppointmentReservation, 'listReplacementSlots'>;
+    reservations: Pick<SchedulingAppointmentReservation, 'listReplacementSlots' | 'listPublishedBookingDirectory'>;
     authorize(job: JobRequest, request: AppointmentAvailabilityRequest): Promise<AppointmentReplacementAuthority>;
   }>;
   appointmentOffers?: Readonly<{
@@ -110,9 +110,12 @@ export class SchedulingManager implements IJobProcessor {
     const availability = this.deps.appointmentAvailability;
     if (job.action === '_availability' && this.deps.resourceType === 'Appointment' && job.section === 'individual' && availability) {
       const selection = readAppointmentAvailabilityRequest(job.content?.body);
-      const slots = await availability.reservations.listReplacementSlots(selection, await availability.authorize(job, selection));
-      return response(job, 'searchset', slots.map(slot => ({
-        ...slot, type: 'Slot', response: { status: String(HttpStatusCodes.Ok) },
+      const authority = await availability.authorize(job, selection);
+      const results = 'directory' in selection
+        ? await availability.reservations.listPublishedBookingDirectory(authority)
+        : await availability.reservations.listReplacementSlots(selection, authority);
+      return response(job, 'searchset', results.map(entry => ({
+        ...entry, type: entry.resource.resourceType, response: { status: String(HttpStatusCodes.Ok) },
       })));
     }
     const appointmentReplies = this.deps.appointmentReplies;

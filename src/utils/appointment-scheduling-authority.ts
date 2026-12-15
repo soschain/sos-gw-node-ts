@@ -9,6 +9,7 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
 import { individualMemberAssurance, loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
 import { normalizeConsentActorRole } from './consent';
+import type { AppointmentAvailabilityRequest } from '../shared/appointment-reservation-contract';
 import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReplacementAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
 import { requireProfessionalOrganizationWorkflow, type RegisteredDidcommTransportEvidence } from './individual-registration-admission';
 import { getTenantVaultId } from './tenant';
@@ -136,11 +137,25 @@ export async function requireAppointmentDonorReservationAuthority(
   return { ...authority, serviceReference, requestedBy: 'subject', recipientVaultId };
 }
 
-export async function requireAppointmentReplacementAuthority(
-  input: AppointmentRecipientAuthorityInput & Readonly<{ organizationDid: string }>,
+export async function requireAppointmentAvailabilityAuthority(
+  input: AppointmentRecipientAuthorityInput & Readonly<{ selection: AppointmentAvailabilityRequest }>,
 ): Promise<AppointmentReplacementAuthority> {
-  if (input.job.action !== '_availability') return denyReply();
-  return requireAppointmentPublishedCentre(input);
+  const { job, selection, tenantManager } = input;
+  if (job.action !== '_availability') return denyReply();
+  if (!('directory' in selection)) {
+    return requireAppointmentPublishedCentre({ ...input, organizationDid: selection.organizationDid });
+  }
+
+  const recipient = await requireAppointmentInboxAuthority(input);
+  const { tenantId, jurisdiction, sector } = selection.directory;
+  const vaultId = getTenantVaultId(sector, tenantId);
+  const [issuerDid, currentJurisdiction, active] = await Promise.all([
+    tenantManager.getTenantDid(vaultId), tenantManager.getTenantJurisdiction(vaultId), tenantManager.isTenantOperational(vaultId),
+  ]);
+  if (!active || !issuerDid || currentJurisdiction?.toUpperCase() !== jurisdiction
+    || await tenantManager.findTenantVaultIdByDid?.(issuerDid) !== vaultId) return denyReply();
+  return { vaultId, organizationReference: `Organization/${tenantId}`, subjectReference: recipient.subjectReference,
+    publication: { issuerDid, jurisdiction } };
 }
 
 async function requireAppointmentPublishedCentre(
