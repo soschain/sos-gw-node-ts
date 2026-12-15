@@ -153,13 +153,13 @@ export class SchedulingAppointmentReservation {
         ...(previousSlot && previousHold ? [previousSlot, previousHold] : []),
         ...(replacement ? appointmentReminderAddresses(appointmentId, replacement.expectedRevision).map(entry => entry.address) : [])],
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
-        const [serviceData, scheduled, locationData, currentSlot] = await Promise.all([
+        const [serviceData, scheduled, currentSlot] = await Promise.all([
           this.read(tx, service, 'HealthcareService', vaultId),
           this.read(tx, schedule, 'Schedule', vaultId),
-          this.read(tx, location, 'Location', vaultId),
           this.read(tx, slot, 'Slot', vaultId),
         ]);
         if (department && !authority.publication) throw new ManagerError('A verified department publication is required.', IssueType.Forbidden);
+        let verifiedPlace = false;
         if (authority.publication) {
           const [publishedService, publishedPlace, publishedDepartment] = await Promise.all([
             this.readDirectory(tx, listing, 'Service', vaultId),
@@ -170,7 +170,10 @@ export class SchedulingAppointmentReservation {
             publication: authority.publication, departmentReference, organizationReference, placeId: place.documentId })) {
             throw new ManagerError('The selected service and Place are not currently published by the organization.', IssueType.Forbidden);
           }
+          verifiedPlace = true;
         }
+        const locationData = await this.readBookingLocation(tx.read(location), vaultId, location.documentId, departmentReference, verifiedPlace);
+        if (!locationData) throw new ManagerError('The selected Location record is unavailable.', IssueType.NotFound);
         if (!serviceLocationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)
           || !calendarMatches(scheduled, locationReference, serviceReference) || !exact(currentSlot, Slot.Schedule, scheduleReference)) {
           throw new ManagerError('The slot does not belong to the authorized active service schedule and location.', IssueType.Forbidden);
@@ -500,18 +503,15 @@ export class SchedulingAppointmentReservation {
     const [currentSlot, serviceRecord, locationRecord] = await Promise.all([
       get(referencedAddress('slots', 'Slot', slotReference)), get(service), get(location),
     ]);
-    if (currentSlot?.status !== EntityLifecycleStatus.Active || serviceRecord?.status !== EntityLifecycleStatus.Active
-      || locationRecord?.status !== EntityLifecycleStatus.Active) return [];
-    const [reservedSlot, serviceData, locationData] = await Promise.all([
+    if (currentSlot?.status !== EntityLifecycleStatus.Active || serviceRecord?.status !== EntityLifecycleStatus.Active) return [];
+    const [reservedSlot, serviceData] = await Promise.all([
       this.readStoredClaims(currentSlot, 'Slot', vaultId), this.readStoredClaims(serviceRecord, 'HealthcareService', vaultId),
-      this.readStoredClaims(locationRecord, 'Location', vaultId),
     ]);
     const scheduleReference = reservedSlot[Slot.Schedule]?.[0] ?? '';
     const departmentReference = serviceData[Service.Organization]?.[0] ?? '';
     const department = departmentReference && departmentReference !== organizationReference
       ? referencedAddress('organizations', 'Organization', departmentReference) : undefined;
-    if (!scheduleReference || !departmentReference || !exact(reservedSlot, Slot.Schedule, scheduleReference)
-      || !serviceLocationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)) return [];
+    if (!scheduleReference || !departmentReference || !exact(reservedSlot, Slot.Schedule, scheduleReference)) return [];
 
     const [scheduleRecord, publishedService, publishedPlace, publishedDepartment] = await Promise.all([
       get(referencedAddress('schedules', 'Schedule', scheduleReference)),
@@ -523,6 +523,8 @@ export class SchedulingAppointmentReservation {
       || !calendarMatches(await this.readStoredClaims(scheduleRecord, 'Schedule', vaultId), locationReference, serviceReference)
       || !publicationMatches({ publishedService, publishedPlace, publishedDepartment, serviceData,
         publication, departmentReference, organizationReference, placeId: location.documentId })) return [];
+    const locationData = await this.readBookingLocation(locationRecord, vaultId, location.documentId, departmentReference, true);
+    if (!locationData || !serviceLocationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)) return [];
 
     return this.listFreeCalendarSlots(collection, vaultId, new Map([[scheduleReference, {
       locationReference, serviceReference, ...(department && { departmentReference }),
@@ -534,7 +536,7 @@ export class SchedulingAppointmentReservation {
     const { vaultId, organizationReference, publication } = authority;
     const collection = await this.getOperationalCollection(vaultId);
     const get = (section: string, id: string) => this.repository.get<ConfidentialStorageDoc>(collection, id, section);
-    const activeClaims = async (record: ConfidentialStorageDoc | undefined, type: 'HealthcareService' | 'Location' | 'Schedule') =>
+    const activeClaims = async (record: ConfidentialStorageDoc | undefined, type: 'HealthcareService' | 'Schedule') =>
       record?.status === EntityLifecycleStatus.Active ? this.readStoredClaims(record, type, vaultId) : undefined;
     const directoryServices = await this.repository.listContainersInSection<ConfidentialStorageDoc>(collection, 'services');
     const places = new Map<string, { resource: ReturnType<typeof normalizeDirectoryFlatClaimsResource> }>();
@@ -558,13 +560,14 @@ export class SchedulingAppointmentReservation {
       const serviceReference = `HealthcareService/${record.id}`;
       for (const placeId of new Set(publishedService[CatalogService.placeIdentifier] ?? [])) {
         const locationReference = `Location/${placeId}`;
-        const [publishedPlace, locationData] = await Promise.all([
+        const [publishedPlace, locationRecord] = await Promise.all([
           get('places', placeId).then(place => this.readStoredDirectory(place, 'Place', vaultId)),
-          get('locations', placeId).then(location => activeClaims(location, 'Location')),
+          get('locations', placeId),
         ]);
-        if (!publishedPlace || !locationData || !locationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)
-          || !publicationMatches({ publishedService, publishedPlace, publishedDepartment, serviceData,
-            publication, departmentReference, organizationReference, placeId })) continue;
+        if (!publishedPlace || !publicationMatches({ publishedService, publishedPlace, publishedDepartment, serviceData,
+          publication, departmentReference, organizationReference, placeId })) continue;
+        const locationData = await this.readBookingLocation(locationRecord, vaultId, placeId, departmentReference, true);
+        if (!locationData || !locationMatches(serviceData, locationData, locationReference, departmentReference, organizationReference)) continue;
         placeIds.push(placeId);
         places.set(placeId, { resource: normalizeDirectoryFlatClaimsResource({ resourceType: 'Place', id: placeId, meta: { claims: publishedPlace } }) });
         if (exact(serviceData, Service.AppointmentRequired, 'true')) {
@@ -741,6 +744,18 @@ export class SchedulingAppointmentReservation {
       throw new ManagerError(`The selected ${resourceType} record is unavailable.`, IssueType.NotFound);
     }
     return this.readStoredClaims(record, resourceType, vaultId);
+  }
+
+  private async readBookingLocation(record: ConfidentialStorageDoc | undefined, vaultId: string, placeId: string,
+    ownerReference: string, verifiedPlace: boolean): Promise<FlatClaims | undefined> {
+    if (record) {
+      return record.status === EntityLifecycleStatus.Active ? this.readStoredClaims(record, 'Location', vaultId) : undefined;
+    }
+    if (!verifiedPlace) return undefined;
+    // The published Place is authoritative when no dedicated FHIR Location exists.
+    return normalizeSchedulingFlatClaimsResource({ resourceType: 'Location', id: placeId, meta: { claims: {
+      'Location.identifier': [placeId], 'Location.status': ['active'], 'Location.organization': [ownerReference],
+    } } }).meta.claims;
   }
 
   private async readStoredClaims(

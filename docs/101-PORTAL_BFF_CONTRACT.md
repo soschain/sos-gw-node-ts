@@ -295,6 +295,15 @@ and Place references. Poll with the original bearer on the returned route.
 These results do not grant the donor access to organization search routes.
 The reservation action rechecks all selection references and current capacity.
 
+The centre can use its verified, published Schema.org Place as the source for
+the FHIR Location reference on its service calendar. When the centre has no
+stored Location for that identifier, the Gateway derives the Location claims
+for discovery, reservation and replacement from the active Place publication
+and the verified service owner. The Gateway does not store a second location.
+A stored Location takes precedence and must be active and belong to the
+centre or the service's department. The unpublished internal booking path
+requires a stored Location.
+
 In the donor-initiated flow, Personal sends signed and encrypted DIDComm to
 the selected card's individual provider at `Appointment/_reserve`. The
 request includes the centre DID, Appointment ID, published service, Location,

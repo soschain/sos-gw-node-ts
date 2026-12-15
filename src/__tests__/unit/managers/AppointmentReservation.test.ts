@@ -1,4 +1,4 @@
-// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity. A donor-created reservation is visible from their own provider and keeps an exact reference across slot changes. Booked reminders are durable, delivered once and withdrawn with the old reservation.
+// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Discovery, reservation and replacement can project an authorized published Place into the scheduling profile when no FHIR Location exists. An inactive stored Location blocks booking. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity. A donor-created reservation is visible from their own provider and keeps an exact reference across slot changes. Booked reminders are durable, delivered once and withdrawn with the old reservation.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
 import { CommunicationCategoryCodes, CommunicationClaim, TaskClaim } from 'fhir-data-utils-ts';
@@ -55,7 +55,10 @@ describe('SchedulingAppointmentReservation', () => {
         'Slot.start': ['2030-01-02T09:00:00Z'], 'Slot.end': ['2030-01-02T10:00:00Z'] }),
       record('plasma-two', { 'Slot.identifier': ['plasma-two'], 'Slot.status': ['free'], 'Slot.schedule': [scheduleReference],
         'Slot.start': ['2030-01-03T09:00:00Z'], 'Slot.end': ['2030-01-03T10:00:00Z'] }),
-    ], 'slots');
+    ].map(slot => ({ ...slot, indexed: { attributes: [
+      { name: 'Slot.status', value: 'free', type: 'string' },
+      { name: 'Slot.schedule', value: scheduleReference, type: 'string' },
+    ] } })), 'slots');
   });
 
   it('requires the current published service and Place for an organization offer', async () => {
@@ -88,7 +91,12 @@ describe('SchedulingAppointmentReservation', () => {
     await repository.put(collectionName, [rewrite(service, {
       'HealthcareService.organization': [departmentReference], 'HealthcareService.service-type': ['collection'],
     })], 'healthcare-services');
-    await repository.put(collectionName, [rewrite(location, { 'Location.organization': [departmentReference] })], 'locations');
+    await repository.delete(collectionName, 'donation-room', 'locations');
+    const directoryAuthority = { ...issuer, subjectReference: requester };
+    const directory = await reservation.listPublishedBookingDirectory(directoryAuthority);
+    expect(directory.map(({ resource }) => [resource.resourceType, resource.id])).toEqual([
+      ['Place', 'donation-room'], ['Service', 'plasma'], ['Slot', 'plasma-one'], ['Slot', 'plasma-two'],
+    ]);
     const selected = { ...selection, departmentReference };
     await expect(reservation.reserve(selected, authority)).resolves.toMatchObject({
       appointment: { meta: { claims: { 'Appointment.actor': [requester, organizationReference, serviceReference] } } },
@@ -111,6 +119,11 @@ describe('SchedulingAppointmentReservation', () => {
     }, async () => authorized);
     list = await reservation.listOffersForRecipient(recipient);
     expect(list).toEqual([expect.objectContaining({ revision: 3, appointment: accepted.appointment })]);
+    const lookup = { appointmentId: selected.appointmentId, expectedRevision: accepted.revision };
+    await expect(reservation.listReplacementSlots(lookup, directoryAuthority)).resolves.toEqual([
+      expect.objectContaining({ resource: expect.objectContaining({ id: 'plasma-one' }) }),
+    ]);
+    expect(await repository.get(collectionName, 'donation-room', 'locations')).toBeUndefined();
     await expect(reservation.reserve({ ...selected, appointmentId: 'uncommitted', slotReference: 'Slot/missing' },
       publishedRecipientAuthority)).rejects.toThrow(/unavailable/i);
     await expect(reservation.listOffersForRecipient(recipient)).resolves.toEqual(list);
@@ -126,6 +139,11 @@ describe('SchedulingAppointmentReservation', () => {
     await expect(reservation.reserve(remaining, donor)).resolves.toEqual(requested);
     await expect(reservation.listOffersForRecipient({ ...recipient, subjectReference: 'Patient/foreign' })).resolves.toEqual([]);
 
+    await repository.put(collectionName, [{ ...location, status: 'inactive' }], 'locations');
+    await expect(reservation.listPublishedBookingDirectory(directoryAuthority)).resolves.toEqual([]);
+    await expect(reservation.listReplacementSlots(lookup, directoryAuthority)).resolves.toEqual([]);
+    await expect(reservation.reserve({ ...selected, appointmentId: 'inactive-location' }, authority)).rejects.toThrow(/location/i);
+    await repository.delete(collectionName, 'donation-room', 'locations');
     await repository.put(collectionName, [{ ...directoryService, status: 'inactive' }], 'services');
     await expect(reservation.reserve({ ...selected, slotReference: 'Slot/plasma-two', appointmentId: 'other' }, authority)).rejects.toThrow(/published/i);
   });
