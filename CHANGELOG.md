@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Start the subject identifier chaincode with the Fabric Node shim. Treat a peer-confirmed missing alias as absent even when the Fabric client error originates in another JavaScript realm.
+
 - Use the centre’s verified published Place for appointment discovery, reservation and replacement when a separate FHIR Location is absent. Require any stored Location for that identifier to be active and match the authorized organization.
 
 - Exercise regional and country consent, a nonmatching subdivision, and revoked consent in the subject index runtime integration test.

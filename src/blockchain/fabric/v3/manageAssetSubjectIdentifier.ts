@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 import { status } from '@grpc/grpc-js';
 import type { GatewayError } from '@hyperledger/fabric-gateway';
 import { readSubjectIdentifierLedgerPayload } from 'sos-data-utils-ts/subject-identity';
@@ -26,7 +27,7 @@ export class ManageAssetSubjectIdentifier extends ManageAsset {
     }
     const missingAssetMessage = `SubjectIdentifier ${assetId} does not exist`;
     const record = await this.read(mspId, assetId).catch((error: unknown) => {
-      const failure = error instanceof Error ? error as Partial<GatewayError> : undefined;
+      const failure = types.isNativeError(error) ? error as Partial<GatewayError> : undefined;
       if (
         Array.isArray(failure?.details)
         && failure.details.length > 0

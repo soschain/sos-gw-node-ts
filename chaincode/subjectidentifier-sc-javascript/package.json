@@ -5,7 +5,8 @@
   "main": "index.js",
   "engines": { "node": ">=18" },
   "scripts": {
-    "test": "mocha --recursive"
+    "test": "mocha --recursive",
+    "start": "fabric-chaincode-node start"
   },
   "license": "Apache-2.0",
   "dependencies": {
