@@ -30,10 +30,13 @@ type CentreAuthorityInput = Readonly<{
   tenantManager: ITenantsManager;
 }>;
 
-async function requireCentreSchedulingAuthority(input: CentreAuthorityInput, action: '_reserve' | '_respond') {
+async function requireCentreSchedulingAuthority(input: CentreAuthorityInput, action: '_reserve' | '_respond' | '_search') {
   const { job, tenantManager } = input;
-  if (job.section !== 'organization' || job.format !== 'org.hl7.fhir.api'
-    || job.resourceType !== 'Appointment' || job.action !== action || !job.tenantId || !job.sector) denyScheduling();
+  const catalog = action === '_search';
+  const validResource = catalog
+    ? job.format === 'org.schema' && (job.resourceType === 'Place' || job.resourceType === 'Service')
+    : job.format === 'org.hl7.fhir.api' && job.resourceType === 'Appointment';
+  if (job.section !== 'organization' || !validResource || job.action !== action || !job.tenantId || !job.sector) denyScheduling();
   const vaultId = getTenantVaultId(job.sector, job.tenantId);
   const jurisdiction = await tenantManager.getTenantJurisdiction(vaultId);
   const issuerDid = await tenantManager.getTenantDid(vaultId);
@@ -42,6 +45,11 @@ async function requireCentreSchedulingAuthority(input: CentreAuthorityInput, act
   await requireProfessionalOrganizationWorkflow({ ...input, capabilityFor: () => SCHEDULING_WORKFLOW_ACTION, deny: denyScheduling });
 
   return { vaultId, organizationReference: `Organization/${job.tenantId}`, issuerDid, jurisdiction };
+}
+
+export async function requirePublishedAppointmentDirectoryAuthority(input: CentreAuthorityInput) {
+  const { vaultId, organizationReference, issuerDid, jurisdiction } = await requireCentreSchedulingAuthority(input, '_search');
+  return { vaultId, organizationReference, publication: { issuerDid, jurisdiction } };
 }
 
 /** Resolve authorization from the queued transport and the recipient's authoritative provider index. */

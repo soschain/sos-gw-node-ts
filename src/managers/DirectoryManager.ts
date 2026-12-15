@@ -12,6 +12,7 @@ import {
   ClaimsProductSchemaorg,
   normalizeDirectoryFlatClaimsResource,
   type DirectoryResourceType,
+  type DirectoryFlatClaimsResource,
 } from 'sos-data-utils-ts/place-service-directory';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
@@ -33,6 +34,7 @@ export type DirectoryManagerDependencies = Readonly<{
   repository: IVaultRepository;
   kms: IKmsService;
   tenantManager: TenantRegistry;
+  readPublishedAppointmentDirectory?: (job: JobRequest) => Promise<readonly DirectoryFlatClaimsResource[]>;
 }>;
 
 const sectionByResource: Readonly<Record<DirectoryResourceType, string>> = {
@@ -55,8 +57,8 @@ export class DirectoryManager implements IJobProcessor {
   constructor(private readonly deps: DirectoryManagerDependencies) {}
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
-    await this.validateRoute(job);
-    if (job.action === '_search') return this.search(job);
+    const published = await this.validateRoute(job);
+    if (job.action === '_search') return this.search(job, published);
     if (job.action !== '_batch') throw new ManagerError(`Unsupported ${this.deps.resourceType} action.`, IssueType.NotSupported);
     const data = [];
     for (const entry of entries(job)) {
@@ -66,7 +68,7 @@ export class DirectoryManager implements IJobProcessor {
     return response(job, 'batch-response', data);
   }
 
-  private async validateRoute(job: JobRequest): Promise<void> {
+  private async validateRoute(job: JobRequest): Promise<readonly DirectoryFlatClaimsResource[] | undefined> {
     if (!job.content?.thid || !job.tenantId || !job.sector || !job.jurisdiction) throw new ManagerError(`${this.deps.resourceType} route is incomplete.`, IssueType.Required);
     if (job.section !== 'organization' || job.format !== 'org.schema') throw new ManagerError(`${this.deps.resourceType} requires an organization schema.org directory route.`, IssueType.NotSupported);
     const vaultId = getTenantVaultId(String(job.sector), String(job.tenantId));
@@ -76,7 +78,11 @@ export class DirectoryManager implements IJobProcessor {
     if (!(await this.deps.tenantManager.getCollectionName(vaultId))) throw new ManagerError('Directory tenant collection was not found.', IssueType.NotFound);
     const tenant = await this.deps.tenantManager.getTenant(vaultId);
     const controllers = Array.isArray(tenant?.didDocument?.controller) ? tenant.didDocument.controller : [tenant?.didDocument?.controller].filter(Boolean);
-    if (!controllers.includes(getAuthenticatedJobActorDid(job))) throw new ManagerError('Only the organization controller may manage its public catalog.', IssueType.Forbidden);
+    if (controllers.includes(getAuthenticatedJobActorDid(job))) return undefined;
+    if (job.action === '_search' && this.deps.readPublishedAppointmentDirectory) {
+      return this.deps.readPublishedAppointmentDirectory(job);
+    }
+    throw new ManagerError('Only the organization controller may manage its public catalog.', IssueType.Forbidden);
   }
 
   private async write(job: JobRequest, entry: any) {
@@ -97,12 +103,25 @@ export class DirectoryManager implements IJobProcessor {
     return { type: this.deps.resourceType, response: { status: String(method === 'POST' ? HttpStatusCodes.Created : HttpStatusCodes.Ok) }, resource: normalized };
   }
 
-  private async search(job: JobRequest): Promise<IDecodedDidcommPayload> {
+  private async search(job: JobRequest, published?: readonly DirectoryFlatClaimsResource[]): Promise<IDecodedDidcommPayload> {
     const rawClaims = entries(job)[0]?.resource?.meta?.claims ?? {};
     const normalized = normalizeDirectoryFlatClaimsResource({ resourceType: this.deps.resourceType, id: 'search', meta: { claims: rawClaims } });
     const { vaultId, collectionName } = await storage(this.deps, job);
     const requested = Object.entries(normalized.meta.claims).flatMap(([name, values]) => values.map(value => ({ name, value })));
     const protectedFilters = await this.deps.kms.protectAttributesNameAndValue(requested as any, vaultId);
+    if (published) {
+      const data = [];
+      for (const resource of published) {
+        if (resource.resourceType !== this.deps.resourceType) continue;
+        if (protectedFilters.length) {
+          const attributes = Object.entries(resource.meta.claims).flatMap(([name, values]) => values.map(value => ({ name, value })));
+          const indexed = await this.deps.kms.protectAttributesNameAndValue(attributes as any, vaultId);
+          if (!protectedFilters.every(filter => indexed.some(attribute => attribute.name === filter.name && attribute.value === filter.value))) continue;
+        }
+        data.push(this.searchEntry(resource));
+      }
+      return response(job, 'searchset', data);
+    }
     const records = await this.deps.repository.listContainersInSection<ConfidentialStorageDoc>(collectionName, sectionByResource[this.deps.resourceType]);
     const matching = records.filter(record => protectedFilters.every(filter => record.indexed?.attributes?.some(attribute => attribute.name === filter.name && attribute.value === filter.value)));
     const data = [];
@@ -110,9 +129,13 @@ export class DirectoryManager implements IJobProcessor {
       const content = await this.deps.kms.unprotectConfidentialData<unknown>(record, vaultId);
       const resource = readDirectoryResourceContent(content);
       if (!resource || resource.resourceType !== this.deps.resourceType) throw new ManagerError(`Historical ${this.deps.resourceType} requires an explicit recoverable migration.`, IssueType.Invalid);
-      data.push({ type: `${this.deps.resourceType}-search-response-v1.0`, response: { status: String(HttpStatusCodes.Ok) }, resource });
+      data.push(this.searchEntry(resource));
     }
     return response(job, 'searchset', data);
+  }
+
+  private searchEntry(resource: DirectoryFlatClaimsResource) {
+    return { type: `${this.deps.resourceType}-search-response-v1.0`, response: { status: String(HttpStatusCodes.Ok) }, resource };
   }
 }
 

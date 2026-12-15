@@ -267,6 +267,11 @@ When a centre reloads a managed appointment, organization
 `Appointment.slot` claim. Ordinary imported appointment results omit this
 reservation metadata.
 
+The registered scheduling workforce can search the organization’s schema.org
+`Place` and `Service` directory routes for published bookable listings. The
+Gateway applies the same publication checks used by appointment availability.
+The controller's directory management routes retain their existing authority.
+
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned
 `Appointment/_reserve-response` URL. The active professional device, employee
