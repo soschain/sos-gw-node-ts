@@ -4,7 +4,7 @@
 
 - Run subject-index routing in the all-local Demo with an isolated in-memory opaque identifier directory and the same consent and audit managers.
 
-- Bind subject-index clinical purpose to the registered SMART client. Emergency reads require an explicit current controller permit for emergency treatment.
+- Bind subject-index clinical purpose to the registered SMART client. Emergency reads require an explicit current controller permit for emergency treatment. The local browser test verifies emergency summary read, denial after revocation with routine consent still active, and encrypted audit of both decisions.
 
 - Return an authorized subject summary after index consent and audit have completed. Include only resources with explicit membership in the permitted section and patient.
 

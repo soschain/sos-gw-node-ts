@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic chart identifier through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return only an authorized clinical summary. 5. Revoke consent and prove HTTP denial and persisted encrypted audit without carrying source identifiers.
+// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic chart identifier through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. Revoke consent, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -13,7 +13,7 @@ import { buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-ident
 import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
-import { SUBJECT_INDEX_MATCH_EXAMPLE as example } from '../../api-examples/subject-index.examples';
+import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample } from '../../api-examples/subject-index.examples';
 import { startServer, resetServerConfig } from '../../server';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 import { GatewayClaim } from '../../shared/gateway-claim-contract';
@@ -37,7 +37,7 @@ const subject = buildIndividualDidWeb({
     secureIdTypeIndividual: SecureIdTypesIndividual.Uuid, privateIdValueIndividual: individualId,
   }),
 });
-const organization = { ...example.organization, verifiedUntil: '2099-12-11T18:00:00Z' };
+const organization = { ...routineExample.organization, verifiedUntil: '2099-12-11T18:00:00Z' };
 const token = 'synthetic-index-runtime-bff-credential';
 const icaToken = 'synthetic-index-runtime-ica-credential';
 const summaryText = 'Synthetic routine allergy';
@@ -52,7 +52,11 @@ type BrowserFixture = Readonly<{
 }>;
 const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
 
-it('resolves and reads a linked identifier through the actual Gateway and denies after revocation', async () => {
+it.each([HealthcareConsentPurposes.Treatment, HealthcareConsentPurposes.EmergencyTreatment])('%s reads a linked identifier and denies after revocation', async purpose => {
+  const example = {
+    ...routineExample,
+    launch: { clientId: `${routineExample.launch.clientId}-${purpose}`, purpose },
+  };
   const previous = { ...process.env };
   const ica = createServer((req, res) => {
     if (req.url !== '/organization-domains/resolve' || req.headers.authorization !== `Bearer ${icaToken}`) {
@@ -113,7 +117,7 @@ it('resolves and reads a linked identifier through the actual Gateway and denies
     const linkedIdentifier = buildSubjectIdentityBundleEntry({
       subjectKind: 'person', cardId: subject, codingSystem: source.codingSystem,
       jurisdiction: source.jurisdiction, codeValue: source.value,
-      discoveryPurposes: [HealthcareConsentPurposes.Treatment],
+      discoveryPurposes: [purpose],
     });
 
     const thid = 'link-smart-runtime-patient';
@@ -135,9 +139,13 @@ it('resolves and reads a linked identifier through the actual Gateway and denies
       [ClaimConsent.decision]: ConsentDecisions.Permit, [ClaimConsent.actorIdentifier]: 'urn:iso:3166-2:CA-BC',
       [ClaimConsent.actorRole]: HealthcareActorRoles.GeneralistMedicalPractitioner,
       [ClaimConsent.action]: buildScopeSmartCompositionAccess({ subjectDid: subject, sections: [section] }),
-      [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment,
+      [ClaimConsent.purpose]: purpose,
     };
-    await vaultRepository.put(vaultId, [rule], getIndividualSectionId(subject, 'rules'));
+    const rules = [rule];
+    if (purpose === HealthcareConsentPurposes.EmergencyTreatment) {
+      rules.push({ ...rule, id: 'routine-consent', [ClaimConsent.purpose]: HealthcareConsentPurposes.Treatment });
+    }
+    await vaultRepository.put(vaultId, rules, getIndividualSectionId(subject, 'rules'));
     await vaultRepository.put(vaultId, [{
       id: 'runtime-composition', 'Composition.subject': subject, 'Composition.section': section,
     }], getIndividualSectionId(subject, 'composition'));
@@ -173,9 +181,10 @@ it('resolves and reads a linked identifier through the actual Gateway and denies
     }
     const audit = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(collection!, getIndividualSectionId(subject, 'index_audit'));
     expect(audit).toHaveLength(2);
-    const outcomes = await Promise.all(audit.map(async item =>
-      (await kmsService.unprotectConfidentialData<{ claims: Record<string, string> }>(item, vaultId)).claims['AuditEvent.outcome']));
-    expect(outcomes.sort()).toEqual(['0', '4']);
+    const auditClaims = await Promise.all(audit.map(async item =>
+      (await kmsService.unprotectConfidentialData<{ claims: Record<string, string> }>(item, vaultId)).claims));
+    expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(['0', '4']);
+    expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual([purpose, purpose]);
   } finally {
     await browser?.close();
     await runtime?.shutdown();
