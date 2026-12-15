@@ -81,6 +81,17 @@ it('denies unauthorized clients, unknown roles, forged namespace and ICA mismatc
   expect(resolve).not.toHaveBeenCalled();
 });
 
+it('rejects unsupported summary formats before verifying a clinic or resolving a patient', async () => {
+  const { app, resolve, verifyOrganization } = fixture();
+  const response = await request(app).post('/ehr-patient-matches/resolve')
+    .query({ summaryFormat: 'org.hl7.fhir.r5' })
+    .set('Authorization', authorization).send(example);
+  expect(response.status).toBe(400);
+  expect(response.body).toEqual({ status: 'invalid-format' });
+  expect(verifyOrganization).not.toHaveBeenCalled();
+  expect(resolve).not.toHaveBeenCalled();
+});
+
 it('prevents a routine or unknown SMART client from asserting emergency purpose', async () => {
   const { app, resolve } = fixture();
   const post = (launch: typeof example.launch) => request(app).post('/ehr-patient-matches/resolve')

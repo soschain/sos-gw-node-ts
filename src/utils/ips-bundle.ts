@@ -257,15 +257,6 @@ export async function buildConsolidatedIpsBundleDocument(
     collectCompositionProvenance(provenanceRecord, authorRefs, attesters, compositionDates);
   }
   if (params.nativeR4) restoreNativeObservationComponents(bundleEntries, sectionProvenanceRecords, sectionRefs);
-  // Only a summary with authorized clinical entries can attest that the
-  // requested subject currently resolves in this vault's patient index.
-  if ([...sectionRefs.values()].some(references => references.size > 0) && await params.hasCurrentPatient?.()) {
-    bundleEntries.set(params.subject, {
-      fullUrl: params.subject,
-      resource: { resourceType: ResourceTypesFhirR4.Patient, id: randomUUID() },
-    });
-  }
-
   const documentReferenceSectionId = getSubjectScopedSectionId(params.subject, params.scope, DataCollectionIds.documentReferences);
   const documentReferenceRecords = await params.vaultRepository.listContainersInSection(params.tenantVaultId, documentReferenceSectionId);
   for (const documentReferenceRecord of documentReferenceRecords) {
@@ -288,6 +279,15 @@ export async function buildConsolidatedIpsBundleDocument(
     for (const sectionToken of matchingSectionTokens) {
       addSectionReference(sectionRefs, sectionToken, entryKey);
     }
+  }
+
+  // Only a summary with authorized clinical entries can attest that the
+  // requested subject currently resolves in this vault's patient index.
+  if ([...sectionRefs.values()].some(references => references.size > 0) && await params.hasCurrentPatient?.()) {
+    bundleEntries.set(params.subject, {
+      fullUrl: params.subject,
+      resource: { resourceType: ResourceTypesFhirR4.Patient, id: randomUUID() },
+    });
   }
 
   const compositionId = `ips-composition-${determineResourceId(params.subject, process.env.NODE_ENV)}`;
@@ -357,7 +357,7 @@ export async function buildConsolidatedIpsBundleDocument(
       coding: [{
         system: HealthcareCoreSections.PatientSummaryDocument.system,
         code: HealthcareCoreSections.PatientSummaryDocument.code,
-        display: 'Patient summary Document',
+        ...(!params.nativeR4 && { display: 'Patient summary Document' }),
       }],
     },
     subject: { reference: params.subject },

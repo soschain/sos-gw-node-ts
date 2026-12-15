@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { json, Router } from 'express';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import type { SubjectIndexAccessManager, SubjectIndexResolutionRequest } from '../managers/SubjectIndexAccessManager';
 import { isValidIsco08RoleCode, normalizeConsentActorRole } from '../utils/consent';
 
@@ -92,6 +93,13 @@ const digest = (value: string) => createHash('sha256').update(value).digest();
  *     description: Private service operation. Requires a configured and authenticated source application. Applies current controller consent and returns only an eligible match reference.
  *     security:
  *       - BearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: summaryFormat
+ *         schema:
+ *           type: string
+ *           enum: [org.hl7.fhir.r4]
+ *         description: Request a native FHIR R4 document in the authorized match response.
  *     requestBody:
  *       required: true
  *       content:
@@ -105,6 +113,8 @@ const digest = (value: string) => createHash('sha256').update(value).digest();
  *     responses:
  *       '200':
  *         description: Authorized match with the consented clinical summary, no exact link, or ambiguous candidates.
+ *       '400':
+ *         description: Unsupported summary format.
  *       '401':
  *         description: Missing or invalid service credential.
  *       '403':
@@ -128,6 +138,10 @@ export function createSubjectIndexMatchRouter(options: SubjectIndexMatchOptions)
   }, json({ limit: '24kb' }), async (req, res) => {
     const deny = () => res.status(403).json({ status: 'denied' });
     try {
+      const { summaryFormat } = req.query;
+      if (summaryFormat !== undefined && summaryFormat !== Format.FHIR_R4) {
+        return res.status(400).json({ status: 'invalid-format' });
+      }
       const body = record(req.body);
       const { issuer, subject, verifiedEmail } = record(body?.identity) ?? {};
       if (typeof issuer !== 'string' || !Object.hasOwn(options.profiles, issuer)
@@ -156,6 +170,7 @@ export function createSubjectIndexMatchRouter(options: SubjectIndexMatchOptions)
           verifiedUntil: new Date(Math.min(Date.parse(verified.verifiedUntil), Date.parse(organization.verifiedUntil))).toISOString(),
         },
         identifiers, purpose, sections: profile.sections,
+        ...(summaryFormat && { summaryFormat }),
       });
       if (result.status === 'denied') return deny();
       if (result.status !== 'matched') return res.json({ status: result.status });
@@ -164,6 +179,7 @@ export function createSubjectIndexMatchRouter(options: SubjectIndexMatchOptions)
         subjectReference: result.subjectReference,
         indexProviderDid: result.indexProviderDid,
         summary: result.summary,
+        ...('summaryFormat' in result && { summaryFormat: result.summaryFormat }),
       });
     } catch {
       return res.status(503).json({ status: 'unavailable' });

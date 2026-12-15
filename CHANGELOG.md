@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Serve a native FHIR R4 summary for SMART index requests that select the format. Resolve the patient's document-local reference and project current consented sections.
+
 - Require a controller-selected identifier discovery purpose before external chart resolution. Preserve the choice on legacy updates and remove its routing alias after explicit withdrawal.
 
 - Run subject-index routing in the all-local Demo with an isolated in-memory opaque identifier directory and the same consent and audit managers.

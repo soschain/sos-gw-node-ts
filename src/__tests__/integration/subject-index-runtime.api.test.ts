@@ -180,6 +180,7 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     await vaultRepository.put(vaultId, [{
       id: 'runtime-allergy', 'Composition.section': section,
       'AllergyIntolerance.patient': subject, 'AllergyIntolerance.code-text': summaryText,
+      'AllergyIntolerance.clinical-status': 'active',
     }], getIndividualSectionId(subject, DataCollectionIds.allergies));
 
     if (animal) {
@@ -190,7 +191,9 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       }], getIndividualSectionId(subject, DataCollectionIds.medications));
     }
 
+    const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
     const match = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', `Bearer ${token}`)
+      .query(nativeSummary ? { summaryFormat: 'org.hl7.fhir.r4' } : {})
       .send({ ...example, organization });
     if (browser) {
       await browser.attach(app);
@@ -198,18 +201,27 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     } else {
       const allowed = await match();
       expect(allowed.status).toBe(200);
-      expect(allowed.body?.summary?.entry).toHaveLength(2);
+      const entries = allowed.body?.summary?.entry;
+      expect(entries).toHaveLength(nativeSummary ? 4 : 2);
+      const composition = entries[0].resource;
+      const allergy = entries[1].resource;
+      if (nativeSummary) {
+        expect(allowed.body.summaryFormat).toBe('org.hl7.fhir.r4');
+        expect(entries.find((entry: any) => entry.fullUrl === composition.subject.reference)?.resource)
+          .toMatchObject({ resourceType: 'Patient' });
+        expect(allergy.patient).toEqual(composition.subject);
+        expect(JSON.stringify(allowed.body.summary)).not.toContain(subject);
+      }
       expect(allowed.text).not.toContain(source.value);
       if (animal) {
         expect(allowed.text).not.toContain(ownerContact);
         expect(allowed.text).not.toContain(excludedMedication);
       }
+      expect(composition.resourceType).toBe('Composition');
+      expect(allergy).toMatchObject({ id: 'runtime-allergy', code: { text: summaryText } });
       expect(allowed.body).toMatchObject({
         status: 'matched', subjectReference: subject, indexProviderDid: provider,
-        summary: { entry: [
-          { resource: { resourceType: 'Composition' } },
-          { resource: { id: 'runtime-allergy', code: { text: summaryText } } },
-        ] },
+        summary: { type: 'document' },
       });
     }
     await vaultRepository.put(vaultId, [{ ...rule, [ClaimConsent.status]: ConsentStatuses.Inactive }], getIndividualSectionId(subject, 'rules'));

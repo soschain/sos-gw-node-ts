@@ -2,6 +2,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -101,6 +102,48 @@ describe('SubjectIndexAccessManager', () => {
       status: 'matched', subjectReference: patient.subjectReference, grantedScopes: [scope],
     });
     expect(lookup).toHaveBeenCalledWith(buildSubjectIdentifierAssetId(identifier));
+  });
+
+  it.each([true, false])('uses native FHIR only when a required allergy status is present (%s)', async hasClinicalStatus => {
+    const { manager, request, vault } = await setup(rule('urn:iso:3166:CA'));
+    const { patient, ...access } = request;
+    const identifier = { codingSystem: 'org.hl7.terminology.CodeSystem.v2-0203.JHN', jurisdiction: 'CA-AB', codeValue: 'synthetic-case' };
+    const resolution = { ...access, identifiers: [identifier], summaryFormat: 'org.hl7.fhir.r4' as const };
+    await vault.put(tenantVaultId, [{
+      id: 'synthetic-composition', 'Composition.subject': subject,
+      'Composition.section': `${section},${otherSection}`,
+    }], getIndividualSectionId(subject, 'composition'));
+    await vault.put(tenantVaultId, [{
+      id: 'synthetic-allergy', 'Composition.section': section,
+      'AllergyIntolerance.patient': subject, 'AllergyIntolerance.code-text': 'Synthetic allergy',
+      ...(hasClinicalStatus && { 'AllergyIntolerance.clinical-status': 'active' }),
+    }], getIndividualSectionId(subject, DataCollectionIds.allergies));
+    await vault.put(tenantVaultId, [{
+      id: 'excluded-medication', 'Composition.section': otherSection, 'MedicationStatement.subject': subject,
+    }], getIndividualSectionId(subject, DataCollectionIds.medications));
+
+    const result = await manager.resolve(resolution, async () => patient);
+    if (!hasClinicalStatus) {
+      expect(result).toMatchObject({ status: 'matched', summary: { type: 'document' } });
+      expect(result).not.toHaveProperty('summaryFormat');
+      return;
+    }
+    expect(result).toMatchObject({
+      status: 'matched', subjectReference: subject, summaryFormat: 'org.hl7.fhir.r4',
+      summary: { type: 'document', identifier: { system: expect.any(String), value: expect.any(String) }, timestamp: expect.any(String) },
+    });
+    if (result.status !== 'matched' || !result.summary) throw new Error('Expected an authorized summary');
+    const entries = new Map(result.summary.entry.map((entry: { fullUrl: string; resource: Record<string, any> }) => [entry.fullUrl, entry.resource]));
+    const composition = result.summary.entry[0].resource;
+    expect(entries.size).toBe(4);
+    expect(entries.get(composition.subject.reference)).toMatchObject({ resourceType: 'Patient' });
+    expect(entries.get(composition.author[0].reference)).toMatchObject({ resourceType: 'Device' });
+    expect(composition.section).toHaveLength(1);
+    expect(entries.get(composition.section[0].entry[0].reference)).toMatchObject({
+      resourceType: 'AllergyIntolerance', code: { text: 'Synthetic allergy' }, patient: composition.subject,
+    });
+    expect(JSON.stringify(result.summary)).not.toContain(subject);
+    expect(JSON.stringify(result.summary)).not.toContain('excluded-medication');
   });
 
   it('withholds lookup details if the complete set of candidate identifiers cannot be resolved', async () => {

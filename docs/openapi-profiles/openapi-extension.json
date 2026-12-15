@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-15T18:43:36.706Z",
+    "x-profile-generated-at": "2026-12-15T19:16:53.055Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -3224,6 +3224,19 @@
             "BearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "summaryFormat",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "org.hl7.fhir.r4"
+              ]
+            },
+            "description": "Request a native FHIR R4 document in the authorized match response."
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3249,6 +3262,9 @@
         "responses": {
           "200": {
             "description": "Authorized match with the consented clinical summary, no exact link, or ambiguous candidates."
+          },
+          "400": {
+            "description": "Unsupported summary format."
           },
           "401": {
             "description": "Missing or invalid service credential."

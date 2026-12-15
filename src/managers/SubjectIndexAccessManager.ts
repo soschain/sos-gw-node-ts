@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { ClaimConsent, ConsentDecisions, HealthcareConsentPurposes, ResourceTypesFhirR4, type ConsentRule } from 'fhir-data-utils-ts';
+import { AllergyIntoleranceVerificationStatuses, ClaimConsent, ConsentDecisions, HealthcareConsentPurposes, ResourceTypesFhirR4, type ConsentRule } from 'fhir-data-utils-ts';
 import { buildScopeSmartCompositionAccess, deriveGrantedSmartScopes } from 'sos-data-utils-ts/consent-smart-scopes';
 import { isIso3166CountryCode, isIso3166SubdivisionForCountry } from 'sos-data-utils-ts/iso-jurisdictions';
 import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
+import { Format } from 'sos-data-utils-ts/bff-wire-contract';
+import { FHIR_IPS_CLINICAL_CODED_OPTION_SETS } from 'fhir-data-utils-ts/clinical-artifact-coded-options';
 import type { ConfidentialStorageDoc, RecordBase } from 'sos-data-utils-ts/confidential-storage';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { ITenantsManager } from './ITenantsManager';
-import { buildConsolidatedIpsBundleDocument } from '../utils/ips-bundle';
+import { buildConsolidatedIpsBundleDocument, projectSummaryBundleByFormat } from '../utils/ips-bundle';
 import { getClaimValue } from '../utils/claims';
 import { getIndividualSectionId } from '../utils/individual-sections';
 
@@ -37,9 +39,22 @@ type SubjectIndexAccess = Readonly<{
 
 export type SubjectIndexResolutionRequest = Omit<SubjectIndexAccess, 'patient'> & Readonly<{
   identifiers: readonly Parameters<typeof buildSubjectIdentifierAssetId>[0][];
+  summaryFormat?: typeof Format.FHIR_R4;
 }>;
 
 const DENIED = { status: 'denied' } as const;
+
+function hasInvalidNativeAllergyStatus(resource: Record<string, any>): boolean {
+  if (resource.resourceType !== ResourceTypesFhirR4.AllergyIntolerance) return false;
+  const verification = FHIR_IPS_CLINICAL_CODED_OPTION_SETS['AllergyIntolerance.verification-status'];
+  const clinical = FHIR_IPS_CLINICAL_CODED_OPTION_SETS['AllergyIntolerance.clinical-status'];
+  const enteredInError = resource.verificationStatus?.coding?.some((coding: { system?: string; code?: string }) =>
+    coding.system === verification.system && coding.code === AllergyIntoleranceVerificationStatuses.EnteredInError);
+  return enteredInError
+    ? resource.clinicalStatus !== undefined
+    : !resource.clinicalStatus?.coding?.some((coding: { system?: string; code?: string }) =>
+      coding.system === clinical.system && clinical.options.some(option => option.code === coding.code));
+}
 
 /**
  * Evaluates the provider's standing Consent rules after authentication and
@@ -66,16 +81,44 @@ export class SubjectIndexAccessManager {
     const [patient] = patients.values();
     const match = await this.evaluate({ ...input, patient });
     if (match.status !== 'matched') return match;
-    const bundle = await buildConsolidatedIpsBundleDocument({
+    const nativeR4 = input.summaryFormat === Format.FHIR_R4;
+    const projection = {
       vaultRepository: this.vault,
       tenantVaultId: patient.tenantVaultId,
       subject: patient.subjectReference,
-      scope: 'individual',
+      scope: 'individual' as const,
       requiredSections: match.grantedSections,
       excludedSections: [],
       requiredTypes: [],
       exactSectionMembership: true,
-    });
+    };
+    if (nativeR4) {
+      // The resolver already established an active patient in this exact index.
+      const bundle = await buildConsolidatedIpsBundleDocument({
+        ...projection, nativeR4: true, hasCurrentPatient: async () => true,
+      });
+      if (!bundle.entry.some(({ resource }: { resource: Record<string, unknown> }) => resource.resourceType === ResourceTypesFhirR4.Patient)) {
+        return { ...match, summaryFormat: Format.FHIR_R4, summary: undefined };
+      }
+      const composition = bundle.entry[0].resource;
+      if (!composition.author?.length) {
+        const id = randomUUID();
+        const reference = `urn:uuid:${id}`;
+        bundle.entry.push({
+          fullUrl: reference,
+          resource: {
+            resourceType: ResourceTypesFhirR4.Device,
+            id,
+            deviceName: [{ name: 'FHIR summary assembler', type: 'user-friendly-name' }],
+          },
+        });
+        composition.author = [{ reference }];
+      }
+      if (!bundle.entry.some(({ resource }: { resource: Record<string, any> }) => hasInvalidNativeAllergyStatus(resource))) {
+        return { ...match, summaryFormat: Format.FHIR_R4, summary: projectSummaryBundleByFormat(bundle, Format.FHIR_R4, true) };
+      }
+    }
+    const bundle = await buildConsolidatedIpsBundleDocument(projection);
     const summary = {
       resourceType: ResourceTypesFhirR4.Bundle,
       type: 'document' as const,
