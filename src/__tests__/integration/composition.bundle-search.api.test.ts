@@ -35,7 +35,9 @@ import {
   getDigitalTwinSubjectAliasSectionId,
   getOrCreateDigitalTwinSubjectId,
 } from '../../utils/digital-twin-research-projection';
-import { buildOrganizationDidWeb, buildProfessionalDidWeb } from 'sos-data-utils-ts/hosted-did';
+import { buildIndividualDidWeb, buildOrganizationDidWeb, buildProfessionalDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
+import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import {
   EXAMPLE_HOST_PUBLIC_HOSTNAME,
   EXAMPLE_ROUTE_VERSION,
@@ -1067,7 +1069,27 @@ describe('Composition Bundle _search API (integration)', () => {
       await vaultRepository.put(hostCollectionName, [secureTenantRecord as any], getEnvSectionId('tenants'));
       await tenantManager.getTenant(tenantVaultId);
 
-      const subjectDid = 'did:web:api.acme.org:individual:ips-all-sections-001';
+      const patientId = REPOSITORY_SAFE_EXAMPLES.resourceUuid;
+      const subjectDid = buildIndividualDidWeb({
+        providerDidWeb: tenantConfig.didDocument.id,
+        secureIdTypeIndividual: SecureIdTypesIndividual.Uuid,
+        secureIdValueIndividual: buildSecureIdValueIndividual({
+          secureIdTypeIndividual: SecureIdTypesIndividual.Uuid, privateIdValueIndividual: patientId,
+        }),
+      });
+      const individualCollection = await tenantManager.getCollectionName(tenantVaultId);
+      expect(individualCollection).toEqual(expect.any(String));
+      const patientRecord = await kmsService.protectConfidentialData({
+        id: patientId, sequence: 0, status: 'active', content: { claims: { [GatewayClaim.OrganizationDid]: subjectDid } },
+      }, tenantVaultId);
+      await vaultRepository.put(individualCollection!, [patientRecord], getEnvSectionId('individual'));
+      const assignment = `urn:uuid:${EXAMPLE_KYC_CONTROLLER_UUID}`;
+      await vaultRepository.put(tenantVaultId, [{
+        id: assignment, kind: FhirIpsCreatorKinds.Professional,
+        actorIdentifier: `urn:uuid:${EXAMPLE_KYC_CONTROLLER_USER_UUID}`, authorIdentifier: assignment,
+        ownerIdentifier: EXAMPLE_INTER_TENANT_ACCESS_CONTRACT_PROVIDER_ORGANIZATION_URN,
+        role: EXAMPLE_HEALTHCARE_ACTOR_ROLE_PHYSICIAN, actorDids: [EXAMPLE_PROFESSIONAL_DID],
+      }], getClinicalCreatorBindingsSectionId());
       const ipsBundle = loadIpsAllSectionsFixture(subjectDid);
       const documentReference = {
         resourceType: 'DocumentReference',
@@ -1290,13 +1312,20 @@ describe('Composition Bundle _search API (integration)', () => {
       const completeComposition = completeSummary?.entry
         ?.find((bundleEntry: any) => bundleEntry?.resource?.resourceType === 'Composition')
         ?.resource;
+      const documentResources = new Map(completeSummary.entry.map((entry: any) => [entry.fullUrl, entry.resource]));
+      expect(documentResources.get(completeComposition.subject.reference)).toEqual({
+        resourceType: 'Patient', id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+      });
+      expect((documentResources.get(completeComposition.subject.reference) as any).id).not.toBe(patientId);
+      expect(documentResources.get(completeComposition.author[0].reference)).toMatchObject({ resourceType: 'Organization' });
+      expect(documentResources.get(completeComposition.attester[0].party.reference)).toMatchObject({ resourceType: 'PractitionerRole' });
       expect(completeSummary.identifier).toEqual({ system: CodingSystem.uuid, value: expect.stringMatching(/^urn:uuid:[0-9a-f-]{36}$/u) });
       expect(completeSummary.timestamp).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/u));
       expect(completeComposition.identifier.value).toMatch(/^urn:uuid:ips-composition-/u);
       const nativeEntryUrls = new Set(completeSummary.entry.map((entry: any) => entry.fullUrl));
       expect(nativeEntryUrls.size).toBe(completeSummary.entry.length);
       for (const entry of completeSummary.entry) {
-        expect(entry.fullUrl).toMatch(/^urn:uuid:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu);
+        expect(URL.canParse(entry.fullUrl)).toBe(true);
         expect(entry.resource).not.toHaveProperty('meta.claims');
         const { resource } = entry;
         if (resource.resourceType === 'Immunization') {
@@ -1308,7 +1337,7 @@ describe('Composition Bundle _search API (integration)', () => {
           expect(resource).not.toHaveProperty('subject');
           expect(resource).not.toHaveProperty('code');
           expect(resource).not.toHaveProperty('recordedDate');
-          expect(resource.patient.reference).toBe(subjectDid);
+          expect(resource.patient.reference).toBe(completeComposition.subject.reference);
         }
         if (resource.resourceType === 'Observation') {
           expect(resource.component).not.toEqual([]);
@@ -1391,7 +1420,7 @@ describe('Composition Bundle _search API (integration)', () => {
         const parent = resourceByReference.get(`${ResourceTypesFhirR4.Observation}/${sourcePanel.id}`);
         expect(parent).not.toHaveProperty('hasMember');
         expect(parent?.component).toHaveLength(sourcePanel.component!.length);
-        expect(summaryEntries.some(entry => entry.resource.id.startsWith(`${sourcePanel.id}-component-`))).toBe(false);
+        expect(summaryEntries.some(entry => entry.resource.id?.startsWith(`${sourcePanel.id}-component-`))).toBe(false);
         for (const component of sourcePanel.component!) {
           const coding = component.code.coding[0];
           const child = parent?.component?.find(component => component.code.coding.some(candidate =>

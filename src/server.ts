@@ -396,6 +396,10 @@ async function startServer(options?: StartServerOptions) {
       const patient = await resolvePatient(input);
       if (patient) return patient.target.kind === 'person' ? 'human' : 'animal';
     },
+    async hasSummaryPatient(vaultId, subjectDid) {
+      const patient = await resolvePatient({ vaultId, subjectDid });
+      return patient?.target.reference === subjectDid;
+    },
     async resolveClinicalDevicePatient(input) {
       const patient = await resolvePatient({ ...input, allowPrintedCard: true, includeCardAliases: true });
       if (patient) return { ...patient.target, cardAliases: patient.cardAliases };

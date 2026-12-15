@@ -3,6 +3,7 @@
 - Add an identifier and generation timestamp to native IPS documents returned by summary reads. Serialize the Composition identifier as one FHIR Identifier.
 - Project individual `Subject/$summary` responses requested as FHIR R4 with absolute entry URLs and matching in-document references. Omit internal `meta.claims` from those responses.
 - Use native clinical elements and required status code systems in individual FHIR R4 summary responses. Reassemble reduced Observation components using the stored parent relationship and omit empty arrays in the document.
+- Resolve the active, exact-subject patient record at the current provider for individual FHIR R4 summaries with authorized clinical entries. Include a document-local Patient reference without exposing the provider's storage identifier.
 
 - Document the FAPI-derived DIDComm/JOSE request and reply flow, X.509 certificate-chain scope, DSP discovery and European catalogue profiles.
 
