@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. Revoke consent, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
+// Flow contract: 1. Start the local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. Public CSIRO mode reads only the published synthetic chart to provision this link. 3. Revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary under current controller consent. 5. Revoke consent, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -41,6 +41,7 @@ const icaToken = 'synthetic-index-runtime-ica-credential';
 const ownerContact = 'fixture-owner@example.test';
 const excludedMedication = 'Synthetic unshared veterinary treatment';
 const browserRunner = process.env.SUBJECT_INDEX_BROWSER_FIXTURE;
+const publicCsiro = process.env.SUBJECT_INDEX_BROWSER_CSIRO_PUBLIC === '1';
 type BrowserFixture = Readonly<{
   issuer: string;
   icaUrl: string;
@@ -60,20 +61,30 @@ const treatments = [
     purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: true },
 ] as const;
 
-it.each(treatments)('$name reads the authorized section and loses access after revocation', async ({ kind, role, purpose, byOrganization }) => {
+const selectedTreatments = publicCsiro
+  ? treatments.filter(item => item.name === 'emergency physician') : treatments;
+
+it.each(selectedTreatments)('$name reads the authorized section and loses access after revocation', async ({ kind, role, purpose, byOrganization }) => {
+  if (publicCsiro && !browserRunner) throw new Error('The public CSIRO case requires the CH Professional browser fixture.');
+  const fixture = browserRunner ? await import(browserRunner) : undefined;
+  const publicSource = publicCsiro ? await fixture.readPublicCsiroSyntheticChart() : undefined;
   const animal = kind === 'animal';
   const sector = animal ? DataspaceSectors.AnimalCare : DataspaceSectors.HealthCare;
   const vaultId = getTenantVaultId(sector, tenantId);
   const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
-  const organization = { ...routineExample.organization, sector, verifiedUntil: '2099-12-11T18:00:00Z' };
+  const organization = { ...routineExample.organization, sector,
+    jurisdiction: publicSource?.identifier.jurisdiction ?? routineExample.organization.jurisdiction,
+    verifiedUntil: '2099-12-11T18:00:00Z',
+  };
   const summaryText = animal ? 'Synthetic animal allergy' : 'Synthetic routine allergy';
   const microchipSystem = 'urn:iso:std:iso:11784-11785';
   const example = {
     ...routineExample,
     launch: { clientId: `${routineExample.launch.clientId}-${purpose}`, purpose },
-    identifiers: animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '', value: '981020000123456' }]
+    identifiers: publicSource ? [publicSource.identifier]
+      : animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '', value: '981020000123456' }]
       : routineExample.identifiers,
-    assignment: animal ? { ...routineExample.assignment, codes: [{
+    assignment: publicSource ? publicSource.assignment : animal ? { ...routineExample.assignment, codes: [{
       system: 'https://clinic.example.test/fhir/CodeSystem/staff-role', code: role.split('|')[1],
     }] } : routineExample.assignment,
   };
@@ -91,8 +102,7 @@ it.each(treatments)('$name reads the authorized section and loses access after r
   let runtime: Awaited<ReturnType<typeof startServer>> | undefined;
   let browser: BrowserFixture | undefined;
   try {
-    if (browserRunner) {
-      const fixture = await import(browserRunner);
+    if (fixture) {
       browser = await fixture.startEhrBrowserFixture({ example, organization, serviceToken: token, icaToken, summaryText, forbiddenText: animal ? [ownerContact, excludedMedication] : [] });
       expect(browser?.icaUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/organization-domains\/resolve$/u);
     }
@@ -163,7 +173,8 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     const rule = {
       id: 'runtime-consent', [ClaimConsent.subject]: subject, [ClaimConsent.status]: ConsentStatuses.Active,
       [ClaimConsent.decision]: ConsentDecisions.Permit,
-      [ClaimConsent.actorIdentifier]: byOrganization ? organization.organizationDid : `urn:iso:3166-2:${organization.jurisdiction}`,
+      [ClaimConsent.actorIdentifier]: byOrganization ? organization.organizationDid
+        : `urn:iso:${publicSource ? '3166' : '3166-2'}:${organization.jurisdiction}`,
       [ClaimConsent.actorRole]: role,
       [ClaimConsent.action]: buildScopeSmartCompositionAccess({ subjectDid: subject, sections: [section] }),
       [ClaimConsent.purpose]: purpose,
