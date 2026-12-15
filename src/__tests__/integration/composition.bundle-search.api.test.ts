@@ -1390,6 +1390,8 @@ describe('Composition Bundle _search API (integration)', () => {
       });
       for (const section of completeComposition.section) {
         const code = section?.code?.coding?.[0]?.code;
+        expect(section.title).toBe(Object.values(HealthcareCoreSections).find(candidate => candidate.code === code)?.titleEn);
+        expect(section.title).toEqual(expect.any(String));
         const types = (section?.entry || [])
           .map((item: any) => resourceTypeByReference.get(item?.reference))
           .filter(Boolean)

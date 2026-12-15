@@ -474,7 +474,7 @@ describe('CompositionManager', () => {
     const subjectDid = 'did:web:api.acme.org:individual:summary-subject-001';
     const hasSummaryPatient = jest.fn(async () => true);
     const summaryManager = new CompositionManager(mockVaultRepository, undefined, undefined, undefined, hasSummaryPatient);
-    mockVaultRepository.getContainersInSection.mockImplementation(async (_vaultId: string, sectionId: string) => {
+    mockVaultRepository.listContainersInSection.mockImplementation(async (_vaultId: string, sectionId: string) => {
       if (sectionId === getSubjectScopedSectionId(subjectDid, 'individual', 'composition')) {
         return [
           {
@@ -516,12 +516,16 @@ describe('CompositionManager', () => {
     const compositionEntry = data[0].resource.entry[0];
     expect(compositionEntry.fullUrl).toMatch(/^urn:uuid:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu);
     expect(compositionEntry.resource).not.toHaveProperty('meta.claims');
+    expect(compositionEntry.resource.section).toEqual([expect.objectContaining({
+      title: HealthcareCoreSections.HistoryOfMedicationUse.titleEn,
+    })]);
     expect(hasSummaryPatient).not.toHaveBeenCalled();
     expect(data[0].resource.entry).toHaveLength(1);
 
     const apiResponse = await manager.process({ ...job, format: 'org.hl7.fhir.api' } as JobRequest);
-    expect((apiResponse.body as any).data[0].resource.entry[0].resource.meta.claims)
-      .toHaveProperty(['Composition.subject'], subjectDid);
+    const apiComposition = (apiResponse.body as any).data[0].resource.entry[0].resource;
+    expect(apiComposition.meta.claims).toHaveProperty(['Composition.subject'], subjectDid);
+    expect(apiComposition.section[0]).not.toHaveProperty('title');
   });
 
   it('rejects digitaltwin materialization for an operational subject DID', async () => {

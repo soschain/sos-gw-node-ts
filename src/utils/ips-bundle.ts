@@ -348,12 +348,18 @@ export async function buildConsolidatedIpsBundleDocument(
     subject: { reference: params.subject },
     date: compositionClaims['Composition.date'],
     title: 'International Patient Summary',
-    section: compositionSectionTokens.map((sectionToken) => ({
-      code: {
-        coding: [tokenToCoding(sectionToken)],
-      },
-      entry: Array.from(sectionRefs.get(sectionToken) || []).map((reference) => ({ reference })),
-    })),
+    section: compositionSectionTokens.map((sectionToken) => {
+      const coding = tokenToCoding(sectionToken);
+      const title = params.nativeR4
+        ? Object.values(HealthcareCoreSections).find(section =>
+          section.system === coding.system && section.code === coding.code)?.titleEn
+        : undefined;
+      return {
+        ...(title && { title }),
+        code: { coding: [coding] },
+        entry: Array.from(sectionRefs.get(sectionToken) || []).map((reference) => ({ reference })),
+      };
+    }),
     ...(exportedAuthorRefs.size > 0 ? {
       author: Array.from(exportedAuthorRefs).map((reference) => ({ reference })),
     } : {}),
