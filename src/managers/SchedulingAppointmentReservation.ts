@@ -1,6 +1,6 @@
 import { AppointmentClaim as Appointment, HealthcareServiceClaim as Service, ScheduleClaim as Schedule, SlotClaim as Slot } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
-import { AppointmentStatuses, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
+import { AppointmentResponseStatuses, AppointmentStatuses, normalizeSchedulingFlatClaimsResource, SlotStatuses, type SchedulingResourceType } from 'sos-data-utils-ts/scheduling';
 import {
   ClaimsDirectoryOrganizationSchemaorg as Department, ClaimsDirectoryServiceSchemaorg as CatalogService,
   ClaimsPlaceSchemaorg as Place, normalizeDirectoryFlatClaimsResource,
@@ -30,6 +30,16 @@ export type AppointmentReservationAuthority = Readonly<{
   requestedBy: 'centre' | 'subject';
   publication?: Readonly<{ issuerDid: string; jurisdiction: string }>;
 }>;
+
+export type AppointmentOfferReply = Readonly<{
+  appointmentId: string;
+  slotReference: string;
+  expectedRevision: number;
+  response: typeof AppointmentResponseStatuses.Accepted | typeof AppointmentResponseStatuses.Declined;
+}>;
+
+export type AppointmentOfferReplyAuthority = Readonly<Pick<AppointmentReservationAuthority,
+  'vaultId' | 'organizationReference' | 'subjectReference'>>;
 
 export const APPOINTMENT_RESERVATION_CHANNEL = 'appointment-reservation';
 export const APPOINTMENT_SLOT_RESERVATION_SECTION = 'appointment-slot-reservations';
@@ -68,10 +78,7 @@ export class SchedulingAppointmentReservation {
     const authority = await authorize();
     if (!authority) throw new ManagerError('Verified scheduling authority is required.', IssueType.Forbidden);
     const { vaultId, subjectReference, organizationReference, serviceReference } = authority;
-    const collectionName = await this.tenants.getCollectionName(vaultId);
-    if (!collectionName || !await this.tenants.isTenantOperational(vaultId)) {
-      throw new ManagerError('The scheduling tenant is unavailable.', IssueType.Forbidden);
-    }
+    const collectionName = await this.getOperationalCollection(vaultId);
     const { appointmentId, locationReference, slotReference, scheduleReference, replacement } = selection;
     const appointment = address('appointments', appointmentId);
     const slot = referencedAddress('slots', 'Slot', slotReference);
@@ -191,6 +198,73 @@ export class SchedulingAppointmentReservation {
         return { appointment: buildAppointment(appointmentId, claims), revision, end };
       },
     );
+  }
+
+  /** Commits a verified recipient's reply and changes the matching capacity in the same vault transaction. */
+  async respondToOffer(input: AppointmentOfferReply, authorize: () => Promise<AppointmentOfferReplyAuthority | undefined>) {
+    const authority = await authorize();
+    if (!authority) throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
+    const { vaultId, subjectReference, organizationReference } = authority;
+    const collectionName = await this.getOperationalCollection(vaultId);
+    const { appointmentId, slotReference, expectedRevision, response } = input;
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1
+      || (response !== AppointmentResponseStatuses.Accepted && response !== AppointmentResponseStatuses.Declined)) {
+      throw new ManagerError('Invalid appointment offer reply.', IssueType.Invalid);
+    }
+
+    const appointment = address('appointments', appointmentId);
+    const slot = referencedAddress('slots', 'Slot', slotReference);
+    const hold = address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId);
+    const accept = response === AppointmentResponseStatuses.Accepted;
+    const status = accept ? AppointmentStatuses.Booked : AppointmentStatuses.Cancelled;
+    return this.repository.transactVaultDocuments(collectionName, [appointment, slot, hold],
+      async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
+        const current = tx.read(appointment);
+        if (current?.status !== EntityLifecycleStatus.Active || current.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) {
+          throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
+        }
+        const claims = await this.read(tx, appointment, 'Appointment', vaultId);
+        if (!exact(claims, appointmentSubject, subjectReference)
+          || !claims[Appointment.ParticipantActor]?.includes(organizationReference)) {
+          throw new ManagerError('Verified appointment recipient authority is required.', IssueType.Forbidden);
+        }
+
+        if (exact(claims, Appointment.Slot, slotReference) && current.sequence === expectedRevision + 1
+          && exact(claims, Appointment.Status, status)) {
+          return { appointment: buildAppointment(appointmentId, claims), revision: current.sequence };
+        }
+        if (current.sequence !== expectedRevision || !exact(claims, Appointment.Slot, slotReference)
+          || !exact(claims, Appointment.Status, AppointmentStatuses.Pending)) {
+          throw new ManagerError('Appointment offer revision conflict.', IssueType.Conflict);
+        }
+
+        const holdRecord = tx.read(hold);
+        const held = await this.read(tx, hold, 'Appointment', vaultId);
+        const currentSlot = await this.read(tx, slot, 'Slot', vaultId);
+        if (holdRecord?.status !== EntityLifecycleStatus.Active || !exact(held, Appointment.Identifier, appointmentId)
+          || !exact(held, Appointment.Slot, slotReference) || !exact(currentSlot, Slot.Status, SlotStatuses.BusyTentative)) {
+          throw new ManagerError('Appointment slot is no longer held for this offer.', IssueType.Conflict);
+        }
+        const start = Date.parse(currentSlot[Slot.Start]?.[0] ?? '');
+        if (accept && (!Number.isFinite(start) || start <= this.now())) {
+          throw new ManagerError('Appointment offer has expired.', IssueType.Conflict);
+        }
+
+        const updated = { ...claims, [Appointment.Status]: [status] };
+        const revision = await this.write(tx, appointment, 'Appointment', updated, vaultId);
+        await this.write(tx, slot, 'Slot', { ...currentSlot, [Slot.Status]: [accept ? SlotStatuses.Busy : SlotStatuses.Free] }, vaultId);
+        if (!accept) await this.write(tx, hold, 'Appointment', held, vaultId, EntityLifecycleStatus.Inactive);
+        return { appointment: buildAppointment(appointmentId, updated), revision };
+      },
+    );
+  }
+
+  private async getOperationalCollection(vaultId: string): Promise<string> {
+    const collectionName = await this.tenants.getCollectionName(vaultId);
+    if (!collectionName || !await this.tenants.isTenantOperational(vaultId)) {
+      throw new ManagerError('The scheduling tenant is unavailable.', IssueType.Forbidden);
+    }
+    return collectionName;
   }
 
   private async readDirectory(
