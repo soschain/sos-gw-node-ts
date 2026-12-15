@@ -81,7 +81,7 @@ type AppointmentRecipientAuthorityInput = Readonly<{
 export async function requireAppointmentInboxAuthority(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
   const { job, tenantManager } = input;
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api'
-    || job.resourceType !== 'Appointment' || (job.action !== '_search' && job.action !== '_respond')
+    || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve'].includes(String(job.action))
     || !job.tenantId || !job.sector) return denyReply();
 
   const actor = job.content?.iss;
@@ -123,12 +123,29 @@ export async function requireAppointmentReplyAuthority(
   const { job, organizationDid, tenantManager } = input;
   if (job.action !== '_respond') return denyReply();
   const recipient = await requireAppointmentInboxAuthority(input);
+  return { ...await resolveAppointmentCentre(tenantManager, organizationDid), subjectReference: recipient.subjectReference };
+}
+
+/** Resolve the authorized donor and the locally registered owner of the offered service. */
+export async function requireAppointmentDonorReservationAuthority(
+  input: AppointmentRecipientAuthorityInput & Readonly<{ organizationDid: string; serviceReference: string }>,
+): Promise<AppointmentReservationAuthority> {
+  const { job, organizationDid, serviceReference, tenantManager } = input;
+  if (job.action !== '_reserve') return denyReply();
+  const recipient = await requireAppointmentInboxAuthority(input);
+  const centre = await resolveAppointmentCentre(tenantManager, organizationDid);
+  const jurisdiction = await tenantManager.getTenantJurisdiction(centre.vaultId);
+  if (!jurisdiction) return denyReply();
+  return { ...centre, serviceReference, subjectReference: recipient.subjectReference, requestedBy: 'subject',
+    recipientVaultId: recipient.vaultId, publication: { issuerDid: organizationDid, jurisdiction } };
+}
+
+async function resolveAppointmentCentre(tenantManager: AppointmentRecipientAuthorityInput['tenantManager'], organizationDid: string) {
   const clinicVaultId = await tenantManager.findTenantVaultIdByDid?.(organizationDid);
   if (!clinicVaultId || await tenantManager.getTenantDid(clinicVaultId) !== organizationDid
     || !await tenantManager.isTenantOperational(clinicVaultId)) return denyReply();
   const separator = clinicVaultId.indexOf('_');
   if (separator <= 0 || separator === clinicVaultId.length - 1) return denyReply();
 
-  return { vaultId: clinicVaultId, organizationReference: `Organization/${clinicVaultId.slice(separator + 1)}`,
-    subjectReference: recipient.subjectReference };
+  return { vaultId: clinicVaultId, organizationReference: `Organization/${clinicVaultId.slice(separator + 1)}` };
 }

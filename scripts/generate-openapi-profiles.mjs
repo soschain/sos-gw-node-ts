@@ -176,6 +176,7 @@ function deriveSpec(spec, targetProfile) {
     delete clone.components.examples.OfferingCatalogUpsert;
     delete clone.components.examples.OfferingCatalogReference;
     delete clone.components.examples.AppointmentReservationSelection;
+    delete clone.components.examples.AppointmentDonorReservation;
     delete clone.components.examples.AppointmentOfferReply;
     delete clone.components.examples.AppointmentCentreCancellation;
     delete clone.components.examples.AppointmentCentreArrival;

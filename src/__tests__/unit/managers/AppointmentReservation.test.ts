@@ -1,4 +1,4 @@
-// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity.
+// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity. A donor-created reservation is visible from their own provider and keeps an exact reference across slot changes.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
@@ -112,6 +112,16 @@ describe('SchedulingAppointmentReservation', () => {
       publishedRecipientAuthority)).rejects.toThrow(/unavailable/i);
     await expect(reservation.listOffersForRecipient(recipient)).resolves.toEqual(list);
 
+
+    const remaining = { ...selected, appointmentId: 'donor-request' };
+    const donor = async () => ({ ...await publishedRecipientAuthority(), requestedBy: 'subject' as const });
+    const requested = await reservation.reserve(remaining, donor);
+    expect(requested.appointment.meta.claims['Appointment.status']).toEqual(['proposed']);
+    await expect(reservation.listOffersForRecipient(recipient)).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ revision: 1, appointment: requested.appointment }),
+    ]));
+    await expect(reservation.reserve(remaining, donor)).resolves.toEqual(requested);
+    await expect(reservation.listOffersForRecipient({ ...recipient, subjectReference: 'Patient/foreign' })).resolves.toEqual([]);
 
     await repository.put(collectionName, [{ ...directoryService, status: 'inactive' }], 'services');
     await expect(reservation.reserve({ ...selected, slotReference: 'Slot/plasma-two', appointmentId: 'other' }, authority)).rejects.toThrow(/published/i);

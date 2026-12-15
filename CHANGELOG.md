@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Accept signed slot requests from registered donors at individual `Appointment/_reserve`. Same-Gateway published services hold the selected Slot for the exact licensed subject and expose the request to their centre and provider.
+
 - Allow authorized schedulers to accept managed donor requests and record arrival and fulfilment through organization `Appointment/_respond`. Arrival and fulfilment retain the consumed Slot.
 
 - Add an identifier and generation timestamp to native IPS documents returned by summary reads. Serialize the Composition identifier as one FHIR Identifier.

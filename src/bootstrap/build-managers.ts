@@ -44,7 +44,7 @@ import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
-import { requireAppointmentCentreReplyAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentSchedulingAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
+import { requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentSchedulingAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -357,6 +357,11 @@ export function buildManagers(options: {
       authorizeCentre: job => requireAppointmentCentreReplyAuthority({ job, vaultRepository, kmsService, tenantManager }),
       authorize: (job, request) => requireAppointmentReplyAuthority({
         job, organizationDid: request.organizationDid, resolveSubject, vaultRepository, kmsService, tenantManager,
+      }),
+    }, appointmentDonorReservations: {
+      reservations: appointmentReservations,
+      authorize: (job, { organizationDid, serviceReference }) => requireAppointmentDonorReservationAuthority({
+        job, organizationDid, serviceReference, resolveSubject, vaultRepository, kmsService, tenantManager,
       }),
     }, appointmentOffers: {
       reservations: appointmentReservations,

@@ -286,6 +286,19 @@ A repeated reply for the same revision returns the committed result. An older
 reply cannot alter a replacement appointment or a Slot since reserved by
 another donor.
 
+In the donor-initiated flow, Personal sends signed and encrypted DIDComm to
+the selected card's individual provider at `Appointment/_reserve`. The
+request includes the centre DID, Appointment ID, published service, Location,
+Schedule and available Slot. Include the department reference when the service
+belongs to that department. Use the provider-issued individual-controller
+SMART token for the signing client. The Gateway derives the subject from its
+registered licence. The centre must be active on the same Gateway, and its
+published catalogue and current calendar must agree on the service and room.
+The worker writes a proposed Appointment and holds capacity as tentative.
+Professional can accept that request. Personal can request a replacement using
+the same Appointment ID, previous Slot and current revision. Poll the response
+with the same bearer and an encrypted thread on the returned route.
+
 For an offer from an organization hosted on the same Gateway, the recipient's
 BFF submits signed, encrypted DIDComm to its own provider's individual
 `Appointment/_respond` action. It sends the organization DID, Appointment ID,

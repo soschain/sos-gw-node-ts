@@ -21,7 +21,10 @@ import type { IJobProcessor } from './registry';
 import {
   APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
 } from './SchedulingAppointmentReservation';
-import { readAppointmentCentreReplyRequest, readAppointmentOfferRequest, readAppointmentReplyRequest, type AppointmentOfferRequest, type AppointmentReplyRequest } from '../shared/appointment-reservation-contract';
+import {
+  readAppointmentCentreReplyRequest, readAppointmentDonorReservationRequest, readAppointmentOfferRequest, readAppointmentReplyRequest,
+  type AppointmentDonorReservationRequest, type AppointmentOfferRequest, type AppointmentReplyRequest,
+} from '../shared/appointment-reservation-contract';
 import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
@@ -48,8 +51,12 @@ export type SchedulingManagerDependencies = Readonly<{
     authorize(job: JobRequest, request: AppointmentReplyRequest): Promise<AppointmentOfferReplyAuthority>;
     authorizeCentre?(job: JobRequest): Promise<AppointmentCentreReplyAuthority>;
   }>;
+  appointmentDonorReservations?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'reserve'>;
+    authorize(job: JobRequest, request: AppointmentDonorReservationRequest): Promise<AppointmentReservationAuthority>;
+  }>;
   appointmentOffers?: Readonly<{
-    reservations: SchedulingAppointmentReservation;
+    reservations: Pick<SchedulingAppointmentReservation, 'reserve'>;
     authorize(job: JobRequest, request: AppointmentOfferRequest): Promise<AppointmentReservationAuthority>;
   }>;
 }>;
@@ -70,22 +77,31 @@ const requiredClaims: Record<SchedulingManagerDependencies['resourceType'], read
   Appointment: ['Appointment.status', 'Appointment.actor'],
 };
 
-/** Claims-first encrypted manager used by the organization scheduling resources owned only by GW VET. */
+function reservationResult(job: JobRequest, result: Awaited<ReturnType<SchedulingAppointmentReservation['reserve']>>) {
+  return response(job, 'transaction-response', [{
+    type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
+    meta: { revision: result.revision, end: result.end },
+  }]);
+}
+
+/** Claims-first encrypted manager for governed scheduling resources. */
 export class SchedulingManager implements IJobProcessor {
   constructor(private readonly deps: SchedulingManagerDependencies) {}
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     await this.validateRoute(job);
     if (job.action === '_search') return this.search(job);
-    if (job.action === '_reserve' && this.deps.resourceType === 'Appointment'
-      && job.section === 'organization' && this.deps.appointmentOffers) {
-      const offer = readAppointmentOfferRequest(job.content?.body);
-      const { reservations, authorize } = this.deps.appointmentOffers;
-      const result = await reservations.reserve(offer, () => authorize(job, offer));
-      return response(job, 'transaction-response', [{
-        type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
-        meta: { revision: result.revision, end: result.end },
-      }]);
+    if (job.action === '_reserve' && this.deps.resourceType === 'Appointment') {
+      const offer = this.deps.appointmentOffers;
+      const donor = this.deps.appointmentDonorReservations;
+      if (job.section === 'organization' && offer) {
+        const selection = readAppointmentOfferRequest(job.content?.body);
+        return reservationResult(job, await offer.reservations.reserve(selection, () => offer.authorize(job, selection)));
+      }
+      if (job.section === 'individual' && donor) {
+        const selection = readAppointmentDonorReservationRequest(job.content?.body);
+        return reservationResult(job, await donor.reservations.reserve(selection, () => donor.authorize(job, selection)));
+      }
     }
     const appointmentReplies = this.deps.appointmentReplies;
     if (job.action === '_respond' && this.deps.resourceType === 'Appointment' && appointmentReplies
