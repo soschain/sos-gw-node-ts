@@ -286,6 +286,11 @@ the registered actor DID as audience. The Task list covers the provider’s
 personal tasks. Managed appointment reminders are delivered through the
 appointment Communications inbox.
 
+The appointment adapter uses the shared service booking policy for the
+provider and recipient decisions. It maps the outcome to the existing
+appointment and slot claims and stores the revision, capacity and scheduled
+notices together in the owning vault transaction.
+
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned
 `Appointment/_reserve-response` URL. The active professional device, employee
