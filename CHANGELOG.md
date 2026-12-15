@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Return the current managed appointment revision in organization `Appointment/_search` results so a centre can reload and safely reschedule a reservation.
+
 - Expose signed appointment offers and time changes for enrolled schedulers with current workflow authority. Resolve the registered recipient and active public Service and Place before holding capacity. Protect managed holds from generic batch edits.
 
 - Add an internal scheduling operation that holds a verified service slot and records the appointment atomically. Moving the reservation keeps its Appointment identifier and releases the previous slot.

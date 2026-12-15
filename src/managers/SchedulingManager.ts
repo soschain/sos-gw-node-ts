@@ -180,7 +180,14 @@ export class SchedulingManager implements IJobProcessor {
       const resource = readSchedulingResourceContent(content, this.deps.resourceType, record.id);
       if (!resource) throw new ManagerError(`Historical ${this.deps.resourceType} requires an explicit recoverable migration.`, IssueType.Invalid);
       if (dateRange && dateClaim && !dateRangeMatches(resource.meta.claims[dateClaim], dateRange)) continue;
-      data.push({ type: `${this.deps.resourceType}-search-response-v1.0`, response: { status: String(HttpStatusCodes.Ok) }, resource });
+      const managedReservation = this.deps.resourceType === 'Appointment' && job.section === 'organization'
+        && record.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+      data.push({
+        type: `${this.deps.resourceType}-search-response-v1.0`,
+        response: { status: String(HttpStatusCodes.Ok) },
+        resource,
+        ...(managedReservation ? { meta: { revision: record.sequence } } : {}),
+      });
     }
     return response(job, 'searchset', data);
   }
