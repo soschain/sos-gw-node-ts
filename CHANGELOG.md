@@ -1,12 +1,30 @@
 ## Unreleased
 
+- Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
+
+- Serve a native FHIR R4 summary for SMART index requests that select the format. Resolve the patient's document-local reference and project current consented sections.
+
+- Check the published Node SDK pin in the production dependency manifest used by the Gateway runtime.
+
+- Require a controller-selected identifier discovery purpose before external chart resolution. Preserve the choice on legacy updates and remove its routing alias after explicit withdrawal.
+
+- Run subject-index routing in the all-local Demo with an isolated in-memory opaque identifier directory and the same consent and audit managers.
+
+- Bind subject-index clinical purpose to the registered SMART client. Emergency reads require an explicit current controller permit for emergency treatment. The local browser test verifies emergency summary read, denial after revocation with routine consent still active, and encrypted audit of both decisions.
+
+- Return an authorized subject summary after index consent and audit have completed. Include only resources with explicit membership in the permitted section and patient.
+
+- Add authenticated subject index discovery for configured source applications, including exact organization revalidation and explicit professional role and identifier mappings.
+
+- Evaluate current controller consent for internal subject-index resolution and commit a protected audit before returning the matched subject and permitted read scopes.
+
+- Resolve an opaque Subject Identifier internally to its registered index provider while distinguishing Fabric errors from a missing record.
+
 - Schedule registered appointment reminder Tasks for the four standard in-portal windows. Complete each due Task with one Communication for the current booked Slot and retire pending Tasks when the booking changes.
 
 - Store governed appointment Communications atomically with managed slot and attendance changes. Exact registered-donor Communication searches can read these notices through the subject’s provider.
 
 - Record registered donor attendance on the booked Slot as a separate AppointmentResponse. Individual and organization Appointment searches expose the confirmation for the current reservation.
-
-- Check the published Node SDK pin in the production dependency manifest used by the Gateway runtime.
 
 - Serve published booking Places, Services and future free Slots through the registered individual availability action. Check the centre directory against the local tenant registry.
 

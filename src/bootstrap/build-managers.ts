@@ -27,6 +27,7 @@ import {
 import type { ICredentialLedgerAdapter } from '../adapters/ICredentialLedgerAdapter';
 import { IndividualManager } from '../managers/IndividualManager';
 import { FamilyManager } from '../managers/FamilyManager';
+import { SubjectIndexAccessManager, type SubjectIndexResolutionRequest } from '../managers/SubjectIndexAccessManager';
 import { SubjectIdentityManager } from '../managers/SubjectIdentityManager';
 import { buildSubjectIdentityLedgerPortFromEnv } from '../utils/subject-identity-ledger-port';
 import { CompositionManager } from '../managers/CompositionManager';
@@ -410,12 +411,39 @@ export function buildManagers(options: {
   const researchStudyConsentManager = new ResearchStudyConsentManager({ vaultRepository, kmsService, tenantManager });
   const groupManager = new GroupManager({ vaultRepository, kmsService, tenantManager });
   const consentManager = new ConsentManager({ vaultRepository, blockchainAdapter, tenantsCacheManager: tenantManager });
+  const subjectIdentityLedger = buildSubjectIdentityLedgerPortFromEnv(
+    config.dbProvider === 'mem' && verifierProvider === 'mem' && isLocalDemoSecurityMode() ? 'memory' : 'fabric',
+  );
   const subjectIdentityManager = new SubjectIdentityManager(
     vaultRepository,
     kmsService,
     tenantManager,
-    buildSubjectIdentityLedgerPortFromEnv(),
+    subjectIdentityLedger,
   );
+  const subjectIndexAccess = new SubjectIndexAccessManager(vaultRepository, kmsService, tenantManager);
+  const resolveIndexProvider = subjectIdentityLedger?.resolveProvider;
+  const resolvePatient = options.resolveClinicalDevicePatient;
+  const resolveSubjectIndexMatch = resolveIndexProvider && resolvePatient
+    ? (request: SubjectIndexResolutionRequest) => subjectIndexAccess.resolve(request, async assetId => {
+        const provider = await resolveIndexProvider(assetId);
+        if (!provider) return undefined;
+        const { indexProviderDid: providerDid } = provider;
+        const tenantVaultId = await tenantManager.findTenantVaultIdByDid?.(providerDid);
+        if (!tenantVaultId || await tenantManager.getTenantDid(tenantVaultId) !== providerDid) {
+          throw new Error('subject_index_provider_route_unavailable');
+        }
+        const { sector } = request.actor;
+        if (!tenantVaultId.startsWith(`${sector}_`) || !await tenantManager.isTenantOperational(tenantVaultId)) {
+          throw new Error('subject_index_provider_route_unavailable');
+        }
+        const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId, request.purpose);
+        if (!card) return undefined;
+        const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
+        if (!patient) return undefined;
+        return { subjectReference: patient.reference, providerDid, tenantVaultId, sector };
+      })
+    : undefined;
+
   const discoveryService = new DiscoveryService(tenantManager);
 
   return {
@@ -469,6 +497,7 @@ export function buildManagers(options: {
     groupManager,
     consentManager,
     subjectIdentityManager,
+    resolveSubjectIndexMatch,
     taskService,
     taskManager,
     discoveryService,

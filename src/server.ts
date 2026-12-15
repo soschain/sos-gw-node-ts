@@ -37,6 +37,7 @@ if (!isTestEnv && (
 }
 
 import { Worker } from './worker';
+import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
 import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-device-association-runtime';
@@ -349,6 +350,7 @@ async function startServer(options?: StartServerOptions) {
     identityTokenManager,
     openIdAuthManager,
     subjectIdentityManager,
+    resolveSubjectIndexMatch,
     medicationStatementManager,
     appointmentManager,
     appointmentReservations,
@@ -815,6 +817,10 @@ async function startServer(options?: StartServerOptions) {
       issue: ageWalletManager.issue.bind(ageWalletManager),
     },
   }) : undefined;
+  const subjectIndexMatchRouter = configureSubjectIndexMatchRouter(
+    resolveSubjectIndexMatch, config.networkMode === 'network' ? 'network' : 'test-network',
+  );
+  if (subjectIndexMatchRouter) app.use('/', subjectIndexMatchRouter);
   registerCoreRouters({
     app,
     discoveryRouter,
@@ -959,7 +965,8 @@ async function startServer(options?: StartServerOptions) {
 
   return {
     app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter,
-    credentialLedgerAdapter, kmsService, appointmentReservations, recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
+    credentialLedgerAdapter, kmsService, appointmentReservations, resolveSubjectIndexMatch,
+    recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
   };
 }
 

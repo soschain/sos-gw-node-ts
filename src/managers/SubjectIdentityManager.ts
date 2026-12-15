@@ -6,6 +6,7 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import {
   buildSubjectIdentifierAssetId,
   readSubjectIdentityBundleEntry,
+  SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM,
 } from 'sos-data-utils-ts/subject-identity';
 import { SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
@@ -34,6 +35,7 @@ export type SubjectIdentityLedgerPort = Readonly<{
     assetId: string;
   }>): Promise<void>;
   delete(input: Readonly<{ assetId: string }>): Promise<void>;
+  resolveProvider?(assetId: string): Promise<{ indexProviderDid: string } | undefined>;
 }>;
 
 /**
@@ -51,6 +53,24 @@ export class SubjectIdentityManager implements IJobProcessor {
     private readonly tenantsManager: Pick<ITenantsManager, 'getCollectionName' | 'getTenantDid'>,
     private readonly ledger?: SubjectIdentityLedgerPort,
   ) {}
+
+  /** Internal provider lookup for the same opaque key used by the encrypted identity link. */
+  async findCurrentIdentityCard(tenantVaultId: string, assetId: string, purpose: string): Promise<string | undefined> {
+    const collection = await this.tenantsManager.getCollectionName(tenantVaultId);
+    if (!collection) throw new Error('subject_identity_vault_unavailable');
+    const pointer = await this.vaultRepository.get<ConfidentialStorageDoc>(collection, assetId, SUBJECT_MATCH_INDEX_SECTION);
+    if (pointer?.status !== 'active') return undefined;
+    const { cardId } = pointer.content ?? await this.kmsService.unprotectConfidentialData<{ cardId: string }>(pointer, tenantVaultId);
+    if (typeof cardId !== 'string' || !cardId) throw new Error('subject_identity_pointer_invalid');
+    const doc = await this.vaultRepository.get<ConfidentialStorageDoc>(
+      collection, assetId, getIndividualSectionId(cardId, SUBJECT_IDENTITIES_SECTION),
+    );
+    if (doc?.status !== 'active') return undefined;
+    const entry = await this.readIdentityDocument(doc, tenantVaultId);
+    const link = readSubjectIdentityBundleEntry(entry);
+    if (link.assetId !== assetId || link.cardId !== cardId) throw new Error('subject_identity_link_conflict');
+    return link.discoveryPurposes?.some(allowed => allowed === purpose) ? cardId : undefined;
+  }
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     const thid = String(job.content?.thid || '').trim();
@@ -78,7 +98,15 @@ export class SubjectIdentityManager implements IJobProcessor {
       entries = [];
       for (const entry of submitted) {
         const association = readSubjectIdentityBundleEntry(entry);
-        await this.assertControllerAccess(job, collectionName, association.cardId);
+        const changingDiscovery = association.discoveryPurposes !== undefined;
+        await this.assertControllerAccess(job, collectionName, association.cardId, !changingDiscovery);
+        const identitySection = getIndividualSectionId(association.cardId, SUBJECT_IDENTITIES_SECTION);
+        const previous = association.discoveryPurposes === undefined
+          ? await this.vaultRepository.get<ConfidentialStorageDoc>(collectionName, association.assetId, identitySection)
+          : undefined;
+        const previousEntry = previous?.status === 'active' ? await this.readIdentityDocument(previous, tenantVaultId) : undefined;
+        const discovery = association.discoveryPurposes
+          ?? (previousEntry && readSubjectIdentityBundleEntry(previousEntry).discoveryPurposes);
         const now = new Date().toISOString();
         const storedEntry: BundleEntry = {
           ...entry,
@@ -87,7 +115,14 @@ export class SubjectIdentityManager implements IJobProcessor {
           resource: {
             ...entry.resource,
             id: association.assetId,
-            meta: { ...(entry.resource?.meta || {}), lastUpdated: now },
+            meta: {
+              ...(entry.resource?.meta || {}),
+              lastUpdated: now,
+              claims: {
+                ...entry.resource?.meta?.claims,
+                ...(discovery === undefined ? {} : { [SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM]: discovery.join(',') }),
+              },
+            },
           },
         };
         const confidential: ConfidentialStorageDoc = {
@@ -100,7 +135,7 @@ export class SubjectIdentityManager implements IJobProcessor {
         await this.vaultRepository.put(
           collectionName,
           [protectedDoc],
-          getIndividualSectionId(association.cardId, SUBJECT_IDENTITIES_SECTION),
+          identitySection,
         );
         const protectedMatchPointer = await this.kmsService.protectConfidentialData({
           id: association.assetId,
@@ -109,7 +144,8 @@ export class SubjectIdentityManager implements IJobProcessor {
           content: { cardId: association.cardId },
         }, tenantVaultId);
         await this.vaultRepository.put(collectionName, [protectedMatchPointer], SUBJECT_MATCH_INDEX_SECTION);
-        await this.ledger?.upsert({ assetId: association.assetId });
+        if (discovery?.length) await this.ledger?.upsert({ assetId: association.assetId });
+        else if (changingDiscovery) await this.removeDiscoveryAlias(association.assetId);
         entries.push({ ...storedEntry, response: { status: '201' } });
       }
       responseStatus = '201';
@@ -137,7 +173,7 @@ export class SubjectIdentityManager implements IJobProcessor {
         getIndividualSectionId(cardId, SUBJECT_IDENTITIES_SECTION),
       );
       await this.vaultRepository.delete(collectionName, assetId, SUBJECT_MATCH_INDEX_SECTION);
-      await this.ledger?.delete({ assetId });
+      await this.removeDiscoveryAlias(assetId);
       entries = [{
         id: assetId,
         type: 'Subject-identity-delete-response-v1.0',
@@ -163,6 +199,18 @@ export class SubjectIdentityManager implements IJobProcessor {
         response: { status: responseStatus },
       } as any,
     };
+  }
+
+  private readIdentityDocument(doc: ConfidentialStorageDoc, tenantVaultId: string): Promise<BundleEntry> {
+    return doc.content
+      ? Promise.resolve(doc.content as BundleEntry)
+      : this.kmsService.unprotectConfidentialData<BundleEntry>(doc, tenantVaultId);
+  }
+
+  private async removeDiscoveryAlias(assetId: string): Promise<void> {
+    if (!this.ledger) return;
+    if (this.ledger.resolveProvider && !await this.ledger.resolveProvider(assetId)) return;
+    await this.ledger.delete({ assetId });
   }
 
   private readEntries(body: any): BundleEntry[] {
@@ -438,7 +486,9 @@ export class SubjectIdentityManager implements IJobProcessor {
     return entries.sort((left, right) => String(left.id || '').localeCompare(String(right.id || '')));
   }
 
-  private async assertControllerAccess(job: JobRequest, collectionName: string, cardId: string): Promise<void> {
+  private async assertControllerAccess(
+    job: JobRequest, collectionName: string, cardId: string, allowScopedCard = true,
+  ): Promise<void> {
     const bearer = (job.content as any)?.meta?.bearer?.jwt?.payload || {};
     const scope = String(bearer.scope || '');
     const scopedCards = scope.split(/\s+/).flatMap((token) => {
@@ -446,7 +496,7 @@ export class SubjectIdentityManager implements IJobProcessor {
       const params = new URLSearchParams(query);
       return [...params.getAll('subject'), ...params.getAll('patient')];
     });
-    if (String(bearer.sub || '').trim() === cardId || scopedCards.includes(cardId)) return;
+    if (String(bearer.sub || '').trim() === cardId || (allowScopedCard && scopedCards.includes(cardId))) return;
 
     const email = normalizeIndexedEmail(bearer.email);
     const phone = normalizeIndexedPhone(bearer.phone_number || bearer.phone);
