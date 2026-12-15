@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Return a readable PDF attachment from organization and individual Offer/Order invoice confirmations.
+
 - Document the FAPI-derived DIDComm/JOSE request and reply flow, X.509 certificate-chain scope, DSP discovery and European catalogue profiles.
 
 - Explain the Gateway's DIDComm messaging, post-quantum signature and key establishment profiles, and public DCAT catalogues in the README.

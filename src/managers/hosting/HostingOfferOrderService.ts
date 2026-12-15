@@ -299,7 +299,7 @@ export class HostingOfferOrderService {
       ...readOfferPaymentContext(matchedOfferClaims),
     });
     paymentCommunication.claims[SchemaOrgOrganizationClaim.AlternateName] = tenantId;
-    const invoiceBundle = buildGatewayInvoiceBundle({
+    const invoiceBundle = await buildGatewayInvoiceBundle({
       invoiceId: String(paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice] || verification.invoiceId || offerId),
       subjectReference: `urn:tenant:${tenantId}`,
       issuerReference: hostDid,
