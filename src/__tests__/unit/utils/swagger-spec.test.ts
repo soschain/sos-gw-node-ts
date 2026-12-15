@@ -1,8 +1,20 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+import { APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
 import { generateSwaggerSpec } from '../../../utils/swagger-spec';
 import { testClaimsRegisterTenantExpanded } from '../../data/organization.data';
 
 describe('Swagger Spec Generation', () => {
+  it('documents the registered donor action and its protected polling route', async () => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/_respond`]?.post;
+    expect(submit?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
+    expect(submit?.requestBody.content['application/json']).toBeUndefined();
+    expect(submit?.['x-signed-body-example'].$ref).toBe('#/components/examples/AppointmentOfferReply');
+    expect(spec.components.examples.AppointmentOfferReply.value).toEqual(APPOINTMENT_REPLY_EXAMPLE);
+    expect(spec.paths[`${prefix}/_respond-response`]?.post.responses['200']).toBeDefined();
+  });
+
   it('documents catalogue writes, their polling routes, and the public feed', async () => {
     const spec = await generateSwaggerSpec();
     const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.schema/Catalog';

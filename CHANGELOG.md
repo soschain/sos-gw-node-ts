@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Expose signed donor replies through the individual provider route. Recheck the registered controller, device and clinic and bind polling to the submitting bearer and route.
+
 - Add atomic donor acceptance and decline to the internal reservation manager. Verify the recipient and current revision and update the Appointment and Slot together.
 
 - Return the current managed appointment revision in organization `Appointment/_search` results so a centre can reload and safely reschedule a reservation.
