@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-15T18:33:12.079Z",
+    "x-profile-generated-at": "2026-12-15T19:05:26.770Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2309,6 +2309,39 @@
               }
             ]
           }
+        }
+      },
+      "AppointmentReservationSelection": {
+        "summary": "Selection carried inside the signed DIDComm body",
+        "value": {
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "locationReference": "Location/donation-room",
+          "serviceReference": "HealthcareService/plasma",
+          "scheduleReference": "Schedule/plasma-calendar",
+          "slotReference": "Slot/plasma-one",
+          "recipient": {
+            "providerDid": "did:web:example.invalid:example-tenant:human-index",
+            "locator": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
+          }
+        }
+      },
+      "AppointmentOfferReply": {
+        "summary": "Donor response carried inside the signed DIDComm body",
+        "value": {
+          "organizationDid": "did:web:example.invalid:example-tenant",
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "slotReference": "Slot/plasma-one",
+          "expectedRevision": 1,
+          "response": "accepted"
+        }
+      },
+      "AppointmentCentreCancellation": {
+        "summary": "Centre cancellation carried inside the signed DIDComm body",
+        "value": {
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "slotReference": "Slot/plasma-one",
+          "expectedRevision": 2,
+          "response": "cancelled"
         }
       },
       "IncidentDeviceCapture": {
@@ -12445,7 +12478,7 @@
         "tags": [
           "Appointment"
         ],
-        "summary": "Accept or decline the current offer for the registered individual",
+        "summary": "Accept or decline an offer, or cancel the individual’s booking",
         "description": "Submit the exact organization DID, Appointment, Slot, offer revision and decision in signed DIDComm. The individual's provider authenticates the current registered controller. The appointment belongs to an active organization on this Gateway.",
         "x-signed-body-example": {
           "$ref": "#/components/examples/AppointmentOfferReply"
@@ -12533,6 +12566,104 @@
           },
           "202": {
             "description": "Decision still processing."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Withdraw an offer or cancel an appointment owned by the centre",
+        "description": "Staff submit the exact Appointment, Slot, current revision and cancelled status. The Gateway verifies current scheduling authority and commits the cancellation and released capacity together.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentCentreCancellation"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          },
+          "403": {
+            "description": "Registered and encrypted transport is required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the protected centre cancellation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted DIDComm envelope for the original thread and submitting bearer."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted result with the cancelled Appointment and revision or an OperationOutcome."
+          },
+          "202": {
+            "description": "Cancellation still processing."
           }
         },
         "x-profile": "extension"

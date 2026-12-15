@@ -173,6 +173,42 @@ describe('SchedulingAppointmentReservation', () => {
     await expect(reservation.reserve({ ...selection, appointmentId: 'other' }, async () => authorized)).rejects.toThrow(/unavailable/i);
   });
 
+  it('allows the booked donor to cancel and reuses the slot without replay affecting the new recipient', async () => {
+    const offer = await reservation.reserve(selection, async () => authorized);
+    const accepted = await reservation.respondToOffer({
+      appointmentId: selection.appointmentId, slotReference: selection.slotReference,
+      expectedRevision: offer.revision, response: 'accepted',
+    }, async () => authorized);
+    const request = { appointmentId: selection.appointmentId, slotReference: selection.slotReference,
+      expectedRevision: accepted.revision, response: 'cancelled' as const };
+    await expect(reservation.respondToOffer(request, async () => ({ ...authorized, subjectReference: 'Patient/foreign' })))
+      .rejects.toThrow(/authority/i);
+    const cancelled = await reservation.respondToOffer(request, async () => authorized);
+    expect(cancelled).toMatchObject({ revision: 3, appointment: { meta: { claims: { 'Appointment.status': ['cancelled'] } } } });
+    const newSelection = { ...selection, appointmentId: 'after-cancellation' };
+    const newAuthority = { ...authorized, subjectReference: 'Patient/another' };
+    const next = await reservation.reserve(newSelection, async () => newAuthority);
+    await expect(reservation.respondToOffer(request, async () => authorized)).resolves.toEqual(cancelled);
+    await expect(reservation.reserve(newSelection, async () => newAuthority)).resolves.toEqual(next);
+  });
+
+  it('allows the owning centre to withdraw a pending offer using its exact revision', async () => {
+    const offer = await reservation.reserve(selection, async () => authorized);
+    const centre = { vaultId, organizationReference, kind: 'centre' as const };
+    const input = {
+      appointmentId: selection.appointmentId, slotReference: selection.slotReference,
+      expectedRevision: offer.revision, response: 'cancelled' as const,
+    };
+    await expect(reservation.respondToOffer(input, async () => authorized)).rejects.toThrow(/revision/i);
+    await expect(reservation.respondToOffer(input, async () => ({ ...centre, organizationReference: 'Organization/foreign' })))
+      .rejects.toThrow(/authority/i);
+    await expect(reservation.respondToOffer({ ...input, response: 'accepted' }, async () => centre)).rejects.toThrow(/authority/i);
+    const withdrawn = await reservation.respondToOffer(input, async () => centre);
+    expect(withdrawn).toMatchObject({ revision: 2, appointment: { meta: { claims: { 'Appointment.status': ['cancelled'] } } } });
+    const slot = await repository.get<ConfidentialStorageDoc>(collectionName, 'plasma-one', 'slots');
+    expect(slot?.jwe?.payload.claims['Slot.status']).toEqual(['free']);
+  });
+
   it('commits only one of two concurrent opposite replies', async () => {
     const offer = await reservation.reserve(selection, async () => authorized);
     const input = {
