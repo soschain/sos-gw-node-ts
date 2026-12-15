@@ -60,6 +60,37 @@ describe('SchedulingManager', () => {
     expect(managed.resource.meta).not.toHaveProperty('revision');
   });
 
+  it('passes an exact signed donor reply to current recipient authority and returns the committed revision', async () => {
+    const authority = { vaultId: 'health-care_centre', organizationReference: 'Organization/centre', subjectReference: 'Patient/donor' };
+    const authorize = jest.fn(async (_job: unknown, _request: unknown) => authority);
+    const appointment = { resourceType: 'Appointment', id: 'offer-one', meta: { claims: { 'Appointment.status': ['booked'] } } };
+    const respondToOffer = jest.fn(async (_input: unknown, verified: () => Promise<unknown>) => {
+      expect(await verified()).toEqual(authority);
+      return { appointment, revision: 2 };
+    });
+    const manager = new SchedulingManager({
+      resourceType: 'Appointment', repository: {} as any, kms: {} as any,
+      tenantManager: { tenantExists: async () => true, getCollectionName: async () => 'recipient-collection', getTenantJurisdiction: async () => 'ES' },
+      appointmentReplies: { reservations: { respondToOffer }, authorize },
+    } as any);
+    const reply = { organizationDid: 'did:web:centre.example', appointmentId: 'offer-one', slotReference: 'Slot/plasma-one',
+      expectedRevision: 1, response: 'accepted' };
+    const request = { ...job('Appointment', '_respond', {}), section: 'individual',
+      content: { thid: 'reply-one', body: reply } };
+    const result = await manager.process(request);
+    expect(authorize).toHaveBeenCalledWith(request, reply);
+    expect(respondToOffer).toHaveBeenCalledWith({
+      appointmentId: reply.appointmentId, slotReference: reply.slotReference, expectedRevision: 1, response: reply.response,
+    }, expect.any(Function));
+    expect(result.body).toMatchObject({ type: 'transaction-response', data: [
+      { resource: appointment, meta: { revision: 2 }, response: { status: '200' } },
+    ] });
+    await expect(manager.process({ ...request, content: { ...request.content, body: { ...reply, subjectReference: 'Patient/foreign' } } }))
+      .rejects.toThrow(/invalid appointment reservation selection/i);
+    await expect(manager.process({ ...request, section: 'organization' })).rejects.toThrow(/unsupported/i);
+    expect(respondToOffer).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects nested native FHIR fields and unknown claims before persistence', async () => {
     const put = jest.fn();
     const manager = new SchedulingManager({

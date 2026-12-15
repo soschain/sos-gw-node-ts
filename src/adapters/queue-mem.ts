@@ -1,3 +1,4 @@
+import { asyncResponseStoreId } from '../services/async-job-submission';
 import { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { getTenantVaultId } from '../utils/tenant';
 import { IAsyncResponseStore, StoredJob } from './async-response-store.mem';
@@ -35,7 +36,7 @@ export class QueueAdapterMem implements QueueAdapter {
    * Adds a job to the in-memory queue.
    */
   async addJob(jobName: string, request: JobRequest, priority = 10): Promise<void> {
-    const thid = request.content?.thid;
+    const thid = asyncResponseStoreId(request);
     const sealed = this.cipher.seal(request, JSON.stringify([jobName, thid]));
     this.queue.push({ name: jobName, thid, sealed, priority });
     // Sort by priority (lower value = higher priority)

@@ -5,12 +5,16 @@ import type { IVaultRepository } from '../database/repositories/vault/vault.repo
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { ITenantsManager } from '../managers/ITenantsManager';
 import { SCHEDULING_WORKFLOW_ACTION } from '../managers/ResearchStudyConsentManager';
-import type { AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
-import { requireProfessionalOrganizationWorkflow } from './individual-registration-admission';
+import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
+import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
+import { individualMemberAssurance, loadRegisteredIndividualMemberAuthority, registeredIndividualControllerMethods } from '../services/registered-individual-member-authority';
+import { normalizeConsentActorRole } from './consent';
+import type { AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from '../managers/SchedulingAppointmentReservation';
+import { requireProfessionalOrganizationWorkflow, type RegisteredDidcommTransportEvidence } from './individual-registration-admission';
 import { getTenantVaultId } from './tenant';
 
 export type AppointmentRecipientSelector = Readonly<{ providerDid: string; locator: string }>;
-export type AppointmentRecipientResolver = (input: { vaultId: string; subjectDid: string }) =>
+export type AppointmentRecipientResolver = (input: { vaultId: string; subjectDid: string; licensedId?: string }) =>
   Promise<Readonly<{ kind: 'person' | 'animal'; reference: string }> | undefined>;
 
 function denyScheduling(): never {
@@ -44,4 +48,60 @@ export async function requireAppointmentSchedulingAuthority(input: {
   if (!subject) throw new ManagerError('The registered appointment recipient is unavailable.', IssueType.NotFound);
   return { vaultId, organizationReference: `Organization/${job.tenantId}`, serviceReference: input.serviceReference,
     subjectReference: subject.reference, requestedBy: 'centre', publication: { issuerDid, jurisdiction } };
+}
+
+function denyReply(): never {
+  throw new ManagerError('Current registered appointment recipient authority is required.', IssueType.Forbidden);
+}
+
+/** Resolve the same-Gateway clinic and the exact individual licensed to the signed donor device. */
+export async function requireAppointmentReplyAuthority(input: Readonly<{
+  job: JobRequest;
+  organizationDid: string;
+  vaultRepository: IVaultRepository;
+  kmsService: IKmsService;
+  tenantManager: Pick<ITenantsManager, 'getTenantDid' | 'getTenantJurisdiction' | 'isTenantOperational' | 'findTenantVaultIdByDid'>;
+  resolveSubject: AppointmentRecipientResolver;
+}>): Promise<AppointmentOfferReplyAuthority> {
+  const { job, organizationDid, tenantManager } = input;
+  if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api'
+    || job.resourceType !== 'Appointment' || job.action !== '_respond' || !job.tenantId || !job.sector) return denyReply();
+
+  const actor = job.content?.iss;
+  const signedClientId = String((job.content as Record<string, unknown> | undefined)?.client_id ?? '');
+  const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+  const bearer = (job.content?.meta as { bearer?: { jwt?: { payload?: Record<string, unknown> } } } | undefined)?.bearer?.jwt?.payload;
+  const homeVaultId = getTenantVaultId(job.sector, job.tenantId);
+  const providerDid = await tenantManager.getTenantDid(homeVaultId);
+  const jurisdiction = await tenantManager.getTenantJurisdiction(homeVaultId);
+  if (!actor || transport?.kind !== 'registered-didcomm' || transport.actorDid !== actor || !transport.signingKeyId
+    || !transport.signingKeyThumbprint || !signedClientId || transport.signedClientId !== signedClientId
+    || !providerDid || job.content?.aud !== providerDid || !jurisdiction || jurisdiction.toUpperCase() !== job.jurisdiction?.toUpperCase()
+    || !await tenantManager.isTenantOperational(homeVaultId)
+    || bearer?.iss !== providerDid || bearer.sub !== actor || bearer.client_id !== signedClientId
+    || bearer.acr !== individualMemberAssurance || !Array.isArray(bearer.amr)
+    || !registeredIndividualControllerMethods.every(method => (bearer.amr as unknown[]).includes(method))
+    || typeof bearer.exp !== 'number' || !Number.isFinite(bearer.exp) || bearer.exp <= Date.now() / 1000) return denyReply();
+
+  const registered = await loadRegisteredIndividualMemberAuthority({
+    holder: signedClientId, vaultId: homeVaultId, kmsService: input.kmsService, vaultRepository: input.vaultRepository,
+  }).catch(() => undefined);
+  if (!registered || registered.profile.actorDid !== actor
+    || registered.role !== normalizeConsentActorRole(HealthcareActorRoles.Controller, 'family')) return denyReply();
+  const keys = registered.profile.jwks?.keys;
+  const key = Array.isArray(keys) ? keys.find(candidate => candidate?.kid === transport.signingKeyId) : undefined;
+  if (!key || await computeJwkThumbprint(toBaseJwk(key)) !== transport.signingKeyThumbprint) return denyReply();
+
+  const clinicVaultId = await tenantManager.findTenantVaultIdByDid?.(organizationDid);
+  if (!clinicVaultId || await tenantManager.getTenantDid(clinicVaultId) !== organizationDid
+    || !await tenantManager.isTenantOperational(clinicVaultId)) return denyReply();
+  const separator = clinicVaultId.indexOf('_');
+  if (separator <= 0 || separator === clinicVaultId.length - 1) return denyReply();
+
+  const { authorizedSubjectDid: subjectDid, subjectId: licensedId } = registered.licence;
+  if (!subjectDid || !licensedId) return denyReply();
+  const subject = await input.resolveSubject({ vaultId: homeVaultId, subjectDid, licensedId });
+  if (!subject || subject.reference !== subjectDid || bearer.exp <= Date.now() / 1000) return denyReply();
+  return { vaultId: clinicVaultId, organizationReference: `Organization/${clinicVaultId.slice(separator + 1)}`,
+    subjectReference: subject.reference };
 }

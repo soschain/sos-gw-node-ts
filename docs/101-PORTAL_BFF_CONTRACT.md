@@ -284,8 +284,18 @@ Appointment to booked and the held Slot to busy in one transaction. Declining
 changes the Appointment to cancelled and releases its hold in that transaction.
 A repeated reply for the same revision returns the committed result. An older
 reply cannot alter a replacement appointment or a Slot since reserved by
-another donor. Portal delivery and the authenticated recipient endpoint remain
-separate integration work.
+another donor.
+
+For an offer from an organization hosted on the same Gateway, the recipient's
+BFF submits signed, encrypted DIDComm to its own provider's individual
+`Appointment/_respond` action. It sends the organization DID, Appointment ID,
+Slot reference, offer revision and accepted or declined decision. Use the
+provider-issued individual controller SMART access token for the registered
+client that signs the request. The Gateway derives the donor from its current
+controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
+verified bearer used for submission. The response carries the committed
+Appointment and revision. Portal delivery and routing between independent
+Gateway hosts remain separate integration work.
 
 The generic scheduling batch still processes individual entries and rejects
 writes to a managed appointment or a Slot with an active reservation. A

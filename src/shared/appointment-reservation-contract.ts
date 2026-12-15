@@ -3,7 +3,8 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/repository-privacy';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
-import type { AppointmentReservationSelection } from '../managers/SchedulingAppointmentReservation';
+import { AppointmentResponseStatuses } from 'sos-data-utils-ts/scheduling';
+import type { AppointmentOfferReply, AppointmentReservationSelection } from '../managers/SchedulingAppointmentReservation';
 import type { AppointmentRecipientSelector } from '../utils/appointment-scheduling-authority';
 
 export type AppointmentOfferRequest = AppointmentReservationSelection & Readonly<{
@@ -64,5 +65,28 @@ export function readAppointmentOfferRequest(body: unknown): AppointmentOfferRequ
     ...(request.departmentReference === undefined ? {} : { departmentReference: identifier(request.departmentReference, 'Organization') }),
     ...(replacement ? { replacement: { previousSlotReference: identifier(replacement.previousSlotReference, 'Slot'),
       expectedRevision: replacement.expectedRevision as number } } : {}),
+  };
+}
+
+export type AppointmentReplyRequest = AppointmentOfferReply & Readonly<{ organizationDid: string }>;
+
+export const APPOINTMENT_REPLY_EXAMPLE: AppointmentReplyRequest = Object.freeze({
+  organizationDid: examples.didWeb,
+  appointmentId: APPOINTMENT_OFFER_EXAMPLE.appointmentId,
+  slotReference: APPOINTMENT_OFFER_EXAMPLE.slotReference,
+  expectedRevision: 1,
+  response: AppointmentResponseStatuses.Accepted,
+});
+
+export function readAppointmentReplyRequest(body: unknown): AppointmentReplyRequest {
+  const request = object(body, ['organizationDid', 'appointmentId', 'slotReference', 'expectedRevision', 'response']);
+  const { expectedRevision, response } = request;
+  if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1
+    || (response !== AppointmentResponseStatuses.Accepted && response !== AppointmentResponseStatuses.Declined)) return invalid();
+  return {
+    organizationDid: did(request.organizationDid),
+    appointmentId: identifier(request.appointmentId),
+    slotReference: identifier(request.slotReference, 'Slot'),
+    expectedRevision, response,
   };
 }

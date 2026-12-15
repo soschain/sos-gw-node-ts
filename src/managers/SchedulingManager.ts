@@ -21,8 +21,8 @@ import type { IJobProcessor } from './registry';
 import {
   APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
 } from './SchedulingAppointmentReservation';
-import { readAppointmentOfferRequest, type AppointmentOfferRequest } from '../shared/appointment-reservation-contract';
-import type { AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
+import { readAppointmentOfferRequest, readAppointmentReplyRequest, type AppointmentOfferRequest, type AppointmentReplyRequest } from '../shared/appointment-reservation-contract';
+import type { AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 
 type TenantRegistry = Readonly<{
@@ -38,6 +38,10 @@ export type SchedulingManagerDependencies = Readonly<{
   tenantManager: TenantRegistry;
   notificationManager?: NotificationManager;
   protectAppointmentReservations?: boolean;
+  appointmentReplies?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'respondToOffer'>;
+    authorize(job: JobRequest, request: AppointmentReplyRequest): Promise<AppointmentOfferReplyAuthority>;
+  }>;
   appointmentOffers?: Readonly<{
     reservations: SchedulingAppointmentReservation;
     authorize(job: JobRequest, request: AppointmentOfferRequest): Promise<AppointmentReservationAuthority>;
@@ -75,6 +79,17 @@ export class SchedulingManager implements IJobProcessor {
       return response(job, 'transaction-response', [{
         type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
         meta: { revision: result.revision, end: result.end },
+      }]);
+    }
+    if (job.action === '_respond' && this.deps.resourceType === 'Appointment'
+      && job.section === 'individual' && this.deps.appointmentReplies) {
+      const reply = readAppointmentReplyRequest(job.content?.body);
+      const { reservations, authorize } = this.deps.appointmentReplies;
+      const { organizationDid: _organization, ...selection } = reply;
+      const result = await reservations.respondToOffer(selection, () => authorize(job, reply));
+      return response(job, 'transaction-response', [{
+        type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
+        meta: { revision: result.revision },
       }]);
     }
     if (job.action !== '_batch') throw new ManagerError(`Unsupported ${this.deps.resourceType} action.`, IssueType.NotSupported);
