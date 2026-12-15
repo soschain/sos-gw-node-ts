@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Close the process-owned Redis replay client during Gateway shutdown. Verify protected Subject enrollment, replay denial and withdrawal in the strict local-network index journey.
+
 - Start the subject identifier chaincode with the Fabric Node shim. Treat a peer-confirmed missing alias as absent even when the Fabric client error originates in another JavaScript realm.
 
 - Use the centre’s verified published Place for appointment discovery, reservation and replacement when a separate FHIR Location is absent. Require any stored Location for that identifier to be active and match the authorized organization.

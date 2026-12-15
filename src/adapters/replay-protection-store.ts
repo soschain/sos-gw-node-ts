@@ -8,6 +8,7 @@ export interface IReplayProtectionStore {
    * @returns true when the key was reserved, false when it already exists and is still valid.
    */
   reserveIfNotExists(key: string, ttlSeconds: number): Promise<boolean>;
+  close?(): Promise<void>;
 }
 
 /**
@@ -90,6 +91,13 @@ export class ReplayProtectionStoreRedis implements IReplayProtectionStore {
     const namespacedKey = `${this.keyPrefix}:${key}`;
     const result = await client.set(namespacedKey, '1', { NX: true, EX: ttl });
     return result === 'OK';
+  }
+
+  async close(): Promise<void> {
+    const pending = this.clientPromise;
+    if (!pending) return;
+    const client = await pending.catch(() => undefined);
+    if (client?.isOpen) await client.close();
   }
 }
 
