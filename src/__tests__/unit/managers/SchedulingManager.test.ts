@@ -60,6 +60,40 @@ describe('SchedulingManager', () => {
     expect(managed.resource.meta).not.toHaveProperty('revision');
   });
 
+  it('adds live managed offers to an exact registered-controller subject search only', async () => {
+    const subjectReference = 'Patient/donor';
+    const authority = { vaultId: 'animal-care_clinic', subjectReference };
+    const appointment = { resourceType: 'Appointment', id: 'offer-one', meta: { claims: { 'Appointment.status': ['pending'] } } };
+    const listOffersForRecipient = jest.fn(async (_authority: unknown) => [
+      { appointment, revision: 3, organizationDid: 'did:web:centre.example', title: 'Plasma donation' },
+    ]);
+    const authorize = jest.fn(async (_job: unknown) => authority);
+    const manager = new SchedulingManager({
+      resourceType: 'Appointment',
+      repository: { listContainersInSection: async () => [] },
+      kms: { protectAttributesNameAndValue: async () => [] },
+      tenantManager: { tenantExists: async () => true, getCollectionName: async () => 'recipient-collection', getTenantJurisdiction: async () => 'ES' },
+      appointmentInbox: { reservations: { listOffersForRecipient }, authorize },
+    } as any);
+    const request = (claims: Record<string, unknown>, secure: boolean) => ({
+      ...job('Appointment', '_search', { resourceType: 'Appointment', id: 'search', meta: { claims } }),
+      section: 'individual',
+      ...(secure && { authenticatedTransport: { kind: 'registered-didcomm' } }),
+    });
+    const exact = await manager.process(request({ 'Appointment.subject': subjectReference }, true));
+    expect(exact.body).toMatchObject({ data: [{ resource: appointment,
+      meta: { revision: 3, organizationDid: 'did:web:centre.example', title: 'Plasma donation' },
+    }] });
+    expect(listOffersForRecipient).toHaveBeenCalledWith(authority);
+    const otherSubject = await manager.process(request({ 'Appointment.subject': 'Patient/foreign' }, true));
+    const legacy = await manager.process(request({ 'Appointment.subject': subjectReference }, false));
+    const filtered = await manager.process(request({ 'Appointment.subject': subjectReference, 'Appointment.status': 'booked' }, true));
+    expect(otherSubject.body).toMatchObject({ data: [] });
+    expect(legacy.body).toMatchObject({ data: [] });
+    expect(filtered.body).toMatchObject({ data: [] });
+    expect(listOffersForRecipient).toHaveBeenCalledTimes(1);
+  });
+
   it('passes an exact signed donor reply to current recipient authority and returns the committed revision', async () => {
     const authority = { vaultId: 'health-care_centre', organizationReference: 'Organization/centre', subjectReference: 'Patient/donor' };
     const authorize = jest.fn(async (_job: unknown, _request: unknown) => authority);

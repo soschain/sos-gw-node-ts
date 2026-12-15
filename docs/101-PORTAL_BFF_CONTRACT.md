@@ -294,8 +294,17 @@ provider-issued individual controller SMART access token for the registered
 client that signs the request. The Gateway derives the donor from its current
 controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
 verified bearer used for submission. The response carries the committed
-Appointment and revision. Portal delivery and routing between independent
-Gateway hosts remain separate integration work.
+Appointment and revision.
+
+To list these offers, use a registered controller session to search individual
+`Appointment/_search` by the exact canonical `Appointment.subject` alone. The
+Gateway follows protected references in that subject's provider vault and
+reads the current Appointment in the centre's vault. Result entries carry the
+centre DID and current revision in `meta.organizationDid` and `meta.revision`.
+A rejected reservation has no visible result. A move, acceptance or decline
+shows the current revision without copying a second Appointment. This covers
+centres on the same Gateway. Routing between independent Gateway hosts and
+delivery of appointment notices remain separate integration work.
 
 The generic scheduling batch still processes individual entries and rejects
 writes to a managed appointment or a Slot with an active reservation. A

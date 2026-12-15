@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Show a verified controller’s current managed offers in exact individual Appointment search. Resolve protected references from the donor’s provider vault and read the authoritative centre Appointment and revision.
+
 - Expose signed donor replies through the individual provider route. Recheck the registered controller, device and clinic and bind polling to the submitting bearer and route.
 
 - Add atomic donor acceptance and decline to the internal reservation manager. Verify the recipient and current revision and update the Appointment and Slot together.
