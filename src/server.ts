@@ -957,7 +957,11 @@ async function startServer(options?: StartServerOptions) {
           server.close((error) => error ? reject(error) : resolve());
         });
       } finally {
-        kmsService.destroy?.();
+        try {
+          await replayProtectionStore.close?.();
+        } finally {
+          kmsService.destroy?.();
+        }
       }
     })();
     return shutdownPromise;

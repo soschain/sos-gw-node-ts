@@ -1,9 +1,11 @@
-// Flow contract: 1. Start the normal local Gateway and its in-memory provider directory. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. In the human emergency case, deny a different province and allow the verified province through a country permission. 6. Revoke the active permission, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers. 7. In Fabric mode, verify the opaque public pointer and withdraw discovery through the private Subject route.
+// Flow contract: 1. Start the local Gateway with the selected in-memory or Fabric adapter. In strict local-network, use registered signed/encrypted transport and Redis replay protection. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. In the human emergency case, deny a different province and allow the verified province through a country permission. 6. Revoke the active permission, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers. 7. In Fabric mode, verify the opaque public pointer and withdraw discovery through the private Subject route.
+import { randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { decodeJwt } from 'jose';
 import { SchemaOrgOrganizationClaim, SchemaOrgPersonClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -26,6 +28,7 @@ import { getIndividualSectionId } from '../../utils/individual-sections';
 import { getTenantVaultId } from '../../utils/tenant';
 import { testPayloadCreateTenant1 } from '../data/end-to-end.data';
 import { testTenant1TenantId } from '../data/organization.data';
+import { buildDeterministicSignedJwt } from '../utils/deterministic-jwt-fixtures';
 import { configureAuthenticatedTestActor } from './helpers/authenticated-test-actor';
 
 const provider = 'did:web:index.example.test';
@@ -43,7 +46,8 @@ const icaToken = 'synthetic-index-runtime-ica-credential';
 const ownerContact = 'fixture-owner@example.test';
 const excludedMedication = 'Synthetic unshared veterinary treatment';
 const browserRunner = process.env.SUBJECT_INDEX_BROWSER_FIXTURE;
-const fabricMode = process.env.SUBJECT_INDEX_RUNTIME_FABRIC === '1';
+const strictLocalNetwork = process.env.SUBJECT_INDEX_RUNTIME_FABRIC === 'local-network';
+const fabricMode = strictLocalNetwork || process.env.SUBJECT_INDEX_RUNTIME_FABRIC === '1';
 if (fabricMode) {
   // Use Node's native require(esm) interop rather than Jest's CJS loader for
   // Fabric's installed client and signer. All connections and calls are real.
@@ -114,13 +118,22 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       expect(chaincodeName).toBeTruthy();
       const peer = process.env.HLF_CONNECTION_PEER || process.env[`HLF_CONNECTION_PEER_${mspId}`];
       expect(peer).toMatch(/^(?:127\.0\.0\.1|localhost):[1-9]\d*$/u);
+      if (strictLocalNetwork) {
+        const replay = new URL(process.env.REDIS_URL || '');
+        expect(replay.protocol).toBe('redis:');
+        expect(replay.hostname).toMatch(/^(?:127\.0\.0\.1|localhost)$/u);
+      }
     }
     Object.assign(process.env, {
-      NODE_ENV: 'test', NETWORK_MODE: 'test', DEPLOYMENT_ENV: 'test', SECURITY_MODE: 'demo',
+      NODE_ENV: 'test', NETWORK_MODE: strictLocalNetwork ? 'local-network' : 'test',
+      DEPLOYMENT_ENV: strictLocalNetwork ? 'dev' : 'test', SECURITY_MODE: strictLocalNetwork ? 'strict' : 'demo',
+      ...(strictLocalNetwork && { REPLAY_PROTECTION_PROVIDER: 'redis',
+        LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT: channelName,
+      }),
       DB_PROVIDER: 'mem', STORAGE_PROVIDER: 'mem', QUEUE_PROVIDER: 'mem', LEDGER_PROVIDER_DEFAULT: fabricMode ? 'fabric' : 'mem',
-      LEDGER_PROVIDER_MAP: '', SECTORS_ALLOWED: sector, JSON_LEGACY: 'true',
+      LEDGER_PROVIDER_MAP: '', SECTORS_ALLOWED: sector, JSON_LEGACY: String(!strictLocalNetwork),
       ORG_HOST_LEGAL_NAME: 'Gateway Host Services', ORG_HOST_JURISDICTION: 'ES', ORG_HOST_ID_TYPE: 'TAX',
-      ORG_HOST_ID_VALUE: 'A0011223344', ORG_HOST_ADMIN_EMAIL: 'admin@host.com', ORG_HOST_ADMIN_UID: 'host-admin-001',
+      ORG_HOST_ID_VALUE: strictLocalNetwork ? `A${randomInt(100_000_000, 999_999_999)}` : 'A0011223344', ORG_HOST_ADMIN_EMAIL: 'admin@host.com', ORG_HOST_ADMIN_UID: 'host-admin-001',
       ORG_HOST_ADMIN_ROLE: 'ISCO-08|1111',
       SUBJECT_IDENTIFIER_LEDGER_ENABLED: 'true', SUBJECT_INDEX_PROVIDER_DID: provider,
       SUBJECT_INDEX_ICA_LOOKUP_URL: browser?.icaUrl ?? `http://127.0.0.1:${(ica.address() as AddressInfo).port}/organization-domains/resolve`,
@@ -138,7 +151,7 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     const actor = await configureAuthenticatedTestActor({ actorDid: subject });
     resetServerConfig();
     runtime = await startServer({ listen: false });
-    const { app, kmsService, vaultRepository, tenantManager } = runtime;
+    const { app, kmsService, vaultRepository, tenantManager, cryptographyService } = runtime;
     await kmsService.provisionKeys(vaultId);
     const claims = { ...testPayloadCreateTenant1.body.data[0].resource.meta.claims, [SchemaOrgServiceClaim.Category]: sector };
     const tenant = await kmsService.protectConfidentialData({
@@ -164,15 +177,64 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       discoveryPurposes: [purpose],
     });
 
+    const secureSubjectRequest = strictLocalNetwork ? await (async () => {
+      const clientId = randomUUID();
+      const sender = await cryptographyService.generateKeyPairMlKem();
+      const encryptionKey = await kmsService.getPublicEncryptionKey(vaultId);
+      const responseKey = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
+      if (!encryptionKey || !responseKey) throw new Error('Strict Subject fixture requires provisioned Gateway keys');
+      const senderPrivateKey = { ...sender.publicJWKey, dBytes: sender.secretKeyBytes };
+      const seed = randomUUID();
+      const sign = (thid: string, body: unknown) => buildDeterministicSignedJwt({
+        seed, purpose: 'subject-index-controller',
+        payload: { iss: subject, aud: provider, thid, jti: randomUUID(), client_id: clientId,
+          type: 'application/didcomm-plain+json', body },
+      });
+      const signingKey = (await sign(randomUUID(), {})).publicJwk;
+      await vaultRepository.put(vaultId, [await kmsService.protectConfidentialData({
+        id: clientId, sequence: 0, status: 'active',
+        content: { clientId, actorDid: subject, jwks: { keys: [signingKey, sender.publicJWKey] } },
+      }, vaultId)], getEnvSectionId('device-profiles'));
+      return {
+        async pack(thid: string, body: unknown) {
+          const signed = await sign(thid, body);
+          return cryptographyService.encryptJweToCompact(signed.compactToken, {
+            cty: 'JWS', skid: sender.publicJWKey.kid, jwk: sender.publicJWKey,
+          }, senderPrivateKey, encryptionKey);
+        },
+        async unpack(response: string, thid: string) {
+          const packed = new URLSearchParams(response).get('response');
+          if (!packed) throw new Error('Strict Subject response is missing its encrypted result');
+          const { decryptedBytes } = await cryptographyService.decryptJwe(packed, senderPrivateKey);
+          const compact = Buffer.from(decryptedBytes).toString('utf8');
+          expect(await cryptographyService.verifyJws(compact, responseKey)).toBe(true);
+          const value = decodeJwt(compact);
+          expect(value).toMatchObject({ thid, iss: provider, aud: subject });
+          return value.body as { data?: Array<{ response?: { status?: string } }> };
+        },
+      };
+    })() : undefined;
+    const plaintext = (route: string, body: object) => request(app).post(`${identitiesPath}/${route}`)
+      .set('Authorization', actor.authorizationHeader).send(body);
+    const encrypted = (route: string, body: string) => request(app).post(`${identitiesPath}/${route}`)
+      .set('Authorization', actor.authorizationHeader).type('form').send({ request: body });
     const writeLink = async (thid: string, entry: typeof linkedIdentifier) => {
-      const accepted = await request(app).post(`${identitiesPath}/_batch`).set('Authorization', actor.authorizationHeader)
-        .send({ thid, body: { data: [entry] } });
-      expect(accepted.status).toBe(202);
+      const body = { data: [entry] };
+      if (secureSubjectRequest) {
+        await plaintext('_batch', { thid, body }).expect(415);
+        const packed = await secureSubjectRequest.pack(thid, body);
+        await encrypted('_batch', packed).expect(202);
+        await encrypted('_batch', packed).expect(409);
+      } else {
+        await plaintext('_batch', { thid, body }).expect(202);
+      }
       const intervalMs = fabricMode ? 300 : 35;
       const deadline = Date.now() + (fabricMode ? 45_000 : 700);
       let written;
       do {
-        const result = await request(app).post(`${identitiesPath}/_batch-response`).set('Authorization', actor.authorizationHeader).send({ thid });
+        const result = secureSubjectRequest
+          ? await encrypted('_batch-response', await secureSubjectRequest.pack(thid, {}))
+          : await plaintext('_batch-response', { thid });
         if (result.status !== 202) { written = result; break; }
         await new Promise(resolve => setTimeout(resolve, intervalMs));
       } while (Date.now() < deadline);
@@ -182,7 +244,10 @@ it.each(treatments)('$name reads the authorized section and loses access after r
         throw new Error(`Synthetic Subject write returned ${written.status}: ${issue?.diagnostics ?? issue?.details?.text ?? 'no OperationOutcome diagnostic'}`);
       }
       expect(written?.status).toBe(200);
-      expect(written?.body?.data?.[0]?.response?.status).toBe('201');
+      const responseBody = secureSubjectRequest
+        ? await secureSubjectRequest.unpack(written!.text, thid)
+        : written?.body;
+      expect(responseBody?.data?.[0]?.response?.status).toBe('201');
     };
     const assetId = buildSubjectIdentifierAssetId({
       codingSystem: source.codingSystem, jurisdiction: source.jurisdiction, codeValue: source.value,
