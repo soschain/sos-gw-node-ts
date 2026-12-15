@@ -1,4 +1,4 @@
-// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. The vault stores protected flat claims.
+// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
@@ -20,6 +20,9 @@ describe('SchedulingAppointmentReservation', () => {
   let reservation: SchedulingAppointmentReservation;
   const selection = { appointmentId: 'appointment-one', slotReference: 'Slot/plasma-one', scheduleReference, locationReference };
   const authorized = { vaultId, organizationReference, serviceReference, subjectReference: requester, requestedBy: 'centre' as const };
+  const recipientVault = 'health-care_recipient-index';
+  const recipientCollection = 'recipient-index';
+  const clinicDid = examples.didWeb;
 
   beforeEach(async () => {
     repository = new VaultMemRepository();
@@ -28,12 +31,16 @@ describe('SchedulingAppointmentReservation', () => {
       protectConfidentialData: jest.fn(async ({ content, ...document }: ConfidentialStorageDoc) => ({ ...document, jwe: { payload: content } })),
       unprotectConfidentialData: jest.fn(async (document: ConfidentialStorageDoc) => document.jwe?.payload),
     } as unknown as IKmsService;
-    reservation = new SchedulingAppointmentReservation(repository, kms, {
-      getCollectionName: async (id) => id === vaultId ? collectionName : undefined, isTenantOperational: async () => true,
-    }, () => Date.parse('2030-01-01T00:00:00Z'));
+    const tenants = {
+      getCollectionName: async (id: string) => id === vaultId ? collectionName : id === recipientVault ? recipientCollection : undefined,
+      getTenantDid: async (id: string) => id === vaultId ? clinicDid : undefined,
+      findTenantVaultIdByDid: async (did: string) => did === clinicDid ? vaultId : undefined,
+      isTenantOperational: async () => true,
+    };
+    reservation = new SchedulingAppointmentReservation(repository, kms, tenants, () => Date.parse('2030-01-01T00:00:00Z'));
     const record = (id: string, claims: Record<string, unknown>) => ({ id, sequence: 1, status: 'active', jwe: { payload: { claims } } });
     await repository.put(collectionName, [record('plasma', { 'HealthcareService.identifier': ['plasma'],
-      'HealthcareService.active': ['true'], 'HealthcareService.organization': [organizationReference],
+      'HealthcareService.active': ['true'], 'HealthcareService.organization': [organizationReference], 'HealthcareService.name': ['Plasma donation'],
       'HealthcareService.location': [locationReference], 'HealthcareService.appointment-required': ['true'] })], 'healthcare-services');
     await repository.put(collectionName, ['donation-room', 'elsewhere'].map(id => record(id, {
       'Location.identifier': [id], 'Location.status': ['active'], 'Location.organization': [organizationReference],
@@ -83,6 +90,29 @@ describe('SchedulingAppointmentReservation', () => {
     await expect(reservation.reserve(selected, authority)).resolves.toMatchObject({
       appointment: { meta: { claims: { 'Appointment.actor': [requester, organizationReference, serviceReference] } } },
     });
+    const recipient = { vaultId: recipientVault, subjectReference: requester };
+    const publishedRecipientAuthority = async () => ({ ...issuer, recipientVaultId: recipientVault });
+    const first = await reservation.reserve(selected, publishedRecipientAuthority);
+    let list = await reservation.listOffersForRecipient(recipient);
+    expect(list).toEqual([expect.objectContaining({ organizationDid: clinicDid, revision: first.revision, appointment: first.appointment, title: 'Plasma donation' })]);
+    await expect(reservation.listOffersForRecipient({ ...recipient, subjectReference: 'Patient/foreign' }))
+      .resolves.toEqual([]);
+    const moved = await reservation.reserve({
+      ...selected, slotReference: 'Slot/plasma-two',
+      replacement: { previousSlotReference: selection.slotReference, expectedRevision: first.revision },
+    }, publishedRecipientAuthority);
+    list = await reservation.listOffersForRecipient(recipient);
+    expect(list).toEqual([expect.objectContaining({ revision: 2, appointment: moved.appointment })]);
+    const accepted = await reservation.respondToOffer({
+      appointmentId: selected.appointmentId, slotReference: 'Slot/plasma-two', expectedRevision: moved.revision, response: 'accepted',
+    }, async () => authorized);
+    list = await reservation.listOffersForRecipient(recipient);
+    expect(list).toEqual([expect.objectContaining({ revision: 3, appointment: accepted.appointment })]);
+    await expect(reservation.reserve({ ...selected, appointmentId: 'uncommitted', slotReference: 'Slot/missing' },
+      publishedRecipientAuthority)).rejects.toThrow(/unavailable/i);
+    await expect(reservation.listOffersForRecipient(recipient)).resolves.toEqual(list);
+
+
     await repository.put(collectionName, [{ ...directoryService, status: 'inactive' }], 'services');
     await expect(reservation.reserve({ ...selected, slotReference: 'Slot/plasma-two', appointmentId: 'other' }, authority)).rejects.toThrow(/published/i);
   });

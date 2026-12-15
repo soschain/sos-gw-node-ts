@@ -235,7 +235,7 @@ it('binds an appointment offer to current organization scheduling authority and 
 
  await expect(authorize()).resolves.toEqual({
   vaultId:f.vaultId,organizationReference:f.organizationReference,serviceReference,
-  subjectReference:`${SAFE.didWeb}:individual`,requestedBy:'centre',publication:{issuerDid:centreDid,jurisdiction:'ES-MD'},
+  subjectReference:`${SAFE.didWeb}:individual`,requestedBy:'centre',recipientVaultId:f.vaultId,publication:{issuerDid:centreDid,jurisdiction:'ES-MD'},
  });
  const {authenticatedTransport:_unverified,...unsignedJob}=job;
  await expect(requireAppointmentSchedulingAuthority({

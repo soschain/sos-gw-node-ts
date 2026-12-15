@@ -2,11 +2,11 @@
 /**
  * 1. One member transports an individual-authored section batch with personal attestation.
  * 2. GW stores resource and Composition provenance as independent indexed claims.
- * 3. Subject summary rebuilds the native Composition and supporting RelatedPerson graph.
+ * 3. Subject summary rebuilds the native document envelope, Composition and supporting RelatedPerson graph.
  * Authorization invariant: author remains the individual and attester remains the registered member.
  * Persistence invariant: summary export does not replace either reference with transport actorDid.
  */
-import { HL7_RELATED_PERSON_FUNCTIONAL_ROLES } from "fhir-data-utils-ts";
+import { CodingSystem, HL7_RELATED_PERSON_FUNCTIONAL_ROLES } from "fhir-data-utils-ts";
 import { CompositionAttesterModes, CompositionClaim } from "fhir-data-utils-ts/claims";
 import { ResourceTypesFhirR4 } from "fhir-data-utils-ts/constants";
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
@@ -29,10 +29,24 @@ import {
   EXAMPLE_RELATED_PERSON_ROLE,
   EXAMPLE_SUBJECT_DID,
 } from 'sos-data-utils-ts/gateway-flow-examples';
-import { buildConsolidatedIpsBundleDocument, getClinicalCreatorBindingsSectionId } from '../../../utils/ips-bundle';
+import { buildConsolidatedIpsBundleDocument, getClinicalCreatorBindingsSectionId, projectSummaryBundleByFormat } from '../../../utils/ips-bundle';
 import { getSubjectScopedSectionId } from '../../../utils/individual-sections';
 
 describe('IPS Bundle personal provenance export', () => {
+  it('rejects a native summary reference that could select either of two entries', () => {
+    const reference = EXAMPLE_ALLERGY_IDENTIFIER;
+    const bundle = {
+      entry: [
+        { fullUrl: 'Composition/projection', resource: { resourceType: 'Composition', id: 'projection',
+          section: [{ entry: [{ reference }] }] } },
+        { fullUrl: reference, resource: { resourceType: 'AllergyIntolerance', id: 'first' } },
+        { fullUrl: reference, resource: { resourceType: 'AllergyIntolerance', id: 'second' } },
+      ],
+    };
+    expect(() => projectSummaryBundleByFormat(bundle, 'org.hl7.fhir.r4', true))
+      .toThrow('FHIR R4 summary has an ambiguous document reference.');
+  });
+
   it('keeps the individual author and member attester with its RelatedPerson resource', async () => {
     const tenantVaultId = 'health-care_test-tenant';
     const memberAuthor = `urn:uuid:${EXAMPLE_KYC_CONTROLLER_UUID}`;
@@ -73,7 +87,10 @@ describe('IPS Bundle personal provenance export', () => {
       excludedSections: [],
       requiredTypes: [],
     });
+    expect(bundle.identifier).toEqual({ system: CodingSystem.uuid, value: expect.stringMatching(/^urn:uuid:[0-9a-f-]{36}$/u) });
+    expect(bundle.timestamp).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/u));
     const composition = bundle.entry[0].resource;
+    expect(composition.identifier).toEqual({ value: bundle.entry[0].fullUrl });
     expect(composition.author).toEqual([{ reference: EXAMPLE_SUBJECT_DID }]);
     expect(composition.attester).toEqual([{
       mode: CompositionAttesterModes.Personal,

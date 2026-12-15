@@ -14,6 +14,15 @@
 
 - Resolve an opaque Subject Identifier internally to its registered index provider while distinguishing Fabric errors from a missing record.
 
+- Add an identifier and generation timestamp to native IPS documents returned by summary reads. Serialize the Composition identifier as one FHIR Identifier.
+- Project individual `Subject/$summary` responses requested as FHIR R4 with absolute entry URLs and matching in-document references. Omit internal `meta.claims` from those responses.
+- Use native clinical elements and required status code systems in individual FHIR R4 summary responses. Reassemble reduced Observation components using the stored parent relationship and omit empty arrays in the document.
+- Resolve the active, exact-subject patient record at the current provider for individual FHIR R4 summaries with authorized clinical entries. Include a document-local Patient reference without exposing the provider's storage identifier.
+- Populate the title of a governed Composition section with its shared clinical catalog label in individual FHIR R4 summaries.
+- Export legacy ISCO-08 professional provenance codings with the HL7 Terminology system URI in individual FHIR R4 summaries.
+
+- Show a verified controller’s current managed offers in exact individual Appointment search. Resolve protected references from the donor’s provider vault and read the authoritative centre Appointment and revision.
+
 - Expose signed donor replies through the individual provider route. Recheck the registered controller, device and clinic and bind polling to the submitting bearer and route.
 
 - Add atomic donor acceptance and decline to the internal reservation manager. Verify the recipient and current revision and update the Appointment and Slot together.

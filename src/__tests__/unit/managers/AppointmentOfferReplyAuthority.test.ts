@@ -12,7 +12,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { requireAppointmentReplyAuthority } from '../../../utils/appointment-scheduling-authority';
+import { requireAppointmentInboxAuthority, requireAppointmentReplyAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -94,5 +94,17 @@ it('rejects a rotated key, mismatched token client, or inactive licence before r
   await expect(requireAppointmentReplyAuthority(mismatch as any)).rejects.toThrow(/authority/i);
   await repository.put(homeVault, [{ id: licenseId, sequence: 2, status: 'inactive' }], getEnvSectionId('device-licenses'));
   await expect(requireAppointmentReplyAuthority(valid as any)).rejects.toThrow(/authority/i);
+  expect(resolveSubject).not.toHaveBeenCalled();
+});
+
+it('resolves a signed appointment search only to the current licensed home subject', async () => {
+  const submitted = await request();
+  const search = { ...submitted, job: { ...submitted.job, action: '_search' } };
+  await expect(requireAppointmentInboxAuthority(search as any)).resolves.toEqual({ vaultId: homeVault, subjectReference: subjectDid });
+  expect(resolveSubject).toHaveBeenCalledWith({ vaultId: homeVault, subjectDid, licensedId: subjectId });
+  resolveSubject.mockClear();
+  await expect(requireAppointmentInboxAuthority({ ...search, job: {
+    ...search.job, authenticatedTransport: undefined,
+  } } as any)).rejects.toThrow(/authority/i);
   expect(resolveSubject).not.toHaveBeenCalled();
 });
