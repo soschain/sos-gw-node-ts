@@ -9,14 +9,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 describe('shared runtime dependency contract', () => {
-  it('requires exact independent registry pins for the shared runtime and test clients', () => {
+  it('requires exact independent registry pins for the shared runtime', () => {
     const packageJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>; devDependencies?: Record<string, string>;
     };
-    for (const name of ['antifraud-data-utils-ts', 'antifraud-sdk-node-ts', 'fhir-data-utils-ts', 'sos-data-utils-ts', 'sos-sdk-core-ts']) {
+    for (const name of ['antifraud-data-utils-ts', 'antifraud-sdk-node-ts', 'fhir-data-utils-ts', 'sos-data-utils-ts', 'sos-sdk-core-ts', 'sos-sdk-node-ts']) {
       expect(packageJson.dependencies?.[name]).toMatch(/^\d+\.\d+\.\d+$/);
     }
-    expect(packageJson.devDependencies?.['sos-sdk-node-ts']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(packageJson.devDependencies?.['sos-sdk-node-ts']).toBeUndefined();
     expect(packageJson.devDependencies?.['antifraud-sdk-node-ts']).toBeUndefined();
     for (const section of [packageJson.dependencies, packageJson.devDependencies]) {
       expect(Object.keys(section || {}).some(name => name.startsWith('gdc-'))).toBe(false);
