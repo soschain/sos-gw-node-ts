@@ -1,6 +1,6 @@
 // Flow contract: a durable async request is published once, processed by a pull subscriber,
 // persisted as authenticated ciphertext before acknowledgement, and remains pollable through a different process instance.
-// The memory fallback protects jobs up to the worker boundary and protects the stored response.
+// The memory fallback protects jobs up to the worker boundary and protects the stored response. Both queues preserve the wire thread while they store a protected reply under its scoped polling key.
 
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import { AdapterCryptoSdkNode } from '../../../gdc-backend-utils-node/adapters/node/crypto';
@@ -302,18 +302,18 @@ describe('durable async job adapters', () => {
     })).rejects.toThrow('ASYNC_RESPONSE_STORE_PROVIDER=firestore');
   });
 
-  it('queues a sealed job and opens its original bytes only when dispatching to the worker', async () => {
+  it.each([undefined, 'scoped-memory-reply'])('preserves the sealed memory job and its polling key %s', async responseStoreId => {
     const responseStore = { set: jest.fn(), get: jest.fn(), delete: jest.fn() };
     const worker = { process: jest.fn().mockResolvedValue('encrypted-result') };
     const queue = new QueueAdapterMem(responseStore, worker as any);
     queue.stop();
-    const request = { tenantId: 'host', content: { thid: 'memory-thread', body: 'synthetic confidential request', bytes: Buffer.from([1, 2]) } };
+    const request = { tenantId: 'host', responseStoreId, content: { thid: 'memory-thread', body: 'synthetic confidential request', bytes: Buffer.from([1, 2]) } };
     await queue.addJob('example', request as any);
     const memory = queue as unknown as { queue: unknown[]; processQueue(): Promise<void> };
     expect(JSON.stringify(memory.queue)).not.toContain(request.content.body);
     await memory.processQueue();
     expect(worker.process).toHaveBeenCalledWith('example', request);
-    expect(responseStore.set).toHaveBeenCalledWith('memory-thread', expect.objectContaining({ status: 'COMPLETED' }));
+    expect(responseStore.set).toHaveBeenCalledWith(responseStoreId ?? 'memory-thread', expect.objectContaining({ status: 'COMPLETED' }));
   });
 
   it('seals a Firestore result for a restarted process and rejects an envelope moved to another thread', async () => {
@@ -350,7 +350,7 @@ describe('durable async job adapters', () => {
     }
   });
 
-  it('publishes a versioned job and acknowledges only after the completed response is durable', async () => {
+  it.each([undefined, 'scoped-durable-reply'])('acknowledges only after the response is durable under polling key %s', async responseStoreId => {
     const subscription = new SubscriptionFake();
     const publishMessage = jest.fn().mockResolvedValue('message-1');
     const client = {
@@ -389,6 +389,7 @@ describe('durable async job adapters', () => {
       sector: 'animal-care',
       contentType: 'application/didcomm-encrypted+json',
       content: { thid: 'thread-1' },
+      responseStoreId,
     } as any;
 
     await adapter.addJob('host:Organization:_status', request, 3);
@@ -413,7 +414,7 @@ describe('durable async job adapters', () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(worker.process).toHaveBeenCalledWith('host:Organization:_status', request);
-    expect(responseStore.set).toHaveBeenCalledWith('thread-1', {
+    expect(responseStore.set).toHaveBeenCalledWith(responseStoreId ?? 'thread-1', {
       status: 'COMPLETED',
       vaultId: 'host',
       result: 'encrypted-result',

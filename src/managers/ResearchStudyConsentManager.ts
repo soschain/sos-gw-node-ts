@@ -77,7 +77,11 @@ const WORKFLOW_CONSENT_CLAIMS = new Set<string>([
 ]);
 const CONSENT_CLAIMS = WORKFLOW_CONSENT_CLAIMS;
 const ENCOUNTER_WORKFLOW_ACTION = 'organization/Encounter.cruds,organization/EncounterHistory.cruds';
-const SCHEDULING_WORKFLOW_ACTION = 'organization/Appointment.cruds,organization/Schedule.cruds,organization/Slot.cruds';
+export const SCHEDULING_WORKFLOW_ACTION = [
+  OrganizationWorkflowCapabilities.AppointmentCruds,
+  OrganizationWorkflowCapabilities.ScheduleCruds,
+  OrganizationWorkflowCapabilities.SlotCruds,
+].join(',');
 export const SUBJECT_COMPOSITION_CONTRIBUTION_ACTION = 'Subject/Composition.cuds';
 
 export type ResearchStudyConsentRecord = Readonly<{ claims: FlatClaims }>;

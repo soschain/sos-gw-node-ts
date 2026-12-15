@@ -248,6 +248,60 @@ authorization in isolation. Every BFF operation also verifies the active
 wallet/DCR, routed tenant, current membership, requested purpose/action and any
 subject scope. Changing a portal route never changes those facts.
 
+The Gateway vault supports a bounded transaction across sections of one
+physical tenant vault. A scheduling operation can read a declared Slot and
+Appointment and commit their updates together. The local memory adapter,
+Firestore and PostgreSQL use the same contract. The transaction stays within
+the tenant that owns the capacity. A projection into another tenant requires
+its own authorized delivery and readback after the commit.
+
+The internal appointment reservation operation resolves the active tenant vault
+and validates the stored HealthcareService, Location, Schedule and Slot against
+a host-provided authorization for that subject and service. It derives the time
+from the Slot and holds capacity while the Appointment remains proposed or
+pending. A move requires the current appointment revision and exact previous
+Slot. It releases that Slot and holds the new one within the same commit.
+When a centre reloads a managed appointment, organization
+`Appointment/_search` returns the current revision in the result entry's
+`meta.revision`. Read the previous Slot from the resource's
+`Appointment.slot` claim. Ordinary imported appointment results omit this
+reservation metadata.
+
+For centre proposals and replacements, the BFF submits signed, encrypted
+DIDComm to organization `Appointment/_reserve` and polls the returned
+`Appointment/_reserve-response` URL. The active professional device, employee
+licence, practitioner-group membership and organizational scheduling grant
+must match. The Gateway resolves the recipient in the selected registered
+provider index on this Gateway and checks the published Service and Place in
+the same reservation transaction. The payload selects an exact recipient,
+service, location, schedule and slot. The Gateway derives actors and dates.
+An appointment-offer request uses organizational scheduling authority. Clinical
+record permissions continue to govern clinical access.
+
+The internal offer reply operation checks the recipient and current appointment
+revision against the same organization vault. Acceptance changes the
+Appointment to booked and the held Slot to busy in one transaction. Declining
+changes the Appointment to cancelled and releases its hold in that transaction.
+A repeated reply for the same revision returns the committed result. An older
+reply cannot alter a replacement appointment or a Slot since reserved by
+another donor.
+
+For an offer from an organization hosted on the same Gateway, the recipient's
+BFF submits signed, encrypted DIDComm to its own provider's individual
+`Appointment/_respond` action. It sends the organization DID, Appointment ID,
+Slot reference, offer revision and accepted or declined decision. Use the
+provider-issued individual controller SMART access token for the registered
+client that signs the request. The Gateway derives the donor from its current
+controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
+verified bearer used for submission. The response carries the committed
+Appointment and revision. Portal delivery and routing between independent
+Gateway hosts remain separate integration work.
+
+The generic scheduling batch still processes individual entries and rejects
+writes to a managed appointment or a Slot with an active reservation. A
+projection into another Gateway requires a separate authorized delivery and
+readback.
+
 ## Terminology boundary
 
 Portal terminology is server-only and uses `terminology-sdk-node-ts`:

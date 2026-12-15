@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: authenticated scheduling HTTP operations write and search protected claims; an internal reservation uses that same vault and authoritative HTTP readback returns the committed Appointment, its current reservation revision, and the Slot state after the donor accepts.
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 // Flow contract: an authenticated clinic actor writes and searches claims-first scheduling and public directory resources through the real asynchronous GW VET HTTP boundary.
 import { afterEach, expect, it, jest } from '@jest/globals';
@@ -243,6 +243,124 @@ it('persists Location and Slot as encrypted flat claims and returns indexed sear
   } finally { queueAdapter.stop(); }
 });
 
+it('reads back an internal service reservation through the authenticated scheduling API', async () => {
+  configureEnvironment();
+  const authenticatedActor = await configureAuthenticatedTestActor();
+  resetServerConfig();
+  const { app, queueAdapter, tenantManager, vaultRepository, kmsService, appointmentReservations } = await startServer({ listen: false });
+  try {
+    await provisionTenant({ authenticatedActor, tenantManager, vaultRepository, kmsService });
+    const vaultId = getTenantVaultId(sector, tenantId);
+    const collectionName = (await tenantManager.getCollectionName(vaultId))!;
+    const organizationReference = 'Organization/collection-centre';
+    const serviceReference = 'HealthcareService/plasma-collection';
+    const locationReference = 'Location/donation-room';
+    const scheduleReference = 'Schedule/plasma-calendar';
+    const slotReference = 'Slot/free-hour';
+    const resource = (resourceType: string, id: string, claims: Record<string, string | string[]>) => ({ resourceType, id, meta: { claims } });
+    const start = Date.now() + 24 * 60 * 60 * 1000;
+    const fixtures = [
+      resource('HealthcareService', 'plasma-collection', {
+        'HealthcareService.identifier': 'plasma-collection', 'HealthcareService.active': 'true',
+        'HealthcareService.organization': organizationReference, 'HealthcareService.location': locationReference,
+        'HealthcareService.appointment-required': 'true', 'HealthcareService.name': 'Collection service',
+      }),
+      resource('Location', 'donation-room', {
+        'Location.identifier': 'donation-room', 'Location.status': 'active', 'Location.name': 'Donation room',
+        'Location.organization': organizationReference,
+      }),
+      resource('Schedule', 'plasma-calendar', {
+        'Schedule.identifier': 'plasma-calendar', 'Schedule.active': 'true', 'Schedule.actor': [serviceReference, locationReference],
+      }),
+      resource('Slot', 'free-hour', {
+        'Slot.identifier': 'free-hour', 'Slot.status': 'free', 'Slot.schedule': scheduleReference,
+        'Slot.start': new Date(start).toISOString(), 'Slot.end': new Date(start + 60 * 60 * 1000).toISOString(),
+      }),
+    ];
+    const submit = (resourceType: string, action: '_batch' | '_search', thid: string, body: Record<string, unknown>, format?: string) =>
+      submitAndPoll(app, authenticatedActor.authorizationHeader, authenticatedActor.actorDid, resourceType, action, thid, body, format);
+    for (const fixture of fixtures) {
+      const result = await submit(fixture.resourceType, '_batch', `reservation-fixture-${fixture.id}`, {
+        data: [{ request: { method: 'POST' }, resource: fixture }],
+      }, fixture.resourceType === 'HealthcareService' ? 'org.hl7.fhir.r5' : 'org.hl7.fhir.api');
+      expect(result.data[0].response.status).toBe('201');
+    }
+
+    const reserved = await appointmentReservations.reserve({ appointmentId: 'centre-offer', locationReference, scheduleReference, slotReference },
+      async () => ({ vaultId, subjectReference: 'Animal/donor', organizationReference, serviceReference, requestedBy: 'centre' }));
+    expect(reserved.revision).toBe(1);
+
+    const search = async (resourceType: string, claim: string, id: string) =>
+      submit(resourceType, '_search', `reservation-readback-${resourceType}`, {
+        data: [{ resource: resource(resourceType, 'search', { [claim]: id }) }],
+      });
+    const denied = await invokeExpress(app, { method: 'POST',
+      url: `/${tenantId}/cds-${jurisdiction}/v1/${sector}/organization/org.hl7.fhir.api/Appointment/_reserve`,
+      headers: { 'content-type': 'application/json', authorization: authenticatedActor.authorizationHeader },
+      body: { thid: 'forged-reservation', iss: authenticatedActor.actorDid, body: { appointmentId: 'forged' },
+        authenticatedTransport: { kind: 'registered-didcomm', actorDid: authenticatedActor.actorDid } },
+    });
+    expect(denied.status).toBe(403);
+    const tampered = await submit('Slot', '_batch', 'attempt-to-release-managed-slot', {
+      data: [{ request: { method: 'PUT' }, resource: fixtures[3] }],
+    });
+    expect(tampered.data[0].response.outcome.issue[0].code).toBe('forbidden');
+    const changed = await submit('Appointment', '_batch', 'attempt-to-edit-managed-appointment', {
+      data: [{ request: { method: 'PUT' }, resource: { ...reserved.appointment, meta: { claims: {
+        ...reserved.appointment.meta.claims, 'Appointment.status': 'cancelled',
+      } } } }],
+    });
+    expect(changed.data[0].response.outcome.issue[0].code).toBe('forbidden');
+
+    const result = await search('Appointment', 'Appointment.identifier', 'centre-offer');
+    expect(result.data).toEqual([expect.objectContaining({
+      resource: reserved.appointment,
+      meta: { revision: reserved.revision },
+    })]);
+    const slots = await search('Slot', 'Slot.identifier', 'free-hour');
+    expect(slots.data[0].resource.meta.claims['Slot.status']).toEqual(['busy-tentative']);
+    const replacementSlot = resource('Slot', 'replacement-hour', {
+      ...fixtures[3].meta.claims,
+      'Slot.identifier': 'replacement-hour',
+      'Slot.start': new Date(start + 60 * 60 * 1000).toISOString(),
+      'Slot.end': new Date(start + 120 * 60 * 1000).toISOString(),
+    });
+    const created = await submit('Slot', '_batch', 'create-replacement-slot', {
+      data: [{ request: { method: 'POST' }, resource: replacementSlot }],
+    });
+    expect(created.data[0].response.status).toBe('201');
+    const replaced = await appointmentReservations.reserve({
+      appointmentId: 'centre-offer', locationReference, scheduleReference, slotReference: 'Slot/replacement-hour',
+      replacement: { previousSlotReference: slotReference, expectedRevision: result.data[0].meta.revision },
+    }, async () => ({ vaultId, subjectReference: 'Animal/donor', organizationReference, serviceReference, requestedBy: 'centre' }));
+    expect(replaced.revision).toBe(2);
+    const reloaded = await submit('Appointment', '_search', 'reload-replaced-appointment', {
+      data: [{ resource: resource('Appointment', 'search', { 'Appointment.identifier': 'centre-offer' }) }],
+    });
+    expect(reloaded.data).toEqual([expect.objectContaining({
+      resource: replaced.appointment,
+      meta: { revision: 2 },
+    })]);
+    const donorReply = await appointmentReservations.respondToOffer({
+      appointmentId: 'centre-offer', slotReference: 'Slot/replacement-hour', expectedRevision: replaced.revision,
+      response: 'accepted',
+    }, async () => ({ vaultId, organizationReference, subjectReference: 'Animal/donor' }));
+    expect(donorReply.revision).toBe(3);
+    const booked = await submit('Appointment', '_search', 'read-back-accepted-offer', {
+      data: [{ resource: resource('Appointment', 'search', { 'Appointment.identifier': 'centre-offer' }) }],
+    });
+    expect(booked.data[0].resource.meta.claims['Appointment.status']).toEqual(['booked']);
+    expect(booked.data[0].meta.revision).toBe(3);
+    const occupied = await submit('Slot', '_search', 'read-back-accepted-slot', {
+      data: [{ resource: resource('Slot', 'search', { 'Slot.identifier': 'replacement-hour' }) }],
+    });
+    expect(occupied.data[0].resource.meta.claims['Slot.status']).toEqual(['busy']);
+    const encrypted = await vaultRepository.get(collectionName, 'centre-offer', 'appointments') as { jwe?: unknown; content?: unknown };
+    expect(encrypted.jwe).toBeDefined();
+    expect(encrypted.content).toBeUndefined();
+  } finally { queueAdapter.stop(); }
+});
+
 it('searches clinic AppointmentResponses inclusively between dates across different user actors', async () => {
   configureEnvironment();
   const authenticatedActor = await configureAuthenticatedTestActor(); resetServerConfig();
@@ -294,6 +412,7 @@ it('searches imported clinic Appointments by the standard inclusive date paramet
     } } } }] });
 
     expect(found.data.map((entry: any) => entry.resource.id)).toEqual(['appointment-inside']);
+    expect(found.data[0].meta).toBeUndefined();
   } finally { queueAdapter.stop(); }
 });
 

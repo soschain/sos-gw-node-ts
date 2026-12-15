@@ -351,6 +351,7 @@ async function startServer(options?: StartServerOptions) {
     resolveSubjectIndexMatch,
     medicationStatementManager,
     appointmentManager,
+    appointmentReservations,
     locationManager,
     scheduleManager,
     slotManager,
@@ -398,6 +399,7 @@ async function startServer(options?: StartServerOptions) {
       const patient = await resolvePatient(input);
       if (patient) return patient.target.kind === 'person' ? 'human' : 'animal';
     },
+    resolveAppointmentRecipient: async input => (await resolvePatient({ ...input, allowPrintedCard: true }))?.target,
     async resolveClinicalDevicePatient(input) {
       const patient = await resolvePatient({ ...input, allowPrintedCard: true, includeCardAliases: true });
       if (patient) return { ...patient.target, cardAliases: patient.cardAliases };
@@ -945,7 +947,7 @@ async function startServer(options?: StartServerOptions) {
 
   return {
     app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter,
-    credentialLedgerAdapter, kmsService, resolveSubjectIndexMatch,
+    credentialLedgerAdapter, kmsService, appointmentReservations, resolveSubjectIndexMatch,
     recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
   };
 }

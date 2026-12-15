@@ -1,5 +1,90 @@
 # SOSCHAIN Gateway
 
+SOSChain Gateway is the service that receives requests from applications and
+participating organizations. It verifies who is asking, checks their authority
+for the requested action and serves or routes the request. For example, a
+professional can use a person's Unified Health Card to locate their health
+index. The index identifies where relevant documents are held, and the
+applicable permission determines what the professional can open.
+
+## How SOSChain protects and exchanges information
+
+### Digital identity and DIDComm messages
+
+A decentralized identifier, or **DID**, gives a person, organization or service
+an identifier that can be linked to verification keys. A **DID document**
+describes those public keys and how they can be used. The Gateway checks the
+sender and the credentials registered for the requested operation. Consent and
+the applicable access rules determine what the verified sender can do.
+
+**DIDComm** describes how systems exchange messages using those identities.
+For operations that use the Gateway's protected messaging profile, a digital
+signature lets the receiver verify who sent the request and whether it changed.
+Supported encrypted exchanges use JavaScript Object Signing and Encryption
+(JOSE) envelopes. In device enrollment, for example, the Gateway checks that
+the signed request identifies the same reply key carried in the encrypted
+envelope. It signs and encrypts the reply so the client can verify the provider
+and open the reply with the corresponding private key. Some operations return
+a reference so the client can retrieve the result when processing finishes.
+[DIDComm Messaging](https://identity.foundation/didcomm-messaging/spec/v2.1/) ·
+[Gateway API and interoperability](docs/api-and-interoperability.md)
+
+### Financial-grade API security and protected replies
+
+The Gateway's DIDComm profile uses patterns from the Financial-grade API
+(FAPI) family. In OAuth, PAR submits authorization parameters over a direct
+channel, JAR packages the request in a signed JWT with encryption where the
+profile requires it, and JARM protects authorization response parameters.
+The Gateway also uses JOSE envelopes for protected application operations.
+The inner JWS carries the signature, and the outer JWE protects the signed
+payload for the recipient. For protected asynchronous operations, the client
+uses the returned correlation reference to retrieve the response. The Gateway
+signs the result, encrypts it for the verified reply key and returns it as
+`response=<JWE>` on the protected form-encoded path. The client verifies the
+Gateway's signature after decrypting the response.
+[FAPI Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) ·
+[PAR](https://www.rfc-editor.org/rfc/rfc9126) · [JAR](https://www.rfc-editor.org/rfc/rfc9101) ·
+[JARM](https://openid.net/specs/oauth-v2-jarm.html) · [Gateway API](docs/api-and-interoperability.md)
+
+### Post-quantum signatures and encryption
+
+**ML-DSA** provides digital signatures designed to resist attacks by quantum
+computers. The Gateway provisions ML-DSA-44 keys for communication signatures
+and ML-DSA-65 keys for credential assertions. **ML-KEM** establishes the shared
+secret used to encrypt a message for its intended recipient. The Gateway's
+protected message profile uses ML-KEM-768 for that step. Each operation defines
+the keys and algorithms it accepts. A printable vaccination example also shows
+how a verifier can check a separately signed post-quantum credential carried
+across two QR codes.
+
+X.509 certificate-chain validation follows the certificate issuers to a
+trusted root. The Fabric chain generator uses ECDSA for the root, intermediate
+authority and host certificates. The Gateway uses its post-quantum keys for
+the application-layer profiles above. RFC 9881 specifies ML-DSA identifiers
+for X.509 deployments that use those certificates.
+[NIST ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) ·
+[NIST ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) ·
+[RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html) ·
+[Organization credential verification](docs/ORGANIZATION_CREDENTIAL_AUDIT.md) ·
+[Printable vaccination example](https://github.com/soschain/soschain-info/blob/main/docs/pqc-vaccination-en.html)
+
+### Public catalogues and access to data
+
+**DCAT**, the W3C Data Catalog Vocabulary, gives organizations a common way to
+describe datasets, ways to obtain them and services that provide access. SOSChain
+publishes host and tenant catalogues in machine-readable JSON-LD. A host
+catalogue links to discoverable tenant catalogues. A tenant can publish Schema.org
+offerings through a catalogue service or publish a governed health research
+dataset with its distribution and access service. Host and tenant discovery
+include the Dataspace Protocol version and catalogue request routes. The
+access service applies its own permissions before releasing the underlying
+data. The public standards guide explains how DCAT 3, DCAT-AP, HealthDCAT-AP,
+ETSI EN 304 199, Gaia-X and the European Health Data Space fit together.
+[W3C DCAT](https://www.w3.org/TR/vocab-dcat-3/) ·
+[Catalogue publication](docs/CATALOGUE_PUBLICATION.md) ·
+[Research dataset discovery](#research-dataset-discovery) ·
+[European data-space standards](https://github.com/soschain/docs/blob/main/DATA_SPACE_INTEROPERABILITY.md#european-data-space-standards)
+
 ## Demo/Test Network invariant
 
 Demo and Test Network execute the same managers through `IVaultRepository`.

@@ -1,5 +1,6 @@
-// Flow contract: clinic scheduling resources are validated claims-first, encrypted and searched only through protected indexed attributes.
+// Flow contract: clinic scheduling resources are validated claims-first, encrypted and searched only through protected indexed attributes. Managed organization appointments return their stored revision as response metadata.
 import { describe, expect, it, jest } from '@jest/globals';
+import { APPOINTMENT_RESERVATION_CHANNEL } from '../../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../../managers/SchedulingManager';
 
 describe('SchedulingManager', () => {
@@ -35,6 +36,59 @@ describe('SchedulingManager', () => {
     const search = await manager.process(job(resourceType, '_search', { resourceType, id: 'search', meta: { claims: { [identifierClaim]: id } } }));
     expect((search.body as any).data[0].resource).toMatchObject({ resourceType, id });
     expect(kms.protectAttributesNameAndValue).toHaveBeenLastCalledWith(expect.any(Array), 'animal-care_clinic');
+  });
+
+  it('returns only the managed appointment revision from organization search', async () => {
+    const documents = [
+      { id: 'legacy', sequence: 1, audit: {} },
+      { id: 'managed', sequence: 4, audit: { channel: APPOINTMENT_RESERVATION_CHANNEL, updated: '2026-09-01T10:00:00Z' } },
+    ].map(document => ({
+      ...document,
+      content: { claims: minimumClaims('Appointment', 'Appointment.identifier', document.id) },
+    }));
+    const manager = new SchedulingManager({
+      resourceType: 'Appointment',
+      repository: { listContainersInSection: async () => documents } as any,
+      kms: { protectAttributesNameAndValue: async () => [], unprotectConfidentialData: async (document: typeof documents[number]) => document.content } as any,
+      tenantManager: { tenantExists: async () => true, getCollectionName: async () => 'tenant-collection', getTenantJurisdiction: async () => 'ES' },
+    });
+
+    const results = await manager.process(job('Appointment', '_search', { resourceType: 'Appointment', id: 'search', meta: { claims: {} } }));
+    const [legacy, managed] = (results.body as any).data;
+    expect(legacy.meta).toBeUndefined();
+    expect(managed.meta).toEqual({ revision: 4 });
+    expect(managed.resource.meta).not.toHaveProperty('revision');
+  });
+
+  it('passes an exact signed donor reply to current recipient authority and returns the committed revision', async () => {
+    const authority = { vaultId: 'health-care_centre', organizationReference: 'Organization/centre', subjectReference: 'Patient/donor' };
+    const authorize = jest.fn(async (_job: unknown, _request: unknown) => authority);
+    const appointment = { resourceType: 'Appointment', id: 'offer-one', meta: { claims: { 'Appointment.status': ['booked'] } } };
+    const respondToOffer = jest.fn(async (_input: unknown, verified: () => Promise<unknown>) => {
+      expect(await verified()).toEqual(authority);
+      return { appointment, revision: 2 };
+    });
+    const manager = new SchedulingManager({
+      resourceType: 'Appointment', repository: {} as any, kms: {} as any,
+      tenantManager: { tenantExists: async () => true, getCollectionName: async () => 'recipient-collection', getTenantJurisdiction: async () => 'ES' },
+      appointmentReplies: { reservations: { respondToOffer }, authorize },
+    } as any);
+    const reply = { organizationDid: 'did:web:centre.example', appointmentId: 'offer-one', slotReference: 'Slot/plasma-one',
+      expectedRevision: 1, response: 'accepted' };
+    const request = { ...job('Appointment', '_respond', {}), section: 'individual',
+      content: { thid: 'reply-one', body: reply } };
+    const result = await manager.process(request);
+    expect(authorize).toHaveBeenCalledWith(request, reply);
+    expect(respondToOffer).toHaveBeenCalledWith({
+      appointmentId: reply.appointmentId, slotReference: reply.slotReference, expectedRevision: 1, response: reply.response,
+    }, expect.any(Function));
+    expect(result.body).toMatchObject({ type: 'transaction-response', data: [
+      { resource: appointment, meta: { revision: 2 }, response: { status: '200' } },
+    ] });
+    await expect(manager.process({ ...request, content: { ...request.content, body: { ...reply, subjectReference: 'Patient/foreign' } } }))
+      .rejects.toThrow(/invalid appointment reservation selection/i);
+    await expect(manager.process({ ...request, section: 'organization' })).rejects.toThrow(/unsupported/i);
+    expect(respondToOffer).toHaveBeenCalledTimes(1);
   });
 
   it('rejects nested native FHIR fields and unknown claims before persistence', async () => {

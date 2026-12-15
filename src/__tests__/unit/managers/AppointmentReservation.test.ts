@@ -1,0 +1,195 @@
+// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. The vault stores protected flat claims.
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
+import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
+import { ClaimsDirectoryOrganizationSchemaorg as Department, ClaimsDirectoryServiceSchemaorg as CatalogService, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
+import { REPOSITORY_SAFE_EXAMPLES as examples } from 'sos-data-utils-ts/repository-privacy';
+import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import type { IKmsService } from '../../../gdc-backend-utils-node/models/IKmsService';
+
+const collectionName = 'scheduling-tenant';
+const vaultId = 'health-care_test-centre';
+const organizationReference = 'Organization/test-centre';
+const serviceReference = 'HealthcareService/plasma';
+const locationReference = 'Location/donation-room';
+const scheduleReference = 'Schedule/plasma-calendar';
+const requester = 'Patient/donor-one';
+
+describe('SchedulingAppointmentReservation', () => {
+  let repository: VaultMemRepository;
+  let reservation: SchedulingAppointmentReservation;
+  const selection = { appointmentId: 'appointment-one', slotReference: 'Slot/plasma-one', scheduleReference, locationReference };
+  const authorized = { vaultId, organizationReference, serviceReference, subjectReference: requester, requestedBy: 'centre' as const };
+
+  beforeEach(async () => {
+    repository = new VaultMemRepository();
+    const kms = {
+      protectAttributesNameAndValue: jest.fn(async attributes => attributes),
+      protectConfidentialData: jest.fn(async ({ content, ...document }: ConfidentialStorageDoc) => ({ ...document, jwe: { payload: content } })),
+      unprotectConfidentialData: jest.fn(async (document: ConfidentialStorageDoc) => document.jwe?.payload),
+    } as unknown as IKmsService;
+    reservation = new SchedulingAppointmentReservation(repository, kms, {
+      getCollectionName: async (id) => id === vaultId ? collectionName : undefined, isTenantOperational: async () => true,
+    }, () => Date.parse('2030-01-01T00:00:00Z'));
+    const record = (id: string, claims: Record<string, unknown>) => ({ id, sequence: 1, status: 'active', jwe: { payload: { claims } } });
+    await repository.put(collectionName, [record('plasma', { 'HealthcareService.identifier': ['plasma'],
+      'HealthcareService.active': ['true'], 'HealthcareService.organization': [organizationReference],
+      'HealthcareService.location': [locationReference], 'HealthcareService.appointment-required': ['true'] })], 'healthcare-services');
+    await repository.put(collectionName, ['donation-room', 'elsewhere'].map(id => record(id, {
+      'Location.identifier': [id], 'Location.status': ['active'], 'Location.organization': [organizationReference],
+    })), 'locations');
+    await repository.put(collectionName, [record('plasma-calendar', { 'Schedule.identifier': ['plasma-calendar'],
+      'Schedule.active': ['true'], 'Schedule.actor': [serviceReference, locationReference] })], 'schedules');
+    await repository.put(collectionName, [
+      record('plasma-one', { 'Slot.identifier': ['plasma-one'], 'Slot.status': ['free'], 'Slot.schedule': [scheduleReference],
+        'Slot.start': ['2030-01-02T09:00:00Z'], 'Slot.end': ['2030-01-02T10:00:00Z'] }),
+      record('plasma-two', { 'Slot.identifier': ['plasma-two'], 'Slot.status': ['free'], 'Slot.schedule': [scheduleReference],
+        'Slot.start': ['2030-01-03T09:00:00Z'], 'Slot.end': ['2030-01-03T10:00:00Z'] }),
+    ], 'slots');
+  });
+
+  it('requires the current published service and Place for an organization offer', async () => {
+    const publication = { issuerDid: examples.didWeb, jurisdiction: 'ES-MD' };
+    const issuer = { ...authorized, publication };
+    const authority = async () => issuer;
+    await expect(reservation.reserve(selection, authority)).rejects.toThrow(/published/i);
+    const listing = (resourceType: string, id: string, claims: Record<string, string[]>) =>
+      ({ id, sequence: 1, status: 'active', jwe: { payload: { resource: { resourceType, id, meta: { claims } } } } });
+    const directoryPlace = listing('Place', 'donation-room', {
+      [Place.identifier]: ['donation-room'], [Place.ownerIdentifier]: [publication.issuerDid], [Place.addressRegion]: ['ES-MD'],
+    });
+    const directoryService = listing('Service', 'plasma', {
+      [CatalogService.identifier]: ['plasma'], [CatalogService.providerIdentifier]: ['collection-department'],
+      [CatalogService.placeIdentifier]: ['donation-room'], [CatalogService.serviceType]: ['collection'],
+    });
+    const department = listing('Organization', 'collection-department', {
+      [Department.identifier]: ['collection-department'], [Department.parentOrganizationIdentifier]: [publication.issuerDid],
+    });
+    await repository.put(collectionName, [directoryPlace], 'places');
+    await repository.put(collectionName, [directoryService], 'services');
+    await repository.put(collectionName, [department], 'organizations');
+    const service = await repository.get<ConfidentialStorageDoc>(collectionName, 'plasma', 'healthcare-services');
+    const location = await repository.get<ConfidentialStorageDoc>(collectionName, 'donation-room', 'locations');
+    if (!service?.jwe || !location?.jwe) throw new Error('missing fixture records');
+    const rewrite = (record: ConfidentialStorageDoc, claims: Record<string, string[]>) => ({
+      ...record, jwe: { payload: { claims: { ...record.jwe?.payload.claims, ...claims } } },
+    });
+    const departmentReference = 'Organization/collection-department';
+    await repository.put(collectionName, [rewrite(service, {
+      'HealthcareService.organization': [departmentReference], 'HealthcareService.service-type': ['collection'],
+    })], 'healthcare-services');
+    await repository.put(collectionName, [rewrite(location, { 'Location.organization': [departmentReference] })], 'locations');
+    const selected = { ...selection, departmentReference };
+    await expect(reservation.reserve(selected, authority)).resolves.toMatchObject({
+      appointment: { meta: { claims: { 'Appointment.actor': [requester, organizationReference, serviceReference] } } },
+    });
+    await repository.put(collectionName, [{ ...directoryService, status: 'inactive' }], 'services');
+    await expect(reservation.reserve({ ...selected, slotReference: 'Slot/plasma-two', appointmentId: 'other' }, authority)).rejects.toThrow(/published/i);
+  });
+
+  it('creates a single hold from authoritative times, safely replays an offer and moves it in place', async () => {
+    const offer = await reservation.reserve(selection, async () => authorized);
+    expect(offer).toMatchObject({ revision: 1, end: '2030-01-02T10:00:00Z',
+      appointment: { id: selection.appointmentId, meta: { claims: {
+        'Appointment.status': ['pending'], 'Appointment.date': ['2030-01-02T09:00:00Z'], 'Appointment.subject': [requester],
+      } } } });
+    await expect(reservation.reserve(selection, async () => authorized)).resolves.toEqual(offer);
+    await expect(reservation.reserve({ ...selection, appointmentId: 'competing' }, async () => authorized)).rejects.toThrow(/unavailable/i);
+    const move = { ...selection, slotReference: 'Slot/plasma-two',
+      replacement: { previousSlotReference: selection.slotReference, expectedRevision: offer.revision } };
+    const moved = await reservation.reserve(move, async () => authorized);
+    expect(moved).toMatchObject({ revision: 2, appointment: { id: selection.appointmentId, meta: { claims: {
+      'Appointment.slot': [move.slotReference], 'Appointment.date': ['2030-01-03T09:00:00Z'],
+    } } } });
+    await expect(reservation.reserve(move, async () => authorized)).resolves.toEqual(moved);
+    await expect(reservation.reserve({ ...selection, appointmentId: 'new-donor' }, async () => ({
+      ...authorized, subjectReference: 'Patient/donor-two', requestedBy: 'subject',
+    })).then(result => result.appointment.meta.claims['Appointment.status'])).resolves.toEqual(['proposed']);
+    const persisted = await repository.get<ConfidentialStorageDoc>(collectionName, selection.appointmentId, 'appointments');
+    expect(persisted?.content).toBeUndefined();
+    expect(persisted?.jwe?.payload).toEqual({ claims: moved.appointment.meta.claims });
+  });
+
+  it('books the offered slot exactly once when its verified donor accepts', async () => {
+    const offer = await reservation.reserve(selection, async () => authorized);
+    const input = {
+      appointmentId: selection.appointmentId, slotReference: selection.slotReference,
+      expectedRevision: offer.revision, response: 'accepted' as const,
+    };
+    await expect(reservation.respondToOffer(input, async () => ({ ...authorized, subjectReference: 'Patient/donor-two' })))
+      .rejects.toThrow(/authority/i);
+    const accepted = await reservation.respondToOffer(input, async () => authorized);
+    expect(accepted).toMatchObject({ revision: 2, appointment: { meta: { claims: { 'Appointment.status': ['booked'] } } } });
+    await expect(reservation.respondToOffer(input, async () => authorized)).resolves.toEqual(accepted);
+    await expect(reservation.respondToOffer({ ...input, response: 'declined' }, async () => authorized)).rejects.toThrow(/revision/i);
+    const slot = await repository.get<ConfidentialStorageDoc>(collectionName, 'plasma-one', 'slots');
+    expect(slot?.jwe?.payload.claims['Slot.status']).toEqual(['busy']);
+    await expect(reservation.reserve({ ...selection, appointmentId: 'other' }, async () => authorized)).rejects.toThrow(/unavailable/i);
+  });
+
+  it('releases a declined slot once and cannot touch its next reservation on retry', async () => {
+    const offer = await reservation.reserve(selection, async () => authorized);
+    const input = {
+      appointmentId: selection.appointmentId, slotReference: selection.slotReference,
+      expectedRevision: offer.revision, response: 'declined' as const,
+    };
+    const decline = await reservation.respondToOffer(input, async () => authorized);
+    expect(decline).toMatchObject({ revision: 2, appointment: { meta: { claims: { 'Appointment.status': ['cancelled'] } } } });
+    const newSelection = { ...selection, appointmentId: 'new-donor' };
+    const newAuthority = { ...authorized, subjectReference: 'Patient/donor-two' };
+    const next = await reservation.reserve(newSelection, async () => newAuthority);
+    await expect(reservation.respondToOffer(input, async () => authorized)).resolves.toEqual(decline);
+    await expect(reservation.reserve(newSelection, async () => newAuthority)).resolves.toEqual(next);
+    await expect(reservation.reserve({ ...selection, appointmentId: 'other' }, async () => authorized)).rejects.toThrow(/unavailable/i);
+  });
+
+  it('commits only one of two concurrent opposite replies', async () => {
+    const offer = await reservation.reserve(selection, async () => authorized);
+    const input = {
+      appointmentId: selection.appointmentId, slotReference: selection.slotReference, expectedRevision: offer.revision,
+    };
+    const [accept, decline] = await Promise.allSettled([
+      reservation.respondToOffer({ ...input, response: 'accepted' }, async () => authorized),
+      reservation.respondToOffer({ ...input, response: 'declined' }, async () => authorized),
+    ]);
+    expect([accept, decline].filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const final = accept.status === 'fulfilled' ? 'booked' : 'cancelled';
+    const appointment = await repository.get<ConfidentialStorageDoc>(collectionName, selection.appointmentId, 'appointments');
+    const slot = await repository.get<ConfidentialStorageDoc>(collectionName, 'plasma-one', 'slots');
+    expect(appointment?.sequence).toBe(2);
+    expect(appointment?.jwe?.payload.claims['Appointment.status']).toEqual([final]);
+    expect(slot?.jwe?.payload.claims['Slot.status']).toEqual([final === 'booked' ? 'busy' : 'free']);
+  });
+
+  it('rejects an old offer response after moving an appointment and leaves the new offer pending', async () => {
+    const offer = await reservation.reserve(selection, async () => authorized);
+    const nextSlot = 'Slot/plasma-two';
+    const moved = await reservation.reserve({
+      ...selection, slotReference: nextSlot,
+      replacement: { previousSlotReference: selection.slotReference, expectedRevision: offer.revision },
+    }, async () => authorized);
+    await expect(reservation.respondToOffer({
+      appointmentId: selection.appointmentId, slotReference: selection.slotReference,
+      expectedRevision: offer.revision, response: 'accepted',
+    }, async () => authorized)).rejects.toThrow(/revision/i);
+    const accepted = await reservation.respondToOffer({
+      appointmentId: selection.appointmentId, slotReference: nextSlot, expectedRevision: moved.revision, response: 'accepted',
+    }, async () => authorized);
+    expect(accepted).toMatchObject({ revision: 3, appointment: { meta: { claims: {
+      'Appointment.slot': [nextSlot], 'Appointment.status': ['booked'],
+    } } } });
+  });
+
+  it('rejects unauthorized and mismatched selections and leaves the original hold intact after a stale move', async () => {
+    await expect(reservation.reserve(selection, async () => undefined)).rejects.toThrow(/authority/i);
+    await expect(reservation.reserve(selection, async () => ({ ...authorized, vaultId: 'another-tenant' }))).rejects.toThrow(/tenant/i);
+    await expect(reservation.reserve({ ...selection, locationReference: 'Location/elsewhere' }, async () => authorized)).rejects.toThrow(/schedule|service/i);
+    const offer = await reservation.reserve(selection, async () => authorized);
+    await expect(reservation.reserve({ ...selection, slotReference: 'Slot/plasma-two',
+      replacement: { previousSlotReference: selection.slotReference, expectedRevision: offer.revision + 1 },
+    }, async () => authorized)).rejects.toThrow(/revision/i);
+    await expect(reservation.reserve({ ...selection, appointmentId: 'competing' }, async () => authorized)).rejects.toThrow(/unavailable/i);
+    await expect(reservation.reserve({ ...selection, slotReference: 'Slot/plasma-two', appointmentId: 'other' },
+      async () => authorized)).resolves.toMatchObject({ revision: 1 });
+  });
+});

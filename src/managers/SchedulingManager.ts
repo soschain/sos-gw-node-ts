@@ -18,6 +18,11 @@ import { createOperationOutcome } from '../utils/outcome';
 import { getSubjectScopedSectionId } from '../utils/individual-sections';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
+import {
+  APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
+} from './SchedulingAppointmentReservation';
+import { readAppointmentOfferRequest, readAppointmentReplyRequest, type AppointmentOfferRequest, type AppointmentReplyRequest } from '../shared/appointment-reservation-contract';
+import type { AppointmentOfferReplyAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 
 type TenantRegistry = Readonly<{
@@ -32,6 +37,15 @@ export type SchedulingManagerDependencies = Readonly<{
   kms: IKmsService;
   tenantManager: TenantRegistry;
   notificationManager?: NotificationManager;
+  protectAppointmentReservations?: boolean;
+  appointmentReplies?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'respondToOffer'>;
+    authorize(job: JobRequest, request: AppointmentReplyRequest): Promise<AppointmentOfferReplyAuthority>;
+  }>;
+  appointmentOffers?: Readonly<{
+    reservations: SchedulingAppointmentReservation;
+    authorize(job: JobRequest, request: AppointmentOfferRequest): Promise<AppointmentReservationAuthority>;
+  }>;
 }>;
 
 const sectionByResource: Record<SchedulingManagerDependencies['resourceType'], string> = {
@@ -57,6 +71,27 @@ export class SchedulingManager implements IJobProcessor {
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     await this.validateRoute(job);
     if (job.action === '_search') return this.search(job);
+    if (job.action === '_reserve' && this.deps.resourceType === 'Appointment'
+      && job.section === 'organization' && this.deps.appointmentOffers) {
+      const offer = readAppointmentOfferRequest(job.content?.body);
+      const { reservations, authorize } = this.deps.appointmentOffers;
+      const result = await reservations.reserve(offer, () => authorize(job, offer));
+      return response(job, 'transaction-response', [{
+        type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
+        meta: { revision: result.revision, end: result.end },
+      }]);
+    }
+    if (job.action === '_respond' && this.deps.resourceType === 'Appointment'
+      && job.section === 'individual' && this.deps.appointmentReplies) {
+      const reply = readAppointmentReplyRequest(job.content?.body);
+      const { reservations, authorize } = this.deps.appointmentReplies;
+      const { organizationDid: _organization, ...selection } = reply;
+      const result = await reservations.respondToOffer(selection, () => authorize(job, reply));
+      return response(job, 'transaction-response', [{
+        type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
+        meta: { revision: result.revision },
+      }]);
+    }
     if (job.action !== '_batch') throw new ManagerError(`Unsupported ${this.deps.resourceType} action.`, IssueType.NotSupported);
     const data = [];
     for (const entry of entries(job)) {
@@ -92,9 +127,29 @@ export class SchedulingManager implements IJobProcessor {
     };
     const encrypted = await this.deps.kms.protectConfidentialData(document, vaultId);
     const sectionId = resolveSchedulingSection(job, this.deps.resourceType, normalized.meta.claims);
-    if (!(await this.deps.repository.put(collectionName, [encrypted], sectionId))) throw new ManagerError(`${this.deps.resourceType} could not be persisted.`, IssueType.NoStore);
+    await this.persistJobWrite(collectionName, sectionId, encrypted, job.section === 'organization');
     const notification = await this.sendAppointmentResponseEmail(normalized);
     return { type: this.deps.resourceType, response: { status: String(method === 'POST' ? HttpStatusCodes.Created : HttpStatusCodes.Ok) }, resource: normalized, ...(notification ? { notification } : {}) };
+  }
+
+  private async persistJobWrite(collection: string, sectionId: string, encrypted: ConfidentialStorageDoc, organization: boolean) {
+    const { repository, resourceType, protectAppointmentReservations } = this.deps;
+    if (protectAppointmentReservations && organization && (resourceType === 'Appointment' || resourceType === 'Slot')) {
+      const resource = { sectionId, documentId: encrypted.id };
+      const hold = { sectionId: APPOINTMENT_SLOT_RESERVATION_SECTION, documentId: encrypted.id };
+      const addresses = resourceType === 'Slot' ? [resource, hold] : [resource];
+      await repository.transactVaultDocuments<ConfidentialStorageDoc, void>(collection, addresses, async tx => {
+        const managed = resourceType === 'Slot'
+          ? tx.read(hold)?.status === EntityLifecycleStatus.Active
+          : tx.read(resource)?.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+        if (managed) throw new ManagerError('A held slot or reserved appointment requires a scheduling operation.', IssueType.Forbidden);
+        tx.write(resource, encrypted);
+      });
+      return;
+    }
+    if (!await repository.put(collection, [encrypted], sectionId)) {
+      throw new ManagerError(`${resourceType} could not be persisted.`, IssueType.NoStore);
+    }
   }
 
   private async sendAppointmentResponseEmail(resource: ReturnType<typeof normalizeSchedulingFlatClaimsResource>) {
@@ -140,7 +195,14 @@ export class SchedulingManager implements IJobProcessor {
       const resource = readSchedulingResourceContent(content, this.deps.resourceType, record.id);
       if (!resource) throw new ManagerError(`Historical ${this.deps.resourceType} requires an explicit recoverable migration.`, IssueType.Invalid);
       if (dateRange && dateClaim && !dateRangeMatches(resource.meta.claims[dateClaim], dateRange)) continue;
-      data.push({ type: `${this.deps.resourceType}-search-response-v1.0`, response: { status: String(HttpStatusCodes.Ok) }, resource });
+      const managedReservation = this.deps.resourceType === 'Appointment' && job.section === 'organization'
+        && record.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+      data.push({
+        type: `${this.deps.resourceType}-search-response-v1.0`,
+        response: { status: String(HttpStatusCodes.Ok) },
+        resource,
+        ...(managedReservation ? { meta: { revision: record.sequence } } : {}),
+      });
     }
     return response(job, 'searchset', data);
   }

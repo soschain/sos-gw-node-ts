@@ -55,7 +55,7 @@ import {
 import { decodeJwt, flattenedVerify, importJWK, type JWK as JoseJwk } from 'jose';
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house';
 import { randomUUID } from 'node:crypto';
-import { enqueueAsyncJob } from '../services/async-job-submission';
+import { appointmentReplyResponseId, enqueueAsyncJob } from '../services/async-job-submission';
 import type { FederatedSmartVerificationManager } from '../managers/FederatedSmartVerificationManager';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
@@ -1007,7 +1007,14 @@ export function createApiRouter(
   // --- ASYNC JOB POLLING ENDPOINT (MUST BE DEFINED BEFORE THE GENERIC SUBMISSION ENDPOINT) ---
 
   const pollingHandler = async (req: express.Request, res: express.Response) => {
-    let thid = String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
+    const isDonorReplyPoll = req.params.section === 'individual' && req.params.format === 'org.hl7.fhir.api'
+      && String(req.params.resourceType).toLowerCase() === 'appointment' && req.params.actionResponse === '_respond-response';
+    const authorization = req.headers.authorization || '';
+    if (isDonorReplyPoll && (req.method !== 'POST' || !/^Bearer\s+\S+$/i.test(authorization)
+      || parseIncomingContentType(normalizeContentType(req.headers['content-type'])) !== 'secure-form')) {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Protected appointment reply polling requires the submitting bearer and an encrypted envelope.');
+    }
+    let thid = isDonorReplyPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
 
     // Secure submit and poll requests use the same form-encoded JWE contract.
     // The SDK therefore protects `{ thid }` inside `request=<JWE>` instead of
@@ -1040,7 +1047,8 @@ export function createApiRouter(
       );
     }
 
-    const job = await asyncResponseStore.get(thid);
+    const responseId = isDonorReplyPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
+    const job = await asyncResponseStore.get(responseId);
     if (!job) {
       return sendDidcommEarlyError(req, res, 404, IssueType.NotFound);
     }
@@ -1091,7 +1099,7 @@ export function createApiRouter(
           res.set('Content-Type', 'application/x-www-form-urlencoded');
           res.status(200).send(`response=${job.result}`);
         }
-        await asyncResponseStore.delete(thid);
+        await asyncResponseStore.delete(responseId);
       } catch (error: any) {
         console.log('[Polling Handler] Error caught:', error); // Using console.log for visibility in Jest
         return sendDidcommEarlyError(
@@ -5002,6 +5010,95 @@ export function createApiRouter(
     res.status(202).send();
   });
 
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_respond:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Accept or decline the current offer for the registered individual
+   *     description: Submit the exact organization DID, Appointment, Slot, offer revision and decision in signed DIDComm. The individual's provider authenticates the current registered controller. The appointment belongs to an active organization on this Gateway.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentOfferReply'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_respond-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected appointment reply
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission. }
+   *     responses:
+   *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
+   *       '202': { description: Decision still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Offer a published service appointment to a registered recipient
+   *     description: Submit the reservation selection in the signed DIDComm body. The caller must be an enrolled professional with current organization scheduling authority. The Gateway resolves the active recipient and holds the exact published slot. A replacement needs the previous slot and current appointment revision.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentReservationSelection'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted. Poll the returned Location for the protected result. }
+   *       '403': { description: Registered transport and scheduling authority required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected appointment reservation result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [thid]
+   *             properties:
+   *               thid: { type: string }
+   *     responses:
+   *       '200': { description: Encrypted transaction response with the Appointment and revision. }
+   *       '202': { description: Reservation still processing. }
+   */
   router.post(`${cdsRoutePrefix}/:action`, async (req, res) => {
     const normalizedParams = normalizeUnifiedIdentityAuthRouteParams(req.params as unknown as RouteParams);
     req.params = { ...req.params, ...normalizedParams };
@@ -5024,6 +5121,12 @@ export function createApiRouter(
     const contentTypeHeader = String(req.headers['content-type'] || '');
     const contentType = normalizeContentType(contentTypeHeader);
     const parsedContentType = parseIncomingContentType(contentType);
+    const isAppointment = format === 'org.hl7.fhir.api' && normalizedResourceType === 'appointment';
+    const isDonorReply = isAppointment && section === 'individual' && normalizedAction === '_respond';
+    const isCentreOffer = isAppointment && section === 'organization' && normalizedAction === '_reserve';
+    if ((isCentreOffer || isDonorReply) && parsedContentType !== 'secure-form') {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'A signed and encrypted appointment operation is required.');
+    }
     let jobRequest: JobRequest;
     let verifiedBearerPayload: Record<string, any> = {};
     let authenticatedTransport: RegisteredDidcommTransportEvidence | undefined;
@@ -5686,6 +5789,7 @@ export function createApiRouter(
       jobName,
       request: jobRequest,
       pending: { status: 'PENDING', vaultId },
+      ...(isDonorReply && { responseStoreId: appointmentReplyResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
     });
 
     // --- 6. Success Response ---
