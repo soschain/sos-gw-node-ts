@@ -362,6 +362,16 @@ reservation change in the centre vault and is visible through the exact
 subject's protected appointment reference. A retry preserves the same
 Communication. The projection covers appointments managed on the same Gateway.
 
+The Gateway schedules an in-portal reminder Task at 30 days, seven days,
+one day and one hour before the booked time when the window is still in the
+future. The reminder worker checks the appointment revision, held Slot and
+current subject before writing the reminder Communication. Completing
+the Task and writing the reminder commit together. Moving or cancelling a
+booking cancels its pending Tasks, and accepting its replacement starts
+a new set. The recipient inbox queries both FHIR notification and reminder
+categories. The existing external delivery adapters require their own
+channel preferences and authorization.
+
 To list these offers, use a registered controller session to search individual
 `Appointment/_search` by the exact canonical `Appointment.subject` alone. The
 Gateway follows protected references in that subject's provider vault and

@@ -20,6 +20,7 @@ const messages = {
   arrived: 'Arrival recorded',
   fulfilled: 'Appointment completed',
   attendance: 'Attendance confirmed',
+  reminder: 'Appointment reminder',
 } as const;
 
 export type AppointmentCommunicationEvent = keyof typeof messages;
@@ -29,10 +30,10 @@ function section(appointmentId: string) {
   return `appointment-communications-${appointmentId}`;
 }
 
-export function appointmentNoticeAddress(appointmentId: string, revision: number, event: AppointmentCommunicationEvent) {
+export function appointmentNoticeAddress(appointmentId: string, revision: number, event: AppointmentCommunicationEvent, instance?: string) {
   return {
     sectionId: section(appointmentId),
-    documentId: createHash('sha256').update(JSON.stringify([appointmentId, revision, event])).digest('hex'),
+    documentId: createHash('sha256').update(JSON.stringify([appointmentId, revision, event, ...(instance ? [instance] : [])])).digest('hex'),
   };
 }
 
@@ -41,10 +42,10 @@ export class AppointmentCommunications {
 
   async write(tx: VaultDocumentTransaction<ConfidentialStorageDoc>, input: Readonly<{
     vaultId: string; appointmentId: string; revision: number; event: AppointmentCommunicationEvent;
-    subject: string; organization: string; centre: boolean; sent: string;
+    subject: string; organization: string; centre: boolean; sent: string; instance?: string;
   }>) {
     const { vaultId, appointmentId, revision, event, subject, organization, centre, sent } = input;
-    const target = appointmentNoticeAddress(appointmentId, revision, event);
+    const target = appointmentNoticeAddress(appointmentId, revision, event, input.instance);
     if (tx.read(target)) return;
     const sender = centre ? organization : subject;
     const recipient = centre ? subject : organization;
@@ -55,7 +56,8 @@ export class AppointmentCommunications {
       [CommunicationClaim.Sender]: sender,
       [CommunicationClaim.Recipient]: recipient,
       [CommunicationClaim.Sent]: sent,
-      [CommunicationClaim.Category]: CommunicationCategoryCodes.Notification.attributeValue,
+      [CommunicationClaim.Category]: event === 'reminder'
+        ? CommunicationCategoryCodes.Reminder.attributeValue : CommunicationCategoryCodes.Notification.attributeValue,
       [CommunicationClaim.ContentReference]: `Appointment/${appointmentId}`,
       [CommunicationClaim.NoteText]: messages[event],
       [CommunicationClaim.PartOf]: buildSubjectCommunicationGroupReference(subject),
