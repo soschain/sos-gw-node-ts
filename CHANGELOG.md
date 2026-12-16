@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Exercise the shared image release checks with the current staging example, runtime guards, immutable Helm image and local Fabric proof contracts.
+
 - Check that operational Communication reads and updates use the shared guard that rejects historical nested FHIR records.
 
 - Recheck the registered EHR chart link and current consent before delivering an audited native FHIR R4 summary through the existing encrypted Communication submit and poll. Protect the async result for the submitting credential.
