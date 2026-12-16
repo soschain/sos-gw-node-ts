@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Persist a donor’s response to a centre appointment proposal with the exact booking revision, Slot and notice. Return the protected AppointmentResponse on decision polling and authorized appointment readback.
+
 - Bind registered Personal Task searches to the verified card and routed provider. Return the protected Task response to the registered actor.
 
 - Accept the read-only appointment-viewing Consent. Require a current viewing or scheduling grant for registered employees who search their organization's calendar. Booking decisions continue to require scheduling authority.
