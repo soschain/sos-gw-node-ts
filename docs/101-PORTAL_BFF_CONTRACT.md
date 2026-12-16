@@ -357,7 +357,15 @@ provider-issued individual controller SMART access token for the registered
 client that signs the request. The Gateway derives the donor from its current
 controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
 verified bearer used for submission. The response carries the committed
-Appointment and revision.
+Appointment and revision. A donor's acceptance or decline of a centre
+proposal commits a distinct encrypted, claims-first AppointmentResponse in
+the same vault transaction as the booking, Slot, and notice. The response is
+bound to the selected Slot and proposal revision. A matching retry returns
+the same response. The protected reply and authorized appointment searches
+carry it in `entry.meta.proposalResponse` for the current committed revision
+when available. Centre withdrawals and donor cancellations have their own
+decision notices. Older records can omit proposalResponse. Confirming
+attendance remains a separate operation for a booked time.
 
 A donor can use `response: cancelled` on a booked appointment or a request they
 made. An authorized centre employee uses the organization's own

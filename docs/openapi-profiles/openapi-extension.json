@@ -12733,7 +12733,7 @@
         },
         "responses": {
           "200": {
-            "description": "Encrypted result with the committed Appointment and revision or an OperationOutcome."
+            "description": "Encrypted result with the committed Appointment and revision or an OperationOutcome. A recorded donor proposal decision includes proposalResponse in the Appointment entry metadata."
           },
           "202": {
             "description": "Decision still processing."

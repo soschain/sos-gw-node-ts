@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Persist a donor’s response to a centre appointment proposal with the exact booking revision, Slot and notice. Return the protected AppointmentResponse on decision polling and authorized appointment readback.
+
 - Use the shared versioned booking decision and hold checks when the centre or donor responds to an appointment.
 
 - Label new appointment proposal and decline notices consistently in Communications.

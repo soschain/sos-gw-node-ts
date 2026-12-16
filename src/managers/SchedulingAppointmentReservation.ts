@@ -101,8 +101,9 @@ type BookingCalendar = Readonly<{
 export const APPOINTMENT_RESERVATION_CHANNEL = 'appointment-reservation';
 export const APPOINTMENT_SLOT_RESERVATION_SECTION = 'appointment-slot-reservations';
 
+const proposalResponseSection = 'appointment-proposal-responses';
 const attendanceSection = 'appointment-attendance-responses';
-const attendanceTime = 'AppointmentResponse._lastUpdated';
+const responseTimestamp = 'AppointmentResponse._lastUpdated';
 
 const appointmentSubject = 'Appointment.subject';
 const serviceClaims = new Set<string>(Object.values(Service));
@@ -295,13 +296,21 @@ export class SchedulingAppointmentReservation {
     const appointment = address('appointments', appointmentId);
     const slot = referencedAddress('slots', 'Slot', slotReference);
     const hold = address(APPOINTMENT_SLOT_RESERVATION_SECTION, slot.documentId);
+    const participantStatus = !centre && (response === AppointmentResponseStatuses.Accepted || response === AppointmentResponseStatuses.Declined)
+      ? response : undefined;
+    const proposal = participantStatus ? proposalResponseAddress(appointmentId, slotReference, expectedRevision) : undefined;
     const { event } = decision;
     const commit = policy.capacity === BookingCapacityEffects.Commit;
     const release = policy.capacity === BookingCapacityEffects.Release;
     const notice = appointmentNoticeAddress(appointmentId, expectedRevision + 1, event);
+    const competingNotice = event === 'declined' || event === 'cancelled'
+      ? appointmentNoticeAddress(appointmentId, expectedRevision + 1, event === 'declined' ? 'cancelled' : 'declined')
+      : undefined;
     const organization = await this.tenants.getTenantDid?.(vaultId) ?? organizationReference;
     const reminderTasks = appointmentReminderAddresses(appointmentId, commit ? expectedRevision + 1 : expectedRevision);
-    return this.repository.transactVaultDocuments(collectionName, [appointment, slot, hold, notice, ...reminderTasks.map(entry => entry.address)],
+    const transactionAddresses = [appointment, slot, hold, notice, ...(proposal ? [proposal] : []),
+      ...(competingNotice ? [competingNotice] : []), ...reminderTasks.map(entry => entry.address)];
+    return this.repository.transactVaultDocuments(collectionName, transactionAddresses,
       async (tx: VaultDocumentTransaction<ConfidentialStorageDoc>) => {
         const current = tx.read(appointment);
         if (current?.status !== EntityLifecycleStatus.Active || current.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) {
@@ -319,7 +328,13 @@ export class SchedulingAppointmentReservation {
         };
         const plan = planBookingDecision(booking, input, policy);
         if (plan.kind === 'replay') {
-          return { appointment: buildAppointment(appointmentId, claims), revision: plan.revision };
+          if (competingNotice && tx.read(competingNotice)?.status === EntityLifecycleStatus.Active) {
+            throw new ManagerError('Appointment offer revision conflict.', IssueType.Conflict);
+          }
+          const stored = proposal && tx.read(proposal);
+          const proposalResponse = stored && participantStatus && await this.readProposalResponse(stored, claims, appointmentId, participantStatus, vaultId);
+          return { appointment: buildAppointment(appointmentId, claims), revision: plan.revision,
+            ...(proposalResponse && { proposalResponse }) };
         }
         if (plan.kind === 'conflict') {
           throw new ManagerError('Appointment offer revision conflict.', IssueType.Conflict);
@@ -350,16 +365,53 @@ export class SchedulingAppointmentReservation {
         }
         if (release) await this.write(tx, hold, 'Appointment', held, vaultId, EntityLifecycleStatus.Inactive);
         const subject = claims[appointmentSubject]?.[0];
+        const sent = new Date(this.now()).toISOString();
+        let proposalResponse;
+        if (proposal && participantStatus && subject) {
+          const entry = buildAppointmentResponseResource({
+            id: proposal.documentId, appointmentReference: `Appointment/${appointmentId}`,
+            actorReference: subject, participantStatus, respondedAt: sent,
+          });
+          proposalResponse = normalizeSchedulingFlatClaimsResource({
+            resourceType: 'AppointmentResponse', id: entry.id, meta: { claims: entry.meta.claims },
+          });
+          await this.write(tx, proposal, 'AppointmentResponse', proposalResponse.meta.claims, vaultId);
+        }
         if (commit && subject) {
           await this.reminders.schedule(tx, { vaultId, appointmentId, revision, subject, organization, start, now: this.now() });
         } else {
           await this.reminders.cancel(tx, vaultId, appointmentId, expectedRevision);
         }
         if (subject) await this.communications.write(tx, { vaultId, appointmentId, revision, event, subject,
-          organization, centre, sent: new Date(this.now()).toISOString() });
-        return { appointment: buildAppointment(appointmentId, updated), revision };
+          organization, centre, sent });
+        return { appointment: buildAppointment(appointmentId, updated), revision, ...(proposalResponse && { proposalResponse }) };
       },
     );
+  }
+
+  /** Reads the response for the exact current appointment revision after its caller authorizes the appointment. */
+  async readCurrentProposalResponse(appointmentId: string, claims: FlatClaims, revision: number, collection: string, vaultId: string) {
+    const slot = singleClaim(claims, Appointment.Slot);
+    const status = singleClaim(claims, Appointment.Status);
+    const decision = status === AppointmentStatuses.Booked ? AppointmentResponseStatuses.Accepted
+      : status === AppointmentStatuses.Cancelled ? AppointmentResponseStatuses.Declined : undefined;
+    if (!slot || !decision || revision < 2) return undefined;
+    const proposal = proposalResponseAddress(appointmentId, slot, revision - 1);
+    const stored = await this.repository.get<ConfidentialStorageDoc>(collection, proposal.documentId, proposal.sectionId);
+    return stored && this.readProposalResponse(stored, claims, appointmentId, decision, vaultId);
+  }
+
+  private async readProposalResponse(stored: ConfidentialStorageDoc, appointment: FlatClaims, appointmentId: string, decision: string, vaultId: string) {
+    if (stored.status !== EntityLifecycleStatus.Active || stored.audit?.channel !== APPOINTMENT_RESERVATION_CHANNEL) return undefined;
+    const claims = await this.readStoredClaims(stored, 'AppointmentResponse', vaultId);
+    const subject = singleClaim(appointment, appointmentSubject);
+    if (!subject || !exact(claims, 'AppointmentResponse.identifier', stored.id)
+      || !exact(claims, 'AppointmentResponse.appointment', `Appointment/${appointmentId}`)
+      || !exact(claims, 'AppointmentResponse.actor', subject) || !exact(claims, 'AppointmentResponse.part-status', decision)
+      || !Number.isFinite(Date.parse(singleClaim(claims, responseTimestamp) ?? ''))) {
+      throw new ManagerError('Invalid stored appointment proposal response.', IssueType.Invalid);
+    }
+    return normalizeSchedulingFlatClaimsResource({ resourceType: 'AppointmentResponse', id: stored.id, meta: { claims } });
   }
 
   /** Releases a due in-portal reminder only while the matching booking still holds its slot. */
@@ -499,7 +551,7 @@ export class SchedulingAppointmentReservation {
       return { canConfirmAttendance: booked && Date.parse(claims[Appointment.Date]?.[0] ?? '') > this.now() };
     }
     const resource = checkedAttendance(stored.id, await this.readStoredClaims(stored, 'AppointmentResponse', vaultId), appointmentId, subjectReference);
-    return { canConfirmAttendance: false, attendanceConfirmedAt: resource.meta.claims[attendanceTime][0] };
+    return { canConfirmAttendance: false, attendanceConfirmedAt: resource.meta.claims[responseTimestamp][0] };
   }
 
   /** Lists future free times on the published calendar that owns the current reservation. */
@@ -685,7 +737,10 @@ export class SchedulingAppointmentReservation {
         ? (await this.readStoredClaims(service, 'HealthcareService', clinicVault))[Service.Name]?.[0]
         : undefined;
       const attendance = await this.readAttendance(source.documentId, claims, clinicCollection, clinicVault);
-      offers.push({ appointment: buildAppointment(source.documentId, claims), revision: record.sequence, organizationDid, title, ...attendance });
+      const proposalResponse = await this.readCurrentProposalResponse(source.documentId, claims, record.sequence, clinicCollection, clinicVault);
+      offers.push({ appointment: buildAppointment(source.documentId, claims), revision: record.sequence, organizationDid, title, ...attendance,
+        ...(proposalResponse && { proposalResponse }),
+      });
     }
     return offers;
   }
@@ -864,6 +919,11 @@ function publicationMatches(input: {
       || (publishedDepartment && exact(publishedDepartment, Department.parentOrganizationIdentifier, issuerDid))));
 }
 
+function proposalResponseAddress(appointmentId: string, slotReference: string, revision: number) {
+  const id = createHash('sha256').update(JSON.stringify([appointmentId, slotReference, revision])).digest('hex');
+  return address(proposalResponseSection, id);
+}
+
 function attendanceAddress(appointmentId: string, slotReference: string, holdSequence: number) {
   const id = createHash('sha256').update(JSON.stringify([appointmentId, slotReference, holdSequence])).digest('hex');
   return address(attendanceSection, id);
@@ -873,7 +933,7 @@ function checkedAttendance(id: string, claims: FlatClaims, appointmentId: string
   if (!exact(claims, 'AppointmentResponse.appointment', `Appointment/${appointmentId}`)
     || !exact(claims, 'AppointmentResponse.actor', subjectReference)
     || !exact(claims, 'AppointmentResponse.part-status', AppointmentResponseStatuses.Accepted)
-    || claims[attendanceTime]?.length !== 1 || !Number.isFinite(Date.parse(claims[attendanceTime][0]))) {
+    || claims[responseTimestamp]?.length !== 1 || !Number.isFinite(Date.parse(claims[responseTimestamp][0]))) {
     throw new ManagerError('Invalid stored attendance response.', IssueType.Invalid);
   }
   return normalizeSchedulingFlatClaimsResource({ resourceType: 'AppointmentResponse', id, meta: { claims } });
