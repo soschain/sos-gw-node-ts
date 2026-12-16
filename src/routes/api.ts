@@ -5125,7 +5125,7 @@ export function createApiRouter(
    *             properties:
    *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission. }
    *     responses:
-   *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
+   *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. A recorded donor proposal decision includes proposalResponse in the Appointment entry metadata. }
    *       '202': { description: Decision still processing. }
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance:
    *   post:

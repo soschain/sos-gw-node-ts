@@ -48,7 +48,7 @@ export type SchedulingManagerDependencies = Readonly<{
     authorize(job: JobRequest): Promise<AppointmentInboxAuthority>;
   }>;
   appointmentReplies?: Readonly<{
-    reservations: Pick<SchedulingAppointmentReservation, 'respondToOffer'>;
+    reservations: Pick<SchedulingAppointmentReservation, 'respondToOffer' | 'readCurrentProposalResponse'>;
     authorize(job: JobRequest, request: AppointmentReplyRequest): Promise<AppointmentOfferReplyAuthority>;
     authorizeCentre?(job: JobRequest): Promise<AppointmentCentreReplyAuthority>;
   }>;
@@ -142,7 +142,7 @@ export class SchedulingManager implements IJobProcessor {
       }, () => donorReply ? authorize(job, donorReply) : authorizeCentre?.(job) ?? Promise.resolve(undefined));
       return response(job, 'transaction-response', [{
         type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
-        meta: { revision: result.revision },
+        meta: { revision: result.revision, ...(result.proposalResponse && { proposalResponse: result.proposalResponse }) },
       }]);
     }
     if (job.action !== '_batch') throw new ManagerError(`Unsupported ${this.deps.resourceType} action.`, IssueType.NotSupported);
@@ -253,6 +253,9 @@ export class SchedulingManager implements IJobProcessor {
       if (dateRange && dateClaim && !dateRangeMatches(resource.meta.claims[dateClaim], dateRange)) continue;
       const managedReservation = this.deps.resourceType === 'Appointment' && job.section === 'organization'
         && record.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+      const proposalResponse = managedReservation && this.deps.appointmentReplies
+        ? await this.deps.appointmentReplies.reservations.readCurrentProposalResponse(resource.id, resource.meta.claims, record.sequence, collectionName, vaultId)
+        : undefined;
       const attendance = managedReservation && this.deps.appointmentAttendance
         ? await this.deps.appointmentAttendance.reservations.readAttendance(resource.id, resource.meta.claims, collectionName, vaultId)
         : undefined;
@@ -261,6 +264,7 @@ export class SchedulingManager implements IJobProcessor {
         response: { status: String(HttpStatusCodes.Ok) },
         resource,
         ...(managedReservation ? { meta: { revision: record.sequence,
+          ...(proposalResponse && { proposalResponse }),
           ...(attendance?.attendanceConfirmedAt && { attendanceConfirmedAt: attendance.attendanceConfirmedAt }),
         } } : {}),
       });

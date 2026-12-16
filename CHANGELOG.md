@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Persist a donor’s response to a centre appointment proposal with the exact booking revision, Slot and notice. Return the protected AppointmentResponse on decision polling and authorized appointment readback.
+
 - Bind registered Personal Task searches to the verified card and routed provider. Return the protected Task response to the registered actor.
 
 - Accept the read-only appointment-viewing Consent. Require a current viewing or scheduling grant for registered employees who search their organization's calendar. Booking decisions continue to require scheduling authority.
@@ -30,7 +32,11 @@
 
 - Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
 
-- Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.
+- Use the shared versioned booking decision and hold checks when the centre or donor responds to an appointment.
+
+- Label new appointment proposal and decline notices consistently in Communications.
+
+- Let verified scheduling workers search published booking Places and Services for appointment proposals. Directory writes stay controller-only.
 
 - Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
 
@@ -41,6 +47,8 @@
 - Use the centre’s verified published Place for appointment discovery, reservation and replacement when a separate FHIR Location is absent. Require any stored Location for that identifier to be active and match the authorized organization.
 
 - Exercise regional and country consent, a nonmatching subdivision, and revoked consent in the subject index runtime integration test.
+
+- Apply the shared service booking decision and capacity policies to appointment replies and rescheduling while retaining the current claims and atomic vault updates.
 
 - Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
 
