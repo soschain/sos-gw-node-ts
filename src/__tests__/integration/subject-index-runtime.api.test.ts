@@ -118,6 +118,8 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     ...SUBJECT_SCOPED_IDENTIFIER_EXAMPLE,
     otherSystem: new URL('/hospital-b/patient-id', REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl).href,
   } : undefined;
+  const assigningAuthority = hospital?.system ?? publicSource?.identifier.system;
+  const authority = assigningAuthority ? { identifierSystem: assigningAuthority } : {};
   const example = {
     ...routineExample,
     launch: { clientId: `${routineExample.launch.clientId}-${purpose}`, purpose },
@@ -187,7 +189,7 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
           roles: { [`${roleSystem}|${roleCode}`]: role },
           identifierSystems: { [example.identifiers[0].system]: {
             codingSystem: example.identifiers[0].codingSystem, jurisdiction: example.identifiers[0].jurisdiction,
-            ...(hospital && { identifierSystem: hospital.system }),
+            ...authority,
           }, ...(hospital && { [hospital.otherSystem]: {
             codingSystem: hospital.codingSystem, jurisdiction: hospital.jurisdiction, identifierSystem: hospital.otherSystem,
           } }) },
@@ -245,7 +247,6 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     }, vaultId);
     await vaultRepository.put(collection!, [patient], getEnvSectionId('individual'));
     const source = example.identifiers[0];
-    const authority = hospital ? { identifierSystem: hospital.system } : {};
     const linkedIdentifier = buildSubjectIdentityBundleEntry({
       subjectKind: kind, cardId: subject, codingSystem: source.codingSystem,
       jurisdiction: source.jurisdiction, codeValue: source.value, ...authority,
@@ -328,6 +329,11 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     const assetId = buildSubjectIdentifierAssetId({
       codingSystem: source.codingSystem, jurisdiction: source.jurisdiction, codeValue: source.value, ...authority,
     });
+    if (assigningAuthority) {
+      expect(assetId).not.toBe(buildSubjectIdentifierAssetId({
+        codingSystem: source.codingSystem, jurisdiction: source.jurisdiction, codeValue: source.value,
+      }));
+    }
     const fabric = fabricMode ? new ManageAssetSubjectIdentifier({ channelName: channelName!, chaincodeName }) : undefined;
     if (fabric) await expect(fabric.resolveIndexProvider(mspId!, assetId)).resolves.toBeUndefined();
     await writeLink('link-smart-runtime-patient', linkedIdentifier);
@@ -527,7 +533,7 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedAudit);
     expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedAudit.map(() => purpose));
     expect(JSON.stringify(auditClaims)).not.toContain(source.value);
-    if (fabric || hospital) {
+    if (fabric || assigningAuthority) {
       await writeLink('withdraw-smart-runtime-discovery', buildSubjectIdentityBundleEntry({
         subjectKind: kind, cardId: subject, codingSystem: source.codingSystem,
         jurisdiction: source.jurisdiction, codeValue: source.value, ...authority, discoveryPurposes: [],
