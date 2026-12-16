@@ -22,6 +22,11 @@ The `resource.meta.claims` field is an SOS/GW extension, not a standard FHIR
 element. Standard FHIR exports must materialize valid resources and must not
 leak internal claims or storage metadata.
 
+Native FHIR R4 individual summaries retain version-independent HTTP(S) entry
+URLs and valid UUID URNs where available. Other entry references receive a
+UUID URN within the document. References to those entries resolve to the
+projected URLs, while business identifiers remain in their resource fields.
+
 ## SDK and data repositories
 
 - [antifraud-data-utils-ts](https://github.com/antifraudservices/antifraud-data-utils-ts)
