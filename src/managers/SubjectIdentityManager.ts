@@ -39,6 +39,14 @@ export type SubjectIdentityLedgerPort = Readonly<{
   resolveProvider?(assetId: string): Promise<{ indexProviderDid: string } | undefined>;
 }>;
 
+export type RegisteredEhrPatientRequest = Readonly<{
+  tenantVaultId: string;
+  recipient: string;
+  identifier: { system: string; value: string };
+  launch: unknown;
+  transport: RegisteredDidcommTransportEvidence;
+}>;
+
 /**
  * Encrypted collection manager for identities associated with public cards.
  *
@@ -53,13 +61,7 @@ export class SubjectIdentityManager implements IJobProcessor {
     private readonly kmsService: IKmsService,
     private readonly tenantsManager: Pick<ITenantsManager, 'getCollectionName' | 'getTenantDid'>,
     private readonly ledger?: SubjectIdentityLedgerPort,
-    private readonly resolveEhrPatient?: (input: {
-      tenantVaultId: string;
-      recipient: string;
-      identifier: { system: string; value: string };
-      launch: unknown;
-      transport: RegisteredDidcommTransportEvidence;
-    }) => Promise<string | undefined>,
+    private readonly resolveEhrPatient?: (input: RegisteredEhrPatientRequest) => Promise<string | undefined>,
   ) {}
 
   /** Internal provider lookup for the same opaque key used by the encrypted identity link. */

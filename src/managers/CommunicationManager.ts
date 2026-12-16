@@ -1,7 +1,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // File: src/managers/CommunicationManager.ts
 // Description: Manager for handling business logic related to FHIR Communications.
-import { FhirDataTypes } from 'fhir-data-utils-ts';
+import { FhirCodeSystems, FhirDataTypes, FHIR_IPS_DOCUMENT_CODE } from 'fhir-data-utils-ts';
 import { HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 
@@ -14,6 +14,12 @@ import { CommunicationClaim } from 'fhir-data-utils-ts';
 import { CompositionAttesterModes, CompositionClaim, DocumentReferenceClaim } from 'fhir-data-utils-ts';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { IndividualSummaryRequestProfile } from 'sos-sdk-core-ts/individual-summary-request';
+import type { RegisteredEhrPatientRequest } from './SubjectIdentityManager';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
+import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorization';
+import { BundleType } from '../utils/bundle';
+import { buildTransactionResponse } from '../utils/didcomm-response';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildOperationalClaimsContentCid } from '../utils/operational-claims-content-cid';
 import {
@@ -281,6 +287,7 @@ interface CommunicationManagerOptions {
   blockchainAdapter?: IBlockchainAdapter;
   importDeviceCollection?: DeviceCollectionImport;
   readAppointmentNotices?: AppointmentNoticeReader;
+  readRegisteredEhrSummary?: (input: RegisteredEhrPatientRequest, subject: string) => Promise<Record<string, unknown>>;
 }
 
 const COMMUNICATION_RESOURCE_TYPE = 'Communication' as const;
@@ -337,7 +344,9 @@ export class CommunicationManager implements IJobProcessor {
   private readonly importDeviceCollection?: DeviceCollectionImport;
   private readonly readAppointmentNotices?: AppointmentNoticeReader;
 
-  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices }: CommunicationManagerOptions) {
+  private readonly readRegisteredEhrSummary?: CommunicationManagerOptions['readRegisteredEhrSummary'];
+
+  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary }: CommunicationManagerOptions) {
     this.tenantsCacheManager = tenantsCacheManager;
     this.vaultRepository = vaultRepository;
     this.kmsService = kmsService;
@@ -347,6 +356,7 @@ export class CommunicationManager implements IJobProcessor {
     this.blockchainAdapter = blockchainAdapter;
     this.importDeviceCollection = importDeviceCollection;
     this.readAppointmentNotices = readAppointmentNotices;
+    this.readRegisteredEhrSummary = readRegisteredEhrSummary;
   }
 
   /**
@@ -356,6 +366,7 @@ export class CommunicationManager implements IJobProcessor {
    * @returns A promise that resolves to a payload response containing the converted messages.
    */
   public async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
+    if (job.content && Object.hasOwn(job.content, 'ehrLaunch')) return this.processRegisteredEhrSummary(job);
     if (job.action === '_search') {
       return this.processSearch(job);
     }
@@ -507,6 +518,51 @@ export class CommunicationManager implements IJobProcessor {
       body: responseBundle,
     };
     return result;
+  }
+
+  private async processRegisteredEhrSummary(job: JobRequest): Promise<IDecodedDidcommPayload> {
+    const content = job.content!;
+    const launch = readSubjectIndexRecord(content)?.ehrLaunch;
+    const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+    const forbidden = () => new ManagerError('A registered encrypted EHR summary request is required.', IssueType.Forbidden);
+    if (job.action !== '_batch' || job.section !== SUBJECT_SECTION_INDIVIDUAL || job.format !== Format.FHIR_API
+      || !transport || !this.readRegisteredEhrSummary) throw forbidden();
+
+    const identifier = readSubjectIndexRecord(readSubjectIndexRecord(launch)?.identifier) ?? {};
+    const { system, value } = identifier;
+    if (typeof system !== 'string' || !system || typeof value !== 'string' || !value) throw forbidden();
+
+    const entries = readSubjectIndexRecord(content.body)?.data;
+    if (!Array.isArray(entries) || entries.length !== 1 || entries[0]?.type !== IndividualSummaryRequestProfile.messageType) {
+      throw forbidden();
+    }
+    const [entry] = entries;
+    const resource = this.resolveCommunicationResource(entry);
+    if (!resource) throw forbidden();
+    const claims = normalizeCommunicationStorageClaims(resource.meta?.claims as Record<string, unknown>);
+    if (claims[CommunicationClaim.ContentReference] !== IndividualSummaryRequestProfile.operationPath
+      || claims[CommunicationClaim.ContentAttachmentType] !== IndividualSummaryRequestProfile.attachmentType) throw forbidden();
+    const parameters = this.parseAttachmentJson({
+      contentType: claims[CommunicationClaim.ContentAttachmentType],
+      data: claims[CommunicationClaim.ContentAttachmentData],
+    });
+    const params = parameters?.parameter;
+    const subject = claims[CommunicationClaim.Subject];
+    if (typeof subject !== 'string' || parameters?.resourceType !== FHIR_PARAMETERS_RESOURCE_TYPE
+      || !Array.isArray(params) || params.length !== 2
+      || !params.some(param => param?.name === 'subject' && param.valueString === subject)
+      || !params.some(param => param?.name === 'document-type' && param.valueCoding?.system === FhirCodeSystems.Loinc
+        && param.valueCoding?.code === FHIR_IPS_DOCUMENT_CODE)) throw forbidden();
+
+    const summary = await this.readRegisteredEhrSummary({
+      tenantVaultId: getTenantVaultId(job.sector as string, job.tenantId as string),
+      recipient: content.aud as string, identifier: { system, value }, launch, transport,
+    }, subject);
+    return buildTransactionResponse(job, {
+      resourceType: ResourceTypesFhirR4.Bundle, type: BundleType.BatchResponse,
+      data: [{ type: GatewayResponseEntryTypes.BundleSummary, response: { status: '200' }, resource: summary }],
+      total: 1,
+    });
   }
 
   private async processSearch(job: JobRequest): Promise<IDecodedDidcommPayload> {

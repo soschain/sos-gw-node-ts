@@ -79,7 +79,12 @@ export class SubjectIndexAccessManager {
     if (patients.size === 0) return { status: 'no-link' } as const;
     if (patients.size > 1) return { status: 'ambiguous' } as const;
     const [patient] = patients.values();
-    const match = await this.evaluate({ ...input, patient });
+    return this.readSummary({ ...input, patient });
+  }
+
+  async readSummary(input: SubjectIndexAccess & Pick<SubjectIndexResolutionRequest, 'summaryFormat'>) {
+    const { patient } = input;
+    const match = await this.evaluate(input);
     if (match.status !== 'matched') return match;
     const nativeR4 = input.summaryFormat === Format.FHIR_R4;
     const projection = {

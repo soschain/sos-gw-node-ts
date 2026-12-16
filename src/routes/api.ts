@@ -55,7 +55,7 @@ import {
 import { decodeJwt, flattenedVerify, importJWK, type JWK as JoseJwk } from 'jose';
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house';
 import { randomUUID } from 'node:crypto';
-import { appointmentReplyResponseId, enqueueAsyncJob } from '../services/async-job-submission';
+import { appointmentReplyResponseId, ehrSummaryResponseId, enqueueAsyncJob } from '../services/async-job-submission';
 import type { FederatedSmartVerificationManager } from '../managers/FederatedSmartVerificationManager';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
@@ -1016,7 +1016,11 @@ export function createApiRouter(
       || parseIncomingContentType(normalizeContentType(req.headers['content-type'])) !== 'secure-form')) {
       return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Protected appointment polling requires the submitting bearer and an encrypted envelope.');
     }
-    let thid = isProtectedAppointmentPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
+    const isRegisteredSummaryPoll = req.params.section === 'individual' && req.params.format === 'org.hl7.fhir.api'
+      && String(req.params.resourceType).toLowerCase() === 'communication' && req.params.actionResponse === '_batch-response'
+      && req.method === 'POST' && /^Bearer\s+\S+$/i.test(authorization)
+      && parseIncomingContentType(normalizeContentType(req.headers['content-type'])) === 'secure-form';
+    let thid = isProtectedAppointmentPoll || isRegisteredSummaryPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
 
     // Secure submit and poll requests use the same form-encoded JWE contract.
     // The SDK therefore protects `{ thid }` inside `request=<JWE>` instead of
@@ -1049,8 +1053,11 @@ export function createApiRouter(
       );
     }
 
-    const responseId = isProtectedAppointmentPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
-    const job = await asyncResponseStore.get(responseId);
+    const scopedSummaryId = isRegisteredSummaryPoll ? ehrSummaryResponseId(req.path, authorization, thid) : undefined;
+    const scopedSummary = scopedSummaryId ? await asyncResponseStore.get(scopedSummaryId) : undefined;
+    const responseId = scopedSummary && scopedSummaryId ? scopedSummaryId
+      : isProtectedAppointmentPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
+    const job = scopedSummary ?? await asyncResponseStore.get(responseId);
     if (!job) {
       return sendDidcommEarlyError(req, res, 404, IssueType.NotFound);
     }
@@ -2394,6 +2401,55 @@ export function createApiRouter(
    *       '400': { description: Missing or invalid thid. }
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Submit a claims-first Communication
+   *     description: |
+   *       A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK
+   *       Communication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence
+   *       and the linked chart identifier. The provider checks the source binding, current chart link,
+   *       organization, role, jurisdiction and consent, then audits the decision before disclosure.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Accepted. Poll the same operation with the submitting credential. }
+   *       '403': { description: Unauthorized registered transport. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch-response:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Poll a claims-first Communication
+   *     description: The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '200':
+   *         description: Encrypted and signed summary or OperationOutcome.
+   *         content:
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
+   *       '202': { description: Processing. }
+   *       '404': { description: Thread not found for this credential. }
    *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Communication/_batch:
    *   post:
@@ -5839,8 +5895,11 @@ export function createApiRouter(
       && format === 'org.hl7.fhir.api'
       && normalizedResourceType === 'patient'
       && normalizedAction === '$match';
-    if (isDirectPatientMatch && jobRequest.content && Object.hasOwn(jobRequest.content, 'ehrLaunch') && !authenticatedTransport) {
-      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'A registered encrypted Patient $match is required for EHR launch evidence.');
+    const hasEhrLaunch = jobRequest.content && Object.hasOwn(jobRequest.content, 'ehrLaunch');
+    const isRegisteredSummary = hasEhrLaunch && section === 'individual' && format === 'org.hl7.fhir.api'
+      && normalizedResourceType === 'communication' && normalizedAction === '_batch';
+    if (hasEhrLaunch && (isDirectPatientMatch || isRegisteredSummary) && !authenticatedTransport) {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Registered encrypted transport is required for EHR launch evidence.');
     }
     if (parsedContentType === 'fhir' && isDirectPatientMatch && !jobRequest.content?.thid) {
       (jobRequest.content as any).thid = `pdqm-patient-match-${randomUUID()}`;
@@ -6015,6 +6074,7 @@ export function createApiRouter(
       request: jobRequest,
       pending: { status: 'PENDING', vaultId },
       ...(protectedAppointmentResult && { responseStoreId: appointmentReplyResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
+      ...(isRegisteredSummary && { responseStoreId: ehrSummaryResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
     });
 
     // --- 6. Success Response ---
