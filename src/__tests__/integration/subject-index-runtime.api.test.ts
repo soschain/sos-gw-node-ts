@@ -91,7 +91,8 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
   const publicSource = publicCsiro ? await fixture.readPublicCsiroSyntheticChart() : undefined;
   if (publicSource) expect(Object.values(SecureIdTypesIndividual)).toContain(publicSource.identifier.codingSystem.split('.').at(-1));
   const animal = kind === 'animal';
-  const registeredGatewayMatch = strictLocalNetwork && !fixture;
+  const registeredGatewayMatch = !fixture
+    && (strictLocalNetwork || process.env.SUBJECT_INDEX_RUNTIME_REGISTERED_MEMORY === '1');
   if (registeredBrowserMatch && !fixture) {
     throw new Error('Registered browser matches require the real CH Professional browser fixture.');
   }
@@ -237,7 +238,7 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
       discoveryPurposes: [purpose],
     });
 
-    const secureSubjectRequest = strictLocalNetwork ? await (async () => {
+    const secureSubjectRequest = strictLocalNetwork || registeredGatewayMatch ? await (async () => {
       const clientId = registeredClientId;
       const sender = await cryptographyService.generateKeyPairMlKem();
       const encryptionKey = await kmsService.getPublicEncryptionKey(vaultId);
@@ -282,10 +283,10 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
     const writeLink = async (thid: string, entry: typeof linkedIdentifier) => {
       const body = { data: [entry] };
       if (secureSubjectRequest) {
-        await plaintext('_batch', { thid, body }).expect(415);
+        if (strictLocalNetwork) await plaintext('_batch', { thid, body }).expect(415);
         const packed = await secureSubjectRequest.pack(thid, body);
         await encrypted('_batch', packed).expect(202);
-        await encrypted('_batch', packed).expect(409);
+        if (strictLocalNetwork) await encrypted('_batch', packed).expect(409);
       } else {
         await plaintext('_batch', { thid, body }).expect(202);
       }
@@ -370,8 +371,9 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
       const evidence = { launch: example.launch, identity: example.identity,
         assignment: example.assignment, organization, identifier: chartIdentifier };
       const packed = await secureSubjectRequest.pack(thid, summary.body, evidence);
-      await request(app).post(path).set('Authorization', actor.authorizationHeader)
-        .type('form').send({ request: packed }).expect(202);
+      const submitted = await request(app).post(path).set('Authorization', actor.authorizationHeader)
+        .type('form').send({ request: packed });
+      expect({ status: submitted.status, issue: submitted.body?.issue?.[0]?.code }).toMatchObject({ status: 202 });
       await request(app).post(`${path}-response`).set('Authorization', 'Bearer wrong-submitting-credential')
         .type('form').send({ request: await secureSubjectRequest.pack(thid, {}) }).expect(404);
       let terminal;
