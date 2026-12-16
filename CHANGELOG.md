@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Advertise the existing organization R5 DocumentReference write used for public notice payloads in tenant DID services.
+
 - List verified donation publishers and their supported topics in public notification discovery before they issue any notice.
 
 - Reject human donation publications without a matching catalogued collection service and suppress rest-hook events for idempotent publication retries.
