@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Bind the strict local image proof and its signed SMART requests to the same loopback HTTP origin. Allow the reviewed driver to read device key and binding histories on the prepared local ledger.
+
 - Allow the strict local image proof to use an explicit synthetic host UUID when rerunning against a prepared Fabric ledger.
 
 - Return FHIR R4 searchsets from `Patient/$match` with a Bundle-local Patient UUID and matching `fullUrl` on a hit. Omit `entry` on an empty result and retain the existing authorized card identifier on a hit.
