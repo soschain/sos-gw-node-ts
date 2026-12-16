@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Return FHIR R4 searchsets from `Patient/$match` with a Bundle-local Patient UUID and matching `fullUrl` on a hit. Omit `entry` on an empty result and retain the existing authorized card identifier on a hit.
+
 - Keep the minimal Patient in native FHIR R4 individual summaries valid when a receiver removes its redundant resource ID. Retain the document reference and add only a generic narrative.
 
 - Pin SOS Data Utils 0.8.14 for authority-scoped hospital identifier matching and removal.

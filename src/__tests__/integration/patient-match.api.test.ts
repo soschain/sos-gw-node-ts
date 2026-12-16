@@ -132,9 +132,19 @@ describe('Patient $match API', () => {
       });
       expect(nativeFhir.status).toBe(200);
       expect(nativeFhir.headers['content-type']).toContain('application/fhir+json');
-      expect(JSON.parse(nativeFhir.text)).toMatchObject({
+      const nativeResult = JSON.parse(nativeFhir.text);
+      expect(nativeResult).toMatchObject({
         resourceType: 'Bundle', type: 'searchset', total: 1,
+        entry: [{
+          fullUrl: expect.stringMatching(/^urn:uuid:[a-f0-9-]{36}$/u),
+          resource: {
+            resourceType: 'Patient', id: expect.stringMatching(/^[a-f0-9-]{36}$/u),
+            identifier: [{ system: 'urn:ietf:rfc:3986', value: cardId }],
+          },
+        }],
       });
+      expect(nativeResult.entry[0].fullUrl).toBe(`urn:uuid:${nativeResult.entry[0].resource.id}`);
+      expect(JSON.stringify(nativeResult)).not.toContain(chip);
 
       const didcommPlain = await invokeExpress(app, {
         method: 'POST', url: `${path}/$match`,

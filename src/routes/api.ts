@@ -3977,7 +3977,10 @@ export function createApiRouter(
   *       - a public card uses `urn:ietf:rfc:3986` and its stable URI value
   *       - clients must not send the derived alias or any hash
   *       - GW derives the opaque alias locally, resolves the encrypted card pointer,
-  *         and returns only a certain-match Patient alias or an empty searchset
+  *         and returns a certain-match Patient projection with the card URI in
+  *         `Patient.identifier`. Its generated `Patient.id` and matching
+  *         `urn:uuid:` entry `fullUrl` identify only the resource in this Bundle.
+  *       - when no link is eligible, the searchset has `total: 0` and omits `entry`
   *       - identity resolution does not authorize emergency-contact communication or
   *         clinical reads; those remain separate consent/SMART policy decisions
   *     parameters:

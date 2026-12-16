@@ -475,9 +475,13 @@ export class SubjectIdentityManager implements IJobProcessor {
 
     const matched = !!cardId && (isEhrLaunch
       || (await this.readCardEntries(collectionName, tenantVaultId, cardId)).length > 0);
-    const entry = matched ? [{
+    // The Patient projection has a Bundle-local identity. The card identifier remains the stable lookup result.
+    const patientId = matched ? randomUUID() : undefined;
+    const entry = patientId ? [{
+      fullUrl: `urn:uuid:${patientId}`,
       resource: {
         resourceType: 'Patient',
+        id: patientId,
         identifier: [{ system: URI_IDENTIFIER_SYSTEM, value: cardId }],
       },
       search: {
@@ -497,7 +501,12 @@ export class SubjectIdentityManager implements IJobProcessor {
       iss: String(job.content?.aud || ''),
       aud: String(job.content?.iss || ''),
       exp: now + 300,
-      body: { resourceType: 'Bundle', type: 'searchset', total: entry.length, entry } as any,
+      body: {
+        resourceType: 'Bundle',
+        type: 'searchset',
+        total: entry.length,
+        ...(entry.length > 0 && { entry }),
+      } as any,
     };
   }
 
