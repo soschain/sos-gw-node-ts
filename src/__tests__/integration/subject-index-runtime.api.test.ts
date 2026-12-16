@@ -1,5 +1,5 @@
-// Flow contract: 1. Start the local Gateway with the selected in-memory or Fabric adapter. In strict local-network, use registered signed/encrypted transport and Redis replay protection. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. In the human emergency case, deny a different province and allow the verified province through a country permission. 6. Revoke the active permission, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers. 7. In Fabric mode, verify the opaque public pointer and withdraw discovery through the private Subject route.
-import { randomInt, randomUUID } from 'node:crypto';
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. In strict Gateway-only mode exercise the same disclosure decisions through registered encrypted Patient/$match with ordinary FHIR Parameters. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
 import { createServer } from 'node:http';
@@ -17,6 +17,8 @@ import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import type { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
+import { OrganizationRegistrationWallet } from 'sos-sdk-node-ts/organization-registration-wallet';
+import { buildOrganizationRegistrationWalletContext } from 'sos-sdk-node-ts/secure-organization-registration';
 import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample } from '../../api-examples/subject-index.examples';
 import { startServer, resetServerConfig } from '../../server';
 import { ManageAssetSubjectIdentifier } from '../../blockchain/fabric/v3/manageAssetSubjectIdentifier';
@@ -46,6 +48,8 @@ const icaToken = 'synthetic-index-runtime-ica-credential';
 const ownerContact = 'fixture-owner@example.test';
 const excludedMedication = 'Synthetic unshared veterinary treatment';
 const browserRunner = process.env.SUBJECT_INDEX_BROWSER_FIXTURE;
+const publicCsiro = process.env.SUBJECT_INDEX_BROWSER_CSIRO_PUBLIC === '1';
+const registeredBrowserMatch = process.env.SUBJECT_INDEX_BROWSER_REGISTERED_PDQM === '1';
 const strictLocalNetwork = process.env.SUBJECT_INDEX_RUNTIME_FABRIC === 'local-network';
 const fabricMode = strictLocalNetwork || process.env.SUBJECT_INDEX_RUNTIME_FABRIC === '1';
 if (fabricMode) {
@@ -57,7 +61,7 @@ if (fabricMode) {
 type BrowserFixture = Readonly<{
   issuer: string;
   icaUrl: string;
-  attach(app: Awaited<ReturnType<typeof startServer>>['app']): Promise<void>;
+  attach(app: Awaited<ReturnType<typeof startServer>>['app'], registered?: unknown): Promise<void>;
   verify(authorized: boolean): Promise<void>;
   verifyIcaReadback(expectedLaunches?: number): void;
   close(): Promise<void>;
@@ -73,20 +77,43 @@ const treatments = [
     purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: true },
 ] as const;
 
-it.each(treatments)('$name reads the authorized section and loses access after revocation', async ({ kind, role, purpose, byOrganization }) => {
+const selectedTreatments = publicCsiro
+  ? treatments.filter(item => item.name === 'emergency physician') : treatments;
+
+const caseTitle = registeredBrowserMatch
+  ? '$name matches the selected chart over the registered provider route and is denied after revocation'
+  : '$name reads the authorized section and loses access after revocation';
+
+it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganization }) => {
+  if (publicCsiro && !browserRunner) throw new Error('The public CSIRO case requires the CH Professional browser fixture.');
+  const fixture = browserRunner ? await import(browserRunner) : undefined;
+  const publicSource = publicCsiro ? await fixture.readPublicCsiroSyntheticChart() : undefined;
+  if (publicSource) expect(Object.values(SecureIdTypesIndividual)).toContain(publicSource.identifier.codingSystem.split('.').at(-1));
   const animal = kind === 'animal';
+  const registeredGatewayMatch = strictLocalNetwork && !fixture;
+  if (registeredBrowserMatch && (!strictLocalNetwork || !fixture)) {
+    throw new Error('Registered browser matches require strict local-network and a real browser fixture.');
+  }
+  const registeredClientId = randomUUID();
+  const browserClientId = randomUUID();
   const sector = animal ? DataspaceSectors.AnimalCare : DataspaceSectors.HealthCare;
   const vaultId = getTenantVaultId(sector, tenantId);
   const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
-  const organization = { ...routineExample.organization, sector, verifiedUntil: '2099-12-11T18:00:00Z' };
+  const organization = {
+    ...routineExample.organization,
+    sector,
+    jurisdiction: publicSource?.identifier.jurisdiction ?? routineExample.organization.jurisdiction,
+    verifiedUntil: '2099-12-11T18:00:00Z',
+  };
   const summaryText = animal ? 'Synthetic animal allergy' : 'Synthetic routine allergy';
   const microchipSystem = 'urn:iso:std:iso:11784-11785';
   const example = {
     ...routineExample,
     launch: { clientId: `${routineExample.launch.clientId}-${purpose}`, purpose },
-    identifiers: animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '', value: '981020000123456' }]
+    identifiers: publicSource ? [publicSource.identifier]
+      : animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '', value: '981020000123456' }]
       : routineExample.identifiers,
-    assignment: animal ? { ...routineExample.assignment, codes: [{
+    assignment: publicSource ? publicSource.assignment : animal ? { ...routineExample.assignment, codes: [{
       system: 'https://clinic.example.test/fhir/CodeSystem/staff-role', code: role.split('|')[1],
     }] } : routineExample.assignment,
   };
@@ -104,8 +131,7 @@ it.each(treatments)('$name reads the authorized section and loses access after r
   let runtime: Awaited<ReturnType<typeof startServer>> | undefined;
   let browser: BrowserFixture | undefined;
   try {
-    if (browserRunner) {
-      const fixture = await import(browserRunner);
+    if (fixture) {
       browser = await fixture.startEhrBrowserFixture({ example, organization, serviceToken: token, icaToken, summaryText, forbiddenText: animal ? [ownerContact, excludedMedication] : [] });
       expect(browser?.icaUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/organization-domains\/resolve$/u);
     }
@@ -141,6 +167,11 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       SUBJECT_INDEX_MATCH_PROFILES_JSON: JSON.stringify({
         [browser?.issuer ?? example.identity.issuer]: {
           sector, clientPurposes: { [example.launch.clientId]: example.launch.purpose }, sections: ['LOINC|48765-2'],
+          ...((registeredGatewayMatch || registeredBrowserMatch) && {
+            registeredClients: { [example.launch.clientId]: {
+              actorDid: subject, clientId: registeredBrowserMatch ? browserClientId : registeredClientId,
+            } },
+          }),
           roles: { [`${roleSystem}|${roleCode}`]: role },
           identifierSystems: { [example.identifiers[0].system]: {
             codingSystem: example.identifiers[0].codingSystem, jurisdiction: example.identifiers[0].jurisdiction,
@@ -153,6 +184,34 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     runtime = await startServer({ listen: false });
     const { app, kmsService, vaultRepository, tenantManager, cryptographyService } = runtime;
     await kmsService.provisionKeys(vaultId);
+    const registeredBrowser = registeredBrowserMatch ? await (async () => {
+      const seed = randomBytes(32).toString('base64url');
+      const walletId = randomUUID();
+      const context = buildOrganizationRegistrationWalletContext(walletId);
+      const wallet = new OrganizationRegistrationWallet();
+      await wallet.provisionCommunicationKeys(context, seed);
+      const { signing, encryption } = wallet.getPublicJwks(context);
+      const signingKey = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
+      const encryptionKey = await kmsService.getPublicEncryptionKey(vaultId);
+      if (!signingKey?.kid || !encryptionKey?.kid) throw new Error('The registered browser fixture requires Gateway keys.');
+      await vaultRepository.put(vaultId, [await kmsService.protectConfidentialData({
+        id: browserClientId, sequence: 0, status: 'active',
+        content: { clientId: browserClientId, actorDid: subject, jwks: { keys: [signing, encryption] } },
+      }, vaultId)], getEnvSectionId('device-profiles'));
+      const signingId = signingKey.kid.startsWith(`${provider}#`) ? signingKey.kid : `${provider}#${signingKey.kid}`;
+      const encryptionId = encryptionKey.kid.startsWith(`${provider}#`) ? encryptionKey.kid : `${provider}#${encryptionKey.kid}`;
+      return {
+        seed, walletId, actorDid: subject, clientId: browserClientId, bearer: actor.authorizationHeader.slice('Bearer '.length),
+        route: { tenantId, sector, jurisdiction: 'ES' },
+        didDocument: {
+          id: provider, authentication: [signingId], keyAgreement: [encryptionId],
+          verificationMethod: [
+            { id: signingId, type: 'JsonWebKey2020', controller: provider, publicKeyJwk: signingKey },
+            { id: encryptionId, type: 'JsonWebKey2020', controller: provider, publicKeyJwk: encryptionKey },
+          ],
+        },
+      };
+    })() : undefined;
     const claims = { ...testPayloadCreateTenant1.body.data[0].resource.meta.claims, [SchemaOrgServiceClaim.Category]: sector };
     const tenant = await kmsService.protectConfidentialData({
       id: vaultId, sequence: 0, status: 'active',
@@ -178,17 +237,17 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     });
 
     const secureSubjectRequest = strictLocalNetwork ? await (async () => {
-      const clientId = randomUUID();
+      const clientId = registeredClientId;
       const sender = await cryptographyService.generateKeyPairMlKem();
       const encryptionKey = await kmsService.getPublicEncryptionKey(vaultId);
       const responseKey = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
       if (!encryptionKey || !responseKey) throw new Error('Strict Subject fixture requires provisioned Gateway keys');
       const senderPrivateKey = { ...sender.publicJWKey, dBytes: sender.secretKeyBytes };
       const seed = randomUUID();
-      const sign = (thid: string, body: unknown) => buildDeterministicSignedJwt({
+      const sign = (thid: string, body: unknown, ehrLaunch?: unknown) => buildDeterministicSignedJwt({
         seed, purpose: 'subject-index-controller',
         payload: { iss: subject, aud: provider, thid, jti: randomUUID(), client_id: clientId,
-          type: 'application/didcomm-plain+json', body },
+          type: 'application/didcomm-plain+json', body, ...(ehrLaunch === undefined ? {} : { ehrLaunch }) },
       });
       const signingKey = (await sign(randomUUID(), {})).publicJwk;
       await vaultRepository.put(vaultId, [await kmsService.protectConfidentialData({
@@ -196,8 +255,8 @@ it.each(treatments)('$name reads the authorized section and loses access after r
         content: { clientId, actorDid: subject, jwks: { keys: [signingKey, sender.publicJWKey] } },
       }, vaultId)], getEnvSectionId('device-profiles'));
       return {
-        async pack(thid: string, body: unknown) {
-          const signed = await sign(thid, body);
+        async pack(thid: string, body: unknown, ehrLaunch?: unknown) {
+          const signed = await sign(thid, body, ehrLaunch);
           return cryptographyService.encryptJweToCompact(signed.compactToken, {
             cty: 'JWS', skid: sender.publicJWKey.kid, jwk: sender.publicJWKey,
           }, senderPrivateKey, encryptionKey);
@@ -210,7 +269,8 @@ it.each(treatments)('$name reads the authorized section and loses access after r
           expect(await cryptographyService.verifyJws(compact, responseKey)).toBe(true);
           const value = decodeJwt(compact);
           expect(value).toMatchObject({ thid, iss: provider, aud: subject });
-          return value.body as { data?: Array<{ response?: { status?: string } }> };
+          return value.body as { type?: string; total?: number; entry?: unknown[];
+            data?: Array<{ response?: { status?: string } }> };
         },
       };
     })() : undefined;
@@ -267,7 +327,8 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     const rule = {
       id: 'runtime-consent', [ClaimConsent.subject]: subject, [ClaimConsent.status]: ConsentStatuses.Active,
       [ClaimConsent.decision]: ConsentDecisions.Permit,
-      [ClaimConsent.actorIdentifier]: byOrganization ? organization.organizationDid : `urn:iso:3166-2:${organization.jurisdiction}`,
+      [ClaimConsent.actorIdentifier]: byOrganization ? organization.organizationDid
+        : `urn:iso:${publicSource ? '3166' : '3166-2'}:${organization.jurisdiction}`,
       [ClaimConsent.actorRole]: role,
       [ClaimConsent.action]: buildScopeSmartCompositionAccess({ subjectDid: subject, sections: [section] }),
       [ClaimConsent.purpose]: purpose,
@@ -297,11 +358,38 @@ it.each(treatments)('$name reads the authorized section and loses access after r
 
     const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
     const verifiedIssuer = browser?.issuer ?? example.identity.issuer;
+    const assertRegisteredMatch = async (allowed: boolean) => {
+      if (!registeredGatewayMatch || !secureSubjectRequest) return;
+      const thid = randomUUID();
+      const path = identitiesPath.replace(/Subject$/u, 'Patient/$match');
+      const packed = await secureSubjectRequest.pack(thid, { data: [{
+        type: 'Parameters', request: { method: 'POST', url: 'Patient/$match' },
+        resource: {
+          resourceType: 'Parameters',
+          parameter: [
+            { name: 'resource', resource: { resourceType: 'Patient', identifier: [{ system: source.system, value: source.value }] } },
+            { name: 'onlyCertainMatches', valueBoolean: true },
+          ],
+        },
+      }] }, { launch: example.launch, identity: example.identity, assignment: example.assignment, organization });
+      const response = await request(app).post(path).set('Authorization', actor.authorizationHeader)
+        .type('form').send({ request: packed });
+      expect(response.status).toBe(200);
+      const decoded = await secureSubjectRequest.unpack(response.text, thid);
+      if (allowed) {
+        expect(decoded).toMatchObject({ type: 'searchset', total: 1,
+          entry: [{ resource: { resourceType: 'Patient', identifier: [{ system: 'urn:ietf:rfc:3986', value: subject }] } }] });
+      } else {
+        expect(decoded.data?.[0]?.response?.status).toBe('403');
+        expect(JSON.stringify(decoded)).not.toContain(subject);
+      }
+      expect(JSON.stringify(decoded)).not.toContain(source.value);
+    };
     const match = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', `Bearer ${token}`)
       .query(nativeSummary ? { summaryFormat: 'org.hl7.fhir.r4' } : {})
       .send({ ...example, identity: { ...example.identity, issuer: verifiedIssuer }, organization });
     if (browser) {
-      await browser.attach(app);
+      await browser.attach(app, registeredBrowser);
       await browser.verify(true);
     } else {
       const allowed = await match();
@@ -330,6 +418,7 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       });
     }
     const assertDecision = async (authorized: boolean) => {
+      await assertRegisteredMatch(authorized);
       if (browser) {
         await browser.verify(authorized);
         return;
@@ -345,7 +434,8 @@ it.each(treatments)('$name reads the authorized section and loses access after r
       }
     };
     const rulesSection = getIndividualSectionId(subject, 'rules');
-    const verifyProvinceAndCountry = !animal && nativeSummary;
+    await assertRegisteredMatch(true);
+    const verifyProvinceAndCountry = !animal && nativeSummary && !publicSource;
     let activeRule = rule;
     if (verifyProvinceAndCountry) {
       expect(organization.jurisdiction).toBe('CA-BC');
@@ -360,12 +450,13 @@ it.each(treatments)('$name reads the authorized section and loses access after r
     const expectedOutcomes = verifyProvinceAndCountry ? ['0', '0', '4', '4'] : ['0', '4'];
     browser?.verifyIcaReadback(expectedOutcomes.length);
     const audit = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(collection!, getIndividualSectionId(subject, 'index_audit'));
-    expect(audit).toHaveLength(expectedOutcomes.length);
+    const expectedAudit = registeredGatewayMatch ? [...expectedOutcomes, ...expectedOutcomes].sort() : expectedOutcomes;
+    expect(audit).toHaveLength(expectedAudit.length);
     expect(audit.every(record => record.jwe && !record.content)).toBe(true);
     const auditClaims = await Promise.all(audit.map(async item =>
       (await kmsService.unprotectConfidentialData<{ claims: Record<string, string> }>(item, vaultId)).claims));
-    expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedOutcomes);
-    expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedOutcomes.map(() => purpose));
+    expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedAudit);
+    expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedAudit.map(() => purpose));
     expect(JSON.stringify(auditClaims)).not.toContain(source.value);
     if (fabric) {
       await writeLink('withdraw-smart-runtime-discovery', buildSubjectIdentityBundleEntry({

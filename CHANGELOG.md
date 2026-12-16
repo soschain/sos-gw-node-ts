@@ -10,6 +10,10 @@
 
 - Let verified scheduling workers search published booking Places and Services for appointment proposals. Directory writes stay controller-only.
 
+- Authorize external SMART chart matching on the existing provider `Patient/$match` route with registered encrypted launch evidence, ICA role and organization checks, and current discovery and consent policy.
+
+- Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
+
 - Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
 
 - Close the process-owned Redis replay client during Gateway shutdown. Verify protected Subject enrollment, replay denial and withdrawal in the strict local-network index journey.
