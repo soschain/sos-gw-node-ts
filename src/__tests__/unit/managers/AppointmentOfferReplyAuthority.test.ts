@@ -1,4 +1,4 @@
-// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision. Initial discovery returns the published Place and Service, and only the future free times on their exact calendar. Attendance creates a distinct response for the booked slot and is never carried to a replacement. The registered donor can read each committed transition as one Communication on the individual provider.
+// Flow contract: a signed reply must name the current registered individual controller's verified client and key. The controller's protected licence resolves the exact donor in the home index, and the organization selection resolves through the local tenant registry. Donor reservations use the same controller, exact registry destination and current managed Slot. A replacement search only reveals future free slots for the current donor, service and revision. Initial discovery returns the published Place and Service, and only the future free times on their exact calendar. Attendance creates a distinct response for the booked slot and is never carried to a replacement. The registered donor can read each committed transition as one Communication on the individual provider. A signed centre proposal decision returns and reads back the same AppointmentResponse without marking attendance.
 import { beforeEach, expect, it, jest } from '@jest/globals';
 import { HealthcareActorRoleCodes, HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
@@ -19,7 +19,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority } from '../../../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireRegisteredTaskSearchAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -120,6 +120,27 @@ it('resolves a signed appointment search only to the current licensed home subje
   expect(resolveSubject).not.toHaveBeenCalled();
 });
 
+it('binds registered Task search to the licensed subject and only that subject’s verified alias', async () => {
+  const submitted = await request();
+  const printed = 'did:web:printed-appointment-card.example';
+  const resolveVerifiedSubject = jest.fn(async ({ subjectDid: requested }: { vaultId: string; subjectDid: string; licensedId?: string }) =>
+    [subjectDid, printed].includes(requested) ? { kind: 'person' as const, reference: subjectDid } : undefined);
+  const binding = { ...submitted, resolveSubject: resolveVerifiedSubject,
+    job: { ...submitted.job, action: '_search', resourceType: 'Task' },
+  };
+  for (const subjectReference of [subjectDid, printed]) {
+    await expect(requireRegisteredTaskSearchAuthority({ ...binding, subjectReference } as any))
+      .resolves.toEqual({ subjectReference, providerDid: recipientProvider });
+  }
+  expect(resolveVerifiedSubject).toHaveBeenCalledWith({ vaultId: homeVault, subjectDid, licensedId: subjectId });
+  expect(resolveVerifiedSubject).toHaveBeenCalledWith({ vaultId: homeVault, subjectDid: printed });
+  await expect(requireRegisteredTaskSearchAuthority({ ...binding, subjectReference: 'did:web:foreign.example' } as any))
+    .rejects.toThrow(/subject authority/i);
+  await expect(requireRegisteredTaskSearchAuthority({ ...binding, subjectReference: subjectDid, job: {
+    ...binding.job, authenticatedTransport: undefined,
+  }} as any)).rejects.toThrow(/authority/i);
+});
+
 it('holds the selected published slot through the registered donor worker and reads it back through the same provider', async () => {
   const submitted = await request();
   const tenants = {
@@ -130,6 +151,9 @@ it('holds the selected published slot through the registered donor worker and re
   const manager = new SchedulingManager({
     resourceType: 'Appointment', repository, kms, tenantManager: tenants,
     appointmentInbox: { reservations, authorize: job => requireAppointmentInboxAuthority({ ...dependencies, job }) },
+    appointmentReplies: {
+      reservations, authorize: (job, { organizationDid }) => requireAppointmentReplyAuthority({ ...dependencies, job, organizationDid }),
+    },
     appointmentAttendance: {
       reservations, authorize: (job, { organizationDid }) => requireAppointmentAttendanceAuthority({ ...dependencies, job, organizationDid }),
     },
@@ -324,4 +348,30 @@ it('holds the selected published slot through the registered donor worker and re
   } };
   await expect(inbox.process(alertsOnly)).resolves.toMatchObject({ body: { data: [] } });
 
+  const proposal = { ...selection, appointmentId: 'centre-proposal' };
+  const offered = await reservations.reserve(proposal, async () => ({
+    vaultId: clinicVault, organizationReference: owner, serviceReference: service, subjectReference: subjectDid,
+    requestedBy: 'centre', recipientVaultId: homeVault, publication: { issuerDid: organizationDid, jurisdiction: 'CA' },
+  }));
+  const reply = { ...base, action: '_respond', content: { ...base.content!, body: {
+    appointmentId: proposal.appointmentId, organizationDid, slotReference: slot, expectedRevision: offered.revision, response: 'accepted',
+  } } };
+  const unsignedReply = { ...reply, authenticatedTransport: undefined };
+  await expect(manager.process(unsignedReply)).rejects.toThrow(/authority/i);
+  const result = await manager.process(reply);
+  const data = (result.body as { data: Array<{ meta: Record<string, unknown> }> }).data;
+  expect(data).toEqual([expect.objectContaining({ meta: { revision: 2, proposalResponse: expect.objectContaining({
+    resourceType: 'AppointmentResponse', id: expect.any(String), meta: { claims: expect.objectContaining({
+      'AppointmentResponse.appointment': ['Appointment/centre-proposal'],
+      'AppointmentResponse.actor': [subjectDid],
+      'AppointmentResponse.part-status': ['accepted'],
+    }) },
+  }) } })]);
+  for (const search of [browse, staffSearch]) {
+    const reloaded = (await manager.process(search)).body as { data: Array<{ resource: { id: string }; meta: Record<string, unknown> }> };
+    const booking = reloaded.data.find(row => row.resource.id === proposal.appointmentId);
+    expect(booking).toBeDefined();
+    expect(booking?.meta.proposalResponse).toEqual(data[0].meta.proposalResponse);
+    expect(booking?.meta).not.toHaveProperty('attendanceConfirmedAt');
+  }
 });

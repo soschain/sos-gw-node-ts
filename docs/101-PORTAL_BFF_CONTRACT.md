@@ -261,6 +261,13 @@ a host-provided authorization for that subject and service. It derives the time
 from the Slot and holds capacity while the Appointment remains proposed or
 pending. A move requires the current appointment revision and exact previous
 Slot. It releases that Slot and holds the new one within the same commit.
+Registered employees need a current appointment-viewing or scheduling grant
+for organization `Appointment/_search`. Each grant applies to the routed
+organization and the employee's registered profile. Appointment viewing
+permits calendar reads. Reservation and response actions require scheduling
+management. The portal keeps the organization calendar separate from the
+individual's appointment history across organizations.
+
 When a centre reloads a managed appointment, organization
 `Appointment/_search` returns the current revision in the result entry's
 `meta.revision`. Read the previous Slot from the resource's
@@ -272,6 +279,20 @@ The registered scheduling workforce can search the organization’s schema.org
 Gateway applies the same publication checks used by appointment availability.
 The controller's directory management routes retain their existing authority.
 
+Registered individual Task searches use the verified controller’s card and
+the routed provider. A printed card reference must resolve to the same
+licensed card. The response uses the verified provider DID as issuer and
+the registered actor DID as audience. The Task list covers the provider’s
+personal tasks. Managed appointment reminders are delivered through the
+appointment Communications inbox.
+
+The appointment adapter uses the shared service booking decision and hold
+checks for provider and recipient actions. The shared plan checks the current
+revision and selected Slot, and the Gateway checks the exact active hold and
+proposal expiry from the owning vault. The Gateway maps the planned outcome to
+appointment and slot claims and commits the revision, capacity and scheduled
+notices in the same transaction.
+
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned
 `Appointment/_reserve-response` URL. The active professional device, employee
@@ -280,10 +301,12 @@ must match. The Gateway resolves the recipient in the selected registered
 provider index on this Gateway and checks the published Service and Place in
 the same reservation transaction. The payload selects an exact recipient,
 service, location, schedule and slot. The Gateway derives actors and dates.
-An appointment-offer request uses organizational scheduling authority. Clinical
-record permissions continue to govern clinical access.
+A verified centre proposes a time using its organizational scheduling
+authority. It can send the proposal to the registered card without prior
+permission from the card controller. Clinical record permissions continue
+to govern clinical access.
 
-The internal offer reply operation checks the recipient and current appointment
+The appointment proposal response operation checks the recipient and current appointment
 revision against the same organization vault. Acceptance changes the
 Appointment to booked and the held Slot to busy in one transaction. Declining
 changes the Appointment to cancelled and releases its hold in that transaction.
@@ -332,19 +355,27 @@ holds the new Slot in the same transaction. The new time requires centre
 acceptance.
 
 
-For an offer from an organization hosted on the same Gateway, the recipient's
+For a proposal from an organization hosted on the same Gateway, the recipient's
 BFF submits signed, encrypted DIDComm to its own provider's individual
 `Appointment/_respond` action. It sends the organization DID, Appointment ID,
-Slot reference, offer revision and accepted or declined decision. Use the
+Slot reference, appointment revision and accepted or declined decision. Use the
 provider-issued individual controller SMART access token for the registered
 client that signs the request. The Gateway derives the donor from its current
 controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
 verified bearer used for submission. The response carries the committed
-Appointment and revision.
+Appointment and revision. A donor's acceptance or decline of a centre
+proposal commits a distinct encrypted, claims-first AppointmentResponse in
+the same vault transaction as the booking, Slot, and notice. The response is
+bound to the selected Slot and proposal revision. A matching retry returns
+the same response. The protected reply and authorized appointment searches
+carry it in `entry.meta.proposalResponse` for the current committed revision
+when available. Centre withdrawals and donor cancellations have their own
+decision notices. Older records can omit proposalResponse. Confirming
+attendance remains a separate operation for a booked time.
 
 A donor can use `response: cancelled` on a booked appointment or a request they
 made. An authorized centre employee uses the organization's own
-`Appointment/_respond` action to withdraw a pending offer or cancel a booking.
+`Appointment/_respond` action to withdraw a pending proposal or cancel a booking.
 That request supplies the Appointment ID, Slot reference, current revision and
 `response: cancelled`. The current scheduling grant determines the centre. Both
 paths cancel the Appointment and release its exact Slot in one transaction.

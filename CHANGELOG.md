@@ -1,8 +1,32 @@
 ## Unreleased
 
+- Pin SOS Data Utils 0.8.14 for authority-scoped hospital identifier matching and removal.
+
 - Allow a controller to remove the exact hospital identifier link through the existing Subject deletion route. Keep links in other assigning namespaces and reject scoped clinical readers.
 
 - Preserve an explicitly configured assigning authority through registered SMART patient matching and summary lookup, so the same chart number in another hospital namespace cannot resolve this link.
+
+- Persist a donor’s response to a centre appointment proposal with the exact booking revision, Slot and notice. Return the protected AppointmentResponse on decision polling and authorized appointment readback.
+
+- Bind registered Personal Task searches to the verified card and routed provider. Return the protected Task response to the registered actor.
+
+- Accept the read-only appointment-viewing Consent. Require a current viewing or scheduling grant for registered employees who search their organization's calendar. Booking decisions continue to require scheduling authority.
+
+- Withdraw public notices through an authorized, atomic CommunicationRequest update. Remove revoked notices from discovery and signal the exact subscribed dataset.
+
+- Require a current organization publishing grant and the registered requester for public CommunicationRequest writes. Apply the same authority when replacing a previously public record.
+
+- Advertise the existing organization R5 DocumentReference write used for public notice payloads in tenant DID services.
+
+- List verified donation publishers and their supported topics in public notification discovery before they issue any notice.
+
+- Reject human donation publications without a matching catalogued collection service and suppress rest-hook events for idempotent publication retries.
+
+- Require a current matching collection service and public Place before returning whole-blood and plasma alerts.
+
+- Send FHIR R5 id-only subscription signals for active public CommunicationRequests on one exact tenant-scoped dataset.
+
+- Bind public notification discovery to the active publisher tenant and alert validity interval. Include the registered publisher DID in discovery results.
 
 - Exercise the shared image release checks with the current staging example, runtime guards, immutable Helm image and local Fabric proof contracts.
 
@@ -14,7 +38,11 @@
 
 - Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
 
-- Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.
+- Use the shared versioned booking decision and hold checks when the centre or donor responds to an appointment.
+
+- Label new appointment proposal and decline notices consistently in Communications.
+
+- Let verified scheduling workers search published booking Places and Services for appointment proposals. Directory writes stay controller-only.
 
 - Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
 
@@ -25,6 +53,8 @@
 - Use the centre’s verified published Place for appointment discovery, reservation and replacement when a separate FHIR Location is absent. Require any stored Location for that identifier to be active and match the authorized organization.
 
 - Exercise regional and country consent, a nonmatching subdivision, and revoked consent in the subject index runtime integration test.
+
+- Apply the shared service booking decision and capacity policies to appointment replies and rescheduling while retaining the current claims and atomic vault updates.
 
 - Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
 

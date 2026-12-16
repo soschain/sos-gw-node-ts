@@ -1,4 +1,4 @@
-// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority.
+// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. An employee needs an active appointment-viewing or scheduling Consent for calendar reads. Appointment viewing never grants booking decisions. A verified publisher may write a public notice only while its exact Group and Consent are active.
 import {DirectoryManager} from '../../managers/DirectoryManager';
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
@@ -26,7 +26,7 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
-import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requirePublishedAppointmentDirectoryAuthority} from '../../utils/appointment-scheduling-authority';
+import {requireAppointmentCalendarSearchAuthority,requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requirePublishedAppointmentDirectoryAuthority} from '../../utils/appointment-scheduling-authority';
 import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../managers/SchedulingManager';
 import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
@@ -34,6 +34,11 @@ import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-ut
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import { ClaimsDirectoryServiceSchemaorg as CatalogService, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
+import { HealthcareServiceClaim, CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
+import { BloodDonationServiceType } from 'fhir-data-utils-ts/terminology-models';
+import { humanDonationNotificationTopics, publicAlertFormDataToCommunicationRequestFlatClaims, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
+import { CareCoordinationManager } from '../../managers/CareCoordinationManager';
+import { requirePublicNotificationPublisher } from '../../utils/public-notification-authority';
 import {admitIndividualRegistration} from '../../utils/individual-registration-admission';
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints';
 import {normalizeCodeSystemAndValue} from '../../utils/normalize-codeAndSystem';
@@ -143,10 +148,87 @@ async function fixture(){
    const creatorBinding=creatorBindings.find(binding=>binding.actorDids?.includes(employeeDid)&&binding.dcrClientIds?.includes(device.resource.client_id));
    if(!creatorBinding)throw new Error('actual_registered_creator_binding_missing');
    const expectedProfessionalCreator={actorDid:employeeDid,clientId:device.resource.client_id,authorIdentifier:creatorBinding.authorIdentifier,ownerIdentifier:creatorBinding.ownerIdentifier,role:normalizeCodeSystemAndValue(role)};
-   return {repository,kms,tenants,groups,consents,workflowJob,plan,assign,admission,admittedJob,organizationReference,expectedProfessionalCreator,vaultId,employeeResourceId,memberReference,controllerDid,employeeDid,cleanup:()=>{process.env=previousEnv}};
+   return {repository,kms,tenants,groups,consents,workflowJob,plan,assign,admission,admittedJob,organizationReference,expectedProfessionalCreator,vaultId,employeeResourceId,memberReference,controllerDid,employeeDid,role,cleanup:()=>{process.env=previousEnv}};
  }catch(error){process.env=previousEnv;throw error}
 }
 async function ready(){const value=await fixture();cleanups.push(value.cleanup);return value}
+it('requires the current Gateway publishing grant and rejects requester substitution and revoked grants', async () => {
+ const f = await ready();
+ const publisherPlan = buildOrganizationControllerWorkflowAssignment({
+   networkKind: 'test-network',
+   controller: {authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid},
+   member: {accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role: f.role},
+   groupKind: OrganizationWorkflowGroupKinds.PublicCommunicationRequestPublishing,
+   groupReference: `Group/${SAFE.demoOrganizationUuids.publicHealth}`,
+   capabilities: [OrganizationWorkflowCapabilities.CommunicationRequestCreate],
+   assignedAt: new Date().toISOString(),
+ });
+ const jurisdiction = 'ES-MD';
+ const facilityId = SAFE.demoOrganizationUuids.healthCare;
+ const serviceId = SAFE.organizationScopedResources.serviceUuid;
+ const serviceType = BloodDonationServiceType.Plasma;
+ const put = (section: string, id: string, content: Record<string, unknown>) =>
+   f.repository.put(f.vaultId, [{id, status: 'active', sequence: 0, content}], section);
+ const directoryResource = (resourceType: 'Place' | 'Service', id: string, claims: Record<string, string[]>) =>
+   ({resource: {resourceType, id, meta: {claims}}});
+ await put('places', facilityId, directoryResource('Place', facilityId, {
+   [Place.ownerIdentifier]: [String(f.admittedJob.content?.aud)], [Place.addressRegion]: [jurisdiction],
+ }));
+ await put('services', serviceId, directoryResource('Service', serviceId, {
+   [CatalogService.providerIdentifier]: [SAFE.tenantId], [CatalogService.placeIdentifier]: [facilityId], [CatalogService.serviceType]: [serviceType],
+ }));
+ await put('healthcare-services', serviceId, {claims: {
+   [HealthcareServiceClaim.Active]: ['true'], [HealthcareServiceClaim.Organization]: [f.organizationReference],
+   [HealthcareServiceClaim.Location]: [`Location/${facilityId}`], [HealthcareServiceClaim.ServiceType]: [serviceType],
+ }});
+
+ const datasetName = humanDonationNotificationTopics(jurisdiction).find(topic => topic.label === 'Plasma')!.datasetName;
+ const notificationId = SAFE.resourceUuid;
+ const claims = publicAlertFormDataToCommunicationRequestFlatClaims({
+   datasetName, subject: 'Plasma appointments available', bodyMarkdown: 'See the published service calendar.',
+   priority: 'routine', validUntil: new Date(Date.now() + 86_400_000).toISOString(), attachments: [],
+ }, {
+   identifier: `urn:uuid:${notificationId}`, status: 'active', intent: 'order',
+   subjectGroupReference: `Group/${publisherPlan.group.resource.id}`,
+   requesterPractitionerRoleReference: f.memberReference,
+   recipientTopicEndpointReference: `Endpoint/${serviceId}`,
+   informationProviderReference: f.organizationReference, authoredOn: new Date().toISOString(),
+   payloadDocumentReference: `DocumentReference/${SAFE.wearableUuid}`,
+ });
+ const manager = new CareCoordinationManager({
+   resourceType: 'CommunicationRequest', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
+   authorizePublicPublisher: job => requirePublicNotificationPublisher({job, vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants}),
+ });
+ const publish = async (entryClaims: Record<string, string | undefined> = claims, request = {method: 'POST', url: `CommunicationRequest/${notificationId}`}) => {
+   const body = {data: [{request, resource: {resourceType: 'CommunicationRequest', id: notificationId, meta: {claims: entryClaims}}}]};
+   const reply = await manager.process({
+     ...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.r5', resourceType: 'CommunicationRequest', action: '_batch',
+     content: {...f.admittedJob.content!, body},
+   });
+   return (reply.body as any).data[0].response;
+ };
+ expect((await publish()).status).toBe('403');
+ expect(await f.repository.get(f.vaultId, notificationId, 'care-communication-requests')).toBeUndefined();
+ expect(((await f.assign(publisherPlan)).body as any).data[0].response.status).toBe('201');
+ expect((await publish({...claims, [CommunicationRequestClaim.Requester]: `PractitionerRole/${SAFE.wearableUuid}`})).status).toBe('403');
+ const created = await publish();
+ expect(created.status).toBe('201');
+
+ const consent = publisherPlan.authorization;
+ const inactive = {
+   ...consent, request: {method: 'PUT', url: `Consent/${consent.resource.id}`},
+   resource: {...consent.resource, meta: {claims: {...consent.resource.meta.claims, [ClaimConsent.status]: ConsentStatuses.Inactive}}},
+ };
+ expect(((await f.consents.process(f.workflowJob('Consent', [inactive]))).body as any).data[0].response.status).toBe('200');
+ expect((await publish()).status).toBe('403');
+ const withoutDataset = {...claims};
+ delete withoutDataset[PublicAlertOperationalClaim.DatasetName];
+ const illicitUpdate = {method: 'PUT', url: `CommunicationRequest/${notificationId}`, ifMatch: created.etag};
+ expect((await publish(withoutDataset, illicitUpdate)).status).toBe('403');
+ const stored = await f.repository.get(f.vaultId, notificationId, 'care-communication-requests');
+ expect(stored).toMatchObject({content: {claims: {[PublicAlertOperationalClaim.DatasetName]: [datasetName]}}});
+});
+
 it('actual phone writer and explicit governed workflow grant authorize subject registration',async()=>{
  const f=await ready(),value=f.plan(SAFE.demoOrganizationUuids.publicHealth,true);
  expect(((await f.assign(value)).body as any).data[0].response.status).toBe('201');
@@ -212,6 +294,41 @@ it('the current controller may revoke the exact stale grant and legacy status-on
  expect(await f.repository.getContainersInSection(f.vaultId,ORGANIZATION_WORKFLOW_CONSENT_SECTION)).toEqual(before);
  const patch={request:{method:'PATCH',url:`Consent/${value.authorization.resource.id}`},resource:{resourceType:'Consent',id:value.authorization.resource.id,meta:{claims:{[ClaimConsent.status]:ConsentStatuses.Inactive}}}};
  expect(((await f.consents.process(f.workflowJob('Consent',[patch]))).body as any).data[0].response.status).toBe('200');
+});
+
+it('enforces current calendar viewing authority separately from appointment decisions', async () => {
+ const f = await ready();
+ f.tenants.isTenantOperational.mockResolvedValue(true);
+ const job = {...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.api', resourceType: 'Appointment', action: '_search'};
+ const authority = {vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants};
+ const manager = new SchedulingManager({
+   resourceType: 'Appointment', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
+   authorizeOrganizationAppointmentSearch: job => requireAppointmentCalendarSearchAuthority({...authority, job}),
+ });
+ await expect(manager.process(job)).rejects.toThrow(/appointment calendar authority/i);
+ const plan = buildOrganizationControllerWorkflowAssignment({
+   networkKind: 'test-network',
+   controller: {authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid},
+   member: {accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role: f.role},
+   groupKind: OrganizationWorkflowGroupKinds.AppointmentViewing,
+   groupReference: `Group/${SAFE.demoOrganizationUuids.healthCare}`,
+   capabilities: [OrganizationWorkflowCapabilities.AppointmentReadSearch],
+   assignedAt: new Date().toISOString(),
+ });
+ expect(((await f.assign(plan)).body as any).data[0].response.status).toBe('201');
+ expect((await manager.process(job)).body).toMatchObject({type: 'searchset', data: []});
+ await expect(requireAppointmentCentreReplyAuthority({...authority, job: {...job, action: '_respond'}}))
+   .rejects.toThrow(/scheduling authority/i);
+ const id = plan.authorization.resource.id!;
+ const revoked = await f.consents.process(f.workflowJob('Consent', [{
+   request: {method: 'PATCH', url: `Consent/${id}`},
+   resource: {resourceType: 'Consent', id, meta: {claims: {[ClaimConsent.status]: ConsentStatuses.Inactive}}},
+ }]));
+ expect((revoked.body as any).data[0].response.status).toBe('200');
+ await expect(manager.process(job)).rejects.toThrow(/appointment calendar authority/i);
+ const scheduler = f.plan(SAFE.demoOrganizationUuids.publicHealth, false, true);
+ expect(((await f.assign(scheduler)).body as any).data[0].response.status).toBe('201');
+ expect((await manager.process(job)).body).toMatchObject({type: 'searchset', data: []});
 });
 
 it('binds an appointment offer to current organization scheduling authority and a registered recipient',async()=>{

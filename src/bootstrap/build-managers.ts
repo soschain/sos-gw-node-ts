@@ -53,8 +53,9 @@ import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
-import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCalendarSearchAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireRegisteredTaskSearchAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
+import { requirePublicNotificationPublisher } from '../utils/public-notification-authority';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
 import { PublicOfferingCatalogManager } from '../managers/PublicOfferingCatalogManager';
@@ -307,9 +308,14 @@ export function buildManagers(options: {
   const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager, kmsService, options.hasSummaryPatient);
   const twinCompositionManager = new TwinCompositionManager(vaultRepository, compositionManager);
   const documentReferenceManager = new DocumentReferenceManager(vaultRepository, blockchainAdapter, tenantManager);
-  const { taskService, taskManager } = buildUnidManagers({ tenantManager });
-  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
   const resolveSubject = options.resolveAppointmentRecipient;
+  const { taskService, taskManager } = buildUnidManagers({
+    tenantManager,
+    ...(resolveSubject && { authorizeRegisteredTaskSearch: (job, subjectReference) => requireRegisteredTaskSearchAuthority({
+      job, subjectReference, resolveSubject, vaultRepository, kmsService, tenantManager,
+    }) }),
+  });
+  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -371,6 +377,7 @@ export function buildManagers(options: {
   const appointmentManager = new SchedulingManager({
     resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager,
     protectAppointmentReservations: true,
+    authorizeOrganizationAppointmentSearch: job => requireAppointmentCalendarSearchAuthority({ job, vaultRepository, kmsService, tenantManager }),
     ...(resolveSubject && { appointmentInbox: {
       reservations: appointmentReservations,
       authorize: job => requireAppointmentInboxAuthority({ job, resolveSubject, vaultRepository, kmsService, tenantManager }),
@@ -410,7 +417,10 @@ export function buildManagers(options: {
   const encounterManager = new CareCoordinationManager({ resourceType: 'Encounter', repository: vaultRepository, kms: kmsService, tenantManager });
   const serviceRequestManager = new CareCoordinationManager({ resourceType: 'ServiceRequest', repository: vaultRepository, kms: kmsService, tenantManager });
   const careTaskManager = new CareCoordinationManager({ resourceType: 'Task', repository: vaultRepository, kms: kmsService, tenantManager });
-  const communicationRequestManager = new CareCoordinationManager({ resourceType: 'CommunicationRequest', repository: vaultRepository, kms: kmsService, tenantManager });
+  const communicationRequestManager = new CareCoordinationManager({
+    resourceType: 'CommunicationRequest', repository: vaultRepository, kms: kmsService, tenantManager,
+    authorizePublicPublisher: job => requirePublicNotificationPublisher({ job, vaultRepository, kmsService, tenantManager }),
+  });
   const organizationDocumentReferenceManager = new CareCoordinationManager({ resourceType: 'DocumentReference', repository: vaultRepository, kms: kmsService, tenantManager });
   const healthcareServiceManager = new CareCoordinationManager({ resourceType: 'HealthcareService', repository: vaultRepository, kms: kmsService, tenantManager });
   const organizationDirectoryManager = new DirectoryManager({ resourceType: 'Organization', repository: vaultRepository, kms: kmsService, tenantManager });

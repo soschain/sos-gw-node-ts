@@ -325,6 +325,11 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
         ['_batch', '_search'],
       ),
     );
+    services.push(createDidEndpointConfigFromSelector(
+      { sector, section: 'organization', format: 'org.hl7.fhir.r5' },
+      ['DocumentReference'],
+      ['_batch'],
+    ));
     services.push(
       createDidEndpointConfigFromSelector(
         { sector, section: 'organization', format: 'org.hl7.fhir.api' },

@@ -305,6 +305,7 @@ export class ResearchStudyConsentManager implements IJobProcessor {
     const action = singleClaim(claims, ClaimConsent.action);
     if (action !== ENCOUNTER_WORKFLOW_ACTION
       && action !== SCHEDULING_WORKFLOW_ACTION
+      && action !== OrganizationWorkflowCapabilities.AppointmentReadSearch
       && action !== SUBJECT_COMPOSITION_CONTRIBUTION_ACTION
       && action !== OrganizationWorkflowCapabilities.CommunicationRequestCreate
       && !isOrganizationSubjectRegistrationAction(action, organizationReference)) {

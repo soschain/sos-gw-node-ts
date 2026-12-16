@@ -1,4 +1,4 @@
-// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Discovery, reservation and replacement can project an authorized published Place into the scheduling profile when no FHIR Location exists. An inactive stored Location blocks booking. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity. A donor-created reservation is visible from their own provider and keeps an exact reference across slot changes. Booked reminders are durable, delivered once and withdrawn with the old reservation.
+// Flow contract: verified scheduling authority reserves one stored service slot, rejects competing bookings, and moves a reservation to another slot without changing the appointment identifier. Wrong service or location, stale revisions and missing authority leave capacity unchanged. The offered donor can accept or decline only the current hold; responses and capacity update atomically, and retries cannot change a different reservation. A donor index returns only the registered recipient's live centre offers. The vault stores protected flat claims. Discovery, reservation and replacement can project an authorized published Place into the scheduling profile when no FHIR Location exists. An inactive stored Location blocks booking. Centre acceptance, arrival and fulfilment follow the exact revision and preserve consumed capacity. A donor-created reservation is visible from their own provider and keeps an exact reference across slot changes. Booked reminders are durable, delivered once and withdrawn with the old reservation. Proposal decisions commit one distinct protected AppointmentResponse, and retries never invent a decision for a withdrawal.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchedulingAppointmentReservation } from '../../../managers/SchedulingAppointmentReservation';
 import { CommunicationCategoryCodes, CommunicationClaim, TaskClaim } from 'fhir-data-utils-ts';
@@ -181,11 +181,40 @@ describe('SchedulingAppointmentReservation', () => {
       .rejects.toThrow(/authority/i);
     const accepted = await reservation.respondToOffer(input, async () => authorized);
     expect(accepted).toMatchObject({ revision: 2, appointment: { meta: { claims: { 'Appointment.status': ['booked'] } } } });
+    expect(accepted).toMatchObject({ proposalResponse: { resourceType: 'AppointmentResponse', meta: { claims: {
+      'AppointmentResponse.appointment': [`Appointment/${selection.appointmentId}`],
+      'AppointmentResponse.actor': [requester],
+      'AppointmentResponse.part-status': ['accepted'],
+    } } } });
     await expect(reservation.respondToOffer(input, async () => authorized)).resolves.toEqual(accepted);
+    const responses = await repository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'appointment-proposal-responses');
+    expect(responses).toEqual([expect.objectContaining({ sequence: 1, jwe: expect.anything() })]);
+    expect(responses[0].content).toBeUndefined();
+    const storedAppointment = await repository.get<ConfidentialStorageDoc>(collectionName, selection.appointmentId, 'appointments');
+    const storedClaims = storedAppointment?.jwe?.payload.claims;
+    expect(storedClaims).toBeDefined();
+    expect(await reservation.readCurrentProposalResponse(selection.appointmentId, storedClaims, 2, collectionName, vaultId))
+      .toEqual(expect.objectContaining({ id: responses[0].id }));
+    expect((await reservation.readAttendance(selection.appointmentId, storedClaims, collectionName, vaultId))
+      .attendanceConfirmedAt).toBeUndefined();
     await expect(reservation.respondToOffer({ ...input, response: 'declined' }, async () => authorized)).rejects.toThrow(/revision/i);
     const slot = await repository.get<ConfidentialStorageDoc>(collectionName, 'plasma-one', 'slots');
     expect(slot?.jwe?.payload.claims['Slot.status']).toEqual(['busy']);
     await expect(reservation.reserve({ ...selection, appointmentId: 'other' }, async () => authorized)).rejects.toThrow(/unavailable/i);
+
+    const replacement = await reservation.reserve({
+      ...selection, slotReference: 'Slot/plasma-two',
+      replacement: { previousSlotReference: selection.slotReference, expectedRevision: accepted.revision },
+    }, async () => authorized);
+    await expect(reservation.readCurrentProposalResponse(selection.appointmentId, replacement.appointment.meta.claims,
+      replacement.revision, collectionName, vaultId)).resolves.toBeUndefined();
+    const nextDecision = await reservation.respondToOffer({ ...input, slotReference: 'Slot/plasma-two',
+      expectedRevision: replacement.revision }, async () => authorized);
+    expect(nextDecision.proposalResponse?.id).toBeDefined();
+    expect(nextDecision.proposalResponse?.id).not.toBe(accepted.proposalResponse?.id);
+    const history = await repository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'appointment-proposal-responses');
+    expect(history.map(record => record.id)).toEqual(expect.arrayContaining([responses[0].id, nextDecision.proposalResponse!.id]));
+    expect(history).toHaveLength(2);
   });
 
   it('releases a declined slot once and cannot touch its next reservation on retry', async () => {
@@ -195,6 +224,17 @@ describe('SchedulingAppointmentReservation', () => {
       expectedRevision: offer.revision, response: 'declined' as const,
     };
     const decline = await reservation.respondToOffer(input, async () => authorized);
+    expect(decline).toMatchObject({ proposalResponse: { resourceType: 'AppointmentResponse', meta: { claims: {
+      'AppointmentResponse.actor': [requester],
+      'AppointmentResponse.part-status': ['declined'],
+    } } } });
+    await expect(reservation.respondToOffer({ ...input, response: 'cancelled' }, async () => authorized)).rejects.toThrow(/revision/i);
+    const notices = await repository.listContainersInSection<ConfidentialStorageDoc>(
+      collectionName, `appointment-communications-${selection.appointmentId}`,
+    );
+    expect(notices.map(notice => notice.jwe?.payload.claims[CommunicationClaim.NoteText])).toEqual(
+      expect.arrayContaining(['Appointment proposal', 'Appointment proposal declined']),
+    );
     expect(decline).toMatchObject({ revision: 2, appointment: { meta: { claims: { 'Appointment.status': ['cancelled'] } } } });
     const newSelection = { ...selection, appointmentId: 'new-donor' };
     const newAuthority = { ...authorized, subjectReference: 'Patient/donor-two' };

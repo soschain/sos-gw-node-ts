@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-16T03:01:53.427Z",
+    "x-profile-generated-at": "2026-12-16T11:49:34.309Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -4708,6 +4708,112 @@
         "x-profile": "core"
       }
     },
+    "/api/public-notifications/search": {
+      "post": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Find active public notices or verified donation publishers",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "datasetNames"
+                ],
+                "properties": {
+                  "datasetNames": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "view": {
+                    "type": "string",
+                    "enum": [
+                      "publishers"
+                    ],
+                    "description": "List active publishers for donation topics"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Active notifications or verified publishers and their supported topics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "notifications"
+                      ],
+                      "properties": {
+                        "notifications": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "publishers"
+                      ],
+                      "properties": {
+                        "publishers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "issuerDid",
+                              "issuerName",
+                              "datasetNames"
+                            ],
+                            "properties": {
+                              "issuerDid": {
+                                "type": "string"
+                              },
+                              "issuerName": {
+                                "type": "string"
+                              },
+                              "datasetNames": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid view or public topics"
+          },
+          "503": {
+            "description": "Host publication is unavailable"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
     "/auth/token": {
       "post": {
         "tags": [
@@ -8028,7 +8134,7 @@
           "8.7 Care Continuity and SOS Work"
         ],
         "summary": "Create or replace a care-continuity work resource",
-        "description": "Accepts only `{resourceType,id,meta.claims}` for Encounter,\nServiceRequest, Task or CommunicationRequest. Claims are normalized\nagainst the resource-specific FHIR R5 SearchParameter catalogue,\nencrypted as `{claims}`, and indexed with protected names and values.\nNative FHIR fields and unknown claims fail before persistence.\nRepeating an identical POST is idempotent; the same id with different\nclaims requires PUT plus the weak ETag returned by the preceding\nread. GW owns `<ResourceType>.meta.versionId`; clients may echo it\nbut cannot choose it. A stale `ifMatch` returns 412 without writing.\nServiceRequest records demand; Task records the\nseparate operational triage assignment. CommunicationRequest records\ngoverned intent and never proves delivery. DocumentReference stores\nthe organization-authored payload or attachment without indexing bytes.\n",
+        "description": "Accepts only `{resourceType,id,meta.claims}` for Encounter,\nServiceRequest, Task or CommunicationRequest. Claims are normalized\nagainst the resource-specific FHIR R5 SearchParameter catalogue,\nencrypted as `{claims}`, and indexed with protected names and values.\nNative FHIR fields and unknown claims fail before persistence.\nRepeating an identical POST is idempotent; the same id with different\nclaims requires PUT plus the weak ETag returned by the preceding\nread. GW owns `<ResourceType>.meta.versionId`; clients may echo it\nbut cannot choose it. A stale `ifMatch` returns 412 without writing.\nServiceRequest records demand; Task records the\nseparate operational triage assignment. CommunicationRequest records\ngoverned intent and never proves delivery. Public publication\nrequires the tenant's current Group and Consent publishing grant\nand binds the requester to the registered employee's assignment.\nThis also applies when replacing a previously public request.\nTo withdraw an active public notice, send its full claims in a PUT\nusing its current weak ETag and change only status to revoked.\nA withdrawn notice cannot be reopened. Concurrent writes cannot\nreplace a withdrawn publication using an earlier ETag.\nDocumentReference stores\nthe organization-authored payload or attachment without indexing bytes.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -8165,6 +8271,7 @@
           "8.7 Care Continuity and SOS Work"
         ],
         "summary": "Search care-continuity work by governed FHIR R5 claims",
+        "description": "A CommunicationRequest search by public dataset requires one dataset and the caller's authorized PractitionerRole as requester.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
