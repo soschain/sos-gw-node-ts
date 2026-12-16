@@ -11,9 +11,9 @@ test('package metadata accepts Node.js 26.x', async () => {
   assert.equal(packageJson.engines?.node, '26.x')
 })
 
-test('container images retain the validated Node.js 26.14 baseline', async () => {
+test('container images retain the validated Node.js 26.15 baseline', async () => {
   const dockerfile = await readFile(new URL('Dockerfile', root), 'utf8')
 
-  assert.match(dockerfile, /^FROM node:26\.14\.0-alpine AS builder$/mu)
-  assert.match(dockerfile, /^FROM node:26\.14\.0-alpine$/mu)
+  assert.match(dockerfile, /^FROM node:26\.15\.0-alpine AS builder$/mu)
+  assert.match(dockerfile, /^FROM node:26\.15\.0-alpine$/mu)
 })
