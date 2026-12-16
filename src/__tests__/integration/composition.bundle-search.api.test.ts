@@ -1,4 +1,4 @@
-// Flow contract: clinical ingestion and consented summary readback preserve the native FHIR document graph and use an absolute coding-system URI for professional provenance.
+// Flow contract: clinical ingestion and consented summary readback preserve the native FHIR document graph, a valid minimal Patient after receiver ID normalization, and the absolute professional coding-system URI.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -1314,10 +1314,14 @@ describe('Composition Bundle _search API (integration)', () => {
         ?.find((bundleEntry: any) => bundleEntry?.resource?.resourceType === 'Composition')
         ?.resource;
       const documentResources = new Map(completeSummary.entry.map((entry: any) => [entry.fullUrl, entry.resource]));
-      expect(documentResources.get(completeComposition.subject.reference)).toEqual({
-        resourceType: 'Patient', id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+      const exportedPatient = documentResources.get(completeComposition.subject.reference) as any;
+      expect(exportedPatient?.id).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/u));
+      expect(exportedPatient.id).not.toBe(patientId);
+      const { id: _redundantId, ...receivedPatient } = exportedPatient;
+      expect(receivedPatient).toEqual({
+        resourceType: 'Patient',
+        text: { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">Patient</div>' },
       });
-      expect((documentResources.get(completeComposition.subject.reference) as any).id).not.toBe(patientId);
       expect(documentResources.get(completeComposition.author[0].reference)).toMatchObject({ resourceType: 'Organization' });
       expect(documentResources.get(completeComposition.attester[0].party.reference)).toMatchObject({
         resourceType: ResourceTypesFhirR4.PractitionerRole,

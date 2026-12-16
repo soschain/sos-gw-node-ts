@@ -3,6 +3,7 @@
  * 1. One member transports an individual-authored section batch with personal attestation.
  * 2. GW stores resource and Composition provenance as independent indexed claims.
  * 3. Subject summary rebuilds the native document envelope, Composition and supporting RelatedPerson graph.
+ * 4. A FHIR receiver drops the redundant Patient ID while retaining the entry fullUrl.
  * Authorization invariant: author remains the individual and attester remains the registered member.
  * Persistence invariant: summary export does not replace either reference with transport actorDid.
  */
@@ -33,6 +34,32 @@ import { buildConsolidatedIpsBundleDocument, getClinicalCreatorBindingsSectionId
 import { getSubjectScopedSectionId } from '../../../utils/individual-sections';
 
 describe('IPS Bundle personal provenance export', () => {
+  it('keeps a minimal Patient valid when a receiver removes its redundant ID', () => {
+    const patient = { resourceType: ResourceTypesFhirR4.Patient, id: EXAMPLE_KYC_CONTROLLER_UUID };
+    const bundle = {
+      resourceType: ResourceTypesFhirR4.Bundle,
+      type: 'document',
+      entry: [
+        { fullUrl: 'Composition/projection', resource: {
+          resourceType: ResourceTypesFhirR4.Composition,
+          id: 'projection',
+          subject: { reference: EXAMPLE_SUBJECT_DID },
+        } },
+        { fullUrl: EXAMPLE_SUBJECT_DID, resource: patient },
+      ],
+    };
+
+    const [composition, patientEntry] = projectSummaryBundleByFormat(bundle, 'org.hl7.fhir.r4', true).entry;
+    expect(patientEntry.fullUrl).toBe(`urn:uuid:${patient.id}`);
+    expect(composition.resource.subject.reference).toBe(patientEntry.fullUrl);
+    const { id: _redundantId, ...receivedPatient } = patientEntry.resource;
+    expect(receivedPatient).toEqual({
+      resourceType: ResourceTypesFhirR4.Patient,
+      text: { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">Patient</div>' },
+    });
+    expect(patient).toEqual({ resourceType: ResourceTypesFhirR4.Patient, id: EXAMPLE_KYC_CONTROLLER_UUID });
+  });
+
   it('rejects a native summary reference that could select either of two entries', () => {
     const reference = EXAMPLE_ALLERGY_IDENTIFIER;
     const bundle = {
