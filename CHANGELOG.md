@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Require a current organization publishing grant and the registered requester for public CommunicationRequest writes. Apply the same authority when replacing a previously public record.
+
 - Advertise the existing organization R5 DocumentReference write used for public notice payloads in tenant DID services.
 
 - List verified donation publishers and their supported topics in public notification discovery before they issue any notice.

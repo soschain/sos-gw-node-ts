@@ -1,4 +1,4 @@
-// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests retain an explicit dataset routing claim, attachment bytes are never indexed, and native FHIR fields fail before persistence.
+// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim, attachment bytes are never indexed, and native FHIR fields fail before persistence.
 import { describe, expect, it, jest } from '@jest/globals';
 import {
   CommunicationRequestClaim,
@@ -123,6 +123,27 @@ describe('CareCoordinationManager', () => {
     expect(protectConfidentialData).not.toHaveBeenCalled();
   });
 
+  it('rejects a public appeal when its requester is different from the current authorized publisher', async () => {
+    const put = jest.fn(async () => true);
+    const authorizePublicPublisher = jest.fn(async (_job: unknown) => 'PractitionerRole/another-publisher');
+    const dependencies = {
+      resourceType: 'CommunicationRequest' as const,
+      repository: {get: jest.fn(async () => undefined), put} as any,
+      kms: {
+        protectAttributesNameAndValue: jest.fn(async (attributes: unknown[]) => attributes),
+        protectConfidentialData: jest.fn(async (document: unknown) => document),
+      } as any,
+      tenantManager: tenantManager(),
+      authorizePublicPublisher,
+    };
+    const request = job('CommunicationRequest', '_batch',
+      resource('CommunicationRequest', 'request-one', publicCommunicationRequestClaims()));
+    const denied = await new CareCoordinationManager(dependencies).process(request);
+    expect((denied.body as any).data[0].response.status).toBe('403');
+    expect(put).not.toHaveBeenCalled();
+    expect(authorizePublicPublisher).toHaveBeenCalledWith(request);
+  });
+
   it('rejects a human donation publication by a tenant without a matching catalogued collection service', async () => {
     const put = jest.fn(async () => true);
     const repository = {get: jest.fn(async () => undefined), put, listContainersInSection: jest.fn(async () => [])} as any;
@@ -132,7 +153,10 @@ describe('CareCoordinationManager', () => {
       unprotectConfidentialData: jest.fn(async (document: any) => document.content),
     } as any;
     const registry = {...tenantManager(), getDidDocument: jest.fn(async () => ({id: 'did:web:publisher.example.invalid'}))};
-    const manager = new CareCoordinationManager({resourceType: 'CommunicationRequest', repository, kms, tenantManager: registry});
+    const manager = new CareCoordinationManager({
+      resourceType: 'CommunicationRequest', repository, kms, tenantManager: registry,
+      authorizePublicPublisher: async () => 'PractitionerRole/publisher-one',
+    });
     const publication = resource('CommunicationRequest', 'blood-appeal', {
       ...publicCommunicationRequestClaims(),
       [PublicAlertOperationalClaim.DatasetName]: 'ca-bc_health-care_public_blood-donation_whole-blood_o-rh-negative',
@@ -141,7 +165,7 @@ describe('CareCoordinationManager', () => {
       [CommunicationRequestClaim.OccurrencePeriodEnd]: new Date(Date.now() + 60000).toISOString(),
     });
     const attempted = await manager.process({...job('CommunicationRequest', '_batch', publication), sector: 'health-care'});
-    expect((attempted.body as any).data[0].response.status).toBe('403');
+    expect((attempted.body as any).data[0].response).toMatchObject({status: '403', outcome: {issue: [expect.objectContaining({diagnostics: expect.stringContaining('current published collection service')})]}});
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -158,7 +182,10 @@ describe('CareCoordinationManager', () => {
       unprotectConfidentialData: jest.fn(async (document: any) => document.content),
     } as any;
     const documentManager = new CareCoordinationManager({ resourceType: 'DocumentReference', repository, kms, tenantManager: tenantManager() });
-    const requestManager = new CareCoordinationManager({ resourceType: 'CommunicationRequest', repository, kms, tenantManager: tenantManager() });
+    const requestManager = new CareCoordinationManager({
+      resourceType: 'CommunicationRequest', repository, kms, tenantManager: tenantManager(),
+      authorizePublicPublisher: async () => 'PractitionerRole/publisher-one',
+    });
 
     const documentResult = await documentManager.process(job('DocumentReference', '_batch', resource('DocumentReference', 'content-one', documentReferenceClaims())));
     const requestResult = await requestManager.process(job('CommunicationRequest', '_batch', resource('CommunicationRequest', 'request-one', publicCommunicationRequestClaims())));

@@ -47,6 +47,7 @@ export type CareCoordinationManagerDependencies = Readonly<{
   repository: IVaultRepository;
   kms: IKmsService;
   tenantManager: TenantRegistry;
+  authorizePublicPublisher?: (job: JobRequest) => Promise<string>;
 }>;
 
 const format = 'org.hl7.fhir.r5';
@@ -141,9 +142,12 @@ export class CareCoordinationManager implements IJobProcessor {
       throw new ManagerError(`Unsupported ${this.deps.resourceType} method.`, IssueType.NotSupported);
     }
     const normalized = this.normalize(entry?.resource);
-    if (this.deps.resourceType === 'CommunicationRequest') {
+    const isCommunicationRequest = this.deps.resourceType === 'CommunicationRequest';
+    const publicDataset = isCommunicationRequest ? normalized.claims[PublicAlertOperationalClaim.DatasetName]?.[0] : undefined;
+    const publisher = publicDataset ? await this.requirePublicPublisher(job, normalized.claims) : undefined;
+    if (publicDataset) {
       validatePublicDatasetRoute(job, normalized.claims);
-      const serviceType = donationServiceTypeForDataset(normalized.claims[PublicAlertOperationalClaim.DatasetName]?.[0] ?? '');
+      const serviceType = donationServiceTypeForDataset(publicDataset);
       if (serviceType) {
         const issuerDid = (await this.deps.tenantManager.getDidDocument(storage.vaultId))?.id;
         const verifiedTypes = issuerDid ? await publishedDonationServiceTypes(this.deps.repository, this.deps.kms, {
@@ -169,6 +173,10 @@ export class CareCoordinationManager implements IJobProcessor {
       : undefined;
     if (current && !currentClaims) {
       throw new ManagerError(`Historical ${this.deps.resourceType} requires an explicit recoverable migration.`, IssueType.Invalid);
+    }
+    if (isCommunicationRequest && currentClaims?.[PublicAlertOperationalClaim.DatasetName]?.length) {
+      // Replacing a publication cannot bypass the grant by omitting the routing claim.
+      this.assertPublicRequester(currentClaims, publisher ?? await this.requirePublicPublisher(job, normalized.claims));
     }
     if (current && method === 'POST') {
       if (!flatClaimsEqual(currentClaims!, versionedClaims)) {
@@ -211,6 +219,22 @@ export class CareCoordinationManager implements IJobProcessor {
       false,
       versionId,
     );
+  }
+
+  private async requirePublicPublisher(job: JobRequest, claims: FlatClaims): Promise<string> {
+    const publisher = await this.deps.authorizePublicPublisher?.(job);
+    if (!publisher) {
+      throw new ManagerError('Current organization public notification publishing authority is required.', IssueType.Forbidden);
+    }
+    this.assertPublicRequester(claims, publisher);
+    return publisher;
+  }
+
+  private assertPublicRequester(claims: FlatClaims, publisher: string): void {
+    const requester = claims[CommunicationRequestClaim.Requester];
+    if (requester?.length !== 1 || requester[0] !== publisher) {
+      throw new ManagerError('Public publication requester must match the authorized PractitionerRole.', IssueType.Forbidden);
+    }
   }
 
   private async search(job: JobRequest, storage: Readonly<{ vaultId: string; collectionName: string }>) {

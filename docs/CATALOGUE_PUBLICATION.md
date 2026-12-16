@@ -111,6 +111,14 @@ Use that host catalogue URL as a configured source for ICA discovery.
 
 ## Institutional notice subscription profile
 
+The Gateway checks the publishing employee's registered signing device,
+current licence and membership in the organization’s publishing group. An
+active organization workflow Consent must grant the exact public publication
+capability. The requester on the public CommunicationRequest must identify
+the employee's registered PractitionerRole. The same checks apply to a
+replacement of a previously public request, including one that removes its
+dataset claim.
+
 The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
 for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
 `content` set to `id-only`. For public notices, the topic allows the
