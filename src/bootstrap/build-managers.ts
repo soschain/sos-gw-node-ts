@@ -1,3 +1,4 @@
+import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { verifyIcaIssuedCredential } from '../services/IcaActivationVerifier';
 import { verifyHostOrganizationCredential } from '../services/verify-host-organization-credential';
 import { scopePhysicalCollectionName } from '../config/storage-layout';
@@ -28,7 +29,7 @@ import type { ICredentialLedgerAdapter } from '../adapters/ICredentialLedgerAdap
 import { IndividualManager } from '../managers/IndividualManager';
 import { FamilyManager } from '../managers/FamilyManager';
 import { SubjectIndexAccessManager, type SubjectIndexResolutionRequest } from '../managers/SubjectIndexAccessManager';
-import { SubjectIdentityManager } from '../managers/SubjectIdentityManager';
+import { SubjectIdentityManager, type RegisteredEhrPatientRequest } from '../managers/SubjectIdentityManager';
 import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
@@ -318,6 +319,16 @@ export function buildManagers(options: {
     taskManager,
     blockchainAdapter,
     importDeviceCollection: options.importDeviceCollection,
+    readRegisteredEhrSummary: async (input, subject) => {
+      const access = await resolveRegisteredEhrPatient(input);
+      if (!access || access.patient.subjectReference !== subject) throw forbidden();
+      const result = await subjectIndexAccess.readSummary({ ...access, summaryFormat: Format.FHIR_R4 });
+      if (result.status !== 'matched') throw forbidden();
+      if (!('summaryFormat' in result) || result.summaryFormat !== Format.FHIR_R4 || !result.summary) {
+        throw new ManagerError('A native FHIR R4 IPS is unavailable for this patient.', IssueType.NotFound);
+      }
+      return result.summary;
+    },
     ...(resolveSubject && { readAppointmentNotices: (job, subjectReference) => readRegisteredAppointmentNotices({
       job, subjectReference, resolveSubject, vaultRepository, kmsService, tenantManager, reservations: appointmentReservations,
     }) }),
@@ -430,28 +441,34 @@ export function buildManagers(options: {
   const subjectIndexAccess = new SubjectIndexAccessManager(vaultRepository, kmsService, tenantManager);
   const resolvePatient = options.resolveClinicalDevicePatient;
   const launchAuthorization = configureSubjectIndexLaunchAuthorization(config.networkMode === 'network' ? 'network' : 'test-network');
+  const forbidden = () => new ManagerError('The registered EHR launch is not authorized for this patient.', IssueType.Forbidden);
+  async function resolveRegisteredEhrPatient({ tenantVaultId, recipient, identifier, launch, transport }: RegisteredEhrPatientRequest) {
+    if (!launchAuthorization || !resolvePatient || !recipient || await tenantManager.getTenantDid(tenantVaultId) !== recipient
+      || !await tenantManager.isTenantOperational(tenantVaultId)) throw forbidden();
+    const authority = await authorizeSubjectIndexLaunch(readSubjectIndexRecord(launch), launchAuthorization, transport);
+    if (!authority || !tenantVaultId.startsWith(`${authority.actor.sector}_`)) throw forbidden();
+    const namespacedIdentifier = resolveSubjectIndexIdentifier(identifier, authority.profile);
+    if (!namespacedIdentifier) throw forbidden();
+    const assetId = buildSubjectIdentifierAssetId(namespacedIdentifier);
+    const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId, authority.purpose);
+    if (!card) return undefined;
+    const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
+    if (!patient) return undefined;
+    return {
+      actor: authority.actor, purpose: authority.purpose, sections: authority.profile.sections,
+      patient: { subjectReference: patient.reference, providerDid: recipient, tenantVaultId, sector: authority.actor.sector },
+    };
+  }
+
   const subjectIdentityManager: SubjectIdentityManager = new SubjectIdentityManager(
     vaultRepository,
     kmsService,
     tenantManager,
     subjectIdentityLedger,
-    launchAuthorization && resolvePatient ? async ({ tenantVaultId, recipient, identifier, launch, transport }) => {
-      const forbidden = () => new ManagerError('Patient $match EHR launch is not authorized.', IssueType.Forbidden);
-      if (!recipient || await tenantManager.getTenantDid(tenantVaultId) !== recipient
-        || !await tenantManager.isTenantOperational(tenantVaultId)) throw forbidden();
-      const authority = await authorizeSubjectIndexLaunch(readSubjectIndexRecord(launch), launchAuthorization, transport);
-      if (!authority || !tenantVaultId.startsWith(`${authority.actor.sector}_`)) throw forbidden();
-      const namespacedIdentifier = resolveSubjectIndexIdentifier(identifier, authority.profile);
-      if (!namespacedIdentifier) throw forbidden();
-      const assetId = buildSubjectIdentifierAssetId(namespacedIdentifier);
-      const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId, authority.purpose);
-      if (!card) return undefined;
-      const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
-      if (!patient) return undefined;
-      const decision = await subjectIndexAccess.evaluate({
-        actor: authority.actor, purpose: authority.purpose, sections: authority.profile.sections,
-        patient: { subjectReference: patient.reference, providerDid: recipient, tenantVaultId, sector: authority.actor.sector },
-      });
+    launchAuthorization && resolvePatient ? async input => {
+      const access = await resolveRegisteredEhrPatient(input);
+      if (!access) return undefined;
+      const decision = await subjectIndexAccess.evaluate(access);
       if (decision.status !== 'matched') throw forbidden();
       return decision.subjectReference;
     } : undefined,

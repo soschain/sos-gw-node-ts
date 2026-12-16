@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-16T00:22:33.812Z",
+    "x-profile-generated-at": "2026-12-16T00:59:27.503Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -8031,6 +8031,104 @@
           },
           "500": {
             "description": "Job failed or response decode failed."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Submit a claims-first Communication",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\n",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the same operation with the submitting credential."
+          },
+          "403": {
+            "description": "Unauthorized registered transport."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch-response": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Poll a claims-first Communication",
+        "description": "The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted and signed summary or OperationOutcome.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Processing."
+          },
+          "404": {
+            "description": "Thread not found for this credential."
           }
         },
         "x-profile": "core"

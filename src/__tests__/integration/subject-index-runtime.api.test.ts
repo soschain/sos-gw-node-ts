@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. In strict Gateway-only mode exercise the same disclosure decisions through registered encrypted Patient/$match with ordinary FHIR Parameters. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
@@ -13,6 +13,7 @@ import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smar
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { buildSubjectIdentifierAssetId, buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
+import { buildIndividualSummaryRequestCommunication } from 'sos-sdk-core-ts/individual-summary-request';
 import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import type { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
@@ -81,7 +82,7 @@ const selectedTreatments = publicCsiro
   ? treatments.filter(item => item.name === 'emergency physician') : treatments;
 
 const caseTitle = registeredBrowserMatch
-  ? '$name matches the selected chart over the registered provider route and is denied after revocation'
+  ? '$name reads the authorized summary over the registered provider route and is denied after revocation'
   : '$name reads the authorized section and loses access after revocation';
 
 it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganization }) => {
@@ -358,6 +359,44 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
 
     const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
     const verifiedIssuer = browser?.issuer ?? example.identity.issuer;
+    const assertRegisteredSummary = async (allowed: boolean, reference = subject) => {
+      if (!registeredGatewayMatch || !secureSubjectRequest) return;
+      const thid = randomUUID();
+      const path = identitiesPath.replace(/Subject$/u, 'Communication/_batch');
+      const chartIdentifier = { system: source.system, value: source.value };
+      const summary = buildIndividualSummaryRequestCommunication({
+        subjectId: reference, requesterId: subject, recipient: provider, thid,
+      });
+      const evidence = { launch: example.launch, identity: example.identity,
+        assignment: example.assignment, organization, identifier: chartIdentifier };
+      const packed = await secureSubjectRequest.pack(thid, summary.body, evidence);
+      await request(app).post(path).set('Authorization', actor.authorizationHeader)
+        .type('form').send({ request: packed }).expect(202);
+      await request(app).post(`${path}-response`).set('Authorization', 'Bearer wrong-submitting-credential')
+        .type('form').send({ request: await secureSubjectRequest.pack(thid, {}) }).expect(404);
+      let terminal;
+      const deadline = Date.now() + 45_000;
+      do {
+        const response = await request(app).post(`${path}-response`).set('Authorization', actor.authorizationHeader)
+          .type('form').send({ request: await secureSubjectRequest.pack(thid, {}) });
+        if (response.status !== 202) { terminal = response; break; }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < deadline);
+      expect(terminal?.status).toBe(200);
+      const decoded = await secureSubjectRequest.unpack(terminal!.text, thid);
+      if (allowed) {
+        expect(decoded.data?.[0]).toMatchObject({
+          type: 'Bundle-summary-response-v1.0', response: { status: '200' },
+          resource: { resourceType: 'Bundle', type: 'document' },
+        });
+        expect(JSON.stringify(decoded)).toContain(summaryText);
+        expect(JSON.stringify(decoded)).not.toContain(excludedMedication);
+      } else {
+        expect(decoded.data?.[0]?.response?.status).toBe('403');
+        expect(JSON.stringify(decoded)).not.toContain(summaryText);
+      }
+      expect(JSON.stringify(decoded)).not.toContain(source.value);
+    };
     const assertRegisteredMatch = async (allowed: boolean) => {
       if (!registeredGatewayMatch || !secureSubjectRequest) return;
       const thid = randomUUID();
@@ -419,6 +458,7 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
     }
     const assertDecision = async (authorized: boolean) => {
       await assertRegisteredMatch(authorized);
+      await assertRegisteredSummary(authorized);
       if (browser) {
         await browser.verify(authorized);
         return;
@@ -435,6 +475,8 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
     };
     const rulesSection = getIndividualSectionId(subject, 'rules');
     await assertRegisteredMatch(true);
+    await assertRegisteredSummary(true);
+    await assertRegisteredSummary(false, `${provider}:individual:multibase:zDifferent`);
     const verifyProvinceAndCountry = !animal && nativeSummary && !publicSource;
     let activeRule = rule;
     if (verifyProvinceAndCountry) {
@@ -450,7 +492,11 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
     const expectedOutcomes = verifyProvinceAndCountry ? ['0', '0', '4', '4'] : ['0', '4'];
     browser?.verifyIcaReadback(expectedOutcomes.length);
     const audit = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(collection!, getIndividualSectionId(subject, 'index_audit'));
-    const expectedAudit = registeredGatewayMatch ? [...expectedOutcomes, ...expectedOutcomes].sort() : expectedOutcomes;
+    const expectedAudit = [
+      ...expectedOutcomes,
+      ...(registeredGatewayMatch ? [...expectedOutcomes, ...expectedOutcomes]
+        : registeredBrowserMatch ? expectedOutcomes.filter(outcome => outcome === '0') : []),
+    ].sort();
     expect(audit).toHaveLength(expectedAudit.length);
     expect(audit.every(record => record.jwe && !record.content)).toBe(true);
     const auditClaims = await Promise.all(audit.map(async item =>

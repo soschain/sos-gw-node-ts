@@ -15,6 +15,11 @@ export function appointmentReplyResponseId(pollPath: string, authorization: stri
   return createHash('sha256').update(JSON.stringify(['appointment-reply', pollPath, authorization, thid])).digest('base64url');
 }
 
+/** Binds registered EHR results to the submitting bearer and Communication route. */
+export function ehrSummaryResponseId(pollPath: string, authorization: string, thid: string): string {
+  return createHash('sha256').update(JSON.stringify(['ehr-summary', pollPath, authorization, thid])).digest('base64url');
+}
+
 export async function enqueueAsyncJob(params: {
   responseStore: IAsyncResponseStore;
   queueAdapter: QueueAdapter;
