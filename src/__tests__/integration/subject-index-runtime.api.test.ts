@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the local Gateway with the selected in-memory or Fabric adapter. In strict local-network, use registered signed/encrypted transport and Redis replay protection. 2. Bind a synthetic health identifier or animal microchip through authenticated Subject/_batch. The public CSIRO mode uses its published synthetic IHI chart. 3. In browser mode, independently revalidate source authority from Professional and the Gateway through ICA's HTTP application. 4. Return the scoped clinical summary for the registered routine or emergency purpose. 5. In the Canadian emergency case, deny a different province and allow the verified province through a country permission. 6. Revoke the active permission, prove HTTP denial and check the encrypted audit purpose and outcomes without carrying source identifiers. 7. In Fabric mode, verify the opaque public pointer and withdraw discovery through the private Subject route.
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. In strict Gateway-only mode exercise the same disclosure decisions through registered encrypted Patient/$match with ordinary FHIR Parameters. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
 import { randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
@@ -83,6 +83,8 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
   const publicSource = publicCsiro ? await fixture.readPublicCsiroSyntheticChart() : undefined;
   if (publicSource) expect(Object.values(SecureIdTypesIndividual)).toContain(publicSource.identifier.codingSystem.split('.').at(-1));
   const animal = kind === 'animal';
+  const registeredGatewayMatch = strictLocalNetwork && !fixture;
+  const registeredClientId = randomUUID();
   const sector = animal ? DataspaceSectors.AnimalCare : DataspaceSectors.HealthCare;
   const vaultId = getTenantVaultId(sector, tenantId);
   const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
@@ -154,6 +156,9 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
       SUBJECT_INDEX_MATCH_PROFILES_JSON: JSON.stringify({
         [browser?.issuer ?? example.identity.issuer]: {
           sector, clientPurposes: { [example.launch.clientId]: example.launch.purpose }, sections: ['LOINC|48765-2'],
+          ...(registeredGatewayMatch && {
+            registeredClients: { [example.launch.clientId]: { actorDid: subject, clientId: registeredClientId } },
+          }),
           roles: { [`${roleSystem}|${roleCode}`]: role },
           identifierSystems: { [example.identifiers[0].system]: {
             codingSystem: example.identifiers[0].codingSystem, jurisdiction: example.identifiers[0].jurisdiction,
@@ -191,17 +196,17 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
     });
 
     const secureSubjectRequest = strictLocalNetwork ? await (async () => {
-      const clientId = randomUUID();
+      const clientId = registeredClientId;
       const sender = await cryptographyService.generateKeyPairMlKem();
       const encryptionKey = await kmsService.getPublicEncryptionKey(vaultId);
       const responseKey = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
       if (!encryptionKey || !responseKey) throw new Error('Strict Subject fixture requires provisioned Gateway keys');
       const senderPrivateKey = { ...sender.publicJWKey, dBytes: sender.secretKeyBytes };
       const seed = randomUUID();
-      const sign = (thid: string, body: unknown) => buildDeterministicSignedJwt({
+      const sign = (thid: string, body: unknown, ehrLaunch?: unknown) => buildDeterministicSignedJwt({
         seed, purpose: 'subject-index-controller',
         payload: { iss: subject, aud: provider, thid, jti: randomUUID(), client_id: clientId,
-          type: 'application/didcomm-plain+json', body },
+          type: 'application/didcomm-plain+json', body, ...(ehrLaunch === undefined ? {} : { ehrLaunch }) },
       });
       const signingKey = (await sign(randomUUID(), {})).publicJwk;
       await vaultRepository.put(vaultId, [await kmsService.protectConfidentialData({
@@ -209,8 +214,8 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
         content: { clientId, actorDid: subject, jwks: { keys: [signingKey, sender.publicJWKey] } },
       }, vaultId)], getEnvSectionId('device-profiles'));
       return {
-        async pack(thid: string, body: unknown) {
-          const signed = await sign(thid, body);
+        async pack(thid: string, body: unknown, ehrLaunch?: unknown) {
+          const signed = await sign(thid, body, ehrLaunch);
           return cryptographyService.encryptJweToCompact(signed.compactToken, {
             cty: 'JWS', skid: sender.publicJWKey.kid, jwk: sender.publicJWKey,
           }, senderPrivateKey, encryptionKey);
@@ -223,7 +228,8 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
           expect(await cryptographyService.verifyJws(compact, responseKey)).toBe(true);
           const value = decodeJwt(compact);
           expect(value).toMatchObject({ thid, iss: provider, aud: subject });
-          return value.body as { data?: Array<{ response?: { status?: string } }> };
+          return value.body as { type?: string; total?: number; entry?: unknown[];
+            data?: Array<{ response?: { status?: string } }> };
         },
       };
     })() : undefined;
@@ -311,6 +317,33 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
 
     const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
     const verifiedIssuer = browser?.issuer ?? example.identity.issuer;
+    const assertRegisteredMatch = async (allowed: boolean) => {
+      if (!registeredGatewayMatch || !secureSubjectRequest) return;
+      const thid = randomUUID();
+      const path = identitiesPath.replace(/Subject$/u, 'Patient/$match');
+      const packed = await secureSubjectRequest.pack(thid, { data: [{
+        type: 'Parameters', request: { method: 'POST', url: 'Patient/$match' },
+        resource: {
+          resourceType: 'Parameters',
+          parameter: [
+            { name: 'resource', resource: { resourceType: 'Patient', identifier: [{ system: source.system, value: source.value }] } },
+            { name: 'onlyCertainMatches', valueBoolean: true },
+          ],
+        },
+      }] }, { launch: example.launch, identity: example.identity, assignment: example.assignment, organization });
+      const response = await request(app).post(path).set('Authorization', actor.authorizationHeader)
+        .type('form').send({ request: packed });
+      expect(response.status).toBe(200);
+      const decoded = await secureSubjectRequest.unpack(response.text, thid);
+      if (allowed) {
+        expect(decoded).toMatchObject({ type: 'searchset', total: 1,
+          entry: [{ resource: { resourceType: 'Patient', identifier: [{ system: 'urn:ietf:rfc:3986', value: subject }] } }] });
+      } else {
+        expect(decoded.data?.[0]?.response?.status).toBe('403');
+        expect(JSON.stringify(decoded)).not.toContain(subject);
+      }
+      expect(JSON.stringify(decoded)).not.toContain(source.value);
+    };
     const match = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', `Bearer ${token}`)
       .query(nativeSummary ? { summaryFormat: 'org.hl7.fhir.r4' } : {})
       .send({ ...example, identity: { ...example.identity, issuer: verifiedIssuer }, organization });
@@ -344,6 +377,7 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
       });
     }
     const assertDecision = async (authorized: boolean) => {
+      await assertRegisteredMatch(authorized);
       if (browser) {
         await browser.verify(authorized);
         return;
@@ -359,6 +393,7 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
       }
     };
     const rulesSection = getIndividualSectionId(subject, 'rules');
+    await assertRegisteredMatch(true);
     const verifyProvinceAndCountry = !animal && nativeSummary && !publicSource;
     let activeRule = rule;
     if (verifyProvinceAndCountry) {
@@ -374,12 +409,13 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
     const expectedOutcomes = verifyProvinceAndCountry ? ['0', '0', '4', '4'] : ['0', '4'];
     browser?.verifyIcaReadback(expectedOutcomes.length);
     const audit = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(collection!, getIndividualSectionId(subject, 'index_audit'));
-    expect(audit).toHaveLength(expectedOutcomes.length);
+    const expectedAudit = registeredGatewayMatch ? [...expectedOutcomes, ...expectedOutcomes].sort() : expectedOutcomes;
+    expect(audit).toHaveLength(expectedAudit.length);
     expect(audit.every(record => record.jwe && !record.content)).toBe(true);
     const auditClaims = await Promise.all(audit.map(async item =>
       (await kmsService.unprotectConfidentialData<{ claims: Record<string, string> }>(item, vaultId)).claims));
-    expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedOutcomes);
-    expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedOutcomes.map(() => purpose));
+    expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedAudit);
+    expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedAudit.map(() => purpose));
     expect(JSON.stringify(auditClaims)).not.toContain(source.value);
     if (fabric) {
       await writeLink('withdraw-smart-runtime-discovery', buildSubjectIdentityBundleEntry({

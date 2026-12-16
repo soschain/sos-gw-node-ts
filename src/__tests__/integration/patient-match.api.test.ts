@@ -1,8 +1,7 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: 1. Provision a tenant and encrypt its synthetic microchip link. 2. Submit the original identifier using each compatibility transport. 3. Reject EHR launch evidence on unregistered plaintext before disclosure. The match discloses only the permitted alias and grants no clinical or contact access.
 import {registeredRouteFixture} from './helpers/registered-route-fixture';
 import {VaultMemRepository} from '../../database/repositories/vault/vault.mem.repository';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
-// Flow contract: 1. provision a real in-memory tenant; 2. persist one encrypted Animal identity and its encrypted exact-match pointer; 3. submit authenticated POST Patient/$match with the original ISO chip; 4. poll the asynchronous response; 5. prove a zero-or-one certain FHIR match exposes only the public card. Authorization invariant: a locally verified bearer is mandatory and identifier resolution grants no clinical/contact permission. Persistence invariant: chip and card stay inside encrypted tenant storage while neither is supplied to Fabric and no caller-derived hash crosses the API.
 import { buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
 import { SchemaOrgOrganizationClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
@@ -172,6 +171,36 @@ describe('Patient $match API', () => {
       expect(JSON.parse(didcommPlain.text).body).toMatchObject({
         resourceType: 'Bundle', type: 'searchset', total: 1,
       });
+
+      const unregisteredLaunch = await invokeExpress(app, {
+        method: 'POST', url: `${path}/$match`,
+        headers: {
+          'content-type': 'application/didcomm-plain+json',
+          authorization: authenticatedActor.authorizationHeader,
+        },
+        body: {
+          id: 'pdqm-unregistered-launch', thid: 'pdqm-unregistered-launch',
+          iss: authenticatedActor.actorDid, aud: 'did:web:api.acme.org',
+          ehrLaunch: { identity: { issuer: 'https://ehr.example', subject: 'synthetic-professional' } },
+          body: {
+            data: [{
+              request: { method: 'POST', url: 'Patient/$match' },
+              resource: {
+                resourceType: 'Parameters',
+                parameter: [
+                  { name: 'resource', resource: {
+                    resourceType: 'Patient',
+                    identifier: [{ system: 'urn:iso:std:iso:11784-11785', value: chip }],
+                  } },
+                  { name: 'onlyCertainMatches', valueBoolean: true },
+                ],
+              },
+            }],
+          },
+        },
+      });
+      expect(unregisteredLaunch.status).toBe(403);
+      expect(unregisteredLaunch.text).not.toContain(cardId);
     } finally {
       queueAdapter.stop();
     }
