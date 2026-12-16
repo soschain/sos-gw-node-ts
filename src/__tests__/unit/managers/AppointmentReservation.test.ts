@@ -201,6 +201,20 @@ describe('SchedulingAppointmentReservation', () => {
     const slot = await repository.get<ConfidentialStorageDoc>(collectionName, 'plasma-one', 'slots');
     expect(slot?.jwe?.payload.claims['Slot.status']).toEqual(['busy']);
     await expect(reservation.reserve({ ...selection, appointmentId: 'other' }, async () => authorized)).rejects.toThrow(/unavailable/i);
+
+    const replacement = await reservation.reserve({
+      ...selection, slotReference: 'Slot/plasma-two',
+      replacement: { previousSlotReference: selection.slotReference, expectedRevision: accepted.revision },
+    }, async () => authorized);
+    await expect(reservation.readCurrentProposalResponse(selection.appointmentId, replacement.appointment.meta.claims,
+      replacement.revision, collectionName, vaultId)).resolves.toBeUndefined();
+    const nextDecision = await reservation.respondToOffer({ ...input, slotReference: 'Slot/plasma-two',
+      expectedRevision: replacement.revision }, async () => authorized);
+    expect(nextDecision.proposalResponse?.id).toBeDefined();
+    expect(nextDecision.proposalResponse?.id).not.toBe(accepted.proposalResponse?.id);
+    const history = await repository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'appointment-proposal-responses');
+    expect(history.map(record => record.id)).toEqual(expect.arrayContaining([responses[0].id, nextDecision.proposalResponse!.id]));
+    expect(history).toHaveLength(2);
   });
 
   it('releases a declined slot once and cannot touch its next reservation on retry', async () => {
