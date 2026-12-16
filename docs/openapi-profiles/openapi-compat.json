@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-16T11:49:34.309Z",
+    "x-profile-generated-at": "2026-12-16T15:05:17.429Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -9366,7 +9366,7 @@
           "8.1 Subject Profile"
         ],
         "summary": "Resolve one individual from an exact chip or public-card identifier",
-        "description": "PDQm-style exact-match operation used by authenticated callers such as a\nveterinarian, veterinary assistant, police officer, member, or controller.\nIt accepts FHIR `Parameters` with exactly one `Patient.identifier`,\nand `onlyCertainMatches=true`. The request may carry Parameters\ndirectly or as the sole resource in a DIDComm batch entry whose request is\n`POST Patient/$match`.\nFor an external SMART launch, send `ehrLaunch` only as signed context\nin a registered encrypted DIDComm envelope. The provider verifies\nthe configured client, current ICA organization and controller\npermission before returning the linked subject. The FHIR Parameters\ncarry only the original identifier system and value.\n\nIdentifier contract:\n- a chip is sent as its original `system` and `value`\n- a public card uses `urn:ietf:rfc:3986` and its stable URI value\n- clients must not send the derived alias or any hash\n- GW derives the opaque alias locally, resolves the encrypted card pointer,\n  and returns only a certain-match Patient alias or an empty searchset\n- identity resolution does not authorize emergency-contact communication or\n  clinical reads; those remain separate consent/SMART policy decisions\n",
+        "description": "PDQm-style exact-match operation used by authenticated callers such as a\nveterinarian, veterinary assistant, police officer, member, or controller.\nIt accepts FHIR `Parameters` with exactly one `Patient.identifier`,\nand `onlyCertainMatches=true`. The request may carry Parameters\ndirectly or as the sole resource in a DIDComm batch entry whose request is\n`POST Patient/$match`.\nFor an external SMART launch, send `ehrLaunch` only as signed context\nin a registered encrypted DIDComm envelope. The provider verifies\nthe configured client, current ICA organization and controller\npermission before returning the linked subject. The FHIR Parameters\ncarry only the original identifier system and value.\n\nIdentifier contract:\n- a chip is sent as its original `system` and `value`\n- a public card uses `urn:ietf:rfc:3986` and its stable URI value\n- clients must not send the derived alias or any hash\n- GW derives the opaque alias locally, resolves the encrypted card pointer,\n  and returns a certain-match Patient projection with the card URI in\n  `Patient.identifier`. Its generated `Patient.id` and matching\n  `urn:uuid:` entry `fullUrl` identify only the resource in this Bundle.\n- when no link is eligible, the searchset has `total: 0` and omits `entry`\n- identity resolution does not authorize emergency-contact communication or\n  clinical reads; those remain separate consent/SMART policy decisions\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"

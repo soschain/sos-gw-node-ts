@@ -438,10 +438,21 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       expect(response.status).toBe(200);
       const decoded = await secureSubjectRequest.unpack(response.text, thid);
       if (allowed === 'no-match') {
-        expect(decoded).toMatchObject({ type: 'searchset', total: 0, entry: [] });
+        expect(decoded).toMatchObject({ resourceType: 'Bundle', type: 'searchset', total: 0 });
+        expect(decoded).not.toHaveProperty('entry');
       } else if (allowed) {
-        expect(decoded).toMatchObject({ type: 'searchset', total: 1,
-          entry: [{ resource: { resourceType: 'Patient', identifier: [{ system: 'urn:ietf:rfc:3986', value: subject }] } }] });
+        expect(decoded).toMatchObject({ resourceType: 'Bundle', type: 'searchset', total: 1,
+          entry: [{
+            fullUrl: expect.stringMatching(/^urn:uuid:[a-f0-9-]{36}$/u),
+            resource: {
+              resourceType: 'Patient',
+              id: expect.stringMatching(/^[a-f0-9-]{36}$/u),
+              identifier: [{ system: 'urn:ietf:rfc:3986', value: subject }],
+            },
+            search: { mode: 'match', score: 1 },
+          }] });
+        const match = decoded.entry?.[0] as { fullUrl: string; resource: { id: string } };
+        expect(match.fullUrl).toBe(`urn:uuid:${match.resource.id}`);
       } else {
         expect(decoded.data?.[0]?.response?.status).toBe('403');
         expect(JSON.stringify(decoded)).not.toContain(subject);

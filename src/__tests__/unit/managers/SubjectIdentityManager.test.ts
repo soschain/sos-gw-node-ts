@@ -225,6 +225,9 @@ describe('SubjectIdentityManager', () => {
 
     expect(repository.get).toHaveBeenCalledWith(collectionName, entry.id, expect.any(String));
     expect(JSON.stringify((response.body as any))).not.toContain(entry.id);
+    const match = (response.body as { entry: { fullUrl: string; resource: { id: string } }[] }).entry[0]!;
+    expect(match.resource.id).toMatch(/^[a-f0-9-]{36}$/u);
+    expect(match.fullUrl).toBe(`urn:uuid:${match.resource.id}`);
     expect(response.body).toEqual(expect.objectContaining({
       resourceType: 'Bundle',
       type: 'searchset',
@@ -277,9 +280,7 @@ describe('SubjectIdentityManager', () => {
       system: 'urn:iso:std:iso:11784-11785',
       value: '981020000123456',
     }), 'Patient'));
-    expect(response.body).toEqual(expect.objectContaining({
-      resourceType: 'Bundle', type: 'searchset', total: 0, entry: [],
-    }));
+    expect(response.body).toEqual({ resourceType: 'Bundle', type: 'searchset', total: 0 });
   });
 
   it('does not fall back to the ordinary exact-match contract when launch evidence has no registered authority', async () => {
