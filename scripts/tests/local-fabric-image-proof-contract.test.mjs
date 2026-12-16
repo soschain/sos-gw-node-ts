@@ -57,3 +57,30 @@ test('uses the selected synthetic host identity to avoid a previous ledger regis
   assert.throws(() => buildLocalImageHostIdentity({ hostIdentifierValue: hostId }));
   assert.throws(() => buildLocalImageHostIdentity({ hostIdentifierType: 'UUID', hostIdentifierValue: 'not-a-uuid' }));
 });
+
+test('keeps ephemeral HTTP proof assertions bound to the Gateway public origin', async () => {
+  const { buildLocalImageGatewayAddressEnvironment } = await load();
+  const origin = 'http://127.0.0.1:49152';
+  const address = buildLocalImageGatewayAddressEnvironment(origin);
+  assert.equal(address.HOST_PUBLIC_URL, origin);
+  assert.equal(address.HOST_EXTERNAL_DOMAIN, '');
+  assert.throws(() => buildLocalImageGatewayAddressEnvironment('https://staging.example.test'));
+});
+
+test('permits the device driver to read keys and bindings without granting ledger writes', async () => {
+  const { assertLocalImageFabricQuery } = await load();
+  const channels = new Set(['identity-local']);
+  const query = { channel: 'identity-local', args: ['synthetic-device'] };
+  for (const [chaincode, functionName] of [
+    ['cryptographickey-sc', 'ReadCryptographicKey'],
+    ['cryptographickey-sc', 'GetKeyHistory'],
+    ['subjectkeybinding-sc', 'ReadSubjectKeyBinding'],
+    ['subjectkeybinding-sc', 'GetSubjectKeyBindingHistory'],
+  ]) assert.doesNotThrow(() => assertLocalImageFabricQuery(channels, { ...query, chaincode, functionName }));
+  for (const mutation of [
+    { functionName: 'EnsureKey' },
+    { functionName: 'ReadSubjectKeyBinding' },
+    { channel: 'unprepared-channel' },
+  ]) assert.throws(() => assertLocalImageFabricQuery(channels,
+    { ...query, chaincode: 'cryptographickey-sc', functionName: 'ReadCryptographicKey', ...mutation }));
+});
