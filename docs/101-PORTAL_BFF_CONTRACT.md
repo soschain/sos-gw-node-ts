@@ -272,6 +272,13 @@ The registered scheduling workforce can search the organization’s schema.org
 Gateway applies the same publication checks used by appointment availability.
 The controller's directory management routes retain their existing authority.
 
+Registered individual Task searches use the verified controller’s card and
+the routed provider. A printed card reference must resolve to the same
+licensed card. The response uses the verified provider DID as issuer and
+the registered actor DID as audience. The Task list covers the provider’s
+personal tasks. Managed appointment reminders are delivered through the
+appointment Communications inbox.
+
 For centre proposals and replacements, the BFF submits signed, encrypted
 DIDComm to organization `Appointment/_reserve` and polls the returned
 `Appointment/_reserve-response` URL. The active professional device, employee
