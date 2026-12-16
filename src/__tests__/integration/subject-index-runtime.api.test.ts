@@ -1,5 +1,5 @@
 // Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. In strict Gateway-only mode exercise the same disclosure decisions through registered encrypted Patient/$match with ordinary FHIR Parameters. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
 import { createServer } from 'node:http';
@@ -17,6 +17,8 @@ import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import type { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
+import { OrganizationRegistrationWallet } from 'sos-sdk-node-ts/organization-registration-wallet';
+import { buildOrganizationRegistrationWalletContext } from 'sos-sdk-node-ts/secure-organization-registration';
 import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample } from '../../api-examples/subject-index.examples';
 import { startServer, resetServerConfig } from '../../server';
 import { ManageAssetSubjectIdentifier } from '../../blockchain/fabric/v3/manageAssetSubjectIdentifier';
@@ -58,7 +60,7 @@ if (fabricMode) {
 type BrowserFixture = Readonly<{
   issuer: string;
   icaUrl: string;
-  attach(app: Awaited<ReturnType<typeof startServer>>['app']): Promise<void>;
+  attach(app: Awaited<ReturnType<typeof startServer>>['app'], registered?: unknown): Promise<void>;
   verify(authorized: boolean): Promise<void>;
   verifyIcaReadback(expectedLaunches?: number): void;
   close(): Promise<void>;
@@ -84,7 +86,12 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
   if (publicSource) expect(Object.values(SecureIdTypesIndividual)).toContain(publicSource.identifier.codingSystem.split('.').at(-1));
   const animal = kind === 'animal';
   const registeredGatewayMatch = strictLocalNetwork && !fixture;
+  const registeredBrowserMatch = process.env.SUBJECT_INDEX_BROWSER_REGISTERED_PDQM === '1';
+  if (registeredBrowserMatch && (!strictLocalNetwork || !fixture)) {
+    throw new Error('Registered browser matches require strict local-network and a real browser fixture.');
+  }
   const registeredClientId = randomUUID();
+  const browserClientId = randomUUID();
   const sector = animal ? DataspaceSectors.AnimalCare : DataspaceSectors.HealthCare;
   const vaultId = getTenantVaultId(sector, tenantId);
   const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
@@ -156,8 +163,10 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
       SUBJECT_INDEX_MATCH_PROFILES_JSON: JSON.stringify({
         [browser?.issuer ?? example.identity.issuer]: {
           sector, clientPurposes: { [example.launch.clientId]: example.launch.purpose }, sections: ['LOINC|48765-2'],
-          ...(registeredGatewayMatch && {
-            registeredClients: { [example.launch.clientId]: { actorDid: subject, clientId: registeredClientId } },
+          ...((registeredGatewayMatch || registeredBrowserMatch) && {
+            registeredClients: { [example.launch.clientId]: {
+              actorDid: subject, clientId: registeredBrowserMatch ? browserClientId : registeredClientId,
+            } },
           }),
           roles: { [`${roleSystem}|${roleCode}`]: role },
           identifierSystems: { [example.identifiers[0].system]: {
@@ -171,6 +180,34 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
     runtime = await startServer({ listen: false });
     const { app, kmsService, vaultRepository, tenantManager, cryptographyService } = runtime;
     await kmsService.provisionKeys(vaultId);
+    const registeredBrowser = registeredBrowserMatch ? await (async () => {
+      const seed = randomBytes(32).toString('base64url');
+      const walletId = randomUUID();
+      const context = buildOrganizationRegistrationWalletContext(walletId);
+      const wallet = new OrganizationRegistrationWallet();
+      await wallet.provisionCommunicationKeys(context, seed);
+      const { signing, encryption } = wallet.getPublicJwks(context);
+      const signingKey = await kmsService.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
+      const encryptionKey = await kmsService.getPublicEncryptionKey(vaultId);
+      if (!signingKey?.kid || !encryptionKey?.kid) throw new Error('The registered browser fixture requires Gateway keys.');
+      await vaultRepository.put(vaultId, [await kmsService.protectConfidentialData({
+        id: browserClientId, sequence: 0, status: 'active',
+        content: { clientId: browserClientId, actorDid: subject, jwks: { keys: [signing, encryption] } },
+      }, vaultId)], getEnvSectionId('device-profiles'));
+      const signingId = signingKey.kid.startsWith(`${provider}#`) ? signingKey.kid : `${provider}#${signingKey.kid}`;
+      const encryptionId = encryptionKey.kid.startsWith(`${provider}#`) ? encryptionKey.kid : `${provider}#${encryptionKey.kid}`;
+      return {
+        seed, walletId, actorDid: subject, clientId: browserClientId, bearer: actor.authorizationHeader.slice('Bearer '.length),
+        route: { tenantId, sector, jurisdiction: 'ES' },
+        didDocument: {
+          id: provider, authentication: [signingId], keyAgreement: [encryptionId],
+          verificationMethod: [
+            { id: signingId, type: 'JsonWebKey2020', controller: provider, publicKeyJwk: signingKey },
+            { id: encryptionId, type: 'JsonWebKey2020', controller: provider, publicKeyJwk: encryptionKey },
+          ],
+        },
+      };
+    })() : undefined;
     const claims = { ...testPayloadCreateTenant1.body.data[0].resource.meta.claims, [SchemaOrgServiceClaim.Category]: sector };
     const tenant = await kmsService.protectConfidentialData({
       id: vaultId, sequence: 0, status: 'active',
@@ -348,7 +385,7 @@ it.each(selectedTreatments)('$name reads the authorized section and loses access
       .query(nativeSummary ? { summaryFormat: 'org.hl7.fhir.r4' } : {})
       .send({ ...example, identity: { ...example.identity, issuer: verifiedIssuer }, organization });
     if (browser) {
-      await browser.attach(app);
+      await browser.attach(app, registeredBrowser);
       await browser.verify(true);
     } else {
       const allowed = await match();
