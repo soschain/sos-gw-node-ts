@@ -1,6 +1,7 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: maintain encrypted subject links, preserve exact-match compatibility and keep external EHR evidence behind registered transport authorization.
 import { describe, expect, it, jest } from '@jest/globals';
-import { buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
+import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { buildSubjectIdentityBundleEntry, SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM } from 'sos-data-utils-ts/subject-identity';
 import { SubjectIdentityManager } from '../../../managers/SubjectIdentityManager';
 
 /**
@@ -14,7 +15,7 @@ describe('SubjectIdentityManager', () => {
   const tenantVaultId = 'health-care_VATES-G02793479';
   const collectionName = 'tenant_collection';
   const cardId = 'urn:vetchain:card:animal:luna';
-  const entry = buildSubjectIdentityBundleEntry({
+  const input = {
     subjectKind: 'animal',
     cardId,
     codingSystem: 'urn:iso:std:iso:11784-11785',
@@ -23,7 +24,8 @@ describe('SubjectIdentityManager', () => {
     additionalClaims: {
       'org.schema.Animal.birthDate': '2020-02-02',
     },
-  });
+  } as const;
+  const entry = buildSubjectIdentityBundleEntry({ ...input, discoveryPurposes: [HealthcareConsentPurposes.EmergencyTreatment] });
 
   function fixture() {
     const encrypted = new Map<string, unknown>();
@@ -82,6 +84,33 @@ describe('SubjectIdentityManager', () => {
     expect((response.body as any).data[0].resource.resourceType).toBe('Animal');
   });
 
+  it('links a private identifier without advertising discovery until the controller opts in', async () => {
+    const { manager, ledger } = fixture();
+    await manager.process(job('_batch', { data: [buildSubjectIdentityBundleEntry(input)] }));
+    expect(ledger.upsert).not.toHaveBeenCalled();
+  });
+
+  it('does not let a holder of a scoped read grant set the controller discovery choice', async () => {
+    const { manager, ledger } = fixture();
+    const request = job('_batch', { data: [entry] });
+    request.content.meta.bearer.jwt.payload = {
+      sub: 'did:web:reader.example', scope: `organization/Composition.r?${new URLSearchParams({ subject: cardId })}`,
+    };
+    await expect(manager.process(request)).rejects.toThrow(/cannot manage this Subject collection/);
+    expect(ledger.upsert).not.toHaveBeenCalled();
+  });
+
+  it('preserves the choice on an older client update and permits an explicit withdrawal', async () => {
+    const { manager, ledger, repository } = fixture();
+    repository.get.mockResolvedValue({ id: entry.id, status: 'active', content: entry });
+    ledger.resolveProvider = jest.fn(async () => ({ indexProviderDid: 'did:web:gw.example' }));
+    const oldClient = await manager.process(job('_batch', { data: [buildSubjectIdentityBundleEntry(input)] }));
+    expect((oldClient.body as any).data[0].resource.meta.claims[SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM])
+      .toBe(HealthcareConsentPurposes.EmergencyTreatment);
+    await manager.process(job('_batch', { data: [buildSubjectIdentityBundleEntry({ ...input, discoveryPurposes: [] })] }));
+    expect(ledger.delete).toHaveBeenCalledWith({ assetId: entry.id });
+  });
+
   it('reads every identity associated with one exact public card', async () => {
     const { manager, repository } = fixture();
     repository.getContainersInSection.mockResolvedValue([{ id: entry.id, content: entry }]);
@@ -138,6 +167,25 @@ describe('SubjectIdentityManager', () => {
     }));
   });
 
+  it('resolves the provider-private identity pointer only for its current linked identifier', async () => {
+    const { manager, repository, kms } = fixture();
+    const pointer = { id: entry.id, status: 'active', jwe: { ciphertext: 'synthetic' } };
+    repository.get.mockResolvedValueOnce(pointer).mockResolvedValueOnce({ id: entry.id, status: 'active', content: entry });
+    kms.unprotectConfidentialData.mockResolvedValue({ cardId });
+
+    await expect(manager.findCurrentIdentityCard(tenantVaultId, entry.id!, HealthcareConsentPurposes.EmergencyTreatment)).resolves.toBe(cardId);
+    expect(kms.unprotectConfidentialData).toHaveBeenCalledWith(expect.objectContaining({ id: entry.id }), tenantVaultId);
+
+    repository.get.mockResolvedValueOnce(pointer).mockResolvedValueOnce({ id: entry.id, status: 'active', content: entry });
+    await expect(manager.findCurrentIdentityCard(tenantVaultId, entry.id!, HealthcareConsentPurposes.Treatment)).resolves.toBeUndefined();
+
+    repository.get.mockResolvedValueOnce(pointer).mockResolvedValueOnce(undefined);
+    await expect(manager.findCurrentIdentityCard(tenantVaultId, entry.id!, HealthcareConsentPurposes.EmergencyTreatment)).resolves.toBeUndefined();
+
+    repository.get.mockResolvedValue({ id: entry.id, status: 'inactive', content: { cardId } });
+    await expect(manager.findCurrentIdentityCard(tenantVaultId, entry.id!, HealthcareConsentPurposes.EmergencyTreatment)).resolves.toBeUndefined();
+  });
+
   it('matches an exact public card without hashing it or reading the private identifier index', async () => {
     const { manager, repository } = fixture();
     repository.getContainersInSection.mockResolvedValue([{ id: entry.id, content: entry }]);
@@ -160,6 +208,14 @@ describe('SubjectIdentityManager', () => {
     expect(response.body).toEqual(expect.objectContaining({
       resourceType: 'Bundle', type: 'searchset', total: 0, entry: [],
     }));
+  });
+
+  it('does not fall back to the ordinary exact-match contract when launch evidence has no registered authority', async () => {
+    const { manager, repository } = fixture();
+    const request = job('$match', matchParameters({ system: input.codingSystem, value: input.codeValue }), 'Patient');
+    request.content.ehrLaunch = { identity: { issuer: 'https://ehr.example', subject: 'synthetic-professional' } };
+    await expect(manager.process(request)).rejects.toThrow('Patient $match EHR launch is not authorized.');
+    expect(repository.get).not.toHaveBeenCalled();
   });
 
   it('accepts the asynchronous DIDComm batch envelope for POST Patient/$match', async () => {

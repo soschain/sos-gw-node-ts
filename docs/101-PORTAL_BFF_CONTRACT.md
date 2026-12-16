@@ -248,6 +248,159 @@ authorization in isolation. Every BFF operation also verifies the active
 wallet/DCR, routed tenant, current membership, requested purpose/action and any
 subject scope. Changing a portal route never changes those facts.
 
+The Gateway vault supports a bounded transaction across sections of one
+physical tenant vault. A scheduling operation can read a declared Slot and
+Appointment and commit their updates together. The local memory adapter,
+Firestore and PostgreSQL use the same contract. The transaction stays within
+the tenant that owns the capacity. A projection into another tenant requires
+its own authorized delivery and readback after the commit.
+
+The internal appointment reservation operation resolves the active tenant vault
+and validates the stored HealthcareService, Location, Schedule and Slot against
+a host-provided authorization for that subject and service. It derives the time
+from the Slot and holds capacity while the Appointment remains proposed or
+pending. A move requires the current appointment revision and exact previous
+Slot. It releases that Slot and holds the new one within the same commit.
+When a centre reloads a managed appointment, organization
+`Appointment/_search` returns the current revision in the result entry's
+`meta.revision`. Read the previous Slot from the resource's
+`Appointment.slot` claim. Ordinary imported appointment results omit this
+reservation metadata.
+
+The registered scheduling workforce can search the organization’s schema.org
+`Place` and `Service` directory routes for published bookable listings. The
+Gateway applies the same publication checks used by appointment availability.
+The controller's directory management routes retain their existing authority.
+
+For centre proposals and replacements, the BFF submits signed, encrypted
+DIDComm to organization `Appointment/_reserve` and polls the returned
+`Appointment/_reserve-response` URL. The active professional device, employee
+licence, practitioner-group membership and organizational scheduling grant
+must match. The Gateway resolves the recipient in the selected registered
+provider index on this Gateway and checks the published Service and Place in
+the same reservation transaction. The payload selects an exact recipient,
+service, location, schedule and slot. The Gateway derives actors and dates.
+An appointment-offer request uses organizational scheduling authority. Clinical
+record permissions continue to govern clinical access.
+
+The internal offer reply operation checks the recipient and current appointment
+revision against the same organization vault. Acceptance changes the
+Appointment to booked and the held Slot to busy in one transaction. Declining
+changes the Appointment to cancelled and releases its hold in that transaction.
+A repeated reply for the same revision returns the committed result. An older
+reply cannot alter a replacement appointment or a Slot since reserved by
+another donor.
+
+To discover initial times, submit `Appointment/_availability` on the donor's
+individual provider with a `directory` containing the target centre's tenant
+ID, jurisdiction and sector. The centre must resolve on the same Gateway.
+The registered donor receives only active published Places and Services and
+future free Slots on their matching calendars. Slot entries carry the service
+and Place references. Poll with the original bearer on the returned route.
+These results do not grant the donor access to organization search routes.
+The reservation action rechecks all selection references and current capacity.
+
+The centre can use its verified, published Schema.org Place as the source for
+the FHIR Location reference on its service calendar. When the centre has no
+stored Location for that identifier, the Gateway derives the Location claims
+for discovery, reservation and replacement from the active Place publication
+and the verified service owner. The Gateway does not store a second location.
+A stored Location takes precedence and must be active and belong to the
+centre or the service's department. The unpublished internal booking path
+requires a stored Location.
+
+In the donor-initiated flow, Personal sends signed and encrypted DIDComm to
+the selected card's individual provider at `Appointment/_reserve`. The
+request includes the centre DID, Appointment ID, published service, Location,
+Schedule and available Slot. Include the department reference when the service
+belongs to that department. Use the provider-issued individual-controller
+SMART token for the signing client. The Gateway derives the subject from its
+registered licence. The centre must be active on the same Gateway, and its
+published catalogue and current calendar must agree on the service and room.
+The worker writes a proposed Appointment and holds capacity as tentative.
+Professional can accept that request. Personal can request a replacement using
+the same Appointment ID, previous Slot and current revision. Poll the response
+with the same bearer and an encrypted thread on the returned route.
+
+For a time change, request individual `Appointment/_availability` with the
+centre DID, Appointment ID and current revision. The registered card's
+provider returns a protected searchset of up to 50 future free Slots on the
+appointment's published calendar. Each result includes the service, Location
+and department needed for that selection. The result is a snapshot. The
+subsequent reservation rechecks availability, releases the previous Slot and
+holds the new Slot in the same transaction. The new time requires centre
+acceptance.
+
+
+For an offer from an organization hosted on the same Gateway, the recipient's
+BFF submits signed, encrypted DIDComm to its own provider's individual
+`Appointment/_respond` action. It sends the organization DID, Appointment ID,
+Slot reference, offer revision and accepted or declined decision. Use the
+provider-issued individual controller SMART access token for the registered
+client that signs the request. The Gateway derives the donor from its current
+controller profile, device registration and licence. Poll `Appointment/_respond-response` with an encrypted thread and the same
+verified bearer used for submission. The response carries the committed
+Appointment and revision.
+
+A donor can use `response: cancelled` on a booked appointment or a request they
+made. An authorized centre employee uses the organization's own
+`Appointment/_respond` action to withdraw a pending offer or cancel a booking.
+That request supplies the Appointment ID, Slot reference, current revision and
+`response: cancelled`. The current scheduling grant determines the centre. Both
+paths cancel the Appointment and release its exact Slot in one transaction.
+The protected polling response carries the committed revision.
+
+An authorized centre employee also uses the exact-revision organization
+action to accept a donor's proposed booking with `accepted`, check in a booked
+donor with `arrived`, and complete an arrived appointment with `fulfilled`.
+Acceptance makes the tentative Slot busy. Check-in and completion preserve
+the busy Slot and cannot change another appointment. Read back the committed
+revision after each update before offering the next action.
+
+Personal confirms attendance for a future booked time with individual
+`Appointment/_confirm-attendance`. Supply the centre DID, Appointment ID,
+Slot and current revision in signed DIDComm. The response is a distinct
+`AppointmentResponse`; the appointment stays booked at the same revision.
+A retry for the same booking returns the original response. Personal and
+Professional see the attendance timestamp on the current Appointment search
+result. A replacement has its own confirmation, even when it returns to a
+previously used Slot. Poll with the original bearer on the protected route.
+
+The donor's Communications inbox can read managed appointment notices through
+individual `org.hl7.fhir.api/Communication/_search`. Use a FHIR Parameters body with the exact
+canonical subject and the notification category, signed by the subject's
+registered controller. The search applies the verified device and licence and
+the usual Communication filters. Each notice contains an Appointment
+reference, sender, recipient and sent time. The notice commits with its
+reservation change in the centre vault and is visible through the exact
+subject's protected appointment reference. A retry preserves the same
+Communication. The projection covers appointments managed on the same Gateway.
+
+The Gateway schedules an in-portal reminder Task at 30 days, seven days,
+one day and one hour before the booked time when the window is still in the
+future. The reminder worker checks the appointment revision, held Slot and
+current subject before writing the reminder Communication. Completing
+the Task and writing the reminder commit together. Moving or cancelling a
+booking cancels its pending Tasks, and accepting its replacement starts
+a new set. The recipient inbox queries both FHIR notification and reminder
+categories. The existing external delivery adapters require their own
+channel preferences and authorization.
+
+To list these offers, use a registered controller session to search individual
+`Appointment/_search` by the exact canonical `Appointment.subject` alone. The
+Gateway follows protected references in that subject's provider vault and
+reads the current Appointment in the centre's vault. Result entries carry the
+centre DID and current revision in `meta.organizationDid` and `meta.revision`.
+A rejected reservation has no visible result. A move, acceptance or decline
+shows the current revision without copying a second Appointment. This covers
+centres on the same Gateway. Routing between independent Gateway hosts and
+delivery of appointment notices remain separate integration work.
+
+The generic scheduling batch still processes individual entries and rejects
+writes to a managed appointment or a Slot with an active reservation. A
+projection into another Gateway requires a separate authorized delivery and
+readback.
+
 ## Terminology boundary
 
 Portal terminology is server-only and uses `terminology-sdk-node-ts`:

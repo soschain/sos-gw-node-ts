@@ -1,3 +1,4 @@
+import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { verifyIcaIssuedCredential } from '../services/IcaActivationVerifier';
 import { verifyHostOrganizationCredential } from '../services/verify-host-organization-credential';
 import { scopePhysicalCollectionName } from '../config/storage-layout';
@@ -27,7 +28,15 @@ import {
 import type { ICredentialLedgerAdapter } from '../adapters/ICredentialLedgerAdapter';
 import { IndividualManager } from '../managers/IndividualManager';
 import { FamilyManager } from '../managers/FamilyManager';
-import { SubjectIdentityManager } from '../managers/SubjectIdentityManager';
+import { SubjectIndexAccessManager, type SubjectIndexResolutionRequest } from '../managers/SubjectIndexAccessManager';
+import { SubjectIdentityManager, type RegisteredEhrPatientRequest } from '../managers/SubjectIdentityManager';
+import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
+import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import {
+  authorizeSubjectIndexLaunch, configureSubjectIndexLaunchAuthorization,
+  readSubjectIndexRecord, resolveSubjectIndexIdentifier,
+} from '../utils/subject-index-launch-authorization';
 import { buildSubjectIdentityLedgerPortFromEnv } from '../utils/subject-identity-ledger-port';
 import { CompositionManager } from '../managers/CompositionManager';
 import { TwinCompositionManager } from '../managers/TwinCompositionManager';
@@ -43,6 +52,8 @@ import { IdentityTokenManager } from '../managers/IdentityTokenManager';
 import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
+import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -148,6 +159,8 @@ export function buildManagers(options: {
   replayProtectionStore?: IReplayProtectionStore;
   importDeviceCollection?: DeviceCollectionImport;
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
+  hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>;
+  resolveAppointmentRecipient?: AppointmentRecipientResolver;
   resolveClinicalDevicePatient?: NonNullable<ConstructorParameters<typeof OpenIdAuthManager>[5]>['resolveClinicalDevicePatient'];
 }) {
   const { config, vaultRepository, kmsService, tenantManager, storageAdapter, logger, cryptographyService } = options;
@@ -291,10 +304,12 @@ export function buildManagers(options: {
     config,
   );
 
-  const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager, kmsService);
+  const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager, kmsService, options.hasSummaryPatient);
   const twinCompositionManager = new TwinCompositionManager(vaultRepository, compositionManager);
   const documentReferenceManager = new DocumentReferenceManager(vaultRepository, blockchainAdapter, tenantManager);
   const { taskService, taskManager } = buildUnidManagers({ tenantManager });
+  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
+  const resolveSubject = options.resolveAppointmentRecipient;
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -304,6 +319,19 @@ export function buildManagers(options: {
     taskManager,
     blockchainAdapter,
     importDeviceCollection: options.importDeviceCollection,
+    readRegisteredEhrSummary: async (input, subject) => {
+      const access = await resolveRegisteredEhrPatient(input);
+      if (!access || access.patient.subjectReference !== subject) throw forbidden();
+      const result = await subjectIndexAccess.readSummary({ ...access, summaryFormat: Format.FHIR_R4 });
+      if (result.status !== 'matched') throw forbidden();
+      if (!('summaryFormat' in result) || result.summaryFormat !== Format.FHIR_R4 || !result.summary) {
+        throw new ManagerError('A native FHIR R4 IPS is unavailable for this patient.', IssueType.NotFound);
+      }
+      return result.summary;
+    },
+    ...(resolveSubject && { readAppointmentNotices: (job, subjectReference) => readRegisteredAppointmentNotices({
+      job, subjectReference, resolveSubject, vaultRepository, kmsService, tenantManager, reservations: appointmentReservations,
+    }) }),
   });
   const subscriptionManager = new SubscriptionManager({
     vaultRepository,
@@ -340,10 +368,44 @@ export function buildManagers(options: {
       resolveClientRegistrationVault: (actorDid, requestedVaultId) => resolveProfessionalHomeVault(tenantManager, actorDid, requestedVaultId) },
   );
   const medicationStatementManager = new MedicationStatementManager(vaultRepository, tenantManager, blockchainAdapter);
-  const appointmentManager = new SchedulingManager({ resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager });
+  const appointmentManager = new SchedulingManager({
+    resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager,
+    protectAppointmentReservations: true,
+    ...(resolveSubject && { appointmentInbox: {
+      reservations: appointmentReservations,
+      authorize: job => requireAppointmentInboxAuthority({ job, resolveSubject, vaultRepository, kmsService, tenantManager }),
+    }, appointmentReplies: {
+      reservations: appointmentReservations,
+      authorizeCentre: job => requireAppointmentCentreReplyAuthority({ job, vaultRepository, kmsService, tenantManager }),
+      authorize: (job, request) => requireAppointmentReplyAuthority({
+        job, organizationDid: request.organizationDid, resolveSubject, vaultRepository, kmsService, tenantManager,
+      }),
+    }, appointmentDonorReservations: {
+      reservations: appointmentReservations,
+      authorize: (job, { organizationDid, serviceReference }) => requireAppointmentDonorReservationAuthority({
+        job, organizationDid, serviceReference, resolveSubject, vaultRepository, kmsService, tenantManager,
+      }),
+    }, appointmentAttendance: {
+      reservations: appointmentReservations,
+      authorize: (job, { organizationDid }) => requireAppointmentAttendanceAuthority({
+        job, organizationDid, resolveSubject, vaultRepository, kmsService, tenantManager,
+      }),
+    }, appointmentAvailability: {
+      reservations: appointmentReservations,
+      authorize: (job, selection) => requireAppointmentAvailabilityAuthority({
+        job, selection, resolveSubject, vaultRepository, kmsService, tenantManager,
+      }),
+    }, appointmentOffers: {
+      reservations: appointmentReservations,
+      authorize: (job, request) => requireAppointmentSchedulingAuthority({
+        job, recipient: request.recipient, serviceReference: request.serviceReference, resolveSubject,
+        vaultRepository, kmsService, tenantManager,
+      }),
+    } }),
+  });
   const locationManager = new SchedulingManager({ resourceType: 'Location', repository: vaultRepository, kms: kmsService, tenantManager });
   const scheduleManager = new SchedulingManager({ resourceType: 'Schedule', repository: vaultRepository, kms: kmsService, tenantManager });
-  const slotManager = new SchedulingManager({ resourceType: 'Slot', repository: vaultRepository, kms: kmsService, tenantManager });
+  const slotManager = new SchedulingManager({ resourceType: 'Slot', repository: vaultRepository, kms: kmsService, tenantManager, protectAppointmentReservations: true });
   const appointmentResponseManager = new SchedulingManager({ resourceType: 'AppointmentResponse', repository: vaultRepository, kms: kmsService, tenantManager, notificationManager: createNotificationManagerFromEnv() });
   const encounterManager = new CareCoordinationManager({ resourceType: 'Encounter', repository: vaultRepository, kms: kmsService, tenantManager });
   const serviceRequestManager = new CareCoordinationManager({ resourceType: 'ServiceRequest', repository: vaultRepository, kms: kmsService, tenantManager });
@@ -352,8 +414,14 @@ export function buildManagers(options: {
   const organizationDocumentReferenceManager = new CareCoordinationManager({ resourceType: 'DocumentReference', repository: vaultRepository, kms: kmsService, tenantManager });
   const healthcareServiceManager = new CareCoordinationManager({ resourceType: 'HealthcareService', repository: vaultRepository, kms: kmsService, tenantManager });
   const organizationDirectoryManager = new DirectoryManager({ resourceType: 'Organization', repository: vaultRepository, kms: kmsService, tenantManager });
-  const placeManager = new DirectoryManager({ resourceType: 'Place', repository: vaultRepository, kms: kmsService, tenantManager });
-  const serviceManager = new DirectoryManager({ resourceType: 'Service', repository: vaultRepository, kms: kmsService, tenantManager });
+  const readPublishedAppointmentDirectory = async (job: Parameters<typeof requirePublishedAppointmentDirectoryAuthority>[0]['job']) => {
+    const authority = await requirePublishedAppointmentDirectoryAuthority({ job, vaultRepository, kmsService, tenantManager });
+    const entries = await appointmentReservations.listPublishedBookingDirectory(authority, { offerCatalogOnly: true });
+    return entries.flatMap(({ resource }) => resource.resourceType === job.resourceType && (resource.resourceType === 'Place' || resource.resourceType === 'Service')
+      ? [resource] : []);
+  };
+  const placeManager = new DirectoryManager({ resourceType: 'Place', repository: vaultRepository, kms: kmsService, tenantManager, readPublishedAppointmentDirectory });
+  const serviceManager = new DirectoryManager({ resourceType: 'Service', repository: vaultRepository, kms: kmsService, tenantManager, readPublishedAppointmentDirectory });
   const productManager = new DirectoryManager({ resourceType: 'Product', repository: vaultRepository, kms: kmsService, tenantManager });
   const catalogManager = new HealthDcatManager({ resourceType: 'Catalog', repository: vaultRepository, kms: kmsService, tenantManager });
   const publicOfferingCatalogManager = new PublicOfferingCatalogManager({ repository: vaultRepository, protection: kmsService, tenantManager });
@@ -367,12 +435,66 @@ export function buildManagers(options: {
   const researchStudyConsentManager = new ResearchStudyConsentManager({ vaultRepository, kmsService, tenantManager });
   const groupManager = new GroupManager({ vaultRepository, kmsService, tenantManager });
   const consentManager = new ConsentManager({ vaultRepository, blockchainAdapter, tenantsCacheManager: tenantManager });
-  const subjectIdentityManager = new SubjectIdentityManager(
+  const subjectIdentityLedger = buildSubjectIdentityLedgerPortFromEnv(
+    config.dbProvider === 'mem' && verifierProvider === 'mem' && isLocalDemoSecurityMode() ? 'memory' : 'fabric',
+  );
+  const subjectIndexAccess = new SubjectIndexAccessManager(vaultRepository, kmsService, tenantManager);
+  const resolvePatient = options.resolveClinicalDevicePatient;
+  const launchAuthorization = configureSubjectIndexLaunchAuthorization(config.networkMode === 'network' ? 'network' : 'test-network');
+  const forbidden = () => new ManagerError('The registered EHR launch is not authorized for this patient.', IssueType.Forbidden);
+  async function resolveRegisteredEhrPatient({ tenantVaultId, recipient, identifier, launch, transport }: RegisteredEhrPatientRequest) {
+    if (!launchAuthorization || !resolvePatient || !recipient || await tenantManager.getTenantDid(tenantVaultId) !== recipient
+      || !await tenantManager.isTenantOperational(tenantVaultId)) throw forbidden();
+    const authority = await authorizeSubjectIndexLaunch(readSubjectIndexRecord(launch), launchAuthorization, transport);
+    if (!authority || !tenantVaultId.startsWith(`${authority.actor.sector}_`)) throw forbidden();
+    const namespacedIdentifier = resolveSubjectIndexIdentifier(identifier, authority.profile);
+    if (!namespacedIdentifier) throw forbidden();
+    const assetId = buildSubjectIdentifierAssetId(namespacedIdentifier);
+    const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId, authority.purpose);
+    if (!card) return undefined;
+    const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
+    if (!patient) return undefined;
+    return {
+      actor: authority.actor, purpose: authority.purpose, sections: authority.profile.sections,
+      patient: { subjectReference: patient.reference, providerDid: recipient, tenantVaultId, sector: authority.actor.sector },
+    };
+  }
+
+  const subjectIdentityManager: SubjectIdentityManager = new SubjectIdentityManager(
     vaultRepository,
     kmsService,
     tenantManager,
-    buildSubjectIdentityLedgerPortFromEnv(),
+    subjectIdentityLedger,
+    launchAuthorization && resolvePatient ? async input => {
+      const access = await resolveRegisteredEhrPatient(input);
+      if (!access) return undefined;
+      const decision = await subjectIndexAccess.evaluate(access);
+      if (decision.status !== 'matched') throw forbidden();
+      return decision.subjectReference;
+    } : undefined,
   );
+  const resolveIndexProvider = subjectIdentityLedger?.resolveProvider;
+  const resolveSubjectIndexMatch = resolveIndexProvider && resolvePatient
+    ? (request: SubjectIndexResolutionRequest) => subjectIndexAccess.resolve(request, async assetId => {
+        const provider = await resolveIndexProvider(assetId);
+        if (!provider) return undefined;
+        const { indexProviderDid: providerDid } = provider;
+        const tenantVaultId = await tenantManager.findTenantVaultIdByDid?.(providerDid);
+        if (!tenantVaultId || await tenantManager.getTenantDid(tenantVaultId) !== providerDid) {
+          throw new Error('subject_index_provider_route_unavailable');
+        }
+        const { sector } = request.actor;
+        if (!tenantVaultId.startsWith(`${sector}_`) || !await tenantManager.isTenantOperational(tenantVaultId)) {
+          throw new Error('subject_index_provider_route_unavailable');
+        }
+        const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId, request.purpose);
+        if (!card) return undefined;
+        const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
+        if (!patient) return undefined;
+        return { subjectReference: patient.reference, providerDid, tenantVaultId, sector };
+      })
+    : undefined;
+
   const discoveryService = new DiscoveryService(tenantManager);
 
   return {
@@ -398,6 +520,7 @@ export function buildManagers(options: {
     openIdAuthManager,
     medicationStatementManager,
     appointmentManager,
+    appointmentReservations,
     locationManager,
     scheduleManager,
     slotManager,
@@ -425,6 +548,7 @@ export function buildManagers(options: {
     groupManager,
     consentManager,
     subjectIdentityManager,
+    resolveSubjectIndexMatch,
     taskService,
     taskManager,
     discoveryService,

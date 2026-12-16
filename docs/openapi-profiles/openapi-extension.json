@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-11T10:15:00.815Z",
+    "x-profile-generated-at": "2026-12-16T00:59:27.503Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2311,6 +2311,146 @@
           }
         }
       },
+      "SubjectIndexMatch": {
+        "value": {
+          "launch": {
+            "clientId": "synthetic-treatment-client",
+            "purpose": "TREAT"
+          },
+          "identity": {
+            "issuer": "https://ehr.example.test",
+            "subject": "synthetic-actor"
+          },
+          "organization": {
+            "domain": "clinic.example.test",
+            "organizationDid": "did:web:clinic.example.test",
+            "jurisdiction": "CA-BC",
+            "sector": "health-care",
+            "network": "test-network",
+            "verifiedUntil": "2026-12-11T18:00:00Z"
+          },
+          "assignment": {
+            "evidenceKind": "practitioner-role",
+            "practitionerReference": "Practitioner/example",
+            "roleReference": "PractitionerRole/example",
+            "organizationReference": "Organization/example",
+            "codes": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "59058001"
+              }
+            ]
+          },
+          "identifiers": [
+            {
+              "system": "urn:oid:1.2.3.4.5",
+              "codingSystem": "org.hl7.terminology.CodeSystem.v2-0203.JHN",
+              "jurisdiction": "CA-AB",
+              "value": "synthetic-patient-id"
+            }
+          ]
+        }
+      },
+      "AppointmentNoticeSearch": {
+        "summary": "Subject and appointment notice categories inside the signed DIDComm body",
+        "value": {
+          "resourceType": "Parameters",
+          "parameter": [
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|notification"
+            },
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|reminder"
+            },
+            {
+              "name": "subject",
+              "valueString": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
+            }
+          ]
+        }
+      },
+      "AppointmentReservationSelection": {
+        "summary": "Selection carried inside the signed DIDComm body",
+        "value": {
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "locationReference": "Location/donation-room",
+          "serviceReference": "HealthcareService/plasma",
+          "scheduleReference": "Schedule/plasma-calendar",
+          "slotReference": "Slot/plasma-one",
+          "recipient": {
+            "providerDid": "did:web:example.invalid:example-tenant:human-index",
+            "locator": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
+          }
+        }
+      },
+      "AppointmentMarketplace": {
+        "summary": "Initial published appointment availability inside the signed DIDComm body",
+        "value": {
+          "directory": {
+            "tenantId": "example-tenant",
+            "jurisdiction": "ES-MD",
+            "sector": "animal-care"
+          }
+        }
+      },
+      "AppointmentAvailability": {
+        "summary": "Replacement availability carried inside the signed DIDComm body",
+        "value": {
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "organizationDid": "did:web:example.invalid:example-tenant",
+          "expectedRevision": 1
+        }
+      },
+      "AppointmentDonorReservation": {
+        "summary": "Donor slot selection carried inside the signed DIDComm body",
+        "value": {
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "locationReference": "Location/donation-room",
+          "serviceReference": "HealthcareService/plasma",
+          "scheduleReference": "Schedule/plasma-calendar",
+          "slotReference": "Slot/plasma-one",
+          "organizationDid": "did:web:example.invalid:example-tenant"
+        }
+      },
+      "AppointmentAttendance": {
+        "summary": "Attendance confirmation carried inside the signed DIDComm body",
+        "value": {
+          "organizationDid": "did:web:example.invalid:example-tenant",
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "slotReference": "Slot/plasma-one",
+          "expectedRevision": 2
+        }
+      },
+      "AppointmentOfferReply": {
+        "summary": "Donor response carried inside the signed DIDComm body",
+        "value": {
+          "organizationDid": "did:web:example.invalid:example-tenant",
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "slotReference": "Slot/plasma-one",
+          "expectedRevision": 1,
+          "response": "accepted"
+        }
+      },
+      "AppointmentCentreCancellation": {
+        "summary": "Centre cancellation carried inside the signed DIDComm body",
+        "value": {
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "slotReference": "Slot/plasma-one",
+          "expectedRevision": 2,
+          "response": "cancelled"
+        }
+      },
+      "AppointmentCentreArrival": {
+        "summary": "Centre arrival carried inside the signed DIDComm body",
+        "value": {
+          "appointmentId": "00000000-0000-4000-8000-000000000001",
+          "slotReference": "Slot/plasma-one",
+          "expectedRevision": 2,
+          "response": "arrived"
+        }
+      },
       "IncidentDeviceCapture": {
         "value": {
           "subjectDid": "did:web:example.invalid:health-care:organization:taxid:ES-B00112233:individual:multibase:zMomQqDS8U8M8MxEbzn7gjG",
@@ -3175,6 +3315,70 @@
     }
   },
   "paths": {
+    "/ehr-patient-matches/resolve": {
+      "post": {
+        "summary": "Resolve a selected chart through the authorized subject index",
+        "description": "Private service operation. Requires a configured and authenticated source application. Applies current controller consent and returns only an eligible match reference.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "summaryFormat",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "org.hl7.fhir.r4"
+              ]
+            },
+            "description": "Request a native FHIR R4 document in the authorized match response."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "launch",
+                  "identity",
+                  "organization",
+                  "assignment",
+                  "identifiers"
+                ]
+              },
+              "examples": {
+                "synthetic": {
+                  "$ref": "#/components/examples/SubjectIndexMatch"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized match with the consented clinical summary, no exact link, or ambiguous candidates."
+          },
+          "400": {
+            "description": "Unsupported summary format."
+          },
+          "401": {
+            "description": "Missing or invalid service credential."
+          },
+          "403": {
+            "description": "Source evidence or controller permission did not authorize this operation."
+          },
+          "503": {
+            "description": "Verification or indexing service unavailable."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/wallet/_authorize": {
       "post": {
         "tags": [
@@ -7832,6 +8036,104 @@
         "x-profile": "core"
       }
     },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Submit a claims-first Communication",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\n",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the same operation with the submitting credential."
+          },
+          "403": {
+            "description": "Unauthorized registered transport."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch-response": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Poll a claims-first Communication",
+        "description": "The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted and signed summary or OperationOutcome.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Processing."
+          },
+          "404": {
+            "description": "Thread not found for this credential."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Communication/_batch": {
       "post": {
         "tags": [
@@ -10860,7 +11162,7 @@
           "8.1 Subject Profile"
         ],
         "summary": "Resolve one individual from an exact chip or public-card identifier",
-        "description": "PDQm-style exact-match operation used by authenticated callers such as a\nveterinarian, veterinary assistant, police officer, member, or controller.\nIt accepts FHIR `Parameters` with exactly one `Patient.identifier`,\nand `onlyCertainMatches=true`. The request may carry Parameters\ndirectly or as the sole resource in a DIDComm batch entry whose request is\n`POST Patient/$match`.\n\nIdentifier contract:\n- a chip is sent as its original `system` and `value`\n- a public card uses `urn:ietf:rfc:3986` and its stable URI value\n- clients must not send the derived alias or any hash\n- GW derives the opaque alias locally, resolves the encrypted card pointer,\n  and returns only a certain-match Patient alias or an empty searchset\n- identity resolution does not authorize emergency-contact communication or\n  clinical reads; those remain separate consent/SMART policy decisions\n",
+        "description": "PDQm-style exact-match operation used by authenticated callers such as a\nveterinarian, veterinary assistant, police officer, member, or controller.\nIt accepts FHIR `Parameters` with exactly one `Patient.identifier`,\nand `onlyCertainMatches=true`. The request may carry Parameters\ndirectly or as the sole resource in a DIDComm batch entry whose request is\n`POST Patient/$match`.\nFor an external SMART launch, send `ehrLaunch` only as signed context\nin a registered encrypted DIDComm envelope. The provider verifies\nthe configured client, current ICA organization and controller\npermission before returning the linked subject. The FHIR Parameters\ncarry only the original identifier system and value.\n\nIdentifier contract:\n- a chip is sent as its original `system` and `value`\n- a public card uses `urn:ietf:rfc:3986` and its stable URI value\n- clients must not send the derived alias or any hash\n- GW derives the opaque alias locally, resolves the encrypted card pointer,\n  and returns only a certain-match Patient alias or an empty searchset\n- identity resolution does not authorize emergency-contact communication or\n  clinical reads; those remain separate consent/SMART policy decisions\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -12438,6 +12740,678 @@
           }
         },
         "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_respond": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Accept or decline an offer, or cancel the individual’s booking",
+        "description": "Submit the exact organization DID, Appointment, Slot, offer revision and decision in signed DIDComm. The individual's provider authenticates the current registered controller. The appointment belongs to an active organization on this Gateway.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentOfferReply"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          },
+          "403": {
+            "description": "Registered and encrypted transport is required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_respond-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the protected appointment reply",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted result with the committed Appointment and revision or an OperationOutcome."
+          },
+          "202": {
+            "description": "Decision still processing."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Confirm the donor will attend the current booked appointment",
+        "description": "Submit the exact booked Appointment, Slot and revision. The registered individual provider records an AppointmentResponse for the current donor and reserved time.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentAttendance"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          },
+          "403": {
+            "description": "Registered and encrypted transport is required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the protected attendance confirmation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted result with the committed AppointmentResponse and unchanged booking revision",
+            "or an OperationOutcome.": null
+          },
+          "202": {
+            "description": "Attendance confirmation still processing."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Apply a scheduling decision to an appointment owned by the centre",
+        "description": "Staff submit the exact Appointment, Slot, revision and decision. Accepted books a donor request, cancelled withdraws an offer or releases its reservation, arrived records check-in, and fulfilled completes the visit after arrival. The Gateway verifies current scheduling authority and preserves consumed capacity at arrival and fulfilment.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentCentreCancellation"
+        },
+        "x-signed-arrival-example": {
+          "$ref": "#/components/examples/AppointmentCentreArrival"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          },
+          "403": {
+            "description": "Registered and encrypted transport is required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the protected centre scheduling decision",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted DIDComm envelope for the original thread and submitting bearer."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted result with the cancelled Appointment and revision or an OperationOutcome."
+          },
+          "202": {
+            "description": "Cancellation still processing."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Search individual Communications including appointment notices",
+        "description": "Appointment notices require the exact canonical subject and a signed and encrypted request from the registered controller. The response applies the requested participant and category filters.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentNoticeSearch"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search-response": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Poll the individual Communication search result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Protected Communication searchset or OperationOutcome."
+          },
+          "202": {
+            "description": "Search still processing."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_reserve": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Request an available appointment for the registered donor",
+        "description": "Submit the organization DID and exact published Place, service, Schedule and Slot in a signed and encrypted envelope. The individual provider derives the donor from the provider-issued SMART token and verified registered device. A replacement needs the previous Slot and current appointment revision.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentDonorReservation"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          },
+          "403": {
+            "description": "Registered and encrypted transport is required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_reserve-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the registered donor's reservation result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted DIDComm envelope containing the thread identifier and submitted with the original bearer."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted result with the committed Appointment and revision or an OperationOutcome."
+          },
+          "202": {
+            "description": "Reservation still processing."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Find initial or replacement times on published service calendars",
+        "description": "A registered individual provider checks the donor's current device and licence. Submit an exact local centre directory to read its published Places, Services and matching Slots. Alternatively submit a centre DID, Appointment ID and current revision for a replacement search. Each calendar returns up to 50 future free Slots.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentAvailability"
+        },
+        "x-signed-marketplace-example": {
+          "$ref": "#/components/examples/AppointmentMarketplace"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          },
+          "403": {
+            "description": "Registered and encrypted transport is required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the registered donor's appointment availability",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted DIDComm envelope containing the thread identifier and submitted with the original bearer."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted searchset with published directory resources and eligible Slots",
+            "or an OperationOutcome.": null
+          },
+          "202": {
+            "description": "Availability still processing."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Offer a published service appointment to a registered recipient",
+        "description": "Submit the reservation selection in the signed DIDComm body. The caller must be an enrolled professional with current organization scheduling authority. The Gateway resolves the active recipient and holds the exact published slot. A replacement needs the previous slot and current appointment revision.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentReservationSelection"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "Encrypted and signed DIDComm envelope."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the returned Location for the protected result."
+          },
+          "403": {
+            "description": "Registered transport and scheduling authority required."
+          }
+        },
+        "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve-response": {
+      "post": {
+        "tags": [
+          "Appointment"
+        ],
+        "summary": "Poll the protected appointment reservation result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "thid"
+                ],
+                "properties": {
+                  "thid": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted transaction response with the Appointment and revision."
+          },
+          "202": {
+            "description": "Reservation still processing."
+          }
+        },
+        "x-profile": "extension"
       }
     }
   }

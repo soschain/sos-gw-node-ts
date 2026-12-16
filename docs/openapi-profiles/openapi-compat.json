@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-11T10:15:00.802Z",
+    "x-profile-generated-at": "2026-12-16T00:59:27.488Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2208,6 +2208,26 @@
               }
             ]
           }
+        }
+      },
+      "AppointmentNoticeSearch": {
+        "summary": "Subject and appointment notice categories inside the signed DIDComm body",
+        "value": {
+          "resourceType": "Parameters",
+          "parameter": [
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|notification"
+            },
+            {
+              "name": "Communication.category",
+              "valueString": "http://terminology.hl7.org/CodeSystem/communication-category|reminder"
+            },
+            {
+              "name": "subject",
+              "valueString": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
+            }
+          ]
         }
       },
       "IncidentDeviceCapture": {
@@ -6935,6 +6955,104 @@
         "x-profile": "core"
       }
     },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Submit a claims-first Communication",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\n",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the same operation with the submitting credential."
+          },
+          "403": {
+            "description": "Unauthorized registered transport."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch-response": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Poll a claims-first Communication",
+        "description": "The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted and signed summary or OperationOutcome.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Processing."
+          },
+          "404": {
+            "description": "Thread not found for this credential."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Communication/_batch": {
       "post": {
         "tags": [
@@ -9102,7 +9220,7 @@
           "8.1 Subject Profile"
         ],
         "summary": "Resolve one individual from an exact chip or public-card identifier",
-        "description": "PDQm-style exact-match operation used by authenticated callers such as a\nveterinarian, veterinary assistant, police officer, member, or controller.\nIt accepts FHIR `Parameters` with exactly one `Patient.identifier`,\nand `onlyCertainMatches=true`. The request may carry Parameters\ndirectly or as the sole resource in a DIDComm batch entry whose request is\n`POST Patient/$match`.\n\nIdentifier contract:\n- a chip is sent as its original `system` and `value`\n- a public card uses `urn:ietf:rfc:3986` and its stable URI value\n- clients must not send the derived alias or any hash\n- GW derives the opaque alias locally, resolves the encrypted card pointer,\n  and returns only a certain-match Patient alias or an empty searchset\n- identity resolution does not authorize emergency-contact communication or\n  clinical reads; those remain separate consent/SMART policy decisions\n",
+        "description": "PDQm-style exact-match operation used by authenticated callers such as a\nveterinarian, veterinary assistant, police officer, member, or controller.\nIt accepts FHIR `Parameters` with exactly one `Patient.identifier`,\nand `onlyCertainMatches=true`. The request may carry Parameters\ndirectly or as the sole resource in a DIDComm batch entry whose request is\n`POST Patient/$match`.\nFor an external SMART launch, send `ehrLaunch` only as signed context\nin a registered encrypted DIDComm envelope. The provider verifies\nthe configured client, current ICA organization and controller\npermission before returning the linked subject. The FHIR Parameters\ncarry only the original identifier system and value.\n\nIdentifier contract:\n- a chip is sent as its original `system` and `value`\n- a public card uses `urn:ietf:rfc:3986` and its stable URI value\n- clients must not send the derived alias or any hash\n- GW derives the opaque alias locally, resolves the encrypted card pointer,\n  and returns only a certain-match Patient alias or an empty searchset\n- identity resolution does not authorize emergency-contact communication or\n  clinical reads; those remain separate consent/SMART policy decisions\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -10677,6 +10795,83 @@
           },
           "500": {
             "description": "Job failed or response decode failed."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Search individual Communications including appointment notices",
+        "description": "Appointment notices require the exact canonical subject and a signed and encrypted request from the registered controller. The response applies the requested participant and category filters.",
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/AppointmentNoticeSearch"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for processing. Poll the returned Location."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search-response": {
+      "post": {
+        "tags": [
+          "Communication"
+        ],
+        "summary": "Poll the individual Communication search result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Protected Communication searchset or OperationOutcome."
+          },
+          "202": {
+            "description": "Search still processing."
           }
         },
         "x-profile": "core"

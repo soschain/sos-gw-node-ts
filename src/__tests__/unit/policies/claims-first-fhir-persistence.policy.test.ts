@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: enforce claims-first persistence and require Communication reads and updates to use the shared legacy-record guard.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -9,6 +9,7 @@ describe('claims-first FHIR persistence policy', () => {
     const study = readFileSync(resolve(process.cwd(), 'src/managers/ResearchStudyManager.ts'), 'utf8');
     const consent = readFileSync(resolve(process.cwd(), 'src/managers/ResearchStudyConsentManager.ts'), 'utf8');
     const communication = readFileSync(resolve(process.cwd(), 'src/managers/CommunicationManager.ts'), 'utf8');
+    const communicationStorage = readFileSync(resolve(process.cwd(), 'src/utils/communication-storage-claims.ts'), 'utf8');
 
     expect(agents).toContain('`resource.meta.claims` is the canonical input and response source');
     expect(agents).toContain('`content: { claims }`');
@@ -31,7 +32,9 @@ describe('claims-first FHIR persistence policy', () => {
     expect(communication).toContain('requireClaimsOnlyResourceShape');
     expect(communication).toContain('protectAttributesNameAndValue');
     expect(communication).toContain('protectConfidentialData(document, tenantVaultId)');
-    expect(communication).toContain('Historical native Communication requires an explicit recoverable migration.');
+    expect(communication).toContain('readCommunicationStorageClaims(currentContent)');
+    expect(communication).toContain('readCommunicationStorageClaims(content)');
+    expect(communicationStorage).toContain('Historical native Communication requires an explicit recoverable migration.');
     expect(communication).not.toMatch(/content:\s*\{\s*resource\s*:/);
   });
 });

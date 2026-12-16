@@ -1,4 +1,5 @@
-// Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence.
+// Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence. Signed centre decisions and their polling receipts remain bound to the organization route. A donor reservation requires signed admission and polling with the original bearer and route. Replacement availability is protected on the original donor route. Marketplace discovery uses the same protected donor polling route. Attendance confirmation preserves the same registered submission and polling requirements.
+// Scheduling: accept an encrypted registered donor reply envelope on the individual provider route and reject plaintext before queueing.
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
 // Emergency access: 7) record a clinic-owned reading and keep it protected from routine controller readback; 8) verify a signed read-only token with the current persisted emergency Consent and acknowledged controller notice; 9) deny another patient's request, mutation and readback after the emergency Consent expires.
 // Clinic access: verify that an authorized member of the equipment owner can read the signed measurement with a clinical grant without patient consent, then close the assignment. The same grant cannot withdraw it and a different clinic cannot read it.
@@ -54,6 +55,9 @@ import {professionalAssurance} from '../../services/LedgerPresentationVerifier';
 import {BreakGlassService,hasCurrentBreakGlassConsent} from '../../security/break-glass';
 import {getIndividualSectionId} from '../../utils/individual-sections';
 import {Worker} from '../../worker';
+import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
+import { initializeTenantServicesConfig } from '../../utils/services';
+import { APPOINTMENT_ATTENDANCE_EXAMPLE, APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_OFFER_EXAMPLE } from '../../shared/appointment-reservation-contract';
 import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
 const original=process.env;
 const vaultId=getTenantVaultId(DataspaceSectors.HealthCare,e.tenantId);
@@ -75,7 +79,12 @@ beforeEach(async()=>{
  const senderKem=await crypto.generateKeyPairMlKem();senderEncryptionKey={...senderKem.publicJWKey,dBytes:senderKem.secretKeyBytes};
  const profile={id:clientId,status:'active',sequence:0,content:{clientId,actorDid:e.didWeb,jwks:{keys:[signingKey,wallet.publicJwk,legacyWallet.publicJwk,senderKem.publicJWKey]}}};
  await vault.put(vaultId,[await kms.protectConfidentialData(profile as any,vaultId)],getEnvSectionId('device-profiles'));
- const services=[{id:'#digitaltwin:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Composition',actions:['_search'],selector:{sector:'health-care',section:'digitaltwin',format:'org.hl7.fhir.api'}}];
+ const services=[
+  {id:'#digitaltwin:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Composition',actions:['_search'],selector:{sector:'health-care',section:'digitaltwin',format:'org.hl7.fhir.api'}},
+  {id:'#organization:org.hl7.fhir.api',type:'ApiService',serviceEndpoint:'Appointment',actions:['_reserve','_respond'],selector:{sector:'health-care',section:'organization',format:'org.hl7.fhir.api'}},
+  ...initializeTenantServicesConfig(GatewaySector.HEALTH_CARE).filter(service =>
+    service.selector?.section === 'individual' && service.selector?.format === 'org.hl7.fhir.api'),
+ ];
  const tenants={tenantExists:async()=>true,getCollectionName:async()=>vaultId,getDidServiceConfig:async()=>services,getTenant:async()=>({status:'active',authorizationStatus:'active',didConfig:{service:services}})};
  const token=await buildDeterministicSignedJwt({seed:e.resourceUuid,purpose:e.tenantId,payload:{iss:e.didWeb,sub:e.didWeb,aud:e.httpsBaseUrl,exp:Math.floor(Date.now()/1000)+300}});bearer=token.compactToken;
  queue={addJob:jest.fn(async()=>{})};store=new AsyncResponseStoreMem();jest.spyOn(store,'set');signature=jest.spyOn(crypto,'verifyDetachedJws');
@@ -489,8 +498,8 @@ it.each([
   }
 });
 afterEach(()=>{kms?.destroy();vault?.clear();process.env=original;jest.restoreAllMocks();});
-async function envelope(jti?:string,tamper=false,algorithm:'ML-DSA-44'|'ES384'|'ES256K'='ML-DSA-44'){
- const payload={iss:e.didWeb,aud:e.httpsBaseUrl,thid:e.resourceUuid,...(jti!==undefined?{jti}:{}),client_id:clientId,type:'application/didcomm-plain+json',body:{data:[]}};
+async function envelope(jti?:string,tamper=false,algorithm:'ML-DSA-44'|'ES384'|'ES256K'='ML-DSA-44',body:unknown={data:[]}){
+ const payload={iss:e.didWeb,aud:e.httpsBaseUrl,thid:e.resourceUuid,...(jti!==undefined?{jti}:{}),client_id:clientId,type:'application/didcomm-plain+json',body};
  const signed=algorithm==='ML-DSA-44'?await kms.createCompactJws(payload,signingKey.kid,vaultId,'comm_sig'):(await buildDeterministicSignedJwt({seed:e.resourceUuid,purpose:e.tenantId,payload,alg:algorithm})).compactToken;const parts=signed.split('.');
  const compact=tamper?[parts[0],Content.objectToRawBase64UrlSafe({...payload,aud:e.tenantId}),parts[2]].join('.'):signed;
  return crypto.encryptJweToCompact(compact,{cty:'JWS',skid:senderEncryptionKey.kid,jwk:senderEncryptionKeyPublic()},senderEncryptionKey,await kms.getPublicEncryptionKey(vaultId) as any);
@@ -501,6 +510,98 @@ async function unsignedEnvelope(){
  return crypto.encryptJweToCompact(payload,{skid:senderEncryptionKey.kid,jwk:senderEncryptionKeyPublic()},senderEncryptionKey,await kms.getPublicEncryptionKey(vaultId) as any);
 }
 async function submit(request:string){return invokeExpress(app,{method:'POST',url:route,headers:{'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`},body:{request}});}
+it('authenticates the encrypted appointment reservation and queues only its signed selection', async()=>{
+ const reservationRoute=`/${e.tenantId}/cds-es/v1/health-care/organization/org.hl7.fhir.api/Appointment/_reserve`;
+ const response=await invokeExpress(app,{method:'POST',url:reservationRoute,
+   headers:{'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`},
+   body:{request:await envelope(e.resourceUuid,false,'ML-DSA-44',APPOINTMENT_OFFER_EXAMPLE)},
+ });
+ expect(response.status).toBe(202);
+ expect(response.headers.location).toContain('Appointment/_reserve-response');
+ expect(signature).toHaveBeenCalled();
+ expect(queue.addJob).toHaveBeenCalledTimes(1);
+ expect(queue.addJob.mock.calls[0][1]).toMatchObject({action:'_reserve',content:{body:APPOINTMENT_OFFER_EXAMPLE},
+   authenticatedTransport:{kind:'registered-didcomm',actorDid:e.didWeb,signedClientId:clientId,signingKeyId:signingKey.kid}});
+});
+
+it('queues an encrypted appointment reply on its registered individual provider route and rejects plaintext', async () => {
+ const replyRoute=`/${e.tenantId}/cds-es/v1/health-care/individual/org.hl7.fhir.api/Appointment/_respond`;
+ const plain=await invokeExpress(app,{method:'POST',url:replyRoute,
+   headers:{'content-type':'application/json',authorization:`Bearer ${bearer}`},
+   body:{thid:e.resourceUuid,iss:e.didWeb,body:{response:'accepted'}},
+ });
+ expect(plain.status).toBe(403);
+ expect(queue.addJob).not.toHaveBeenCalled();
+ const reply={appointmentId:e.resourceUuid,organizationDid:e.didWeb,slotReference:'Slot/plasma-one',expectedRevision:1,response:'accepted'};
+ const signed=await invokeExpress(app,{method:'POST',url:replyRoute,
+   headers:{'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`},
+   body:{request:await envelope(e.resourceUuid,false,'ML-DSA-44',reply)},
+ });
+ expect(signed.status).toBe(202);
+ expect(signed.headers.location).toContain('Appointment/_respond-response');
+ expect(queue.addJob.mock.calls[0][1]).toMatchObject({section:'individual',action:'_respond',content:{body:reply},
+   authenticatedTransport:{kind:'registered-didcomm',actorDid:e.didWeb,signedClientId:clientId}});
+});
+
+it('binds appointment reply polling to the original bearer and route', async () => {
+ const replyRoute=`/${e.tenantId}/cds-es/v1/health-care/individual/org.hl7.fhir.api/Appointment/_respond`;
+ const reply={appointmentId:e.resourceUuid,organizationDid:e.didWeb,slotReference:'Slot/plasma-one',expectedRevision:1,response:'accepted'};
+ const form={request:await envelope(e.resourceUuid,false,'ML-DSA-44',reply)};
+ const headers={'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`};
+ const submitted=await invokeExpress(app,{method:'POST',url:replyRoute,headers,body:form});
+ expect(submitted.status).toBe(202);
+ const poll={method:'POST',url:`${replyRoute}-response`,headers,body:form};
+ const wrongSession=await invokeExpress(app,{...poll,headers:{...headers,authorization:'Bearer another-session'}});
+ expect(wrongSession.status).toBe(404);
+ const wrongAction=await invokeExpress(app,{...poll,url:replyRoute.replace('_respond','_search-response')});
+ expect(wrongAction.status).toBe(404);
+ const plainPoll=await invokeExpress(app,{...poll,headers:{...headers,'content-type':'application/json'},body:{thid:e.resourceUuid}});
+ expect(plainPoll.status).toBe(403);
+ const ownPoll=await invokeExpress(app,poll);
+ expect(ownPoll.status).toBe(202);
+ expect(JSON.parse(ownPoll.text)).toMatchObject({thid:e.resourceUuid,status:'PENDING'});
+});
+
+it.each([
+ ['reservation', '_reserve', APPOINTMENT_DONOR_RESERVATION_EXAMPLE],
+ ['replacement availability', '_availability', APPOINTMENT_AVAILABILITY_EXAMPLE],
+ ['marketplace availability', '_availability', APPOINTMENT_MARKETPLACE_EXAMPLE],
+ ['attendance confirmation', '_confirm-attendance', APPOINTMENT_ATTENDANCE_EXAMPLE],
+])('queues registered donor %s and protects the result on its original route', async (_label, action, selection) => {
+ const route=`/${e.tenantId}/cds-es/v1/health-care/individual/org.hl7.fhir.api/Appointment/${action}`;
+ const headers={'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`};
+ const form={request:await envelope(e.resourceUuid,false,'ML-DSA-44',selection)};
+ const plain=await invokeExpress(app,{method:'POST',url:route,
+   headers:{...headers,'content-type':'application/json'},body:{thid:e.resourceUuid,body:selection}});
+ expect(plain.status).toBe(403);
+ const submitted=await invokeExpress(app,{method:'POST',url:route,headers,body:form});
+ expect(submitted.status).toBe(202);
+ expect(queue.addJob.mock.calls[0][1]).toMatchObject({section:'individual',action,content:{body:selection},
+   authenticatedTransport:{kind:'registered-didcomm',actorDid:e.didWeb,signedClientId:clientId}});
+ const poll={method:'POST',url:`${route}-response`,headers,body:form};
+ expect((await invokeExpress(app,{...poll,headers:{...headers,authorization:'Bearer another-session'}})).status).toBe(404);
+ expect((await invokeExpress(app,{...poll,url:poll.url.replace('/individual/','/organization/')})).status).toBe(404);
+ expect((await invokeExpress(app,poll)).status).toBe(202);
+});
+
+it.each(['accepted', 'cancelled', 'arrived', 'fulfilled'])(
+ 'queues the centre decision %s as signed DIDComm and binds its polling receipt to the submitting route', async response => {
+ const replyRoute=`/${e.tenantId}/cds-es/v1/health-care/organization/org.hl7.fhir.api/Appointment/_respond`;
+ const reply={appointmentId:e.resourceUuid,slotReference:'Slot/plasma-one',expectedRevision:2,response};
+ const headers={'content-type':'application/x-www-form-urlencoded',authorization:`Bearer ${bearer}`};
+ const form={request:await envelope(e.resourceUuid,false,'ML-DSA-44',reply)};
+ const plain=await invokeExpress(app,{method:'POST',url:replyRoute,
+   headers:{...headers,'content-type':'application/json'},body:{thid:e.resourceUuid,body:reply}});
+ expect(plain.status).toBe(403);
+ const submitted=await invokeExpress(app,{method:'POST',url:replyRoute,headers,body:form});
+ expect(submitted.status).toBe(202);
+ expect(queue.addJob.mock.calls[0][1]).toMatchObject({section:'organization',action:'_respond',content:{body:reply}});
+ const own=await invokeExpress(app,{method:'POST',url:`${replyRoute}-response`,headers,body:form});
+ expect(own.status).toBe(202);
+ const alias=await invokeExpress(app,{method:'POST',url:replyRoute.replace('_respond','_reserve-response'),headers,body:form});
+ expect(alias.status).toBe(404);
+});
+
 describe('signed operational nonce admission',()=>{
  it('rejects an otherwise valid registered signed request with no authenticated message identifier',async()=>{
   const response=await submit(await envelope());expect(response.status).toBe(400);expect(signature).toHaveBeenCalled();expect(queue.addJob).not.toHaveBeenCalled();expect(store.set).not.toHaveBeenCalled();

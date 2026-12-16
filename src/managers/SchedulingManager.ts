@@ -18,7 +18,16 @@ import { createOperationOutcome } from '../utils/outcome';
 import { getSubjectScopedSectionId } from '../utils/individual-sections';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
+import {
+  APPOINTMENT_RESERVATION_CHANNEL, APPOINTMENT_SLOT_RESERVATION_SECTION, type SchedulingAppointmentReservation,
+} from './SchedulingAppointmentReservation';
+import {
+  readAppointmentAttendanceRequest, readAppointmentAvailabilityRequest, readAppointmentCentreReplyRequest, readAppointmentDonorReservationRequest, readAppointmentOfferRequest, readAppointmentReplyRequest,
+  type AppointmentAttendanceRequest, type AppointmentAvailabilityRequest, type AppointmentDonorReservationRequest, type AppointmentOfferRequest, type AppointmentReplyRequest,
+} from '../shared/appointment-reservation-contract';
+import type { AppointmentCentreReplyAuthority, AppointmentInboxAuthority, AppointmentOfferReplyAuthority, AppointmentReplacementAuthority, AppointmentReservationAuthority } from './SchedulingAppointmentReservation';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
 
 type TenantRegistry = Readonly<{
   tenantExists(vaultId: string): Promise<boolean>;
@@ -32,6 +41,32 @@ export type SchedulingManagerDependencies = Readonly<{
   kms: IKmsService;
   tenantManager: TenantRegistry;
   notificationManager?: NotificationManager;
+  protectAppointmentReservations?: boolean;
+  appointmentInbox?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'listOffersForRecipient'>;
+    authorize(job: JobRequest): Promise<AppointmentInboxAuthority>;
+  }>;
+  appointmentReplies?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'respondToOffer'>;
+    authorize(job: JobRequest, request: AppointmentReplyRequest): Promise<AppointmentOfferReplyAuthority>;
+    authorizeCentre?(job: JobRequest): Promise<AppointmentCentreReplyAuthority>;
+  }>;
+  appointmentDonorReservations?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'reserve'>;
+    authorize(job: JobRequest, request: AppointmentDonorReservationRequest): Promise<AppointmentReservationAuthority>;
+  }>;
+  appointmentAttendance?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'confirmAttendance' | 'readAttendance'>;
+    authorize(job: JobRequest, request: AppointmentAttendanceRequest): Promise<AppointmentOfferReplyAuthority>;
+  }>;
+  appointmentAvailability?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'listReplacementSlots' | 'listPublishedBookingDirectory'>;
+    authorize(job: JobRequest, request: AppointmentAvailabilityRequest): Promise<AppointmentReplacementAuthority>;
+  }>;
+  appointmentOffers?: Readonly<{
+    reservations: Pick<SchedulingAppointmentReservation, 'reserve'>;
+    authorize(job: JobRequest, request: AppointmentOfferRequest): Promise<AppointmentReservationAuthority>;
+  }>;
 }>;
 
 const sectionByResource: Record<SchedulingManagerDependencies['resourceType'], string> = {
@@ -50,13 +85,65 @@ const requiredClaims: Record<SchedulingManagerDependencies['resourceType'], read
   Appointment: ['Appointment.status', 'Appointment.actor'],
 };
 
-/** Claims-first encrypted manager used by the organization scheduling resources owned only by GW VET. */
+function reservationResult(job: JobRequest, result: Awaited<ReturnType<SchedulingAppointmentReservation['reserve']>>) {
+  return response(job, 'transaction-response', [{
+    type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
+    meta: { revision: result.revision, end: result.end },
+  }]);
+}
+
+/** Claims-first encrypted manager for governed scheduling resources. */
 export class SchedulingManager implements IJobProcessor {
   constructor(private readonly deps: SchedulingManagerDependencies) {}
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     await this.validateRoute(job);
     if (job.action === '_search') return this.search(job);
+    if (job.action === '_reserve' && this.deps.resourceType === 'Appointment') {
+      const offer = this.deps.appointmentOffers;
+      const donor = this.deps.appointmentDonorReservations;
+      if (job.section === 'organization' && offer) {
+        const selection = readAppointmentOfferRequest(job.content?.body);
+        return reservationResult(job, await offer.reservations.reserve(selection, () => offer.authorize(job, selection)));
+      }
+      if (job.section === 'individual' && donor) {
+        const selection = readAppointmentDonorReservationRequest(job.content?.body);
+        return reservationResult(job, await donor.reservations.reserve(selection, () => donor.authorize(job, selection)));
+      }
+    }
+    const attendance = this.deps.appointmentAttendance;
+    if (job.action === '_confirm-attendance' && this.deps.resourceType === 'Appointment'
+      && job.section === 'individual' && attendance) {
+      const selection = readAppointmentAttendanceRequest(job.content?.body);
+      const { resource, ...meta } = await attendance.reservations.confirmAttendance(selection, await attendance.authorize(job, selection));
+      return response(job, 'transaction-response', [{ type: 'AppointmentResponse', resource, meta,
+        response: { status: String(HttpStatusCodes.Ok) } }]);
+    }
+    const availability = this.deps.appointmentAvailability;
+    if (job.action === '_availability' && this.deps.resourceType === 'Appointment' && job.section === 'individual' && availability) {
+      const selection = readAppointmentAvailabilityRequest(job.content?.body);
+      const authority = await availability.authorize(job, selection);
+      const results = 'directory' in selection
+        ? await availability.reservations.listPublishedBookingDirectory(authority)
+        : await availability.reservations.listReplacementSlots(selection, authority);
+      return response(job, 'searchset', results.map(entry => ({
+        ...entry, type: entry.resource.resourceType, response: { status: String(HttpStatusCodes.Ok) },
+      })));
+    }
+    const appointmentReplies = this.deps.appointmentReplies;
+    if (job.action === '_respond' && this.deps.resourceType === 'Appointment' && appointmentReplies
+      && (job.section === 'individual' || (job.section === 'organization' && appointmentReplies.authorizeCentre))) {
+      const { reservations, authorize, authorizeCentre } = appointmentReplies;
+      const donorReply = job.section === 'individual' ? readAppointmentReplyRequest(job.content?.body) : undefined;
+      const reply = donorReply ?? readAppointmentCentreReplyRequest(job.content?.body);
+      const result = await reservations.respondToOffer({
+        appointmentId: reply.appointmentId, slotReference: reply.slotReference, expectedRevision: reply.expectedRevision, response: reply.response,
+      }, () => donorReply ? authorize(job, donorReply) : authorizeCentre?.(job) ?? Promise.resolve(undefined));
+      return response(job, 'transaction-response', [{
+        type: 'Appointment', resource: result.appointment, response: { status: String(HttpStatusCodes.Ok) },
+        meta: { revision: result.revision },
+      }]);
+    }
     if (job.action !== '_batch') throw new ManagerError(`Unsupported ${this.deps.resourceType} action.`, IssueType.NotSupported);
     const data = [];
     for (const entry of entries(job)) {
@@ -92,9 +179,29 @@ export class SchedulingManager implements IJobProcessor {
     };
     const encrypted = await this.deps.kms.protectConfidentialData(document, vaultId);
     const sectionId = resolveSchedulingSection(job, this.deps.resourceType, normalized.meta.claims);
-    if (!(await this.deps.repository.put(collectionName, [encrypted], sectionId))) throw new ManagerError(`${this.deps.resourceType} could not be persisted.`, IssueType.NoStore);
+    await this.persistJobWrite(collectionName, sectionId, encrypted, job.section === 'organization');
     const notification = await this.sendAppointmentResponseEmail(normalized);
     return { type: this.deps.resourceType, response: { status: String(method === 'POST' ? HttpStatusCodes.Created : HttpStatusCodes.Ok) }, resource: normalized, ...(notification ? { notification } : {}) };
+  }
+
+  private async persistJobWrite(collection: string, sectionId: string, encrypted: ConfidentialStorageDoc, organization: boolean) {
+    const { repository, resourceType, protectAppointmentReservations } = this.deps;
+    if (protectAppointmentReservations && organization && (resourceType === 'Appointment' || resourceType === 'Slot')) {
+      const resource = { sectionId, documentId: encrypted.id };
+      const hold = { sectionId: APPOINTMENT_SLOT_RESERVATION_SECTION, documentId: encrypted.id };
+      const addresses = resourceType === 'Slot' ? [resource, hold] : [resource];
+      await repository.transactVaultDocuments<ConfidentialStorageDoc, void>(collection, addresses, async tx => {
+        const managed = resourceType === 'Slot'
+          ? tx.read(hold)?.status === EntityLifecycleStatus.Active
+          : tx.read(resource)?.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+        if (managed) throw new ManagerError('A held slot or reserved appointment requires a scheduling operation.', IssueType.Forbidden);
+        tx.write(resource, encrypted);
+      });
+      return;
+    }
+    if (!await repository.put(collection, [encrypted], sectionId)) {
+      throw new ManagerError(`${resourceType} could not be persisted.`, IssueType.NoStore);
+    }
   }
 
   private async sendAppointmentResponseEmail(resource: ReturnType<typeof normalizeSchedulingFlatClaimsResource>) {
@@ -140,7 +247,36 @@ export class SchedulingManager implements IJobProcessor {
       const resource = readSchedulingResourceContent(content, this.deps.resourceType, record.id);
       if (!resource) throw new ManagerError(`Historical ${this.deps.resourceType} requires an explicit recoverable migration.`, IssueType.Invalid);
       if (dateRange && dateClaim && !dateRangeMatches(resource.meta.claims[dateClaim], dateRange)) continue;
-      data.push({ type: `${this.deps.resourceType}-search-response-v1.0`, response: { status: String(HttpStatusCodes.Ok) }, resource });
+      const managedReservation = this.deps.resourceType === 'Appointment' && job.section === 'organization'
+        && record.audit?.channel === APPOINTMENT_RESERVATION_CHANNEL;
+      const attendance = managedReservation && this.deps.appointmentAttendance
+        ? await this.deps.appointmentAttendance.reservations.readAttendance(resource.id, resource.meta.claims, collectionName, vaultId)
+        : undefined;
+      data.push({
+        type: `${this.deps.resourceType}-search-response-v1.0`,
+        response: { status: String(HttpStatusCodes.Ok) },
+        resource,
+        ...(managedReservation ? { meta: { revision: record.sequence,
+          ...(attendance?.attendanceConfirmedAt && { attendanceConfirmedAt: attendance.attendanceConfirmedAt }),
+        } } : {}),
+      });
+    }
+    const registered = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+    const subjects = normalized.meta.claims['Appointment.subject'];
+    if (this.deps.resourceType === 'Appointment' && job.section === 'individual' && this.deps.appointmentInbox
+      && registered?.kind === 'registered-didcomm' && subjects?.length === 1 && Object.keys(normalized.meta.claims).length === 1) {
+      const { authorize, reservations } = this.deps.appointmentInbox;
+      const authority = await authorize(job).catch(error => {
+        if (error instanceof ManagerError && error.code === IssueType.Forbidden) return undefined;
+        throw error;
+      });
+      if (authority?.vaultId === vaultId && authority.subjectReference === subjects[0]) {
+        const offers = await reservations.listOffersForRecipient(authority);
+        for (const { appointment, ...meta } of offers) {
+          data.push({ type: 'Appointment-search-response-v1.0', response: { status: String(HttpStatusCodes.Ok) },
+            resource: appointment, meta });
+        }
+      }
     }
     return response(job, 'searchset', data);
   }

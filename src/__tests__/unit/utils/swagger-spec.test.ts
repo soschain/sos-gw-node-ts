@@ -1,8 +1,54 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals. Centre scheduling decisions expose the signed arrival example and a protected polling endpoint. The registered donor can discover the signed booking and protected polling routes. Replacement availability exposes a protected polling endpoint. The availability action resolves the published marketplace lookup example. The registered attendance route and protected result are published.
+import { APPOINTMENT_ATTENDANCE_EXAMPLE, APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_REPLY_EXAMPLE } from '../../../shared/appointment-reservation-contract';
 import { generateSwaggerSpec } from '../../../utils/swagger-spec';
 import { testClaimsRegisterTenantExpanded } from '../../data/organization.data';
 
 describe('Swagger Spec Generation', () => {
+  it('documents the registered donor action and its protected polling route', async () => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/_respond`]?.post;
+    expect(submit?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
+    expect(submit?.requestBody.content['application/json']).toBeUndefined();
+    expect(submit?.['x-signed-body-example'].$ref).toBe('#/components/examples/AppointmentOfferReply');
+    expect(spec.components.examples.AppointmentOfferReply.value).toEqual(APPOINTMENT_REPLY_EXAMPLE);
+    expect(spec.paths[`${prefix}/_respond-response`]?.post.responses['200']).toBeDefined();
+  });
+
+  it.each([
+    ['_reserve', 'AppointmentDonorReservation', APPOINTMENT_DONOR_RESERVATION_EXAMPLE],
+    ['_availability', 'AppointmentAvailability', APPOINTMENT_AVAILABILITY_EXAMPLE],
+    ['_confirm-attendance', 'AppointmentAttendance', APPOINTMENT_ATTENDANCE_EXAMPLE],
+  ])('documents signed donor action %s and its protected polling route', async (action, exampleName, example) => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/${action}`]?.post;
+    const poll = spec.paths[`${prefix}/${action}-response`]?.post;
+    expect(submit?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
+    expect(poll?.requestBody.content['application/json']).toBeUndefined();
+    expect(poll?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
+    expect(submit?.['x-signed-body-example'].$ref).toBe(`#/components/examples/${exampleName}`);
+    expect(spec.components.examples[exampleName].value).toEqual(example);
+  });
+
+  it('documents the published marketplace selector on the donor availability action', async () => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/_availability`]?.post;
+    expect(submit?.['x-signed-marketplace-example'].$ref).toBe('#/components/examples/AppointmentMarketplace');
+    expect(spec.components.examples.AppointmentMarketplace.value).toEqual(APPOINTMENT_MARKETPLACE_EXAMPLE);
+  });
+
+  it('documents the centre decision and resolves its arrival example', async () => {
+    const spec = await generateSwaggerSpec();
+    const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment';
+    const submit = spec.paths[`${prefix}/_respond`]?.post;
+    expect(submit?.requestBody.content['application/json']).toBeUndefined();
+    expect(submit?.['x-signed-arrival-example'].$ref).toBe('#/components/examples/AppointmentCentreArrival');
+    expect(spec.components.examples.AppointmentCentreArrival.value.response).toBe('arrived');
+    expect(spec.paths[`${prefix}/_respond-response`]?.post.responses['200']).toBeDefined();
+  });
+
   it('documents catalogue writes, their polling routes, and the public feed', async () => {
     const spec = await generateSwaggerSpec();
     const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.schema/Catalog';

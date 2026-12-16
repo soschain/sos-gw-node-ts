@@ -332,6 +332,11 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
         ['_batch', '_search'],
       ),
     );
+    services.push(createDidEndpointConfigFromSelector(
+      { sector, section: 'organization', format: 'org.hl7.fhir.api' },
+      ['Appointment'],
+      ['_reserve', '_respond'],
+    ));
     services.push(
       createDidEndpointConfigFromSelector(
         { sector, section: 'organization', format: 'org.schema' },
@@ -427,10 +432,15 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
     services.push(
       createDidEndpointConfigFromSelector(
         { sector, section: SUBJECT_SECTION_INDIVIDUAL, format: 'org.hl7.fhir.api' },
-        ['MedicationStatement', 'Appointment', 'AppointmentResponse', 'Task', 'RelatedPerson'],
+        ['MedicationStatement', 'Appointment', 'AppointmentResponse', 'Task', 'RelatedPerson', 'Communication'],
         ['_search'],
       ),
     );
+    services.push(createDidEndpointConfigFromSelector(
+      { sector, section: SUBJECT_SECTION_INDIVIDUAL, format: 'org.hl7.fhir.api' },
+      ['Appointment'],
+      ['_reserve', '_respond', '_availability', '_confirm-attendance'],
+    ));
     services.push(
       createDidEndpointConfigFromSelector(
         { sector, section: SUBJECT_SECTION_INDIVIDUAL, format: 'org.hl7.fhir.api' },

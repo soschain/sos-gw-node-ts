@@ -1,4 +1,4 @@
-// Flow contract: the organization controller persists and searches only claims-first schema.org Organization/Place/Service/Product directory records through protected GW VET attributes.
+// Flow contract: the organization controller persists and searches only claims-first schema.org Organization/Place/Service/Product directory records through protected attributes. Registered schedulers may search the published booking projection and still receive a denial for directory writes.
 import { describe, expect, it, jest } from '@jest/globals';
 import { DirectoryManager } from '../../../managers/DirectoryManager';
 
@@ -49,6 +49,42 @@ describe('DirectoryManager', () => {
 
     const search = await manager.process(job(resourceType, '_search', { resourceType, id: 'search', meta: { claims: { [identifierClaim]: id } } }));
     expect((search.body as any).data[0].resource).toMatchObject({ resourceType, id });
+  });
+
+  it('uses only the authorized booking projection for a scheduler search and denies directory writes', async () => {
+    const publishedPlace = {
+      resourceType: 'Place' as const, id: 'clinic-main',
+      meta: { claims: { 'org.schema.Place.identifier': ['clinic-main'] } },
+    };
+    const tenantManager = {
+      tenantExists: async () => true, getCollectionName: async () => 'tenant-collection',
+      getTenantJurisdiction: async () => 'CA-BC', getTenant: async () => ({ didDocument: { controller: ['did:web:controller'] } }),
+    } as any;
+    const readPublishedAppointmentDirectory = jest.fn(async () => [publishedPlace]);
+    const listContainersInSection = jest.fn();
+    const protectAttributesNameAndValue = jest.fn(async (attributes: any[], _vaultId: string) =>
+      attributes.map(attribute => ({ name: `p:${attribute.name}`, value: `p:${attribute.value}` })));
+    const dependencies = {
+      resourceType: 'Place' as const, repository: { listContainersInSection } as any,
+      kms: { protectAttributesNameAndValue } as any, tenantManager, readPublishedAppointmentDirectory,
+    };
+    const manager = new DirectoryManager(dependencies);
+    const employee = (action: string, placeId: string) => {
+      const command = job('Place', action, {
+        resourceType: 'Place', id: placeId, meta: { claims: { 'org.schema.Place.identifier': [placeId] } },
+      });
+      command.content.iss = 'did:web:scheduler';
+      return command;
+    };
+    const shown = await manager.process(employee('_search', publishedPlace.id));
+    expect((shown.body as any).data).toEqual([expect.objectContaining({ resource: publishedPlace })]);
+    expect((await manager.process(employee('_search', 'private-room'))).body).toMatchObject({ data: [] });
+    expect(protectAttributesNameAndValue).toHaveBeenCalledWith(
+      [expect.objectContaining({ name: 'org.schema.Place.identifier', value: 'private-room' })], 'animal-care_clinic',
+    );
+    await expect(manager.process(employee('_batch', publishedPlace.id))).rejects.toThrow(/controller/);
+    expect(readPublishedAppointmentDirectory).toHaveBeenCalledTimes(2);
+    expect(listContainersInSection).not.toHaveBeenCalled();
   });
 
   it('rejects nested native Place fields and non-schema routes before persistence', async () => {

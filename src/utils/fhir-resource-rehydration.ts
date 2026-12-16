@@ -4,6 +4,7 @@ import { normalizeReference, tokenToCoding } from './fhir-data-utils';
 import { determineResourceId } from './resource';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { identifierFromValue } from 'fhir-data-utils-ts/converters';
+import { FHIR_IPS_CLINICAL_CODED_OPTION_SETS } from 'fhir-data-utils-ts/clinical-artifact-coded-options';
 import { DIGITAL_TWIN_SEARCH_CLAIM_PREFIX } from './digital-twin-research-projection';
 import { projectGatewayIndexedClaimsToNative } from './gateway-clinical-profile';
 
@@ -18,6 +19,26 @@ const EFFECTIVE_FIELD_BY_RESOURCE_TYPE = Object.freeze<Record<string, string>>({
   [ResourceTypesFhirR4.Observation]: 'effectiveDateTime',
   [ResourceTypesFhirR4.DocumentReference]: 'date',
 });
+
+const NATIVE_R4_CLINICAL_TYPES = new Set<string>([
+  ResourceTypesFhirR4.AllergyIntolerance, ResourceTypesFhirR4.Condition, ResourceTypesFhirR4.Consent,
+  ResourceTypesFhirR4.Immunization, ResourceTypesFhirR4.Procedure, ResourceTypesFhirR4.CarePlan,
+]);
+
+function bindNativeR4Statuses(resource: Record<string, any>): void {
+  for (const [field, claim] of [['clinicalStatus', 'clinical-status'], ['verificationStatus', 'verification-status']]) {
+    const optionSet = FHIR_IPS_CLINICAL_CODED_OPTION_SETS[`${resource.resourceType}.${claim}`];
+    const concept = resource[field];
+    if (!optionSet || !Array.isArray(concept?.coding)) continue;
+    resource[field] = {
+      ...concept,
+      coding: concept.coding.map((coding: { code?: string; system?: string }) =>
+        !coding.system && optionSet.options.some(option => option.code === coding.code)
+          ? { ...coding, system: optionSet.system }
+          : coding),
+    };
+  }
+}
 
 /**
  * Persistence-envelope properties that describe the stored record rather than
@@ -73,6 +94,7 @@ function buildCodeableConcept(params: {
 export function buildFhirResourceFromIndexedClaims(
   resourceType: string,
   record: Record<string, any>,
+  nativeR4 = false,
 ): Record<string, any> {
   // Historical indexes may still carry version-specific FHIR prefixes. Read
   // them for migration compatibility, but expose and persist only the stable
@@ -115,6 +137,11 @@ export function buildFhirResourceFromIndexedClaims(
       claims,
     },
   };
+
+  if (nativeR4 && NATIVE_R4_CLINICAL_TYPES.has(resourceType)) {
+    bindNativeR4Statuses(resource);
+    return resource;
+  }
 
   if (identifier) {
     resource.identifier = [identifierFromValue(identifier)];

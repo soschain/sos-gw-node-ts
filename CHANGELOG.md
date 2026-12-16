@@ -8,6 +8,85 @@
 
 - Bind public notification discovery to the active publisher tenant and alert validity interval. Include the registered publisher DID in discovery results.
 
+- Exercise the shared image release checks with the current staging example, runtime guards, immutable Helm image and local Fabric proof contracts.
+
+- Check that operational Communication reads and updates use the shared guard that rejects historical nested FHIR records.
+
+- Recheck the registered EHR chart link and current consent before delivering an audited native FHIR R4 summary through the existing encrypted Communication submit and poll. Protect the async result for the submitting credential.
+
+- Authorize external SMART chart matching on the existing provider `Patient/$match` route with registered encrypted launch evidence, ICA role and organization checks, and current discovery and consent policy.
+
+- Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
+
+- Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.
+
+- Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
+
+- Close the process-owned Redis replay client during Gateway shutdown. Verify protected Subject enrollment, replay denial and withdrawal in the strict local-network index journey.
+
+- Start the subject identifier chaincode with the Fabric Node shim. Treat a peer-confirmed missing alias as absent even when the Fabric client error originates in another JavaScript realm.
+
+- Use the centre’s verified published Place for appointment discovery, reservation and replacement when a separate FHIR Location is absent. Require any stored Location for that identifier to be active and match the authorized organization.
+
+- Exercise regional and country consent, a nonmatching subdivision, and revoked consent in the subject index runtime integration test.
+
+- Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
+
+- Serve a native FHIR R4 summary for SMART index requests that select the format. Resolve the patient's document-local reference and project current consented sections.
+
+- Check the published Node SDK pin in the production dependency manifest used by the Gateway runtime.
+
+- Require a controller-selected identifier discovery purpose before external chart resolution. Preserve the choice on legacy updates and remove its routing alias after explicit withdrawal.
+
+- Run subject-index routing in the all-local Demo with an isolated in-memory opaque identifier directory and the same consent and audit managers.
+
+- Bind subject-index clinical purpose to the registered SMART client. Emergency reads require an explicit current controller permit for emergency treatment. The local browser test verifies emergency summary read, denial after revocation with routine consent still active, and encrypted audit of both decisions.
+
+- Return an authorized subject summary after index consent and audit have completed. Include only resources with explicit membership in the permitted section and patient.
+
+- Add authenticated subject index discovery for configured source applications, including exact organization revalidation and explicit professional role and identifier mappings.
+
+- Evaluate current controller consent for internal subject-index resolution and commit a protected audit before returning the matched subject and permitted read scopes.
+
+- Resolve an opaque Subject Identifier internally to its registered index provider while distinguishing Fabric errors from a missing record.
+
+- Schedule registered appointment reminder Tasks for the four standard in-portal windows. Complete each due Task with one Communication for the current booked Slot and retire pending Tasks when the booking changes.
+
+- Store governed appointment Communications atomically with managed slot and attendance changes. Exact registered-donor Communication searches can read these notices through the subject’s provider.
+
+- Record registered donor attendance on the booked Slot as a separate AppointmentResponse. Individual and organization Appointment searches expose the confirmation for the current reservation.
+
+- Serve published booking Places, Services and future free Slots through the registered individual availability action. Check the centre directory against the local tenant registry.
+
+- Expose signed replacement availability for the current donor, Appointment revision and published service calendar. The existing reservation action holds the new Slot and releases the previous one atomically.
+
+- Accept signed slot requests from registered donors at individual `Appointment/_reserve`. Same-Gateway published services hold the selected Slot for the exact licensed subject and expose the request to their centre and provider.
+
+- Allow authorized schedulers to accept managed donor requests and record arrival and fulfilment through organization `Appointment/_respond`. Arrival and fulfilment retain the consumed Slot.
+
+- Add an identifier and generation timestamp to native IPS documents returned by summary reads. Serialize the Composition identifier as one FHIR Identifier.
+- Project individual `Subject/$summary` responses requested as FHIR R4 with absolute entry URLs and matching in-document references. Omit internal `meta.claims` from those responses.
+- Use native clinical elements and required status code systems in individual FHIR R4 summary responses. Reassemble reduced Observation components using the stored parent relationship and omit empty arrays in the document.
+- Resolve the active, exact-subject patient record at the current provider for individual FHIR R4 summaries with authorized clinical entries. Include a document-local Patient reference without exposing the provider's storage identifier.
+- Populate the title of a governed Composition section with its shared clinical catalog label in individual FHIR R4 summaries.
+- Export legacy ISCO-08 professional provenance codings with the HL7 Terminology system URI in individual FHIR R4 summaries.
+
+- Cancel managed appointments and withdraw pending offers through the authenticated appointment reply routes. The cancellation releases the exact Slot in the same transaction.
+
+- Show a verified controller’s current managed offers in exact individual Appointment search. Resolve protected references from the donor’s provider vault and read the authoritative centre Appointment and revision.
+
+- Expose signed donor replies through the individual provider route. Recheck the registered controller, device and clinic and bind polling to the submitting bearer and route.
+
+- Add atomic donor acceptance and decline to the internal reservation manager. Verify the recipient and current revision and update the Appointment and Slot together.
+
+- Return the current managed appointment revision in organization `Appointment/_search` results so a centre can reload and safely reschedule a reservation.
+
+- Expose signed appointment offers and time changes for enrolled schedulers with current workflow authority. Resolve the registered recipient and active public Service and Place before holding capacity. Protect managed holds from generic batch edits.
+
+- Add an internal scheduling operation that holds a verified service slot and records the appointment atomically. Moving the reservation keeps its Appointment identifier and releases the previous slot.
+
+- Add atomic writes across declared document addresses in one Gateway vault so slot capacity and appointment records can commit together when scheduling uses the transaction.
+
 - Document the FAPI-derived DIDComm/JOSE request and reply flow, X.509 certificate-chain scope, DSP discovery and European catalogue profiles.
 
 - Explain the Gateway's DIDComm messaging, post-quantum signature and key establishment profiles, and public DCAT catalogues in the README.

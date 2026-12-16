@@ -37,6 +37,7 @@ if (!isTestEnv && (
 }
 
 import { Worker } from './worker';
+import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
 import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-device-association-runtime';
@@ -48,6 +49,8 @@ import { loadRegisteredIndividualMemberAuthority } from './services/registered-i
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { normalizeConsentActorRole } from './utils/consent';
 import { getTenantVaultId } from './utils/tenant';
+import { getEnvSectionId } from './utils/section-env';
+import { AppointmentReminderWorker } from './services/AppointmentReminderWorker';
 import { hasCurrentBreakGlassConsent } from './security/break-glass';
 import { createDiscoveryRouter } from './routes/discovery';
 import { DiscoveryService } from './services/DiscoveryService';
@@ -347,8 +350,10 @@ async function startServer(options?: StartServerOptions) {
     identityTokenManager,
     openIdAuthManager,
     subjectIdentityManager,
+    resolveSubjectIndexMatch,
     medicationStatementManager,
     appointmentManager,
+    appointmentReservations,
     locationManager,
     scheduleManager,
     slotManager,
@@ -396,6 +401,11 @@ async function startServer(options?: StartServerOptions) {
       const patient = await resolvePatient(input);
       if (patient) return patient.target.kind === 'person' ? 'human' : 'animal';
     },
+    async hasSummaryPatient(vaultId, subjectDid) {
+      const patient = await resolvePatient({ vaultId, subjectDid });
+      return patient?.target.reference === subjectDid;
+    },
+    resolveAppointmentRecipient: async input => (await resolvePatient({ ...input, allowPrintedCard: true }))?.target,
     async resolveClinicalDevicePatient(input) {
       const patient = await resolvePatient({ ...input, allowPrintedCard: true, includeCardAliases: true });
       if (patient) return { ...patient.target, cardAliases: patient.cardAliases };
@@ -807,6 +817,10 @@ async function startServer(options?: StartServerOptions) {
       issue: ageWalletManager.issue.bind(ageWalletManager),
     },
   }) : undefined;
+  const subjectIndexMatchRouter = configureSubjectIndexMatchRouter(
+    resolveSubjectIndexMatch, config.networkMode === 'network' ? 'network' : 'test-network',
+  );
+  if (subjectIndexMatchRouter) app.use('/', subjectIndexMatchRouter);
   registerCoreRouters({
     app,
     discoveryRouter,
@@ -914,11 +928,23 @@ async function startServer(options?: StartServerOptions) {
           console.log(`[GW-API] Listening on ${config.apiHostname}:${config.port}`);
         });
 
+  const appointmentReminderWorker = server ? new AppointmentReminderWorker({
+    listTenantVaultIds: async () => {
+      const records = await vaultRepository.listContainersInSection(hostCollectionName, getEnvSectionId('tenants'));
+      return records.filter(record => record.id !== 'host').map(record => record.id);
+    },
+    runDueForTenant: vaultId => appointmentReservations.runDueAppointmentReminders(vaultId),
+    reportError: error => console.warn('[GW-API] Could not process appointment reminders', error),
+    intervalMs: 30_000,
+  }) : undefined;
+  appointmentReminderWorker?.start();
+
   let shutdownPromise: Promise<void> | undefined;
   const shutdown = (): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       try {
+        await appointmentReminderWorker?.stop();
         if (metricsServer) {
           await new Promise<void>((resolve, reject) => {
             metricsServer.close(error => error ? reject(error) : resolve());
@@ -931,7 +957,11 @@ async function startServer(options?: StartServerOptions) {
           server.close((error) => error ? reject(error) : resolve());
         });
       } finally {
-        kmsService.destroy?.();
+        try {
+          await replayProtectionStore.close?.();
+        } finally {
+          kmsService.destroy?.();
+        }
       }
     })();
     return shutdownPromise;
@@ -939,7 +969,8 @@ async function startServer(options?: StartServerOptions) {
 
   return {
     app, server, queueAdapter, tenantManager, vaultRepository, cryptographyService, blockchainAdapter,
-    credentialLedgerAdapter, kmsService, recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
+    credentialLedgerAdapter, kmsService, appointmentReservations, resolveSubjectIndexMatch,
+    recordPatientDeviceReading: patientDeviceAssociations?.recordDeviceReading, shutdown,
   };
 }
 

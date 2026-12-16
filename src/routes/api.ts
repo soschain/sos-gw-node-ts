@@ -55,7 +55,7 @@ import {
 import { decodeJwt, flattenedVerify, importJWK, type JWK as JoseJwk } from 'jose';
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house';
 import { randomUUID } from 'node:crypto';
-import { enqueueAsyncJob } from '../services/async-job-submission';
+import { appointmentReplyResponseId, ehrSummaryResponseId, enqueueAsyncJob } from '../services/async-job-submission';
 import type { FederatedSmartVerificationManager } from '../managers/FederatedSmartVerificationManager';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
@@ -1007,7 +1007,20 @@ export function createApiRouter(
   // --- ASYNC JOB POLLING ENDPOINT (MUST BE DEFINED BEFORE THE GENERIC SUBMISSION ENDPOINT) ---
 
   const pollingHandler = async (req: express.Request, res: express.Response) => {
-    let thid = String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
+    const isProtectedAppointmentPoll = ['individual', 'organization'].includes(String(req.params.section)) && req.params.format === 'org.hl7.fhir.api'
+      && String(req.params.resourceType).toLowerCase() === 'appointment'
+      && (req.params.actionResponse === '_respond-response'
+        || (req.params.section === 'individual' && ['_reserve-response', '_availability-response', '_confirm-attendance-response'].includes(req.params.actionResponse)));
+    const authorization = req.headers.authorization || '';
+    if (isProtectedAppointmentPoll && (req.method !== 'POST' || !/^Bearer\s+\S+$/i.test(authorization)
+      || parseIncomingContentType(normalizeContentType(req.headers['content-type'])) !== 'secure-form')) {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Protected appointment polling requires the submitting bearer and an encrypted envelope.');
+    }
+    const isRegisteredSummaryPoll = req.params.section === 'individual' && req.params.format === 'org.hl7.fhir.api'
+      && String(req.params.resourceType).toLowerCase() === 'communication' && req.params.actionResponse === '_batch-response'
+      && req.method === 'POST' && /^Bearer\s+\S+$/i.test(authorization)
+      && parseIncomingContentType(normalizeContentType(req.headers['content-type'])) === 'secure-form';
+    let thid = isProtectedAppointmentPoll || isRegisteredSummaryPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
 
     // Secure submit and poll requests use the same form-encoded JWE contract.
     // The SDK therefore protects `{ thid }` inside `request=<JWE>` instead of
@@ -1040,7 +1053,11 @@ export function createApiRouter(
       );
     }
 
-    const job = await asyncResponseStore.get(thid);
+    const scopedSummaryId = isRegisteredSummaryPoll ? ehrSummaryResponseId(req.path, authorization, thid) : undefined;
+    const scopedSummary = scopedSummaryId ? await asyncResponseStore.get(scopedSummaryId) : undefined;
+    const responseId = scopedSummary && scopedSummaryId ? scopedSummaryId
+      : isProtectedAppointmentPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
+    const job = scopedSummary ?? await asyncResponseStore.get(responseId);
     if (!job) {
       return sendDidcommEarlyError(req, res, 404, IssueType.NotFound);
     }
@@ -1091,7 +1108,7 @@ export function createApiRouter(
           res.set('Content-Type', 'application/x-www-form-urlencoded');
           res.status(200).send(`response=${job.result}`);
         }
-        await asyncResponseStore.delete(thid);
+        await asyncResponseStore.delete(responseId);
       } catch (error: any) {
         console.log('[Polling Handler] Error caught:', error); // Using console.log for visibility in Jest
         return sendDidcommEarlyError(
@@ -2384,6 +2401,55 @@ export function createApiRouter(
    *       '400': { description: Missing or invalid thid. }
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Submit a claims-first Communication
+   *     description: |
+   *       A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK
+   *       Communication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence
+   *       and the linked chart identifier. The provider checks the source binding, current chart link,
+   *       organization, role, jurisdiction and consent, then audits the decision before disclosure.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Accepted. Poll the same operation with the submitting credential. }
+   *       '403': { description: Unauthorized registered transport. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch-response:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Poll a claims-first Communication
+   *     description: The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '200':
+   *         description: Encrypted and signed summary or OperationOutcome.
+   *         content:
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
+   *       '202': { description: Processing. }
+   *       '404': { description: Thread not found for this credential. }
    *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Communication/_batch:
    *   post:
@@ -3888,6 +3954,11 @@ export function createApiRouter(
   *       and `onlyCertainMatches=true`. The request may carry Parameters
   *       directly or as the sole resource in a DIDComm batch entry whose request is
   *       `POST Patient/$match`.
+  *       For an external SMART launch, send `ehrLaunch` only as signed context
+  *       in a registered encrypted DIDComm envelope. The provider verifies
+  *       the configured client, current ICA organization and controller
+  *       permission before returning the linked subject. The FHIR Parameters
+  *       carry only the original identifier system and value.
   *
   *       Identifier contract:
   *       - a chip is sent as its original `system` and `value`
@@ -5002,6 +5073,308 @@ export function createApiRouter(
     res.status(202).send();
   });
 
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_respond:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Accept or decline an offer, or cancel the individual’s booking
+   *     description: Submit the exact organization DID, Appointment, Slot, offer revision and decision in signed DIDComm. The individual's provider authenticates the current registered controller. The appointment belongs to an active organization on this Gateway.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentOfferReply'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_respond-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected appointment reply
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission. }
+   *     responses:
+   *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
+   *       '202': { description: Decision still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Confirm the donor will attend the current booked appointment
+   *     description: Submit the exact booked Appointment, Slot and revision. The registered individual provider records an AppointmentResponse for the current donor and reserved time.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentAttendance'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected attendance confirmation
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission. }
+   *     responses:
+   *       '200': { description: Encrypted result with the committed AppointmentResponse and unchanged booking revision, or an OperationOutcome. }
+   *       '202': { description: Attendance confirmation still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Apply a scheduling decision to an appointment owned by the centre
+   *     description: Staff submit the exact Appointment, Slot, revision and decision. Accepted books a donor request, cancelled withdraws an offer or releases its reservation, arrived records check-in, and fulfilled completes the visit after arrival. The Gateway verifies current scheduling authority and preserves consumed capacity at arrival and fulfilment.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentCentreCancellation'
+   *     x-signed-arrival-example:
+   *       $ref: '#/components/examples/AppointmentCentreArrival'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_respond-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected centre scheduling decision
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope for the original thread and submitting bearer. }
+   *     responses:
+   *       '200': { description: Encrypted result with the cancelled Appointment and revision or an OperationOutcome. }
+   *       '202': { description: Cancellation still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search:
+   *   post:
+   *     tags: [Communication]
+   *     summary: Search individual Communications including appointment notices
+   *     description: Appointment notices require the exact canonical subject and a signed and encrypted request from the registered controller. The response applies the requested participant and category filters.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentNoticeSearch'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             $ref: '#/components/schemas/SecureRequest'
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_search-response:
+   *   post:
+   *     tags: [Communication]
+   *     summary: Poll the individual Communication search result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             $ref: '#/components/schemas/AsyncPollRequest'
+   *     responses:
+   *       '200': { description: Protected Communication searchset or OperationOutcome. }
+   *       '202': { description: Search still processing. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_reserve:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Request an available appointment for the registered donor
+   *     description: Submit the organization DID and exact published Place, service, Schedule and Slot in a signed and encrypted envelope. The individual provider derives the donor from the provider-issued SMART token and verified registered device. A replacement needs the previous Slot and current appointment revision.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentDonorReservation'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_reserve-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the registered donor's reservation result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier and submitted with the original bearer. }
+   *     responses:
+   *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
+   *       '202': { description: Reservation still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Find initial or replacement times on published service calendars
+   *     description: A registered individual provider checks the donor's current device and licence. Submit an exact local centre directory to read its published Places, Services and matching Slots. Alternatively submit a centre DID, Appointment ID and current revision for a replacement search. Each calendar returns up to 50 future free Slots.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentAvailability'
+   *     x-signed-marketplace-example:
+   *       $ref: '#/components/examples/AppointmentMarketplace'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted for processing. Poll the returned Location. }
+   *       '403': { description: Registered and encrypted transport is required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_availability-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the registered donor's appointment availability
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier and submitted with the original bearer. }
+   *     responses:
+   *       '200': { description: Encrypted searchset with published directory resources and eligible Slots, or an OperationOutcome. }
+   *       '202': { description: Availability still processing. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Offer a published service appointment to a registered recipient
+   *     description: Submit the reservation selection in the signed DIDComm body. The caller must be an enrolled professional with current organization scheduling authority. The Gateway resolves the active recipient and holds the exact published slot. A replacement needs the previous slot and current appointment revision.
+   *     x-signed-body-example:
+   *       $ref: '#/components/examples/AppointmentReservationSelection'
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema:
+   *             type: object
+   *             required: [request]
+   *             properties:
+   *               request: { type: string, description: Encrypted and signed DIDComm envelope. }
+   *     responses:
+   *       '202': { description: Accepted. Poll the returned Location for the protected result. }
+   *       '403': { description: Registered transport and scheduling authority required. }
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Appointment/_reserve-response:
+   *   post:
+   *     tags: [Appointment]
+   *     summary: Poll the protected appointment reservation result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [thid]
+   *             properties:
+   *               thid: { type: string }
+   *     responses:
+   *       '200': { description: Encrypted transaction response with the Appointment and revision. }
+   *       '202': { description: Reservation still processing. }
+   */
   router.post(`${cdsRoutePrefix}/:action`, async (req, res) => {
     const normalizedParams = normalizeUnifiedIdentityAuthRouteParams(req.params as unknown as RouteParams);
     req.params = { ...req.params, ...normalizedParams };
@@ -5024,6 +5397,14 @@ export function createApiRouter(
     const contentTypeHeader = String(req.headers['content-type'] || '');
     const contentType = normalizeContentType(contentTypeHeader);
     const parsedContentType = parseIncomingContentType(contentType);
+    const isAppointment = format === 'org.hl7.fhir.api' && normalizedResourceType === 'appointment';
+    const isAppointmentReply = isAppointment && ['individual', 'organization'].includes(section) && normalizedAction === '_respond';
+    const isDonorScheduling = isAppointment && section === 'individual' && ['_reserve', '_availability', '_confirm-attendance'].includes(normalizedAction);
+    const isCentreOffer = isAppointment && section === 'organization' && normalizedAction === '_reserve';
+    const protectedAppointmentResult = isDonorScheduling || isAppointmentReply;
+    if ((isCentreOffer || protectedAppointmentResult) && parsedContentType !== 'secure-form') {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'A signed and encrypted appointment operation is required.');
+    }
     let jobRequest: JobRequest;
     let verifiedBearerPayload: Record<string, any> = {};
     let authenticatedTransport: RegisteredDidcommTransportEvidence | undefined;
@@ -5514,6 +5895,12 @@ export function createApiRouter(
       && format === 'org.hl7.fhir.api'
       && normalizedResourceType === 'patient'
       && normalizedAction === '$match';
+    const hasEhrLaunch = jobRequest.content && Object.hasOwn(jobRequest.content, 'ehrLaunch');
+    const isRegisteredSummary = hasEhrLaunch && section === 'individual' && format === 'org.hl7.fhir.api'
+      && normalizedResourceType === 'communication' && normalizedAction === '_batch';
+    if (hasEhrLaunch && (isDirectPatientMatch || isRegisteredSummary) && !authenticatedTransport) {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Registered encrypted transport is required for EHR launch evidence.');
+    }
     if (parsedContentType === 'fhir' && isDirectPatientMatch && !jobRequest.content?.thid) {
       (jobRequest.content as any).thid = `pdqm-patient-match-${randomUUID()}`;
     }
@@ -5686,6 +6073,8 @@ export function createApiRouter(
       jobName,
       request: jobRequest,
       pending: { status: 'PENDING', vaultId },
+      ...(protectedAppointmentResult && { responseStoreId: appointmentReplyResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
+      ...(isRegisteredSummary && { responseStoreId: ehrSummaryResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
     });
 
     // --- 6. Success Response ---
