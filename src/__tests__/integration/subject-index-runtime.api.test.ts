@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link through the controller route, repeat the delete and verify that the other authority's link remains usable.
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
@@ -11,7 +11,7 @@ import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurpo
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
-import { normalizeIndividualIdentifierType, SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { buildSubjectIdentifierAssetId, buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
 import { buildIndividualSummaryRequestCommunication } from 'sos-sdk-core-ts/individual-summary-request';
@@ -21,7 +21,7 @@ import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { OrganizationRegistrationWallet } from 'sos-sdk-node-ts/organization-registration-wallet';
 import { buildOrganizationRegistrationWalletContext } from 'sos-sdk-node-ts/secure-organization-registration';
-import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample } from '../../api-examples/subject-index.examples';
+import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample, SUBJECT_SCOPED_IDENTIFIER_EXAMPLE } from '../../api-examples/subject-index.examples';
 import { startServer, resetServerConfig } from '../../server';
 import { ManageAssetSubjectIdentifier } from '../../blockchain/fabric/v3/manageAssetSubjectIdentifier';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -115,11 +115,8 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
   const summaryText = animal ? 'Synthetic animal allergy' : 'Synthetic routine allergy';
   const microchipSystem = 'urn:iso:std:iso:11784-11785';
   const hospital = 'testAssigningAuthority' in scenario ? {
-    system: new URL('/hospital-a/patient-id', REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl).href,
+    ...SUBJECT_SCOPED_IDENTIFIER_EXAMPLE,
     otherSystem: new URL('/hospital-b/patient-id', REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl).href,
-    codingSystem: normalizeIndividualIdentifierType(SecureIdTypesIndividual.PatientIdentifier),
-    jurisdiction: 'CA-BC',
-    value: 'Chart-ab0123',
   } : undefined;
   const example = {
     ...routineExample,
@@ -297,37 +294,37 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       .set('Authorization', actor.authorizationHeader).send(body);
     const encrypted = (route: string, body: string) => request(app).post(`${identitiesPath}/${route}`)
       .set('Authorization', actor.authorizationHeader).type('form').send({ request: body });
-    const writeLink = async (thid: string, entry: typeof linkedIdentifier) => {
-      const body = { data: [entry] };
+    const mutateLink = async (thid: string, action: '_batch' | '_delete', body: object, expectedStatus: '201' | '204') => {
       if (secureSubjectRequest) {
-        if (strictLocalNetwork) await plaintext('_batch', { thid, body }).expect(415);
+        if (strictLocalNetwork) await plaintext(action, { thid, body }).expect(415);
         const packed = await secureSubjectRequest.pack(thid, body);
-        await encrypted('_batch', packed).expect(202);
-        if (strictLocalNetwork) await encrypted('_batch', packed).expect(409);
+        await encrypted(action, packed).expect(202);
+        if (strictLocalNetwork) await encrypted(action, packed).expect(409);
       } else {
-        await plaintext('_batch', { thid, body }).expect(202);
+        await plaintext(action, { thid, body }).expect(202);
       }
       const intervalMs = fabricMode ? 300 : 35;
       const deadline = Date.now() + (fabricMode ? 45_000 : 700);
       let written;
       do {
         const result = secureSubjectRequest
-          ? await encrypted('_batch-response', await secureSubjectRequest.pack(thid, {}))
-          : await plaintext('_batch-response', { thid });
+          ? await encrypted(`${action}-response`, await secureSubjectRequest.pack(thid, {}))
+          : await plaintext(`${action}-response`, { thid });
         if (result.status !== 202) { written = result; break; }
         await new Promise(resolve => setTimeout(resolve, intervalMs));
       } while (Date.now() < deadline);
       if (written && written.status !== 200) {
         const entry = written.body?.body?.data?.[0] || written.body?.data?.[0];
         const issue = entry?.response?.outcome?.issue?.[0] || written.body?.issue?.[0];
-        throw new Error(`Synthetic Subject write returned ${written.status}: ${issue?.diagnostics ?? issue?.details?.text ?? 'no OperationOutcome diagnostic'}`);
+        throw new Error(`Synthetic Subject ${action} returned ${written.status}: ${issue?.diagnostics ?? issue?.details?.text ?? 'no OperationOutcome diagnostic'}`);
       }
       expect(written?.status).toBe(200);
       const responseBody = secureSubjectRequest
         ? await secureSubjectRequest.unpack(written!.text, thid)
         : written?.body;
-      expect(responseBody?.data?.[0]?.response?.status).toBe('201');
+      expect(responseBody?.data?.[0]?.response?.status).toBe(expectedStatus);
     };
+    const writeLink = (thid: string, entry: typeof linkedIdentifier) => mutateLink(thid, '_batch', { data: [entry] }, '201');
     const assetId = buildSubjectIdentifierAssetId({
       codingSystem: source.codingSystem, jurisdiction: source.jurisdiction, codeValue: source.value, ...authority,
     });
@@ -445,9 +442,10 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       }
       expect(JSON.stringify(decoded)).not.toContain(source.value);
     };
-    const match = () => request(app).post('/ehr-patient-matches/resolve').set('Authorization', `Bearer ${token}`)
+    const match = (identifierSystem = source.system) => request(app).post('/ehr-patient-matches/resolve').set('Authorization', `Bearer ${token}`)
       .query(nativeSummary ? { summaryFormat: 'org.hl7.fhir.r4' } : {})
-      .send({ ...example, identity: { ...example.identity, issuer: verifiedIssuer }, organization });
+      .send({ ...example, identifiers: [{ ...source, system: identifierSystem }],
+        identity: { ...example.identity, issuer: verifiedIssuer }, organization });
     if (browser) {
       await browser.attach(app, registeredBrowser);
       await browser.verify(true);
@@ -538,6 +536,39 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       const withdrawn = await match();
       expect(withdrawn.status).toBe(200);
       expect(withdrawn.body).toEqual({ status: 'no-link' });
+    }
+    if (hospital) {
+      const retainedIdentity = {
+        subjectKind: kind, cardId: subject, codingSystem: hospital.codingSystem, jurisdiction: hospital.jurisdiction,
+        codeValue: hospital.value, identifierSystem: hospital.otherSystem, discoveryPurposes: [purpose],
+      };
+      const retainedLink = buildSubjectIdentityBundleEntry(retainedIdentity);
+      await writeLink('link-same-chart-in-other-hospital', retainedLink);
+      const params = {
+        card: subject, 'coding-system': hospital.codingSystem, jurisdiction: hospital.jurisdiction,
+        'code-value': hospital.value, 'identifier-system': hospital.system,
+      };
+      const body = {
+        resourceType: 'Parameters',
+        parameter: Object.entries(params).map(([name, valueString]) => ({ name, valueString })),
+      };
+      await mutateLink('delete-qualified-chart-link', '_delete', body, '204');
+      await mutateLink('retry-delete-qualified-chart-link', '_delete', body, '204');
+      const identities = getIndividualSectionId(subject, 'subject-identities');
+      const removed = await vaultRepository.get<ConfidentialStorageDoc>(collection!, assetId, identities);
+      const retained = await vaultRepository.get<ConfidentialStorageDoc>(collection!, retainedLink.id!, identities);
+      expect(removed?.status).not.toBe('active');
+      expect(retained?.status).toBe('active');
+
+      await vaultRepository.put(vaultId, [activeRule], rulesSection);
+      await assertRegisteredMatch('no-match');
+      await assertRegisteredMatch(true, hospital.otherSystem);
+      const removedMatch = await match();
+      expect(removedMatch.status).toBe(200);
+      expect(removedMatch.body).toEqual({ status: 'no-link' });
+      const retainedMatch = await match(hospital.otherSystem);
+      expect(retainedMatch.status).toBe(200);
+      expect(retainedMatch.body).toMatchObject({ status: 'matched', subjectReference: subject });
     }
   } finally {
     await browser?.close();

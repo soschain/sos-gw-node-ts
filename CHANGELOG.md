@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow a controller to remove the exact hospital identifier link through the existing Subject deletion route. Keep links in other assigning namespaces and reject scoped clinical readers.
+
 - Preserve an explicitly configured assigning authority through registered SMART patient matching and summary lookup, so the same chart number in another hospital namespace cannot resolve this link.
 
 - Exercise the shared image release checks with the current staging example, runtime guards, immutable Helm image and local Fabric proof contracts.

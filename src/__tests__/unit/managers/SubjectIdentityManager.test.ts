@@ -1,7 +1,9 @@
-// Flow contract: maintain encrypted subject links, preserve exact-match compatibility and keep external EHR evidence behind registered transport authorization.
+// Flow contract: maintain encrypted subject links, delete only the controller's exact authority-scoped link, preserve exact-match compatibility and keep external EHR evidence behind registered transport authorization.
 import { describe, expect, it, jest } from '@jest/globals';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { buildSubjectIdentityBundleEntry, SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM } from 'sos-data-utils-ts/subject-identity';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
+import { SUBJECT_SCOPED_IDENTIFIER_EXAMPLE } from '../../../api-examples/subject-index.examples';
 import { SubjectIdentityManager } from '../../../managers/SubjectIdentityManager';
 
 /**
@@ -136,6 +138,76 @@ describe('SubjectIdentityManager', () => {
     expect(repository.delete).toHaveBeenCalledTimes(2);
     expect(ledger.delete).toHaveBeenCalledWith(expect.objectContaining({ assetId: entry.id }));
     expect((response.body as any).data[0].response.status).toBe('204');
+  });
+
+  describe('controller deletion of an authority-scoped identifier', () => {
+    const { system, codingSystem, jurisdiction, value } = SUBJECT_SCOPED_IDENTIFIER_EXAMPLE;
+    const identifier = {
+      subjectKind: 'person',
+      cardId,
+      codingSystem, jurisdiction, codeValue: value, identifierSystem: system,
+    } as const;
+    const scopedEntry = buildSubjectIdentityBundleEntry(identifier);
+    const deletion = {
+      card: cardId,
+      'coding-system': identifier.codingSystem,
+      jurisdiction: identifier.jurisdiction,
+      'code-value': identifier.codeValue,
+      'identifier-system': identifier.identifierSystem,
+    };
+
+    it('removes only the exact qualified key and can retry if ledger removal fails', async () => {
+      const { manager, repository, kms, ledger } = fixture();
+      repository.get.mockResolvedValue({ status: 'active', jwe: {} });
+      kms.unprotectConfidentialData.mockResolvedValue({ cardId });
+      ledger.delete.mockRejectedValueOnce(new Error('synthetic ledger interruption'));
+      await expect(manager.process(job('_delete', parameters(deletion)))).rejects.toThrow(/ledger interruption/);
+      expect(repository.delete).not.toHaveBeenCalled();
+
+      const response = await manager.process(job('_delete', parameters(deletion)));
+      expect(ledger.delete).toHaveBeenLastCalledWith({ assetId: scopedEntry.id });
+      expect(repository.delete).toHaveBeenCalledTimes(2);
+      expect(repository.delete).toHaveBeenCalledWith(collectionName, scopedEntry.id, expect.stringContaining('match-index'));
+      expect((response.body as any).data[0].response.status).toBe('204');
+    });
+
+    it('rejects a different card assignment before removing anything', async () => {
+      const { manager, repository, ledger } = fixture();
+      repository.get.mockResolvedValue({ status: 'active', content: { cardId: REPOSITORY_SAFE_EXAMPLES.didWeb } });
+      await expect(manager.process(job('_delete', parameters(deletion)))).rejects.toThrow(/cannot manage this Subject/);
+      expect(repository.delete).not.toHaveBeenCalled();
+      expect(ledger.delete).not.toHaveBeenCalled();
+    });
+
+    it('does not accept a scoped clinical read grant as authority to delete the link', async () => {
+      const { manager, repository, ledger } = fixture();
+      repository.query.mockResolvedValue([]);
+      const request = job('_delete', parameters(deletion));
+      request.content.meta.bearer.jwt.payload = {
+        sub: REPOSITORY_SAFE_EXAMPLES.didWeb,
+        scope: `organization/Composition.r?${new URLSearchParams({ subject: cardId })}`,
+      };
+      await expect(manager.process(request)).rejects.toThrow(/cannot manage this Subject/);
+      expect(repository.delete).not.toHaveBeenCalled();
+      expect(ledger.delete).not.toHaveBeenCalled();
+    });
+
+    it('does not trim a qualified identifier or treat a blank authority as a legacy request', async () => {
+      const { manager, repository, ledger } = fixture();
+      await expect(manager.process(job('_delete', parameters({ ...deletion, 'identifier-system': '' })))).rejects.toThrow();
+      await expect(manager.process(job('_delete', parameters({ ...deletion, 'code-value': ` ${identifier.codeValue}` })))).rejects.toThrow();
+      expect(repository.delete).not.toHaveBeenCalled();
+      expect(ledger.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes an exact qualified value that legacy normalization would change', async () => {
+      const { manager, repository } = fixture();
+      const codeValue = 'Chart-Ａ｜0123';
+      const link = buildSubjectIdentityBundleEntry({ ...identifier, codeValue });
+      repository.get.mockResolvedValue({ status: 'active', content: { cardId } });
+      await manager.process(job('_delete', parameters({ ...deletion, 'code-value': codeValue })));
+      expect(repository.delete).toHaveBeenCalledWith(collectionName, link.id, expect.stringContaining('match-index'));
+    });
   });
 
   it('matches an exact microchip through PDQm without receiving a caller-supplied hash', async () => {

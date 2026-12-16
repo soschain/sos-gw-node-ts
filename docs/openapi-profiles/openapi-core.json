@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-15T22:36:28.469Z",
+    "x-profile-generated-at": "2026-12-16T03:01:53.414Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2117,6 +2117,40 @@
                 "severity": "error",
                 "code": "required",
                 "diagnostics": "Missing or invalid \"thid\" parameter."
+              }
+            ]
+          }
+        }
+      },
+      "SubjectScopedDelete": {
+        "value": {
+          "jti": "00000000-0000-4000-8000-000000000001",
+          "thid": "remove-one-assigned-chart-link",
+          "iss": "did:web:example.invalid:example-tenant",
+          "aud": "did:web:example.invalid:example-tenant:human-index",
+          "type": "application/didcomm-plain+json",
+          "body": {
+            "resourceType": "Parameters",
+            "parameter": [
+              {
+                "name": "card",
+                "valueString": "did:web:example.invalid:example-tenant"
+              },
+              {
+                "name": "coding-system",
+                "valueString": "org.hl7.terminology.CodeSystem.v2-0203.PI"
+              },
+              {
+                "name": "jurisdiction",
+                "valueString": "CA-BC"
+              },
+              {
+                "name": "code-value",
+                "valueString": "Chart-ab0123"
+              },
+              {
+                "name": "identifier-system",
+                "valueString": "https://example.invalid/hospital-a/patient-id"
               }
             ]
           }

@@ -3903,9 +3903,11 @@ export function createApiRouter(
   *     summary: Remove one private identity and its current distributed resolution
   *     description: |
   *       Accepts `card`, `coding-system`, explicit `jurisdiction` (including an
-  *       empty string for a global identifier), and `code-value`. GW derives the
-  *       opaque asset id, deletes the encrypted current entry and, when enabled,
-  *       deletes its current Fabric resolution without publishing the raw value.
+  *       empty string for a global identifier), and `code-value`. For an
+  *       authority-scoped link, the controller supplies `identifier-system`
+  *       with the exact FHIR Identifier.system and the original case-sensitive
+  *       `code-value`. GW checks link ownership and removes the exact encrypted
+  *       entry and its Fabric resolution when enabled.
   *     parameters:
   *       - $ref: '#/components/parameters/AppId'
   *       - $ref: '#/components/parameters/AppVersion'
@@ -3917,6 +3919,7 @@ export function createApiRouter(
   *       content:
   *         application/json:
   *           schema: { $ref: '#/components/schemas/DidcommPlaintextMessage' }
+  *           examples: { scoped: { $ref: '#/components/examples/SubjectScopedDelete' } }
   *         application/x-www-form-urlencoded:
   *           schema: { $ref: '#/components/schemas/SecureRequest' }
   *     security:
