@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Preserve an explicitly configured assigning authority through registered SMART patient matching and summary lookup, so the same chart number in another hospital namespace cannot resolve this link.
+
 - Exercise the shared image release checks with the current staging example, runtime guards, immutable Helm image and local Fabric proof contracts.
 
 - Check that operational Communication reads and updates use the shared guard that rejects historical nested FHIR records.

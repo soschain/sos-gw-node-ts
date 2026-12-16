@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check the encrypted per-attempt audit and remove the identifier from discovery.
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
@@ -11,7 +11,8 @@ import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurpo
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
-import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { normalizeIndividualIdentifierType, SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { buildSubjectIdentifierAssetId, buildSubjectIdentityBundleEntry } from 'sos-data-utils-ts/subject-identity';
 import { buildIndividualSummaryRequestCommunication } from 'sos-sdk-core-ts/individual-summary-request';
 import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
@@ -72,6 +73,9 @@ const treatments = [
     purpose: HealthcareConsentPurposes.Treatment, byOrganization: false },
   { name: 'emergency physician', kind: 'person', role: HealthcareActorRoles.GeneralistMedicalPractitioner,
     purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: false },
+  { name: 'emergency physician using an authority-scoped hospital chart', kind: 'person',
+    role: HealthcareActorRoles.GeneralistMedicalPractitioner, purpose: HealthcareConsentPurposes.EmergencyTreatment,
+    byOrganization: false, testAssigningAuthority: true },
   { name: 'veterinarian in the verified province', kind: 'animal', role: HealthcareActorRoles.Veterinarian,
     purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: false },
   { name: 'veterinary assistant at the verified clinic', kind: 'animal', role: HealthcareActorRoles.VeterinaryTechnicianOrAssistant,
@@ -85,7 +89,8 @@ const caseTitle = registeredBrowserMatch
   ? '$name reads the authorized summary over the registered provider route and is denied after revocation'
   : '$name reads the authorized section and loses access after revocation';
 
-it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganization }) => {
+it.each(selectedTreatments)(caseTitle, async (scenario) => {
+  const { kind, role, purpose, byOrganization } = scenario;
   if (publicCsiro && !browserRunner) throw new Error('The public CSIRO case requires the CH Professional browser fixture.');
   const fixture = browserRunner ? await import(browserRunner) : undefined;
   const publicSource = publicCsiro ? await fixture.readPublicCsiroSyntheticChart() : undefined;
@@ -109,10 +114,18 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
   };
   const summaryText = animal ? 'Synthetic animal allergy' : 'Synthetic routine allergy';
   const microchipSystem = 'urn:iso:std:iso:11784-11785';
+  const hospital = 'testAssigningAuthority' in scenario ? {
+    system: new URL('/hospital-a/patient-id', REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl).href,
+    otherSystem: new URL('/hospital-b/patient-id', REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl).href,
+    codingSystem: normalizeIndividualIdentifierType(SecureIdTypesIndividual.PatientIdentifier),
+    jurisdiction: 'CA-BC',
+    value: 'Chart-ab0123',
+  } : undefined;
   const example = {
     ...routineExample,
     launch: { clientId: `${routineExample.launch.clientId}-${purpose}`, purpose },
-    identifiers: publicSource ? [publicSource.identifier]
+    identifiers: hospital ? [{ system: hospital.system, codingSystem: hospital.codingSystem,
+      jurisdiction: hospital.jurisdiction, value: hospital.value }] : publicSource ? [publicSource.identifier]
       : animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '', value: '981020000123456' }]
       : routineExample.identifiers,
     assignment: publicSource ? publicSource.assignment : animal ? { ...routineExample.assignment, codes: [{
@@ -177,7 +190,10 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
           roles: { [`${roleSystem}|${roleCode}`]: role },
           identifierSystems: { [example.identifiers[0].system]: {
             codingSystem: example.identifiers[0].codingSystem, jurisdiction: example.identifiers[0].jurisdiction,
-          } },
+            ...(hospital && { identifierSystem: hospital.system }),
+          }, ...(hospital && { [hospital.otherSystem]: {
+            codingSystem: hospital.codingSystem, jurisdiction: hospital.jurisdiction, identifierSystem: hospital.otherSystem,
+          } }) },
         },
       }),
     });
@@ -232,9 +248,10 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
     }, vaultId);
     await vaultRepository.put(collection!, [patient], getEnvSectionId('individual'));
     const source = example.identifiers[0];
+    const authority = hospital ? { identifierSystem: hospital.system } : {};
     const linkedIdentifier = buildSubjectIdentityBundleEntry({
       subjectKind: kind, cardId: subject, codingSystem: source.codingSystem,
-      jurisdiction: source.jurisdiction, codeValue: source.value,
+      jurisdiction: source.jurisdiction, codeValue: source.value, ...authority,
       discoveryPurposes: [purpose],
     });
 
@@ -312,7 +329,7 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
       expect(responseBody?.data?.[0]?.response?.status).toBe('201');
     };
     const assetId = buildSubjectIdentifierAssetId({
-      codingSystem: source.codingSystem, jurisdiction: source.jurisdiction, codeValue: source.value,
+      codingSystem: source.codingSystem, jurisdiction: source.jurisdiction, codeValue: source.value, ...authority,
     });
     const fabric = fabricMode ? new ManageAssetSubjectIdentifier({ channelName: channelName!, chaincodeName }) : undefined;
     if (fabric) await expect(fabric.resolveIndexProvider(mspId!, assetId)).resolves.toBeUndefined();
@@ -360,11 +377,11 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
 
     const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
     const verifiedIssuer = browser?.issuer ?? example.identity.issuer;
-    const assertRegisteredSummary = async (allowed: boolean, reference = subject) => {
+    const assertRegisteredSummary = async (allowed: boolean, reference = subject, chartSystem = source.system) => {
       if (!registeredGatewayMatch || !secureSubjectRequest) return;
       const thid = randomUUID();
       const path = identitiesPath.replace(/Subject$/u, 'Communication/_batch');
-      const chartIdentifier = { system: source.system, value: source.value };
+      const chartIdentifier = { system: chartSystem, value: source.value };
       const summary = buildIndividualSummaryRequestCommunication({
         subjectId: reference, requesterId: subject, recipient: provider, thid,
       });
@@ -399,7 +416,7 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
       }
       expect(JSON.stringify(decoded)).not.toContain(source.value);
     };
-    const assertRegisteredMatch = async (allowed: boolean) => {
+    const assertRegisteredMatch = async (allowed: boolean | 'no-match', chartSystem = source.system) => {
       if (!registeredGatewayMatch || !secureSubjectRequest) return;
       const thid = randomUUID();
       const path = identitiesPath.replace(/Subject$/u, 'Patient/$match');
@@ -408,7 +425,7 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
         resource: {
           resourceType: 'Parameters',
           parameter: [
-            { name: 'resource', resource: { resourceType: 'Patient', identifier: [{ system: source.system, value: source.value }] } },
+            { name: 'resource', resource: { resourceType: 'Patient', identifier: [{ system: chartSystem, value: source.value }] } },
             { name: 'onlyCertainMatches', valueBoolean: true },
           ],
         },
@@ -417,7 +434,9 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
         .type('form').send({ request: packed });
       expect(response.status).toBe(200);
       const decoded = await secureSubjectRequest.unpack(response.text, thid);
-      if (allowed) {
+      if (allowed === 'no-match') {
+        expect(decoded).toMatchObject({ type: 'searchset', total: 0, entry: [] });
+      } else if (allowed) {
         expect(decoded).toMatchObject({ type: 'searchset', total: 1,
           entry: [{ resource: { resourceType: 'Patient', identifier: [{ system: 'urn:ietf:rfc:3986', value: subject }] } }] });
       } else {
@@ -479,6 +498,10 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
     await assertRegisteredMatch(true);
     await assertRegisteredSummary(true);
     await assertRegisteredSummary(false, `${provider}:individual:multibase:zDifferent`);
+    if (hospital) {
+      await assertRegisteredMatch('no-match', hospital.otherSystem);
+      await assertRegisteredSummary(false, subject, hospital.otherSystem);
+    }
     const verifyProvinceAndCountry = !animal && nativeSummary && !publicSource;
     let activeRule = rule;
     if (verifyProvinceAndCountry) {
@@ -506,12 +529,12 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
     expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedAudit);
     expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedAudit.map(() => purpose));
     expect(JSON.stringify(auditClaims)).not.toContain(source.value);
-    if (fabric) {
+    if (fabric || hospital) {
       await writeLink('withdraw-smart-runtime-discovery', buildSubjectIdentityBundleEntry({
         subjectKind: kind, cardId: subject, codingSystem: source.codingSystem,
-        jurisdiction: source.jurisdiction, codeValue: source.value, discoveryPurposes: [],
+        jurisdiction: source.jurisdiction, codeValue: source.value, ...authority, discoveryPurposes: [],
       }));
-      await expect(fabric.resolveIndexProvider(mspId!, assetId)).resolves.toBeUndefined();
+      if (fabric) await expect(fabric.resolveIndexProvider(mspId!, assetId)).resolves.toBeUndefined();
       const withdrawn = await match();
       expect(withdrawn.status).toBe(200);
       expect(withdrawn.body).toEqual({ status: 'no-link' });

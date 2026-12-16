@@ -17,7 +17,7 @@ type SubjectIndexProfile = Readonly<{
   sector: string;
   sections: readonly string[];
   roles: Readonly<Record<string, string>>;
-  identifierSystems: Readonly<Record<string, Readonly<{ codingSystem: string; jurisdiction: string }>>>;
+  identifierSystems: Readonly<Record<string, Readonly<{ codingSystem: string; jurisdiction: string; identifierSystem?: string }>>>;
 }>;
 
 export type SubjectIndexLaunchAuthorization = Readonly<{
@@ -43,9 +43,11 @@ export function identifierCandidates(input: unknown, profile: SubjectIndexProfil
     const { system, value } = entry ?? {};
     if (typeof system !== 'string' || !Object.hasOwn(profile.identifierSystems, system)
       || typeof value !== 'string' || !value || value.length > 256 || value.trim() !== value || /[|\u0000-\u001f\u007f]/u.test(value)) return undefined;
-    const namespace = profile.identifierSystems[system];
-    if (entry?.codingSystem !== namespace.codingSystem || entry.jurisdiction !== namespace.jurisdiction) return undefined;
-    candidates.push({ codingSystem: namespace.codingSystem, jurisdiction: namespace.jurisdiction, codeValue: value });
+    const { codingSystem, jurisdiction, identifierSystem } = profile.identifierSystems[system];
+    if (entry?.codingSystem !== codingSystem || entry.jurisdiction !== jurisdiction
+      || (identifierSystem !== undefined && identifierSystem !== system)
+      || (entry.identifierSystem !== undefined && entry.identifierSystem !== identifierSystem)) return undefined;
+    candidates.push({ codingSystem, jurisdiction, codeValue: value, ...(identifierSystem === undefined ? {} : { identifierSystem }) });
   }
   return candidates;
 }
@@ -155,9 +157,12 @@ export function configureSubjectIndexLaunchAuthorization(network: SubjectIndexLa
       && profile.sections.length > 0 && profile.sections.length <= 32
       && profile.sections.every(section => typeof section === 'string' && /^[^,|*\s]+\|[^,|*\s]+$/.test(section))
       && readSubjectIndexRecord(profile.roles) && Object.values(profile.roles as object).every(role => typeof role === 'string' && isValidIsco08RoleCode(role))
-      && readSubjectIndexRecord(profile.identifierSystems) && Object.values(profile.identifierSystems as object).every(namespace => {
+      && readSubjectIndexRecord(profile.identifierSystems) && Object.entries(profile.identifierSystems as object).every(([sourceSystem, namespace]) => {
         const entry = readSubjectIndexRecord(namespace);
-        return entry && typeof entry.codingSystem === 'string' && typeof entry.jurisdiction === 'string';
+        return entry && typeof entry.codingSystem === 'string' && typeof entry.jurisdiction === 'string'
+          && (entry.identifierSystem === undefined || (entry.identifierSystem === sourceSystem
+            && sourceSystem.length <= 256 && /^(?:https?:\/\/|urn:)[^|\s\u0000-\u001f\u007f]+$/u.test(sourceSystem)
+            && URL.canParse(sourceSystem)));
       });
   })) throw new Error('subject_index_profiles_invalid');
   return {
