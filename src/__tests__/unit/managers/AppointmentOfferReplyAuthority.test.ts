@@ -19,7 +19,7 @@ import { LICENSE_USER_CLASS_INDIVIDUAL } from '../../../constants/domain';
 import { individualMemberAssurance, registeredIndividualControllerMethods } from '../../../services/registered-individual-member-authority';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
-import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority } from '../../../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireRegisteredTaskSearchAuthority } from '../../../utils/appointment-scheduling-authority';
 
 const recipientProvider = examples.subjectCardProviders.humanIndexDid;
 const organizationDid = examples.didWeb;
@@ -118,6 +118,27 @@ it('resolves a signed appointment search only to the current licensed home subje
     ...search.job, authenticatedTransport: undefined,
   } } as any)).rejects.toThrow(/authority/i);
   expect(resolveSubject).not.toHaveBeenCalled();
+});
+
+it('binds registered Task search to the licensed subject and only that subject’s verified alias', async () => {
+  const submitted = await request();
+  const printed = 'did:web:printed-appointment-card.example';
+  const resolveVerifiedSubject = jest.fn(async ({ subjectDid: requested }: { vaultId: string; subjectDid: string; licensedId?: string }) =>
+    [subjectDid, printed].includes(requested) ? { kind: 'person' as const, reference: subjectDid } : undefined);
+  const binding = { ...submitted, resolveSubject: resolveVerifiedSubject,
+    job: { ...submitted.job, action: '_search', resourceType: 'Task' },
+  };
+  for (const subjectReference of [subjectDid, printed]) {
+    await expect(requireRegisteredTaskSearchAuthority({ ...binding, subjectReference } as any))
+      .resolves.toEqual({ subjectReference, providerDid: recipientProvider });
+  }
+  expect(resolveVerifiedSubject).toHaveBeenCalledWith({ vaultId: homeVault, subjectDid, licensedId: subjectId });
+  expect(resolveVerifiedSubject).toHaveBeenCalledWith({ vaultId: homeVault, subjectDid: printed });
+  await expect(requireRegisteredTaskSearchAuthority({ ...binding, subjectReference: 'did:web:foreign.example' } as any))
+    .rejects.toThrow(/subject authority/i);
+  await expect(requireRegisteredTaskSearchAuthority({ ...binding, subjectReference: subjectDid, job: {
+    ...binding.job, authenticatedTransport: undefined,
+  }} as any)).rejects.toThrow(/authority/i);
 });
 
 it('holds the selected published slot through the registered donor worker and reads it back through the same provider', async () => {
