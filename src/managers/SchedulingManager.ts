@@ -42,6 +42,7 @@ export type SchedulingManagerDependencies = Readonly<{
   tenantManager: TenantRegistry;
   notificationManager?: NotificationManager;
   protectAppointmentReservations?: boolean;
+  authorizeOrganizationAppointmentSearch?(job: JobRequest): Promise<void>;
   appointmentInbox?: Readonly<{
     reservations: Pick<SchedulingAppointmentReservation, 'listOffersForRecipient'>;
     authorize(job: JobRequest): Promise<AppointmentInboxAuthority>;
@@ -228,6 +229,9 @@ export class SchedulingManager implements IJobProcessor {
    * encrypted equality index cannot represent FHIR `ge`/`le` ordering.
    */
   private async search(job: JobRequest): Promise<IDecodedDidcommPayload> {
+    if (this.deps.resourceType === 'Appointment' && job.section === 'organization') {
+      await this.deps.authorizeOrganizationAppointmentSearch?.(job);
+    }
     const rawClaims = entries(job)[0]?.resource?.meta?.claims ?? {};
     const normalized = normalizeSchedulingInput({ resourceType: this.deps.resourceType, id: 'search', meta: { claims: rawClaims } });
     const { vaultId, collectionName } = await storage(this.deps, job);

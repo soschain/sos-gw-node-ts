@@ -53,7 +53,7 @@ import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
-import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireRegisteredTaskSearchAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCalendarSearchAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireRegisteredTaskSearchAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { requirePublicNotificationPublisher } from '../utils/public-notification-authority';
 import { DirectoryManager } from '../managers/DirectoryManager';
@@ -377,6 +377,7 @@ export function buildManagers(options: {
   const appointmentManager = new SchedulingManager({
     resourceType: 'Appointment', repository: vaultRepository, kms: kmsService, tenantManager,
     protectAppointmentReservations: true,
+    authorizeOrganizationAppointmentSearch: job => requireAppointmentCalendarSearchAuthority({ job, vaultRepository, kmsService, tenantManager }),
     ...(resolveSubject && { appointmentInbox: {
       reservations: appointmentReservations,
       authorize: job => requireAppointmentInboxAuthority({ job, resolveSubject, vaultRepository, kmsService, tenantManager }),

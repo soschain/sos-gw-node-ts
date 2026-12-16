@@ -261,6 +261,13 @@ a host-provided authorization for that subject and service. It derives the time
 from the Slot and holds capacity while the Appointment remains proposed or
 pending. A move requires the current appointment revision and exact previous
 Slot. It releases that Slot and holds the new one within the same commit.
+Registered employees need a current appointment-viewing or scheduling grant
+for organization `Appointment/_search`. Each grant applies to the routed
+organization and the employee's registered profile. Appointment viewing
+permits calendar reads. Reservation and response actions require scheduling
+management. The portal keeps the organization calendar separate from the
+individual's appointment history across organizations.
+
 When a centre reloads a managed appointment, organization
 `Appointment/_search` returns the current revision in the result entry's
 `meta.revision`. Read the previous Slot from the resource's

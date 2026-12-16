@@ -2,6 +2,8 @@
 
 - Bind registered Personal Task searches to the verified card and routed provider. Return the protected Task response to the registered actor.
 
+- Accept the read-only appointment-viewing Consent. Require a current viewing or scheduling grant for registered employees who search their organization's calendar. Booking decisions continue to require scheduling authority.
+
 - Withdraw public notices through an authorized, atomic CommunicationRequest update. Remove revoked notices from discovery and signal the exact subscribed dataset.
 
 - Require a current organization publishing grant and the registered requester for public CommunicationRequest writes. Apply the same authority when replacing a previously public record.
