@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-16T03:19:55.868Z",
+    "x-profile-generated-at": "2026-12-16T11:49:34.309Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2205,6 +2205,40 @@
                 "severity": "error",
                 "code": "required",
                 "diagnostics": "Missing or invalid \"thid\" parameter."
+              }
+            ]
+          }
+        }
+      },
+      "SubjectScopedDelete": {
+        "value": {
+          "jti": "00000000-0000-4000-8000-000000000001",
+          "thid": "remove-one-assigned-chart-link",
+          "iss": "did:web:example.invalid:example-tenant",
+          "aud": "did:web:example.invalid:example-tenant:human-index",
+          "type": "application/didcomm-plain+json",
+          "body": {
+            "resourceType": "Parameters",
+            "parameter": [
+              {
+                "name": "card",
+                "valueString": "did:web:example.invalid:example-tenant"
+              },
+              {
+                "name": "coding-system",
+                "valueString": "org.hl7.terminology.CodeSystem.v2-0203.PI"
+              },
+              {
+                "name": "jurisdiction",
+                "valueString": "CA-BC"
+              },
+              {
+                "name": "code-value",
+                "valueString": "Chart-ab0123"
+              },
+              {
+                "name": "identifier-system",
+                "valueString": "https://example.invalid/hospital-a/patient-id"
               }
             ]
           }
@@ -9237,7 +9271,7 @@
           "8.1 Subject Profile"
         ],
         "summary": "Remove one private identity and its current distributed resolution",
-        "description": "Accepts `card`, `coding-system`, explicit `jurisdiction` (including an\nempty string for a global identifier), and `code-value`. GW derives the\nopaque asset id, deletes the encrypted current entry and, when enabled,\ndeletes its current Fabric resolution without publishing the raw value.\n",
+        "description": "Accepts `card`, `coding-system`, explicit `jurisdiction` (including an\nempty string for a global identifier), and `code-value`. For an\nauthority-scoped link, the controller supplies `identifier-system`\nwith the exact FHIR Identifier.system and the original case-sensitive\n`code-value`. GW checks link ownership and removes the exact encrypted\nentry and its Fabric resolution when enabled.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -9261,6 +9295,11 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              },
+              "examples": {
+                "scoped": {
+                  "$ref": "#/components/examples/SubjectScopedDelete"
+                }
               }
             },
             "application/x-www-form-urlencoded": {

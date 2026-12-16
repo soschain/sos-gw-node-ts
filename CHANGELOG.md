@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Pin SOS Data Utils 0.8.14 for authority-scoped hospital identifier matching and removal.
+
+- Allow a controller to remove the exact hospital identifier link through the existing Subject deletion route. Keep links in other assigning namespaces and reject scoped clinical readers.
+
+- Preserve an explicitly configured assigning authority through registered SMART patient matching and summary lookup, so the same chart number in another hospital namespace cannot resolve this link.
+
 - Persist a donor’s response to a centre appointment proposal with the exact booking revision, Slot and notice. Return the protected AppointmentResponse on decision polling and authorized appointment readback.
 
 - Bind registered Personal Task searches to the verified card and routed provider. Return the protected Task response to the registered actor.

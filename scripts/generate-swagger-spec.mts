@@ -11,6 +11,7 @@ const { options, swaggerDefinition } = require('../swagger.config.cjs');
 const examples = await import('../src/__tests__/data/example-payloads.ts');
 const apiExamples = await import('../src/api-examples/index.ts');
 swaggerDefinition.components.examples.SubjectIndexMatch = { value: apiExamples.SUBJECT_INDEX_MATCH_EXAMPLE };
+swaggerDefinition.components.examples.SubjectScopedDelete = { value: apiExamples.SUBJECT_SCOPED_DELETE_EXAMPLE };
 Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
 const incidentDeviceExamples = await import('sos-data-utils-ts/gateway-resource-flow-examples');
 swaggerDefinition.components.examples.IncidentDeviceCapture = { value: incidentDeviceExamples.INCIDENT_DEVICE_CAPTURE_EXAMPLE };

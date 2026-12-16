@@ -5,6 +5,7 @@ import type { IDecodedDidcommPayload } from 'sos-data-utils-ts/confidential-job'
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import {
   buildSubjectIdentifierAssetId,
+  buildSubjectIdentifierToken,
   readSubjectIdentityBundleEntry,
   SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM,
 } from 'sos-data-utils-ts/subject-identity';
@@ -165,25 +166,41 @@ export class SubjectIdentityManager implements IJobProcessor {
       await this.assertControllerAccess(job, collectionName, cardId);
       entries = await this.readCardEntries(collectionName, tenantVaultId, cardId);
     } else if (job.action === '_delete') {
-      const cardId = this.readParameter(body, 'card');
-      const codingSystem = this.readParameter(body, 'coding-system');
-      const jurisdiction = this.readParameter(body, 'jurisdiction');
-      const codeValue = this.readParameter(body, 'code-value');
+      const scoped = this.hasParameter(body, 'identifier-system');
+      const read = (name: string) => scoped ? this.readExactParameter(body, name) : this.readParameter(body, name);
+      const cardId = read('card');
+      const codingSystem = read('coding-system');
+      const jurisdiction = read('jurisdiction');
+      const codeValue = read('code-value');
+      const identifierSystem = scoped ? read('identifier-system') : undefined;
       if (!cardId || !codingSystem || !this.hasParameter(body, 'jurisdiction') || !codeValue) {
         throw new ManagerError(
           'Subject _delete requires card, coding-system, jurisdiction (possibly empty) and code-value.',
           IssueType.Required,
         );
       }
-      await this.assertControllerAccess(job, collectionName, cardId);
-      const assetId = buildSubjectIdentifierAssetId({ codingSystem, jurisdiction, codeValue });
-      await this.vaultRepository.delete(
-        collectionName,
-        assetId,
-        getIndividualSectionId(cardId, SUBJECT_IDENTITIES_SECTION),
-      );
-      await this.vaultRepository.delete(collectionName, assetId, SUBJECT_MATCH_INDEX_SECTION);
-      await this.removeDiscoveryAlias(assetId);
+      await this.assertControllerAccess(job, collectionName, cardId, !scoped);
+      let assetId: string;
+      let supportsIdentifierSystem: boolean;
+      const key = { codingSystem, jurisdiction, codeValue, identifierSystem };
+      try {
+        // Detect older data packages without applying legacy normalization to the chart number.
+        supportsIdentifierSystem = !scoped || buildSubjectIdentifierToken({ ...key, codeValue: '0' }).split('|').length === 4;
+        assetId = buildSubjectIdentifierAssetId(key);
+      } catch {
+        throw new ManagerError('Invalid Subject identifier parameters.', IssueType.Invalid);
+      }
+      if (!supportsIdentifierSystem) {
+        throw new ManagerError('Authority-scoped Subject links are unavailable.', IssueType.NotSupported);
+      }
+      const section = getIndividualSectionId(cardId, SUBJECT_IDENTITIES_SECTION);
+      if (!scoped || await this.hasScopedRemovalAuthority(collectionName, tenantVaultId, assetId, cardId, section)) {
+        // Keep the encrypted ownership pointer until distributed routing and the identity are removed.
+        if (scoped) await this.removeDiscoveryAlias(assetId);
+        await this.vaultRepository.delete(collectionName, assetId, section);
+        await this.vaultRepository.delete(collectionName, assetId, SUBJECT_MATCH_INDEX_SECTION);
+        if (!scoped) await this.removeDiscoveryAlias(assetId);
+      }
       entries = [{
         id: assetId,
         type: 'Subject-identity-delete-response-v1.0',
@@ -215,6 +232,26 @@ export class SubjectIdentityManager implements IJobProcessor {
     return doc.content
       ? Promise.resolve(doc.content as BundleEntry)
       : this.kmsService.unprotectConfidentialData<BundleEntry>(doc, tenantVaultId);
+  }
+
+  private async hasScopedRemovalAuthority(
+    collectionName: string, tenantVaultId: string, assetId: string, cardId: string, section: string,
+  ): Promise<boolean> {
+    const pointer = await this.vaultRepository.get<ConfidentialStorageDoc>(collectionName, assetId, SUBJECT_MATCH_INDEX_SECTION);
+    if (pointer?.status === 'active') {
+      const linked = pointer.content ?? await this.kmsService.unprotectConfidentialData<{ cardId: string }>(pointer, tenantVaultId);
+      if (linked.cardId !== cardId) {
+        throw new ManagerError('The authenticated actor cannot manage this Subject link.', IssueType.Forbidden);
+      }
+      return true;
+    }
+    const identity = await this.vaultRepository.get<ConfidentialStorageDoc>(collectionName, assetId, section);
+    if (identity?.status !== 'active') return false;
+    const link = readSubjectIdentityBundleEntry(await this.readIdentityDocument(identity, tenantVaultId));
+    if (link.cardId !== cardId || link.assetId !== assetId) {
+      throw new ManagerError('The authenticated actor cannot manage this Subject link.', IssueType.Forbidden);
+    }
+    return true;
   }
 
   private async removeDiscoveryAlias(assetId: string): Promise<void> {
@@ -482,6 +519,15 @@ export class SubjectIdentityManager implements IJobProcessor {
   private readParameter(body: any, name: string): string {
     if (body?.resourceType !== 'Parameters') return '';
     return String(body.parameter?.find?.((entry: any) => entry?.name === name)?.valueString || '').trim();
+  }
+
+  private readExactParameter(body: any, name: string): string {
+    const matches = body.parameter.filter((entry: any) => entry?.name === name);
+    const value: unknown = matches[0]?.valueString;
+    if (matches.length !== 1 || typeof value !== 'string' || value !== value.trim()) {
+      throw new ManagerError(`Subject _delete requires one exact ${name} value.`, IssueType.Invalid);
+    }
+    return value;
   }
 
   private hasParameter(body: any, name: string): boolean {
