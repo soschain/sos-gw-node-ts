@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow the strict local image proof to use an explicit synthetic host UUID when rerunning against a prepared Fabric ledger.
+
 - Return FHIR R4 searchsets from `Patient/$match` with a Bundle-local Patient UUID and matching `fullUrl` on a hit. Omit `entry` on an empty result and retain the existing authorized card identifier on a hit.
 
 - Keep the minimal Patient in native FHIR R4 individual summaries valid when a receiver removes its redundant resource ID. Retain the document reference and add only a generic narrative.
