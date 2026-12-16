@@ -117,7 +117,12 @@ active organization workflow Consent must grant the exact public publication
 capability. The requester on the public CommunicationRequest must identify
 the employee's registered PractitionerRole. The same checks apply to a
 replacement of a previously public request, including one that removes its
-dataset claim.
+dataset claim. A management search for a public dataset uses one exact
+dataset and the registered publisher's PractitionerRole. To withdraw a
+notice, replace its full claims using the current weak ETag and change only
+the status to `revoked`. The Gateway keeps the original audience and payload.
+The notice leaves the public feed, and matching rest hooks receive an
+identifier-only signal to refresh the source.
 
 The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
 for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with

@@ -132,6 +132,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     const responses = (result?.body as any)?.data || [];
     const entries = this.readEntries(job).map((entry, index) => ({
       entry, responseStatus: responses[index] ? String(responses[index]?.response?.status || '') : undefined,
+      committedResource: responses[index]?.resource,
     })).filter(({responseStatus}) => responseStatus === undefined || /^2\d\d$/.test(responseStatus));
     if (!entries.length) return;
     const vaultId = getTenantVaultId(job.sector as string, job.tenantId);
@@ -139,7 +140,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     const subscriptions = await this.readSection(vaultId, SUBSCRIPTIONS_SECTION);
     const topics = await this.readSection(vaultId, TOPICS_SECTION);
 
-    for (const {entry, responseStatus} of entries) {
+    for (const {entry, responseStatus, committedResource} of entries) {
       const resource = entry?.resource;
       if (!resource?.resourceType || !resource.id) continue;
       for (const stored of subscriptions) {
@@ -155,8 +156,12 @@ export class SubscriptionManager implements ISubscriptionProcessor {
         }
         const publicDatasetSubscription = hasPublicDatasetFilter(subscription);
         if (publicDatasetSubscription && responseStatus === '200' && String(entry?.request?.method || '').toUpperCase() === 'POST') continue;
+        const withdrawn = publicDatasetSubscription && publicNoticeClaim(resource, CommunicationRequestClaim.Status) === 'revoked';
+        if (withdrawn && (responseStatus !== '200' || String(entry?.request?.method || '').toUpperCase() !== HttpRequestMethods.Put
+          || committedResource?.id !== resource.id || committedResource?.resourceType !== resource.resourceType
+          || publicNoticeClaim(committedResource, CommunicationRequestClaim.Status) !== 'revoked')) continue;
         const eventSelection = publicDatasetSubscription
-          ? publicDatasetEventSelection(resource, subscription, stored.scope, job)
+          ? publicDatasetEventSelection(withdrawn ? committedResource : resource, subscription, stored.scope, job, withdrawn)
           : resource;
         if (!matchingTopic || !eventSelection || !matchesSubscriptionEventR5(subscription, matchingTopic, eventSelection)) continue;
         const eventNumber = Number(stored.eventCount || 0) + 1;
@@ -368,21 +373,23 @@ function publicDatasetFilter(subscription: any, scope: unknown, job: JobRequest)
   return dataset;
 }
 
-function publicDatasetEventSelection(resource: any, subscription: any, scope: unknown, job: JobRequest) {
+function publicNoticeClaim(resource: any, claim: string): string | undefined {
+  const value = resource?.meta?.claims?.[claim];
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.length === 1 && typeof value[0] === 'string') return value[0];
+  return undefined;
+}
+
+function publicDatasetEventSelection(resource: any, subscription: any, scope: unknown, job: JobRequest, withdrawn: boolean) {
   if (resource.resourceType !== 'CommunicationRequest' || job.section !== 'organization') return undefined;
   let dataset: string;
   try { dataset = publicDatasetFilter(subscription, scope, job); }
   catch { return undefined; }
-  const one = (claim: string): string | undefined => {
-    const value = resource.meta?.claims?.[claim];
-    if (typeof value === 'string') return value;
-    if (Array.isArray(value) && value.length === 1 && typeof value[0] === 'string') return value[0];
-    return undefined;
-  };
+  const one = (claim: string) => publicNoticeClaim(resource, claim);
   const now = Date.now();
   if (one(PublicAlertOperationalClaim.DatasetName) !== dataset
     || one(CommunicationRequestClaim.InformationProvider) !== `Organization/${job.tenantId}`
-    || one(CommunicationRequestClaim.Intent) !== 'order' || one(CommunicationRequestClaim.Status) !== 'active'
+    || one(CommunicationRequestClaim.Intent) !== 'order' || one(CommunicationRequestClaim.Status) !== (withdrawn ? 'revoked' : 'active')
     || !(Date.parse(one(CommunicationRequestClaim.AuthoredOn) ?? '') <= now
       && now < Date.parse(one(CommunicationRequestClaim.OccurrencePeriodEnd) ?? ''))) return undefined;
   // Match the flat routing claim without adding fields to the persisted resource or the rest-hook payload.

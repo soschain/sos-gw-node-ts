@@ -144,10 +144,12 @@ export class CareCoordinationManager implements IJobProcessor {
     const normalized = this.normalize(entry?.resource);
     const isCommunicationRequest = this.deps.resourceType === 'CommunicationRequest';
     const publicDataset = isCommunicationRequest ? normalized.claims[PublicAlertOperationalClaim.DatasetName]?.[0] : undefined;
+    const withdrawal = Boolean(publicDataset && method === 'PUT'
+      && normalized.claims[CommunicationRequestClaim.Status]?.[0] === 'revoked');
     const publisher = publicDataset ? await this.requirePublicPublisher(job, normalized.claims) : undefined;
     if (publicDataset) {
-      validatePublicDatasetRoute(job, normalized.claims);
-      const serviceType = donationServiceTypeForDataset(publicDataset);
+      validatePublicDatasetRoute(job, normalized.claims, withdrawal);
+      const serviceType = withdrawal ? undefined : donationServiceTypeForDataset(publicDataset);
       if (serviceType) {
         const issuerDid = (await this.deps.tenantManager.getDidDocument(storage.vaultId))?.id;
         const verifiedTypes = issuerDid ? await publishedDonationServiceTypes(this.deps.repository, this.deps.kms, {
@@ -195,6 +197,23 @@ export class CareCoordinationManager implements IJobProcessor {
       if (currentClaims[versionClaim]?.[0] !== expectedVersion) {
         return errorEntry(this.deps.resourceType, new Error(`${this.deps.resourceType} version does not match request.ifMatch.`), '412', IssueType.Conflict);
       }
+      if (isCommunicationRequest && (publicDataset || currentClaims[PublicAlertOperationalClaim.DatasetName]?.length)) {
+        const previousDataset = currentClaims[PublicAlertOperationalClaim.DatasetName]?.[0];
+        if (previousDataset && currentClaims[CommunicationRequestClaim.Status]?.[0] === 'revoked') {
+          throw new ManagerError('A withdrawn public notice cannot be changed.', IssueType.Conflict);
+        }
+        if (previousDataset && previousDataset !== publicDataset) {
+          throw new ManagerError('The dataset of a public notice cannot be changed.', IssueType.Invalid);
+        }
+        if (withdrawal) {
+          const { [versionClaim]: _previousVersion, ...previousClaims } = currentClaims;
+          const expectedClaims = { ...previousClaims, [CommunicationRequestClaim.Status]: ['revoked'] };
+          if (!previousDataset || currentClaims[CommunicationRequestClaim.Status]?.[0] !== 'active'
+            || !flatClaimsEqual(expectedClaims, contentClaims)) {
+            throw new ManagerError('Withdrawal must preserve the currently active public notice and change only its status.', IssueType.Invalid);
+          }
+        }
+      }
     }
     const indexableClaims = 'indexed' in resourceConfig ? resourceConfig.indexed : resourceConfig.claims;
     const attributes = flatClaimsToIndexedAttributes(versionedClaims, indexableClaims, resourceConfig.identifier);
@@ -208,7 +227,21 @@ export class CareCoordinationManager implements IJobProcessor {
       audit: { updated: new Date().toISOString() } as any,
     };
     const encrypted = await this.deps.kms.protectConfidentialData(document, storage.vaultId);
-    if (!(await this.deps.repository.put(storage.collectionName, [encrypted], resourceConfig.section))) {
+    if (isCommunicationRequest) {
+      const address = { sectionId: resourceConfig.section, documentId: normalized.id };
+      const persisted = await this.deps.repository.transactVaultDocuments<ConfidentialStorageDoc, boolean>(
+        storage.collectionName, [address], async transaction => {
+          const latest = transaction.read(address);
+          if (latest?.sequence !== current?.sequence) return false;
+          transaction.write(address, encrypted);
+          return true;
+        },
+      );
+      if (!persisted) {
+        return errorEntry(this.deps.resourceType, new Error('The request changed during the write.'),
+          method === 'PUT' ? '412' : '409', IssueType.Conflict);
+      }
+    } else if (!(await this.deps.repository.put(storage.collectionName, [encrypted], resourceConfig.section))) {
       throw new ManagerError(`${this.deps.resourceType} could not be persisted.`, IssueType.NoStore);
     }
     return successEntry(
@@ -240,6 +273,11 @@ export class CareCoordinationManager implements IJobProcessor {
   private async search(job: JobRequest, storage: Readonly<{ vaultId: string; collectionName: string }>) {
     const searchEntry = entries(job)[0];
     const normalized = this.normalize(searchEntry?.resource, false);
+    if (this.deps.resourceType === 'CommunicationRequest'
+      && normalized.claims[PublicAlertOperationalClaim.DatasetName]?.length) {
+      requirePublicDatasetInScope(job, normalized.claims);
+      await this.requirePublicPublisher(job, normalized.claims);
+    }
     const resourceConfig = config[this.deps.resourceType];
     const requested = flatClaimsToIndexedAttributes(normalized.claims, resourceConfig.claims);
     const protectedFilters = await this.deps.kms.protectAttributesNameAndValue(requested as any, storage.vaultId);
@@ -279,14 +317,20 @@ export class CareCoordinationManager implements IJobProcessor {
   }
 }
 
-function validatePublicDatasetRoute(job: JobRequest, claims: FlatClaims): void {
-  const datasetName = claims[PublicAlertOperationalClaim.DatasetName]?.[0];
-  if (!datasetName) return;
-  assertPublicNotificationDatasetName(datasetName);
+function requirePublicDatasetInScope(job: JobRequest, claims: FlatClaims): void {
+  const datasets = claims[PublicAlertOperationalClaim.DatasetName];
+  if (datasets?.length !== 1) throw new ManagerError('One public dataset is required.', IssueType.Invalid);
+  const datasetName = assertPublicNotificationDatasetName(datasets[0]!);
   const sector = String(job.sector || '');
   const expectedPrefix = `${String(job.jurisdiction || '').toLowerCase()}_${sector}${sector === 'public-health' ? '_' : '_public_'}`;
   if (!datasetName.startsWith(expectedPrefix)) throw new ManagerError('Public dataset route does not match the tenant sector and jurisdiction.', IssueType.Forbidden);
-  if (claims[CommunicationRequestClaim.Status]?.[0] !== 'active' || claims[CommunicationRequestClaim.Intent]?.[0] !== 'order') {
+}
+
+function validatePublicDatasetRoute(job: JobRequest, claims: FlatClaims, withdrawal: boolean): void {
+  requirePublicDatasetInScope(job, claims);
+  const status = claims[CommunicationRequestClaim.Status];
+  if (status?.length !== 1
+    || status[0] !== (withdrawal ? 'revoked' : 'active') || claims[CommunicationRequestClaim.Intent]?.[0] !== 'order') {
     throw new ManagerError('Direct public publication requires an active order.', IssueType.Invalid);
   }
   if (claims[CommunicationRequestClaim.InformationProvider]?.[0] !== `Organization/${String(job.tenantId)}`) {

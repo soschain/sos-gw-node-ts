@@ -1307,10 +1307,11 @@ describe('DSP Discovery API', () => {
     let active = true;
     let catalogued = true;
     let hasAppeals = true;
+    let plasmaStatus = 'active';
     mockVaultRepository.listContainersInSection.mockImplementation(async (_collection: string, section: string) => {
       switch (section) {
         case 'care-communication-requests': return (hasAppeals ? [
-          record('plasma-alert', {...published, [PublicAlertOperationalClaim.DatasetName]: [plasma]}),
+          record('plasma-alert', {...published, [CommunicationRequestClaim.Status]: [plasmaStatus], [PublicAlertOperationalClaim.DatasetName]: [plasma]}),
           record('whole-blood-alert', {...published, [PublicAlertOperationalClaim.DatasetName]: [blood]}),
         ] : []) as any;
         case 'organization-document-references': return [record('content-1', {
@@ -1351,6 +1352,10 @@ describe('DSP Discovery API', () => {
       expect(response.status).toBe(200);
       return JSON.parse(response.text);
     };
+    plasmaStatus = 'revoked';
+    expect(await search()).toEqual([]);
+    expect(await publishers()).toMatchObject({publishers: [{issuerDid, datasetNames: [plasma]}]});
+    plasmaStatus = 'active';
     hasAppeals = false;
     expect(await publishers()).toEqual({publishers: [{
       issuerDid, issuerName: 'Example verified donation centre', datasetNames: [plasma],

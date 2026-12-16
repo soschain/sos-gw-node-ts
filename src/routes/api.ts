@@ -3303,6 +3303,10 @@ export function createApiRouter(
    *       requires the tenant's current Group and Consent publishing grant
    *       and binds the requester to the registered employee's assignment.
    *       This also applies when replacing a previously public request.
+   *       To withdraw an active public notice, send its full claims in a PUT
+   *       using its current weak ETag and change only status to revoked.
+   *       A withdrawn notice cannot be reopened. Concurrent writes cannot
+   *       replace a withdrawn publication using an earlier ETag.
    *       DocumentReference stores
    *       the organization-authored payload or attachment without indexing bytes.
    *     parameters:
@@ -3352,6 +3356,7 @@ export function createApiRouter(
    *   post:
    *     tags: [8.7 Care Continuity and SOS Work]
    *     summary: Search care-continuity work by governed FHIR R5 claims
+   *     description: A CommunicationRequest search by public dataset requires one dataset and the caller's authorized PractitionerRole as requester.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'

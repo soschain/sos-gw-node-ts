@@ -186,7 +186,7 @@ describe('SubscriptionManager independent R5 notification boundary', () => {
 });
 
 describe('public institutional notice rest-hook', () => {
-  it('sends an id-only signal for a successfully published notice on the subscribed dataset', async () => {
+  it('sends id-only signals for a publication and committed withdrawal on the subscribed dataset', async () => {
     const vaultRepository = new VaultMemRepository();
     const tenantId = 'synthetic-blood-centre';
     const sector = 'health-care';
@@ -255,5 +255,26 @@ describe('public institutional notice rest-hook', () => {
       content: { body: { data: [{request: {method: 'POST'}, resource: resources.find(resource => resource.id === 'accepted-publication')}] } },
     } as any, {body: {data: [{response: {status: '200'}}]}} as any);
     expect(sent).toHaveLength(2);
+
+    const savedPublication = resources.find(resource => resource.id === 'accepted-publication')!;
+    const withdrawal = {...savedPublication, meta: {claims: {...claims, [CommunicationRequestClaim.Status]: ['revoked']}}};
+    const withdrawalJob = {
+      ...base, section: 'organization', resourceType: 'CommunicationRequest',
+      content: {body: {data: [{request: {method: 'PUT'}, resource: withdrawal}]}},
+    } as any;
+    await manager.captureEvents(withdrawalJob);
+    await manager.captureEvents(withdrawalJob, {body: {data: [{response: {status: '412'}}]}} as any);
+    await manager.captureEvents(withdrawalJob, {body: {data: [
+      {response: {status: '200'}, resource: {...withdrawal, id: 'another-notice'}},
+    ]}} as any);
+    expect(sent).toHaveLength(2);
+    await manager.captureEvents(withdrawalJob, {body: {data: [
+      {response: {status: '200'}, resource: withdrawal},
+    ]}} as any);
+    expect(sent).toHaveLength(3);
+    expect((sent[2] as typeof event).entry[0].resource).toMatchObject({
+      notificationEvent: [{focus: {reference: 'CommunicationRequest/accepted-publication'}}],
+    });
+    expect(JSON.stringify(sent[2])).not.toContain(dataset);
   });
 });

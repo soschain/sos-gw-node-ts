@@ -1,4 +1,5 @@
 // Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim, attachment bytes are never indexed, and native FHIR fields fail before persistence.
+import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { describe, expect, it, jest } from '@jest/globals';
 import {
   CommunicationRequestClaim,
@@ -25,6 +26,8 @@ describe('CareCoordinationManager', () => {
     const repository = {
       get: jest.fn(async () => undefined),
       put: jest.fn(async (_collection: string, records: any[]) => { stored = records[0]; return true; }),
+      transactVaultDocuments: (_collection: string, _addresses: unknown[], apply: (transaction: any) => Promise<unknown>) =>
+        apply({read: () => undefined, write: (_address: unknown, document: unknown) => { stored = document; }}),
       listContainersInSection: jest.fn(async () => stored ? [stored] : []),
     } as any;
     const kms = {
@@ -144,6 +147,60 @@ describe('CareCoordinationManager', () => {
     expect(authorizePublicPublisher).toHaveBeenCalledWith(request);
   });
 
+  it('denies management searches for another publisher before reading the tenant vault', async () => {
+    const listContainersInSection = jest.fn(async () => []);
+    const manager = new CareCoordinationManager({
+      resourceType: 'CommunicationRequest',
+      repository: {listContainersInSection} as any,
+      kms: {protectAttributesNameAndValue: jest.fn(async (attributes: unknown[]) => attributes)} as any,
+      tenantManager: tenantManager(),
+      authorizePublicPublisher: async () => 'PractitionerRole/publisher-one',
+    });
+    const filters = {
+      [PublicAlertOperationalClaim.DatasetName]: publicCommunicationRequestClaims()[PublicAlertOperationalClaim.DatasetName],
+      [CommunicationRequestClaim.Requester]: 'PractitionerRole/another-publisher',
+    };
+    await expect(manager.process(job('CommunicationRequest', '_search', resource('CommunicationRequest', 'search', filters))))
+      .rejects.toThrow('authorized PractitionerRole');
+    expect(listContainersInSection).not.toHaveBeenCalled();
+  });
+
+  it('withdraws an existing public appeal without rewriting its audience or allowing it to be reopened', async () => {
+    const repository = new VaultMemRepository();
+    const kms = {
+      protectAttributesNameAndValue: jest.fn(async (attributes: unknown[]) => attributes),
+      protectConfidentialData: jest.fn(async (document: unknown) => document),
+      unprotectConfidentialData: jest.fn(async (document: any) => document.content),
+    } as any;
+    const manager = new CareCoordinationManager({
+      resourceType: 'CommunicationRequest', repository, kms, tenantManager: tenantManager(),
+      authorizePublicPublisher: async () => 'PractitionerRole/publisher-one',
+    });
+    const original = publicCommunicationRequestClaims();
+    const submit = async (claims: Record<string, unknown>, ifMatch?: string) => {
+      const request = job('CommunicationRequest', '_batch', resource('CommunicationRequest', 'request-one', claims));
+      if (ifMatch) Object.assign(request.content.body.data[0].request, {method: 'PUT', ifMatch});
+      return ((await manager.process(request)).body as any).data[0];
+    };
+    const created = await submit(original);
+    expect(created.response.status).toBe('201');
+    const withdrawn = {...original, [CommunicationRequestClaim.Status]: 'revoked'};
+    const substituted = {...withdrawn, [CommunicationRequestClaim.PayloadReference]: 'DocumentReference/changed'};
+    expect((await submit(substituted, created.response.etag)).response.status).toBe('400');
+    const attempts = await Promise.all([submit(withdrawn, created.response.etag), submit(withdrawn, created.response.etag)]);
+    expect(attempts.map(result => result.response.status).sort()).toEqual(['200', '412']);
+    const saved = attempts.find(result => result.response.status === '200')!;
+    expect(saved.response.status).toBe('200');
+    expect(saved.response.etag).not.toBe(created.response.etag);
+    expect(saved.resource.meta.claims).toEqual(expect.objectContaining({
+      [CommunicationRequestClaim.Status]: ['revoked'],
+      [PublicAlertOperationalClaim.DatasetName]: [original[PublicAlertOperationalClaim.DatasetName]],
+      [CommunicationRequestClaim.PayloadReference]: [original[CommunicationRequestClaim.PayloadReference]],
+    }));
+    expect((await submit(withdrawn, created.response.etag)).response.status).toBe('412');
+    expect((await submit(original, saved.response.etag)).response.status).toBe('409');
+  });
+
   it('rejects a human donation publication by a tenant without a matching catalogued collection service', async () => {
     const put = jest.fn(async () => true);
     const repository = {get: jest.fn(async () => undefined), put, listContainersInSection: jest.fn(async () => [])} as any;
@@ -174,6 +231,8 @@ describe('CareCoordinationManager', () => {
     const repository = {
       get: jest.fn(async () => undefined),
       put: jest.fn(async (_collection: string, records: any[]) => { stored.push(records[0]); return true; }),
+      transactVaultDocuments: (_collection: string, _addresses: unknown[], apply: (transaction: any) => Promise<unknown>) =>
+        apply({read: () => undefined, write: (_address: unknown, document: unknown) => { stored.push(document); }}),
       listContainersInSection: jest.fn(async () => []),
     } as any;
     const kms = {
