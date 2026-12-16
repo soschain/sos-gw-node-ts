@@ -381,6 +381,11 @@ and rejects an inactive licence, revoked key binding or unauthorized subject.
 
 ## Local image and Fabric proof
 
+Run `npm run test:release-scripts` with Node.js and Helm to check the
+shared image release scripts, the staging dry run and the local proof
+contracts. This check uses synthetic configuration and makes no cloud
+changes. The image and ledger checks below require their own execution.
+
 The local image gate runs one inspected `linux/amd64` image ID against the
 prepared local Fabric network. Its reviewed external SDK driver performs the
 actual signed HTTP operations; that test consumer is separate from runtime
