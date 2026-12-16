@@ -272,6 +272,13 @@ The registered scheduling workforce can search the organization’s schema.org
 Gateway applies the same publication checks used by appointment availability.
 The controller's directory management routes retain their existing authority.
 
+Registered individual Task searches use the verified controller’s card and
+the routed provider. A printed card reference must resolve to the same
+licensed card. The response uses the verified provider DID as issuer and
+the registered actor DID as audience. The Task list covers the provider’s
+personal tasks. Managed appointment reminders are delivered through the
+appointment Communications inbox.
+
 The appointment adapter uses the shared service booking decision and hold
 checks for provider and recipient actions. The shared plan checks the current
 revision and selected Slot, and the Gateway checks the exact active hold and

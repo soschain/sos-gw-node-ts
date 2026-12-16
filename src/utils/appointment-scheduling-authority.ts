@@ -139,6 +139,23 @@ export async function readRegisteredAppointmentNotices(
   return authority?.subjectReference === input.subjectReference ? input.reservations.listNoticesForRecipient(authority) : [];
 }
 
+/** Bind a Task read to the current registered card, including its verified printed alias. */
+export async function requireRegisteredTaskSearchAuthority(
+  input: AppointmentRecipientAuthorityInput & Readonly<{ subjectReference: string }>,
+) {
+  const { job, subjectReference, tenantManager } = input;
+  const deny = (): never => { throw new ManagerError('Current registered Task subject authority is required.', IssueType.Forbidden); };
+  if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api' || job.resourceType !== 'Task' || job.action !== '_search') return deny();
+  const authority = await requireRegisteredAppointmentRecipient(input);
+  if (authority.subjectReference !== subjectReference) {
+    const alias = await input.resolveSubject({ vaultId: authority.vaultId, subjectDid: subjectReference });
+    if (alias?.reference !== authority.subjectReference) return deny();
+  }
+  const providerDid = await tenantManager.getTenantDid(authority.vaultId);
+  if (!providerDid || providerDid !== job.content?.aud) return deny();
+  return { subjectReference, providerDid };
+}
+
 async function requireRegisteredAppointmentRecipient(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
   const { job, tenantManager } = input;
   if (!job.tenantId || !job.sector) return denyReply();

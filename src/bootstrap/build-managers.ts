@@ -45,7 +45,7 @@ import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
-import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireOrganizationAppointmentAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireOrganizationAppointmentAuthority, requireRegisteredTaskSearchAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -299,9 +299,14 @@ export function buildManagers(options: {
   const compositionManager = new CompositionManager(vaultRepository, blockchainAdapter, tenantManager, kmsService, options.hasSummaryPatient);
   const twinCompositionManager = new TwinCompositionManager(vaultRepository, compositionManager);
   const documentReferenceManager = new DocumentReferenceManager(vaultRepository, blockchainAdapter, tenantManager);
-  const { taskService, taskManager } = buildUnidManagers({ tenantManager });
-  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
   const resolveSubject = options.resolveAppointmentRecipient;
+  const { taskService, taskManager } = buildUnidManagers({
+    tenantManager,
+    ...(resolveSubject && { authorizeRegisteredTaskSearch: (job, subjectReference) => requireRegisteredTaskSearchAuthority({
+      job, subjectReference, resolveSubject, vaultRepository, kmsService, tenantManager,
+    }) }),
+  });
+  const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
