@@ -4,6 +4,7 @@
  * 2. GW stores resource and Composition provenance as independent indexed claims.
  * 3. Subject summary rebuilds the native document envelope, Composition and supporting RelatedPerson graph.
  * 4. A FHIR receiver drops the redundant Patient ID while retaining the entry fullUrl.
+ * 5. Native FHIR entries use document-local references while retaining their business identifiers.
  * Authorization invariant: author remains the individual and attester remains the registered member.
  * Persistence invariant: summary export does not replace either reference with transport actorDid.
  */
@@ -230,5 +231,16 @@ describe('IPS Bundle personal provenance export', () => {
       ResourceTypesFhirR4.RelatedPerson,
     ]));
     expect(resourceTypes.filter((value: string) => value === ResourceTypesFhirR4.RelatedPerson)).toHaveLength(2);
+
+    const projected = projectSummaryBundleByFormat(bundle, 'org.hl7.fhir.r4', true);
+    const nativeComposition = projected.entry[0].resource;
+    const organization = projected.entry.find(({ resource }: any) => resource.resourceType === ResourceTypesFhirR4.Organization);
+    expect(organization.fullUrl).toMatch(/^urn:uuid:[a-f0-9-]{36}$/u);
+    expect(organization.resource.identifier).toEqual([{ value: EXAMPLE_PROVIDER_ORGANIZATION_AUTHORIZATION_URN_CDS }]);
+    expect(nativeComposition.author[0].reference).toBe(organization.fullUrl);
+    const attester = projected.entry.find(({ fullUrl }: any) => fullUrl === nativeComposition.attester[0].party.reference);
+    expect(attester.resource.resourceType).toBe(ResourceTypesFhirR4.PractitionerRole);
+    expect(attester.resource.organization.reference).toBe(organization.fullUrl);
+    expect(composition.author[0].reference).toBe(EXAMPLE_PROVIDER_ORGANIZATION_AUTHORIZATION_URN_CDS);
   });
 });

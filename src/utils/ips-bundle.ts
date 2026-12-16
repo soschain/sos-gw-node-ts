@@ -451,13 +451,13 @@ function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, an
   const usedUrls = new Set<string>();
   const entries = (bundle.entry as Array<{ fullUrl: string; resource: Record<string, any> }>).map(entry => {
     const { fullUrl: previousUrl, resource } = entry;
-    const absolute = previousUrl.startsWith('urn:uuid:')
+    const portableUrl = previousUrl.startsWith('urn:uuid:')
       ? validateUuid(previousUrl.slice(9))
-      : URL.canParse(previousUrl) && !previousUrl.includes('/_history/');
+      : /^https?:\/\//iu.test(previousUrl) && URL.canParse(previousUrl) && !previousUrl.includes('/_history/');
     const patientUrl = resource.resourceType === ResourceTypesFhirR4.Patient && validateUuid(resource.id)
       ? `urn:uuid:${resource.id}`
       : undefined;
-    const preferredUrl = patientUrl ?? (absolute ? previousUrl : undefined);
+    const preferredUrl = patientUrl ?? (portableUrl ? previousUrl : undefined);
     const fullUrl = preferredUrl && !usedUrls.has(preferredUrl) ? preferredUrl : `urn:uuid:${randomUUID()}`;
     usedUrls.add(fullUrl);
     // Clinical sections can reference the stored business identifier, while a

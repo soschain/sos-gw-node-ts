@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Use document-local UUIDs for business URNs and other non-portable entry URLs in native FHIR R4 individual summaries. Resolve author, attester and clinical references to the projected entries while preserving the original business identifiers.
+
 - Bind the strict local image proof and its signed SMART requests to the same loopback HTTP origin. Allow the reviewed driver to read device key and binding histories on the prepared local ledger.
 
 - Allow the strict local image proof to use an explicit synthetic host UUID when rerunning against a prepared Fabric ledger.

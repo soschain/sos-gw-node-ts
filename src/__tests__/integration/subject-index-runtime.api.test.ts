@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link through the controller route, repeat the delete and verify that the other authority's link remains usable.
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization, and check the native document references. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link through the controller route, repeat the delete and verify that the other authority's link remains usable.
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
@@ -475,6 +475,9 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       const allergy = entries[1].resource;
       if (nativeSummary) {
         expect(allowed.body.summaryFormat).toBe('org.hl7.fhir.r4');
+        for (const { fullUrl } of entries) {
+          expect(fullUrl).toMatch(/^(?:https?:\/\/|urn:uuid:[a-f0-9-]{36}$)/iu);
+        }
         expect(entries.find((entry: any) => entry.fullUrl === composition.subject.reference)?.resource)
           .toMatchObject({ resourceType: 'Patient' });
         expect(allergy.patient).toEqual(composition.subject);
