@@ -20,6 +20,7 @@ import { getIndividualSectionId } from '../utils/individual-sections';
 import { getEnvSectionId } from '../utils/section-env';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 import { normalizeIndexedEmail, normalizeIndexedPhone } from '../utils/indexed-contact';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
 import {
   type AntifraudAttributeValue,
   buildAntifraudRequestBoundCommitments,
@@ -52,6 +53,13 @@ export class SubjectIdentityManager implements IJobProcessor {
     private readonly kmsService: IKmsService,
     private readonly tenantsManager: Pick<ITenantsManager, 'getCollectionName' | 'getTenantDid'>,
     private readonly ledger?: SubjectIdentityLedgerPort,
+    private readonly resolveEhrPatient?: (input: {
+      tenantVaultId: string;
+      recipient: string;
+      identifier: { system: string; value: string };
+      launch: unknown;
+      transport: RegisteredDidcommTransportEvidence;
+    }) => Promise<string | undefined>,
   ) {}
 
   /** Internal provider lookup for the same opaque key used by the encrypted identity link. */
@@ -398,7 +406,18 @@ export class SubjectIdentityManager implements IJobProcessor {
       throw new ManagerError('Patient $match requires onlyCertainMatches=true.', IssueType.Value);
     }
     let cardId = '';
-    if (system === URI_IDENTIFIER_SYSTEM && /^(?:did|urn|https):\S+$/i.test(value)) {
+    const content = job.content as (IDecodedDidcommPayload & { ehrLaunch?: unknown }) | undefined;
+    const isEhrLaunch = content && Object.hasOwn(content, 'ehrLaunch');
+    if (isEhrLaunch) {
+      const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+      if (!this.resolveEhrPatient || transport?.kind !== 'registered-didcomm') {
+        throw new ManagerError('Patient $match EHR launch is not authorized.', IssueType.Forbidden);
+      }
+      cardId = await this.resolveEhrPatient({
+        tenantVaultId, recipient: String(content.aud || ''), identifier: { system, value },
+        launch: content.ehrLaunch, transport,
+      }) ?? '';
+    } else if (system === URI_IDENTIFIER_SYSTEM && /^(?:did|urn|https):\S+$/i.test(value)) {
       cardId = value;
     } else {
       const assetId = buildSubjectIdentifierAssetId({ codingSystem: system, jurisdiction: '', codeValue: value });
@@ -415,10 +434,9 @@ export class SubjectIdentityManager implements IJobProcessor {
       }
     }
 
-    const matches = cardId
-      ? await this.readCardEntries(collectionName, tenantVaultId, cardId)
-      : [];
-    const entry = matches.length > 0 ? [{
+    const matched = !!cardId && (isEhrLaunch
+      || (await this.readCardEntries(collectionName, tenantVaultId, cardId)).length > 0);
+    const entry = matched ? [{
       resource: {
         resourceType: 'Patient',
         identifier: [{ system: URI_IDENTIFIER_SYSTEM, value: cardId }],

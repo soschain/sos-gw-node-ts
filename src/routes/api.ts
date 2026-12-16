@@ -3898,6 +3898,11 @@ export function createApiRouter(
   *       and `onlyCertainMatches=true`. The request may carry Parameters
   *       directly or as the sole resource in a DIDComm batch entry whose request is
   *       `POST Patient/$match`.
+  *       For an external SMART launch, send `ehrLaunch` only as signed context
+  *       in a registered encrypted DIDComm envelope. The provider verifies
+  *       the configured client, current ICA organization and controller
+  *       permission before returning the linked subject. The FHIR Parameters
+  *       carry only the original identifier system and value.
   *
   *       Identifier contract:
   *       - a chip is sent as its original `system` and `value`
@@ -5834,6 +5839,9 @@ export function createApiRouter(
       && format === 'org.hl7.fhir.api'
       && normalizedResourceType === 'patient'
       && normalizedAction === '$match';
+    if (isDirectPatientMatch && jobRequest.content && Object.hasOwn(jobRequest.content, 'ehrLaunch') && !authenticatedTransport) {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'A registered encrypted Patient $match is required for EHR launch evidence.');
+    }
     if (parsedContentType === 'fhir' && isDirectPatientMatch && !jobRequest.content?.thid) {
       (jobRequest.content as any).thid = `pdqm-patient-match-${randomUUID()}`;
     }

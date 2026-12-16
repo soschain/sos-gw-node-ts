@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: maintain encrypted subject links, preserve exact-match compatibility and keep external EHR evidence behind registered transport authorization.
 import { describe, expect, it, jest } from '@jest/globals';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
 import { buildSubjectIdentityBundleEntry, SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM } from 'sos-data-utils-ts/subject-identity';
@@ -208,6 +208,14 @@ describe('SubjectIdentityManager', () => {
     expect(response.body).toEqual(expect.objectContaining({
       resourceType: 'Bundle', type: 'searchset', total: 0, entry: [],
     }));
+  });
+
+  it('does not fall back to the ordinary exact-match contract when launch evidence has no registered authority', async () => {
+    const { manager, repository } = fixture();
+    const request = job('$match', matchParameters({ system: input.codingSystem, value: input.codeValue }), 'Patient');
+    request.content.ehrLaunch = { identity: { issuer: 'https://ehr.example', subject: 'synthetic-professional' } };
+    await expect(manager.process(request)).rejects.toThrow('Patient $match EHR launch is not authorized.');
+    expect(repository.get).not.toHaveBeenCalled();
   });
 
   it('accepts the asynchronous DIDComm batch envelope for POST Patient/$match', async () => {

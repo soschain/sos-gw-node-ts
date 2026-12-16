@@ -29,6 +29,13 @@ import { IndividualManager } from '../managers/IndividualManager';
 import { FamilyManager } from '../managers/FamilyManager';
 import { SubjectIndexAccessManager, type SubjectIndexResolutionRequest } from '../managers/SubjectIndexAccessManager';
 import { SubjectIdentityManager } from '../managers/SubjectIdentityManager';
+import { buildSubjectIdentifierAssetId } from 'sos-data-utils-ts/subject-identity';
+import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import {
+  authorizeSubjectIndexLaunch, configureSubjectIndexLaunchAuthorization,
+  readSubjectIndexRecord, resolveSubjectIndexIdentifier,
+} from '../utils/subject-index-launch-authorization';
 import { buildSubjectIdentityLedgerPortFromEnv } from '../utils/subject-identity-ledger-port';
 import { CompositionManager } from '../managers/CompositionManager';
 import { TwinCompositionManager } from '../managers/TwinCompositionManager';
@@ -420,15 +427,36 @@ export function buildManagers(options: {
   const subjectIdentityLedger = buildSubjectIdentityLedgerPortFromEnv(
     config.dbProvider === 'mem' && verifierProvider === 'mem' && isLocalDemoSecurityMode() ? 'memory' : 'fabric',
   );
-  const subjectIdentityManager = new SubjectIdentityManager(
+  const subjectIndexAccess = new SubjectIndexAccessManager(vaultRepository, kmsService, tenantManager);
+  const resolvePatient = options.resolveClinicalDevicePatient;
+  const launchAuthorization = configureSubjectIndexLaunchAuthorization(config.networkMode === 'network' ? 'network' : 'test-network');
+  const subjectIdentityManager: SubjectIdentityManager = new SubjectIdentityManager(
     vaultRepository,
     kmsService,
     tenantManager,
     subjectIdentityLedger,
+    launchAuthorization && resolvePatient ? async ({ tenantVaultId, recipient, identifier, launch, transport }) => {
+      const forbidden = () => new ManagerError('Patient $match EHR launch is not authorized.', IssueType.Forbidden);
+      if (!recipient || await tenantManager.getTenantDid(tenantVaultId) !== recipient
+        || !await tenantManager.isTenantOperational(tenantVaultId)) throw forbidden();
+      const authority = await authorizeSubjectIndexLaunch(readSubjectIndexRecord(launch), launchAuthorization, transport);
+      if (!authority || !tenantVaultId.startsWith(`${authority.actor.sector}_`)) throw forbidden();
+      const namespacedIdentifier = resolveSubjectIndexIdentifier(identifier, authority.profile);
+      if (!namespacedIdentifier) throw forbidden();
+      const assetId = buildSubjectIdentifierAssetId(namespacedIdentifier);
+      const card = await subjectIdentityManager.findCurrentIdentityCard(tenantVaultId, assetId, authority.purpose);
+      if (!card) return undefined;
+      const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
+      if (!patient) return undefined;
+      const decision = await subjectIndexAccess.evaluate({
+        actor: authority.actor, purpose: authority.purpose, sections: authority.profile.sections,
+        patient: { subjectReference: patient.reference, providerDid: recipient, tenantVaultId, sector: authority.actor.sector },
+      });
+      if (decision.status !== 'matched') throw forbidden();
+      return decision.subjectReference;
+    } : undefined,
   );
-  const subjectIndexAccess = new SubjectIndexAccessManager(vaultRepository, kmsService, tenantManager);
   const resolveIndexProvider = subjectIdentityLedger?.resolveProvider;
-  const resolvePatient = options.resolveClinicalDevicePatient;
   const resolveSubjectIndexMatch = resolveIndexProvider && resolvePatient
     ? (request: SubjectIndexResolutionRequest) => subjectIndexAccess.resolve(request, async assetId => {
         const provider = await resolveIndexProvider(assetId);

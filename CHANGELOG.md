@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Authorize external SMART chart matching on the existing provider `Patient/$match` route with registered encrypted launch evidence, ICA role and organization checks, and current discovery and consent policy.
+
 - Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
 
 - Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.
