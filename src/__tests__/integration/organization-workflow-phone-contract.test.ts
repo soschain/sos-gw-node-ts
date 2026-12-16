@@ -1,4 +1,4 @@
-// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority. A verified publisher may write a public notice only while its exact Group and Consent are active.
+// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. An employee needs an active appointment-viewing or scheduling Consent for calendar reads. Appointment viewing never grants booking decisions. A verified publisher may write a public notice only while its exact Group and Consent are active.
 import {DirectoryManager} from '../../managers/DirectoryManager';
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
@@ -26,7 +26,7 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
-import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requirePublishedAppointmentDirectoryAuthority} from '../../utils/appointment-scheduling-authority';
+import {requireAppointmentCalendarSearchAuthority,requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requirePublishedAppointmentDirectoryAuthority} from '../../utils/appointment-scheduling-authority';
 import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../managers/SchedulingManager';
 import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
@@ -294,6 +294,41 @@ it('the current controller may revoke the exact stale grant and legacy status-on
  expect(await f.repository.getContainersInSection(f.vaultId,ORGANIZATION_WORKFLOW_CONSENT_SECTION)).toEqual(before);
  const patch={request:{method:'PATCH',url:`Consent/${value.authorization.resource.id}`},resource:{resourceType:'Consent',id:value.authorization.resource.id,meta:{claims:{[ClaimConsent.status]:ConsentStatuses.Inactive}}}};
  expect(((await f.consents.process(f.workflowJob('Consent',[patch]))).body as any).data[0].response.status).toBe('200');
+});
+
+it('enforces current calendar viewing authority separately from appointment decisions', async () => {
+ const f = await ready();
+ f.tenants.isTenantOperational.mockResolvedValue(true);
+ const job = {...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.api', resourceType: 'Appointment', action: '_search'};
+ const authority = {vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants};
+ const manager = new SchedulingManager({
+   resourceType: 'Appointment', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
+   authorizeOrganizationAppointmentSearch: job => requireAppointmentCalendarSearchAuthority({...authority, job}),
+ });
+ await expect(manager.process(job)).rejects.toThrow(/appointment calendar authority/i);
+ const plan = buildOrganizationControllerWorkflowAssignment({
+   networkKind: 'test-network',
+   controller: {authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid},
+   member: {accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role: f.role},
+   groupKind: OrganizationWorkflowGroupKinds.AppointmentViewing,
+   groupReference: `Group/${SAFE.demoOrganizationUuids.healthCare}`,
+   capabilities: [OrganizationWorkflowCapabilities.AppointmentReadSearch],
+   assignedAt: new Date().toISOString(),
+ });
+ expect(((await f.assign(plan)).body as any).data[0].response.status).toBe('201');
+ expect((await manager.process(job)).body).toMatchObject({type: 'searchset', data: []});
+ await expect(requireAppointmentCentreReplyAuthority({...authority, job: {...job, action: '_respond'}}))
+   .rejects.toThrow(/scheduling authority/i);
+ const id = plan.authorization.resource.id!;
+ const revoked = await f.consents.process(f.workflowJob('Consent', [{
+   request: {method: 'PATCH', url: `Consent/${id}`},
+   resource: {resourceType: 'Consent', id, meta: {claims: {[ClaimConsent.status]: ConsentStatuses.Inactive}}},
+ }]));
+ expect((revoked.body as any).data[0].response.status).toBe('200');
+ await expect(manager.process(job)).rejects.toThrow(/appointment calendar authority/i);
+ const scheduler = f.plan(SAFE.demoOrganizationUuids.publicHealth, false, true);
+ expect(((await f.assign(scheduler)).body as any).data[0].response.status).toBe('201');
+ expect((await manager.process(job)).body).toMatchObject({type: 'searchset', data: []});
 });
 
 it('binds an appointment offer to current organization scheduling authority and a registered recipient',async()=>{

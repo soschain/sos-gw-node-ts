@@ -4,6 +4,8 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { ITenantsManager } from '../managers/ITenantsManager';
+import { OrganizationWorkflowCapabilities } from 'sos-data-utils-ts/organization-workflow-access';
+import { parseProfessionalDidIdentity } from './professional-did-identity';
 import { SCHEDULING_WORKFLOW_ACTION } from '../managers/ResearchStudyConsentManager';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
@@ -45,6 +47,25 @@ async function requireCentreSchedulingAuthority(input: CentreAuthorityInput, act
   await requireProfessionalOrganizationWorkflow({ ...input, capabilityFor: () => SCHEDULING_WORKFLOW_ACTION, deny: denyScheduling });
 
   return { vaultId, organizationReference: `Organization/${job.tenantId}`, issuerDid, jurisdiction };
+}
+
+/** The organization calendar accepts a current viewing grant or the complete scheduling grant. */
+export async function requireAppointmentCalendarSearchAuthority(input: CentreAuthorityInput): Promise<void> {
+  const { job, tenantManager } = input;
+  const actor = job.content?.iss ?? '';
+  const identity = parseProfessionalDidIdentity(actor);
+  if (identity?.membershipMarker !== 'employee') return;
+  const vaultId = getTenantVaultId(String(job.sector), String(job.tenantId));
+  if (identity.role === HealthcareActorRoles.Controller) {
+    const document = await tenantManager.getDidDocument(vaultId);
+    const controllers = Array.isArray(document?.controller) ? document.controller : [document?.controller];
+    if (controllers.includes(actor)) return;
+  }
+  await requireProfessionalOrganizationWorkflow({
+    ...input,
+    capabilityFor: () => [OrganizationWorkflowCapabilities.AppointmentReadSearch, SCHEDULING_WORKFLOW_ACTION],
+    deny: () => { throw new ManagerError('Current organization appointment calendar authority is required.', IssueType.Forbidden); },
+  });
 }
 
 export async function requirePublishedAppointmentDirectoryAuthority(input: CentreAuthorityInput) {

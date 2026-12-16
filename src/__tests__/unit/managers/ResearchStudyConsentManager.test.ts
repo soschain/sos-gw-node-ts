@@ -26,7 +26,10 @@ import {
 } from '../../data/research-study-access.data';
 
 describe('ResearchStudyConsentManager', () => {
-  it('persists an operations Consent only for the exact governed Group membership and capabilities', async () => {
+  it.each([
+    [OrganizationWorkflowCapabilities.EncounterCruds, OrganizationWorkflowCapabilities.EncounterHistoryCruds].join(','),
+    OrganizationWorkflowCapabilities.AppointmentReadSearch,
+  ])('persists an operations Consent with action %s for the exact governed Group membership', async action => {
     const groupId = 'encounter-operations-group';
     const groupReference = `Group/${groupId}`;
     const practitionerRoleReference = `PractitionerRole/${fixture.practitionerRoleId}`;
@@ -40,7 +43,7 @@ describe('ResearchStudyConsentManager', () => {
       [ClaimConsent.sourceReference]: [groupReference],
       [ClaimConsent.actorIdentifier]: [practitionerRoleReference],
       [ClaimConsent.actorRole]: ['ISCO-08|2250'],
-      [ClaimConsent.action]: ['organization/Encounter.cruds,organization/EncounterHistory.cruds'],
+      [ClaimConsent.action]: [action],
       [ClaimConsent.date]: ['2026-10-05T12:00:00.000Z'],
       [ClaimConsent.grantor]: [organizationReference],
       [ClaimConsent.grantee]: [practitionerRoleReference],
