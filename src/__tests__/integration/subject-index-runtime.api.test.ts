@@ -92,8 +92,8 @@ it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganizat
   if (publicSource) expect(Object.values(SecureIdTypesIndividual)).toContain(publicSource.identifier.codingSystem.split('.').at(-1));
   const animal = kind === 'animal';
   const registeredGatewayMatch = strictLocalNetwork && !fixture;
-  if (registeredBrowserMatch && (!strictLocalNetwork || !fixture)) {
-    throw new Error('Registered browser matches require strict local-network and a real browser fixture.');
+  if (registeredBrowserMatch && !fixture) {
+    throw new Error('Registered browser matches require the real CH Professional browser fixture.');
   }
   const registeredClientId = randomUUID();
   const browserClientId = randomUUID();
