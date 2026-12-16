@@ -390,7 +390,11 @@ The local image gate runs one inspected `linux/amd64` image ID against the
 prepared local Fabric network. Its reviewed external SDK driver performs the
 actual signed HTTP operations; that test consumer is separate from runtime
 package ownership. Configure its explicit module and private fixture JSON with
-`STRICT_FABRIC_DRIVER_MODULE` and `STRICT_FABRIC_DRIVER_CONFIG`.
+`STRICT_FABRIC_DRIVER_MODULE` and `STRICT_FABRIC_DRIVER_CONFIG`. When reusing a
+prepared local ledger, set `hostIdentifierType` to `UUID` and supply a
+fresh synthetic `hostIdentifierValue` in the driver fixture. This gives
+each run its own host registration and keeps previous ledger records available
+for readback.
 
 The harness owns a temporary asymmetric ICA/OIDC fixture and TLS certificate,
 public issuer pins, a local Redis replay instance and the selected image

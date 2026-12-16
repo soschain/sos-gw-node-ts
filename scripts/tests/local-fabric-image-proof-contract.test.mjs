@@ -3,6 +3,7 @@
 // Demo verification, unknown targets or incomplete receipts cannot pass.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 const load = () => import('../local-fabric-image-proof.mjs');
 const config = { image: 'local-image:reviewed', envFile: '/fixture/local.env', dockerNetwork: 'fixture-devnet',
   redisImage: 'local-redis:reviewed', driverModule: '/fixture/external-sdk-driver.mjs', driverConfig: '/fixture/driver.json' };
@@ -42,4 +43,17 @@ test('actual Docker environment binds the prepared identity and data channels an
   assert.throws(() => buildPreparedLedgerEnvironment({ ...prepared, dataChannel: 'unprepared-channel' }));
   assert.throws(() => buildPreparedLedgerEnvironment({ ...prepared, identityChannel: 'unprepared-identity' }));
   assert.throws(() => buildPreparedLedgerEnvironment({ ...prepared, sector: '' }));
+});
+
+test('uses the selected synthetic host identity to avoid a previous ledger registration', async () => {
+  const { buildLocalImageHostIdentity } = await load();
+  const hostId = randomUUID();
+  const differentHostId = randomUUID();
+  assert.deepEqual(buildLocalImageHostIdentity({ hostIdentifierType: 'UUID', hostIdentifierValue: hostId }), {
+    HOST_ID_TYPE: 'UUID', HOST_ID_VALUE: hostId,
+  });
+  assert.equal(buildLocalImageHostIdentity({ hostIdentifierType: 'UUID', hostIdentifierValue: differentHostId }).HOST_ID_VALUE, differentHostId);
+  assert.throws(() => buildLocalImageHostIdentity({ hostIdentifierType: 'UUID' }));
+  assert.throws(() => buildLocalImageHostIdentity({ hostIdentifierValue: hostId }));
+  assert.throws(() => buildLocalImageHostIdentity({ hostIdentifierType: 'UUID', hostIdentifierValue: 'not-a-uuid' }));
 });

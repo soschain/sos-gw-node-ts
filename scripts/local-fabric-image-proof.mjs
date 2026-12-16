@@ -48,6 +48,18 @@ export function buildPreparedLedgerEnvironment({ identityChannel, dataChannel, c
   return { LEDGER_IDENTITY_CHANNEL_DEFAULT: identityChannel, LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT: identityChannel,
     LEDGER_DATA_CHANNEL_DEFAULT: dataChannel, DEFAULT_SECTOR: sector };
 }
+/** An isolated registration can use an explicit synthetic UUID in a reused local ledger. */
+export function buildLocalImageHostIdentity({ hostIdentifierType, hostIdentifierValue }) {
+  if (hostIdentifierType === undefined && hostIdentifierValue === undefined) {
+    return { HOST_ID_TYPE: e.organizationIdentifierType, HOST_ID_VALUE: e.organizationBusinessNumber };
+  }
+  if (hostIdentifierType !== 'UUID' || typeof hostIdentifierValue !== 'string'
+    || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(hostIdentifierValue)) {
+    throw new Error('The local image proof requires a synthetic UUID host identity.');
+  }
+  return { HOST_ID_TYPE: hostIdentifierType, HOST_ID_VALUE: hostIdentifierValue };
+}
+
 const execute = (cmd, args, options = {}) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, ...options });
 function parseEnv(path) {
   const entries = new Map();
@@ -73,6 +85,7 @@ export async function runLocalFabricImageProof(config) {
   const driverModule = await import(pathToFileURL(realpathSync(config.driverModule)).href);
   if (typeof driverModule.prepareStrictSdkDriver !== 'function' || typeof driverModule.prepareNativeFixtureReview !== 'function') throw new Error('Select the reviewed external SDK interoperability driver.');
   const driverConfig = JSON.parse(readFileSync(config.driverConfig, 'utf8'));
+  const hostIdentity = buildLocalImageHostIdentity(driverConfig);
   if (!driverConfig.ctx?.tenantId || !driverConfig.ctx?.jurisdiction || !driverConfig.ctx?.sector || !driverConfig.hostCtx?.jurisdiction) throw new Error('The driver must supply canonical local route contexts.');
   const evidenceRoot = process.env.LOCAL_FABRIC_EVIDENCE_DIR;
   if (!evidenceRoot) throw new Error('Select a private LOCAL_FABRIC_EVIDENCE_DIR for receipts and redacted operational review.');
@@ -152,7 +165,7 @@ export async function runLocalFabricImageProof(config) {
       ICA_MODE: 'external', ICA_URL_EXTERNAL: oracle.advertisedOrigin, ICA_DID_WEB: issuer.issuerDid, ICA_JURISDICTION: driverConfig.hostCtx.jurisdiction,
       JSON_LEGACY: 'false', FHIR_LEGACY: 'false', DIDCOMM_PLAIN: 'false', DEMO_ALLOW_INSECURE_BEARER: 'false',
       HOST_PUBLIC_URL: baseUrl, HOST_EXTERNAL_DOMAIN: `127.0.0.1:${hostPort}`, HOST_INTERNAL_PORT: '3000', PORT: '3000',
-      HOST_LEGAL_NAME: e.organizationLegalName, HOST_ID_TYPE: e.organizationIdentifierType, HOST_ID_VALUE: e.organizationBusinessNumber,
+      HOST_LEGAL_NAME: e.organizationLegalName, ...hostIdentity,
       HOST_ADMIN_EMAIL: e.firstContactEmail, HOST_ADMIN_UID: e.resourceUuid, HOST_ADMIN_ROLE: HealthcareActorRoles.Controller, HOST_JURISDICTION: driverConfig.hostCtx.jurisdiction,
       NODE_EXTRA_CA_CERTS: '/run/local-fabric-fixture/tls-cert.pem',
     };
