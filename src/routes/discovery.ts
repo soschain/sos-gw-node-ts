@@ -41,7 +41,7 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import type { ICryptography } from 'antifraud-data-utils-ts/cryptography';
 import { TenantStatusService } from '../services/TenantStatusService';
 import { CommunicationRequestClaim, DocumentReferenceClaim } from 'fhir-data-utils-ts/claims';
-import { PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
+import { assertPublicNotificationDatasetName, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
 import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '../services/PublishedDonationServiceAuthority';
 const STATUS_LIST_BITS = 16384;
@@ -1675,9 +1675,55 @@ export function createDiscoveryRouter(
   });
 
   /**
-   * Public, read-only projection of active dataset notifications. The caller
-   * supplies topic names only; subscriber identities and delivery preferences
-   * remain in the consuming BFF and never enter SOS Gateway persistence.
+   * Public, read-only projection of active dataset notifications. For donation
+   * topics, view "publishers" lists verified centres with active collection
+   * services even before publication. Both views receive public topic names.
+   * Subscriber identity and preferences remain in the consuming BFF.
+   * @openapi
+   * /api/public-notifications/search:
+   *   post:
+   *     tags: [Discovery]
+   *     summary: Find active public notices or verified donation publishers
+   *     security: []
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [datasetNames]
+   *             properties:
+   *               datasetNames:
+   *                 type: array
+   *                 minItems: 1
+   *                 maxItems: 50
+   *                 items: { type: string }
+   *               view: { type: string, enum: [publishers], description: List active publishers for donation topics }
+   *     responses:
+   *       '200':
+   *         description: Active notifications or verified publishers and their supported topics
+   *         content:
+   *           application/json:
+   *             schema:
+   *               oneOf:
+   *                 - type: object
+   *                   required: [notifications]
+   *                   properties:
+   *                     notifications: { type: array, items: { type: object } }
+   *                 - type: object
+   *                   required: [publishers]
+   *                   properties:
+   *                     publishers:
+   *                       type: array
+   *                       items:
+   *                         type: object
+   *                         required: [issuerDid, issuerName, datasetNames]
+   *                         properties:
+   *                           issuerDid: { type: string }
+   *                           issuerName: { type: string }
+   *                           datasetNames: { type: array, items: { type: string } }
+   *       '400': { description: Invalid view or public topics }
+   *       '503': { description: Host publication is unavailable }
    */
   router.post('/api/public-notifications/search', async (req, res) => {
     if (!(await isDiscoveryPublicationOperational('host'))) {
@@ -1691,8 +1737,23 @@ export function createDiscoveryRouter(
     if (!datasetNames.length || datasetNames.length > 50) {
       return res.status(400).json({ error: 'datasetNames must contain between 1 and 50 valid public topics.' });
     }
+    const view = req.body?.view;
+    const publisherView = view === 'publishers';
+    if (view !== undefined && !publisherView) {
+      return res.status(400).json({ error: 'The supported explicit view is publishers.' });
+    }
+    if (publisherView && !datasetNames.every(dataset => {
+      try {
+        return Boolean(donationServiceTypeForDataset(assertPublicNotificationDatasetName(dataset)));
+      } catch {
+        return false;
+      }
+    })) {
+      return res.status(400).json({ error: 'Publisher discovery requires valid donation topics.' });
+    }
     const requested = new Set(datasetNames);
     const now = Date.now();
+    const publishers: { issuerDid: string; issuerName: string; datasetNames: string[] }[] = [];
     const notifications: any[] = [];
     for (const tenant of await tenantsCacheManager.listAutodiscoverableTenants()) {
       const tenantId = String(tenant?.claims?.[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
@@ -1706,10 +1767,19 @@ export function createDiscoveryRouter(
       const tenantJurisdiction = String(await tenantsCacheManager.getTenantJurisdiction(vaultId) || '').toUpperCase();
       if (!tenantJurisdiction) continue;
       const datasetPrefix = `${tenantJurisdiction.toLowerCase()}_${sector}${sector === 'public-health' ? '_' : '_public_'}`;
-      const requiresDonationAuthority = datasetNames.some(dataset => dataset.startsWith(datasetPrefix) && donationServiceTypeForDataset(dataset));
-      const donationTypes = requiresDonationAuthority
+      const donationDatasets = datasetNames.filter(dataset => dataset.startsWith(datasetPrefix) && donationServiceTypeForDataset(dataset));
+      const donationTypes = donationDatasets.length
         ? await publishedDonationServiceTypes(vaultRepository, kmsService, {collectionName, vaultId, issuerDid, jurisdiction: tenantJurisdiction})
         : undefined;
+      const issuerName = String(tenant?.claims?.[SchemaOrgOrganizationClaim.Name] || tenantId);
+      if (publisherView) {
+        const availableTopics = donationDatasets.filter(dataset => {
+          const type = donationServiceTypeForDataset(dataset);
+          return type && donationTypes?.has(type);
+        });
+        if (availableTopics.length) publishers.push({ issuerDid, issuerName, datasetNames: availableTopics });
+        continue;
+      }
       const records = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'care-communication-requests');
       const documentRecords = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'organization-document-references');
       const documents = new Map<string, FlatClaims>();
@@ -1751,7 +1821,7 @@ export function createDiscoveryRouter(
           notifications.push({
             notificationId: record.id, datasetName,
             issuerReference, issuerDid, status: 'active',
-            issuerName: String(tenant?.claims?.[SchemaOrgOrganizationClaim.Name] || tenantId),
+            issuerName,
             subject: one(CommunicationRequestClaim.Note),
             bodyMarkdown: Buffer.from(payloadData, 'base64').toString('utf8'),
             attachmentReferences: many(CommunicationRequestClaim.About),
@@ -1762,6 +1832,10 @@ export function createDiscoveryRouter(
           continue;
         }
       }
+    }
+    if (publisherView) {
+      publishers.sort((left, right) => left.issuerName.localeCompare(right.issuerName) || left.issuerDid.localeCompare(right.issuerDid));
+      return res.json({ publishers });
     }
     notifications.sort((left, right) => String(right.publishedAt).localeCompare(String(left.publishedAt)));
     return res.json({ notifications });

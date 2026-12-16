@@ -131,3 +131,10 @@ the collection service offline or withdrawing its directory listing removes
 its notice from public discovery. The portal uses that discovery response
 when it verifies the publisher after a rest-hook signal. Replaying a successful,
 unchanged POST does not create another institutional signal.
+
+To show centres before they publish an appeal, send the public donation
+`datasetNames` and `view: "publishers"` to
+`POST /api/public-notifications/search`. The response lists each verified
+centre's DID, name and requested topics supported by its active published
+services under `publishers`. The consuming portal keeps card identities and
+subscriptions private.

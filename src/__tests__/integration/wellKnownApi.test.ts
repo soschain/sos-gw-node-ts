@@ -1306,12 +1306,13 @@ describe('DSP Discovery API', () => {
     };
     let active = true;
     let catalogued = true;
+    let hasAppeals = true;
     mockVaultRepository.listContainersInSection.mockImplementation(async (_collection: string, section: string) => {
       switch (section) {
-        case 'care-communication-requests': return [
+        case 'care-communication-requests': return (hasAppeals ? [
           record('plasma-alert', {...published, [PublicAlertOperationalClaim.DatasetName]: [plasma]}),
           record('whole-blood-alert', {...published, [PublicAlertOperationalClaim.DatasetName]: [blood]}),
-        ] as any;
+        ] : []) as any;
         case 'organization-document-references': return [record('content-1', {
           [DocumentReferenceClaim.ContentType]: ['text/markdown'],
           [DocumentReferenceClaim.ContentData]: [Buffer.from('Synthetic collection request.').toString('base64')],
@@ -1341,11 +1342,27 @@ describe('DSP Discovery API', () => {
       return JSON.parse(response.text).notifications;
     };
     expect(await search()).toEqual([expect.objectContaining({notificationId: 'plasma-alert', issuerDid})]);
+    const publishers = async () => {
+      const response = await invokeExpress(app, {
+        method: 'POST', url: '/api/public-notifications/search',
+        headers: {host: EXAMPLE_HOST_PUBLIC_HOSTNAME, 'content-type': 'application/json'},
+        body: {view: 'publishers', datasetNames: [plasma, blood]},
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(response.text);
+    };
+    hasAppeals = false;
+    expect(await publishers()).toEqual({publishers: [{
+      issuerDid, issuerName: 'Example verified donation centre', datasetNames: [plasma],
+    }]});
+    hasAppeals = true;
     catalogued = false;
     expect(await search()).toEqual([]);
+    expect(await publishers()).toEqual({publishers: []});
     catalogued = true;
     active = false;
     expect(await search()).toEqual([]);
+    expect(await publishers()).toEqual({publishers: []});
   });
 
   it('returns active public notification projections without attachment bytes or subscriber data', async () => {
