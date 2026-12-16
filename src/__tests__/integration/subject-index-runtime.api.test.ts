@@ -49,6 +49,7 @@ const ownerContact = 'fixture-owner@example.test';
 const excludedMedication = 'Synthetic unshared veterinary treatment';
 const browserRunner = process.env.SUBJECT_INDEX_BROWSER_FIXTURE;
 const publicCsiro = process.env.SUBJECT_INDEX_BROWSER_CSIRO_PUBLIC === '1';
+const registeredBrowserMatch = process.env.SUBJECT_INDEX_BROWSER_REGISTERED_PDQM === '1';
 const strictLocalNetwork = process.env.SUBJECT_INDEX_RUNTIME_FABRIC === 'local-network';
 const fabricMode = strictLocalNetwork || process.env.SUBJECT_INDEX_RUNTIME_FABRIC === '1';
 if (fabricMode) {
@@ -79,14 +80,17 @@ const treatments = [
 const selectedTreatments = publicCsiro
   ? treatments.filter(item => item.name === 'emergency physician') : treatments;
 
-it.each(selectedTreatments)('$name reads the authorized section and loses access after revocation', async ({ kind, role, purpose, byOrganization }) => {
+const caseTitle = registeredBrowserMatch
+  ? '$name matches the selected chart over the registered provider route and is denied after revocation'
+  : '$name reads the authorized section and loses access after revocation';
+
+it.each(selectedTreatments)(caseTitle, async ({ kind, role, purpose, byOrganization }) => {
   if (publicCsiro && !browserRunner) throw new Error('The public CSIRO case requires the CH Professional browser fixture.');
   const fixture = browserRunner ? await import(browserRunner) : undefined;
   const publicSource = publicCsiro ? await fixture.readPublicCsiroSyntheticChart() : undefined;
   if (publicSource) expect(Object.values(SecureIdTypesIndividual)).toContain(publicSource.identifier.codingSystem.split('.').at(-1));
   const animal = kind === 'animal';
   const registeredGatewayMatch = strictLocalNetwork && !fixture;
-  const registeredBrowserMatch = process.env.SUBJECT_INDEX_BROWSER_REGISTERED_PDQM === '1';
   if (registeredBrowserMatch && (!strictLocalNetwork || !fixture)) {
     throw new Error('Registered browser matches require strict local-network and a real browser fixture.');
   }
