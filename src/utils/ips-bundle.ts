@@ -496,7 +496,18 @@ function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, an
     return projected;
   }
 
-  return { ...bundle, entry: entries.map(entry => ({ ...entry, resource: projectValue(entry.resource) })) };
+  return {
+    ...bundle,
+    entry: entries.map(entry => {
+      const resource = projectValue(entry.resource) as Record<string, unknown>;
+      if (resource.resourceType === ResourceTypesFhirR4.Patient
+        && typeof resource.id === 'string' && Object.keys(resource).length === 2) {
+        // A receiver can remove the redundant ID while retaining the fullUrl.
+        resource.text = { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">Patient</div>' };
+      }
+      return { ...entry, resource };
+    }),
+  };
 }
 
 export function projectSummaryBundleByFormat(

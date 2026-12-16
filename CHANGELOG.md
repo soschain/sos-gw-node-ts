@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Keep the minimal Patient in native FHIR R4 individual summaries valid when a receiver removes its redundant resource ID. Retain the document reference and add only a generic narrative.
+
 - Pin SOS Data Utils 0.8.14 for authority-scoped hospital identifier matching and removal.
 
 - Allow a controller to remove the exact hospital identifier link through the existing Subject deletion route. Keep links in other assigning namespaces and reject scoped clinical readers.
