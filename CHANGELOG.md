@@ -1,5 +1,21 @@
 ## Unreleased
 
+- Withdraw public notices through an authorized, atomic CommunicationRequest update. Remove revoked notices from discovery and signal the exact subscribed dataset.
+
+- Require a current organization publishing grant and the registered requester for public CommunicationRequest writes. Apply the same authority when replacing a previously public record.
+
+- Advertise the existing organization R5 DocumentReference write used for public notice payloads in tenant DID services.
+
+- List verified donation publishers and their supported topics in public notification discovery before they issue any notice.
+
+- Reject human donation publications without a matching catalogued collection service and suppress rest-hook events for idempotent publication retries.
+
+- Require a current matching collection service and public Place before returning whole-blood and plasma alerts.
+
+- Send FHIR R5 id-only subscription signals for active public CommunicationRequests on one exact tenant-scoped dataset.
+
+- Bind public notification discovery to the active publisher tenant and alert validity interval. Include the registered publisher DID in discovery results.
+
 - Exercise the shared image release checks with the current staging example, runtime guards, immutable Helm image and local Fabric proof contracts.
 
 - Check that operational Communication reads and updates use the shared guard that rejects historical nested FHIR records.
