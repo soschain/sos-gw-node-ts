@@ -83,7 +83,11 @@ fallback or switching a storage layout.
 | Preferred setting | Compatibility setting | Effective behavior |
 | --- | --- | --- |
 | `SUBJECT_INDEX_PROVIDER_DID` | `VET_INDEX_PROVIDER_DID` | Subject lookup selects a single provider DID for the deployment. The resolver uses the preferred key first and falls back to the historical veterinary name. Each human or animal provider deployment configures its own value. |
-| `LEDGER_MSP_ID` | `HLF_MSP_ID_ORG1` | The subject identity ledger adapter uses the preferred MSP ID and falls back to the historical Fabric setting. |
+| `LEDGER_MSP_ID` | `HLF_MSP_ID_ORG1`, `HLF_MSP_ID_HOST1`, `LEDGER_FABRIC_MSP_ID` | Each consumer first looks up the enrolled ledger MSP ID. The subject identity and device paths use the `ORG1` fallback. Host and professional assignment paths use `HOST1`. The Fabric adapter and clearing-house verifier use `LEDGER_FABRIC_MSP_ID`. Inventory each owning deployment before unifying these values. |
+| `LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT` | `LEDGER_IDENTITY_CHANNEL_DEFAULT` | Server configuration uses the historical identity channel setting as fallback for the organization identity channel. |
+| `LEDGER_DATA_CHANNEL_DEFAULT` | `HLF_DATA_CHANNEL_NAME`, `HLF_CHANNEL_NAME` | Consent channel selection checks the two historical keys in this order after the preferred default. |
+| `KMS_PROVIDER` | `ENVELOPE_PROVIDER` | Gateway configuration selects the envelope provider with the preferred key first. The historical selector supplies a fallback. |
+| `PORT` | `HOST_INTERNAL_PORT` | The listener uses the preferred port first and the host's internal port as a fallback. Keep any separate host endpoint configuration consistent with the deployment. |
 | `FIREBASE_PROJECT_ID` | `FIRESTORE_PROJECT_ID` | Firebase data initialization uses the preferred project ID first. If neither key is set, the cloud project environment and then Firebase Admin defaults apply. |
 | `GW_REQUEST_BODY_LIMIT` | `REQUEST_BODY_LIMIT` | Request parsing uses the preferred value first, then the compatibility value. If both are unset, the limit defaults to 25 MB. |
 | `STORAGE_LAYOUT=scoped-v2` for newly scoped hosts | `STORAGE_LAYOUT=legacy-v1` | The default remains `legacy-v1`. Its preservation of historical physical paths is a storage migration concern. A live host needs record and index readback under the intended paths before any switch. |
