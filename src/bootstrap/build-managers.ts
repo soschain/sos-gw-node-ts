@@ -456,7 +456,10 @@ export function buildManagers(options: {
     if (!launchAuthorization || !resolvePatient || !recipient || await tenantManager.getTenantDid(tenantVaultId) !== recipient
       || !await tenantManager.isTenantOperational(tenantVaultId)) throw forbidden();
     const authority = await authorizeSubjectIndexLaunch(readSubjectIndexRecord(launch), launchAuthorization, transport);
-    if (!authority || !tenantVaultId.startsWith(`${authority.actor.sector}_`)) throw forbidden();
+    if (!authority) throw forbidden();
+    const { index } = authority;
+    const targetSector = index?.sector ?? authority.actor.sector;
+    if ((index && index.providerDid !== recipient) || !tenantVaultId.startsWith(`${targetSector}_`)) throw forbidden();
     const namespacedIdentifier = resolveSubjectIndexIdentifier(identifier, authority.profile);
     if (!namespacedIdentifier) throw forbidden();
     const assetId = buildSubjectIdentifierAssetId(namespacedIdentifier);
@@ -465,8 +468,8 @@ export function buildManagers(options: {
     const patient = await resolvePatient({ vaultId: tenantVaultId, subjectDid: card });
     if (!patient) return undefined;
     return {
-      actor: authority.actor, purpose: authority.purpose, sections: authority.profile.sections,
-      patient: { subjectReference: patient.reference, providerDid: recipient, tenantVaultId, sector: authority.actor.sector },
+      actor: authority.actor, purpose: authority.purpose, sections: authority.profile.sections, index,
+      patient: { subjectReference: patient.reference, providerDid: recipient, tenantVaultId, sector: targetSector },
     };
   }
 

@@ -93,6 +93,19 @@ describe('SubjectIndexAccessManager', () => {
     if ('sector' in actor || 'verifiedUntil' in actor) expect(vaultRead).not.toHaveBeenCalled();
   });
 
+  it('requires an exact registered index destination for a cross-sector read', async () => {
+    const { manager, request } = await setup(rule(organizationDid));
+    const crossSector = { ...request, actor: { ...request.actor, sector: 'onehealth-research' } };
+    const registered = { providerDid, sector: request.patient.sector };
+    const authorized = { ...crossSector, index: registered };
+    await expect(manager.evaluate(crossSector)).resolves.toMatchObject({ status: 'denied' });
+    await expect(manager.evaluate(authorized)).resolves.toMatchObject({ status: 'matched', grantedSections: [section] });
+    await expect(manager.evaluate({ ...authorized, index: { ...registered, providerDid: 'did:web:other.example.test' } }))
+      .resolves.toMatchObject({ status: 'denied' });
+    await expect(manager.evaluate({ ...authorized, index: { ...registered, sector: 'animal-research' } }))
+      .resolves.toMatchObject({ status: 'denied' });
+  });
+
   it('derives the alias with the identifier issuer jurisdiction and evaluates against the clinician subdivision', async () => {
     const { manager, request } = await setup(rule('urn:iso:3166-2:CA-BC'));
     const identifier = { codingSystem: 'org.hl7.terminology.CodeSystem.v2-0203.JHN', jurisdiction: 'CA-AB', codeValue: 'synthetic-case' };

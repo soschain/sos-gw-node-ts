@@ -59,6 +59,23 @@ describe('registered SMART subject launch authorization', () => {
       .toBeUndefined();
   });
 
+  it('binds a different index sector only to the exact registered transport', async () => {
+    const { options, verifyOrganization } = fixture();
+    const [issuer, profile] = Object.entries(options.profiles)[0];
+    const index = { providerDid: 'did:web:foundation.example.test', sector: 'onehealth-research' };
+    const crossSector = { ...options, profiles: { [issuer]: { ...profile,
+      registeredClients: { [launch.launch.clientId]: {
+        actorDid: registered.actorDid, clientId: registered.signedClientId, index,
+      } },
+    } } };
+    await expect(authorizeSubjectIndexLaunch(launch, crossSector, registered)).resolves.toMatchObject({
+      actor: { sector: launch.organization.sector }, index,
+    });
+    verifyOrganization.mockClear();
+    await expect(authorizeSubjectIndexLaunch(launch, crossSector)).resolves.toBeUndefined();
+    expect(verifyOrganization).not.toHaveBeenCalled();
+  });
+
   it('rejects a different registered sender or registration before contacting ICA', async () => {
     const { options, verifyOrganization } = fixture();
     await expect(authorizeSubjectIndexLaunch(launch, options, { ...registered, actorDid: 'did:web:other.example.test' }))
