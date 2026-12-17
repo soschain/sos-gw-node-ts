@@ -29,7 +29,8 @@ foundation's original design or version-specific reference.
 10. [API and interoperability](api-and-interoperability.md)
 11. [Identifier-free public-health statistics](PUBLIC_HEALTH_STATISTICS.md)
 12. [Security and deployment](security-and-deployment.md)
-13. [Upstream projects and history](upstream-and-history.md)
+13. [Environment variables](environment-variables.md)
+14. [Upstream projects and history](upstream-and-history.md)
 
 ## Sources of truth
 
@@ -37,6 +38,8 @@ foundation's original design or version-specific reference.
   gateway.
 - Installed code: `package.json` and `package-lock.json`.
 - Release history: `CHANGELOG.md`.
+- Gateway operator settings: the [environment variable reference](environment-variables.md)
+  and the generic templates it links.
 - Upstream GW behavior: the linked GW CORE v1/v2 documentation, not a copied
   local manual.
 
