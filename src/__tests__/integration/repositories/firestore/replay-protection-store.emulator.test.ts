@@ -1,10 +1,11 @@
-// Flow contract: (1) connect only to an explicitly leased loopback Firestore emulator and synthetic project; (2) atomically admit exactly one concurrent reservation; (3) recreate the client and adapter and reject the already-used key; (4) admit an expired key from durable state; (5) delete only this suite's fresh replay collection. No live project, vault, ICA record, JWT or personal identifier is accessed or persisted.
+// Flow contract: (1) connect only to an explicitly leased loopback Firestore emulator and synthetic project; (2) atomically admit exactly one concurrent reservation; (3) recreate the client and adapter and reject the already-used key; (4) admit an expired key from durable state; (5) isolate replay records in the configured named database; (6) delete only this suite's fresh replay collection. No live project, vault, ICA record, JWT or personal identifier is accessed or persisted.
 import { jest } from '@jest/globals';
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { createHash, randomBytes } from 'node:crypto';
 import { REPOSITORY_SAFE_EXAMPLES as e } from 'sos-data-utils-ts/repository-privacy';
 import { ReplayProtectionStoreFirestore } from '../../../../adapters/replay-protection-store-firestore';
+import { getGatewayFirestore } from '../../../../utils/firebase';
 
 jest.setTimeout(30000);
 const host=process.env.FIRESTORE_EMULATOR_HOST;
@@ -40,4 +41,24 @@ it('replaces an expired reservation after authoritative persisted-state read',as
  const stored=await database.collection(collectionName).doc(docId(key)).get();
  expect(stored.data()!.expiresAt.toMillis()).toBeGreaterThan(Date.now());
  expect(await store.reserveIfNotExists(key,60)).toBe(false);
+});
+
+it('isolates replay reservations from the default database when a database is configured', async () => {
+  const app = initializeApp({ projectId });
+  const selected = getGatewayFirestore({ FIRESTORE_DATABASE_ID: 'clinical-test' });
+  const fallback = getGatewayFirestore({});
+  const key = `${e.resourceUuid}:database-isolation`;
+  const selectedRecord = selected.collection(collectionName).doc(docId(key));
+  const defaultRecord = fallback.collection(collectionName).doc(docId(key));
+
+  try {
+    const replay = new ReplayProtectionStoreFirestore(selected, options);
+    expect(await replay.reserveIfNotExists(key, 60)).toBe(true);
+    expect((await selectedRecord.get()).exists).toBe(true);
+    expect((await defaultRecord.get()).exists).toBe(false);
+    expect(await replay.reserveIfNotExists(key, 60)).toBe(false);
+  } finally {
+    await selectedRecord.delete();
+    await deleteApp(app);
+  }
 });

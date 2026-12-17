@@ -1,4 +1,4 @@
-import { getFirestore } from 'firebase-admin/firestore';
+import { getGatewayFirestore } from '../utils/firebase';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import type { PubSub } from '@google-cloud/pubsub';
 import type { Worker } from '../worker';
@@ -96,7 +96,8 @@ export async function buildAsyncJobInfrastructure(params: {
   let asyncResponseStore: IAsyncResponseStore;
   if (responseStoreProvider === 'firestore') {
     if (!payloadProtection) throw new Error('ASYNC_RESPONSE_STORE_PROVIDER=firestore requires encrypted response storage.');
-    asyncResponseStore = new AsyncResponseStoreFirestore((params.firestoreFactory || getFirestore)(), {
+    const firestore = params.firestoreFactory ? params.firestoreFactory() : getGatewayFirestore(env);
+    asyncResponseStore = new AsyncResponseStoreFirestore(firestore, {
       protection: payloadProtection,
       collectionName: env.ASYNC_RESPONSE_FIRESTORE_COLLECTION || 'gw_async_responses',
       ttlSeconds: Number(env.ASYNC_RESPONSE_TTL_SECONDS || 86400),

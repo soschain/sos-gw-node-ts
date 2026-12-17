@@ -4,7 +4,6 @@ import { createReviewedWalletAuthority, readReviewedWalletAuthority } from './se
 import { EudiVerifierClient, loadOpenId4VciAuthorizationProvider } from 'antifraud-sdk-node-ts';
 import { signTenantBackendAssertion } from './services/ClearingHouseService';
 import { createHash } from 'node:crypto';
-import { getFirestore } from 'firebase-admin/firestore';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
 import { createMemoryWalletOfferStore } from './adapters/professional-wallet-offer-store-mem';
 import { createProfessionalWalletRouter, readProfessionalWalletProfile, resolveProfessionalWalletEs256TenantVaultId, type EmployerWalletProfile, type ProfessionalWalletAuthorizationCode } from './routes/professional-wallet';
@@ -25,7 +24,7 @@ import * as express from 'express';
 import { createServer } from 'node:http';
 
 
-import { initializeFirebase } from './utils/firebase';
+import { getGatewayFirestore, initializeFirebase } from './utils/firebase';
 
 // Initialize Firebase Admin SDK early if configured
 if (!isTestEnv && (
@@ -621,7 +620,7 @@ async function startServer(options?: StartServerOptions) {
   }
   const configuredIncidentAuthority = configureRegionalIncidentDeviceAuthority({
     namespace: incidentDeviceNamespace, repository: vaultRepository, kms: kmsService,
-    getFirestore, networkMode: config.networkMode, dbProvider: config.dbProvider,
+    getFirestore: getGatewayFirestore, networkMode: config.networkMode, dbProvider: config.dbProvider,
   });
   const incidentDeviceAuthorization = options?.incidentDevices?.({ vaultRepository, kmsService })
     ?? (configuredIncidentAuthority && { authority: configuredIncidentAuthority });
@@ -801,7 +800,7 @@ async function startServer(options?: StartServerOptions) {
   });
   const professionalWalletRouter = walletProfile && professionalWalletManager ? createProfessionalWalletRouter({
     ...walletProfile, apiBase: config.apiBaseUrl, tenants: tenantManager,
-    store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getFirestore(), walletNamespace),
+    store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getGatewayFirestore(), walletNamespace),
     manager: professionalWalletManager,
     presentation: presentationVerifier && {
       start: professionalWalletManager.startPresentation.bind(professionalWalletManager),
