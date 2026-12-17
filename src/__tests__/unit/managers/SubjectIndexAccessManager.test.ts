@@ -43,7 +43,10 @@ async function setup(...rules: ReturnType<typeof rule>[]) {
   const protectConfidentialData = jest.fn(async ({ id, status }: ConfidentialStorageDoc, _vault: string): Promise<ConfidentialStorageDoc> =>
     ({ id, sequence: 0, status, jwe: { ciphertext: 'synthetic-ciphertext' } }));
   const vaultRead = jest.spyOn(vault, 'getContainersInSection');
-  const manager = new SubjectIndexAccessManager(vault, { protectConfidentialData }, {
+  const manager = new SubjectIndexAccessManager(vault, {
+    protectConfidentialData,
+    unprotectConfidentialData: async () => { throw new Error('This fixture has no encrypted attachment.'); },
+  }, {
     getCollectionName: async () => collectionName,
     getTenantDid: async () => providerDid,
     isTenantOperational: async () => true,

@@ -67,8 +67,8 @@ function hasInvalidNativeAllergyStatus(resource: Record<string, any>): boolean {
  */
 export class SubjectIndexAccessManager {
   constructor(
-    private readonly vault: Pick<IVaultRepository, 'getContainersInSection' | 'listContainersInSection' | 'put'>,
-    private readonly kms: Pick<IKmsService, 'protectConfidentialData'>,
+    private readonly vault: Pick<IVaultRepository, 'get' | 'getContainersInSection' | 'listContainersInSection' | 'put'>,
+    private readonly kms: Pick<IKmsService, 'protectConfidentialData' | 'unprotectConfidentialData'>,
     private readonly tenants: Pick<ITenantsManager, 'getCollectionName' | 'getTenantDid' | 'isTenantOperational'>,
     private readonly clock = () => new Date(),
   ) {}
@@ -105,6 +105,7 @@ export class SubjectIndexAccessManager {
       // The resolver already established an active patient in this exact index.
       const bundle = await buildConsolidatedIpsBundleDocument({
         ...projection, nativeR4: true, hasCurrentPatient: async () => true,
+        clinicalAttachments: { vaultRepository: this.vault, kmsService: this.kms },
       });
       if (!bundle.entry.some(({ resource }: { resource: Record<string, unknown> }) => resource.resourceType === ResourceTypesFhirR4.Patient)) {
         return { ...match, summaryFormat: Format.FHIR_R4, summary: undefined };

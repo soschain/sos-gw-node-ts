@@ -40,7 +40,7 @@ export function clinicalDocumentAttachmentId(documentId: string, contentHash: st
 /** Called only after the summary has selected an authorized clinical section. */
 export async function readClinicalDocumentPdf(input: {
   vaultRepository: Pick<IVaultRepository, 'get'>;
-  kmsService: IKmsService;
+  kmsService: Pick<IKmsService, 'unprotectConfidentialData'>;
   tenantVaultId: string;
   subject: string;
   documentId: string;
