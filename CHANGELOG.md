@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 2.4.0 - 2026-12-17
+
 - Allow one named Firestore database per deployment for the vault, replay protection, async responses, incident device authorizations and hosted wallet offers.
 
 ## 2.3.0 - 2026-12-16
