@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Bind encrypted registered Patient/$match and Communication summary reads to the configured index DID and sector, independently of the verified clinical requester sector.
+
 - Pin FHIR Data Utils 0.8.5 and SOS Data Utils 0.8.15 so consented patient matching preserves the canonical Medicare identifier type.
 
 ## 2.4.0 - 2026-12-17

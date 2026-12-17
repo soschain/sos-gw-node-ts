@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
-import type { SubjectIndexResolutionRequest } from '../managers/SubjectIndexAccessManager';
+import type { RegisteredSubjectIndex, SubjectIndexResolutionRequest } from '../managers/SubjectIndexAccessManager';
 import { isValidIsco08RoleCode, normalizeConsentActorRole } from './consent';
 import type { RegisteredDidcommTransportEvidence } from './individual-registration-admission';
 
@@ -13,7 +13,7 @@ type VerifiedOrganization = OrganizationQuery & Readonly<{
 type ClinicalPurpose = typeof HealthcareConsentPurposes.Treatment | typeof HealthcareConsentPurposes.EmergencyTreatment;
 type SubjectIndexProfile = Readonly<{
   clientPurposes: Readonly<Record<string, ClinicalPurpose>>;
-  registeredClients?: Readonly<Record<string, Readonly<{ actorDid: string; clientId: string }>>>;
+  registeredClients?: Readonly<Record<string, Readonly<{ actorDid: string; clientId: string; index?: RegisteredSubjectIndex }>>>;
   sector: string;
   sections: readonly string[];
   roles: Readonly<Record<string, string>>;
@@ -104,11 +104,13 @@ export async function authorizeSubjectIndexLaunch(
   const { clientId, purpose } = readSubjectIndexRecord(body?.launch) ?? {};
   if (typeof clientId !== 'string' || !isClinicalPurpose(purpose)
     || !Object.hasOwn(profile.clientPurposes, clientId) || profile.clientPurposes[clientId] !== purpose) return undefined;
+  const registered = profile.registeredClients && Object.hasOwn(profile.registeredClients, clientId)
+    ? profile.registeredClients[clientId] : undefined;
   if (transport) {
-    if (!profile.registeredClients || !Object.hasOwn(profile.registeredClients, clientId)) return undefined;
-    const registered = profile.registeredClients?.[clientId];
     if (!registered || transport.kind !== 'registered-didcomm'
       || registered.actorDid !== transport.actorDid || registered.clientId !== transport.signedClientId) return undefined;
+  } else if (registered?.index) {
+    return undefined;
   }
   const organization = readOrganization(body?.organization);
   const role = professionalRole(readSubjectIndexRecord(body?.assignment), profile);
@@ -123,13 +125,19 @@ export async function authorizeSubjectIndexLaunch(
   const email = typeof verifiedEmail === 'string' && verifiedEmail.length <= 254
     && /^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(verifiedEmail) ? verifiedEmail.toLowerCase() : undefined;
   return {
-    profile, purpose,
+    profile, purpose, index: registered?.index,
     actor: {
       id: `urn:sha256:${digest(JSON.stringify([issuer, subject])).toString('hex')}`,
       organizationDid: verified.organizationDid, sector, jurisdiction, role, verifiedEmail: email,
       verifiedUntil: new Date(Math.min(Date.parse(verified.verifiedUntil), Date.parse(organization.verifiedUntil))).toISOString(),
     },
   };
+}
+
+function validRegisteredIndex(value: unknown): boolean {
+  const index = readSubjectIndexRecord(value);
+  return typeof index?.providerDid === 'string' && /^did:web:[A-Za-z0-9.:%_-]{1,240}$/u.test(index.providerDid)
+    && typeof index.sector === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(index.sector);
 }
 
 export function configureSubjectIndexLaunchAuthorization(network: SubjectIndexLaunchAuthorization['network']):
@@ -151,7 +159,8 @@ export function configureSubjectIndexLaunchAuthorization(network: SubjectIndexLa
       && (profile.registeredClients === undefined || registered && Object.entries(registered).every(([id, binding]) => {
         const entry = readSubjectIndexRecord(binding);
         return Object.hasOwn(clients, id) && typeof entry?.actorDid === 'string' && /^did:[a-z0-9]+:[^\s]+$/u.test(entry.actorDid)
-          && typeof entry.clientId === 'string' && /^[^\s]{1,255}$/u.test(entry.clientId);
+          && typeof entry.clientId === 'string' && /^[^\s]{1,255}$/u.test(entry.clientId)
+          && (entry.index === undefined || validRegisteredIndex(entry.index));
       }))
       && Array.isArray(profile.sections)
       && profile.sections.length > 0 && profile.sections.length <= 32

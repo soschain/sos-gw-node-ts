@@ -30,9 +30,13 @@ type ActiveIndexPatient = Readonly<{
   sector: string;
 }>;
 
+/** Exact destination of an authenticated, registered EHR transport. */
+export type RegisteredSubjectIndex = Readonly<{ providerDid: string; sector: string }>;
+
 type SubjectIndexAccess = Readonly<{
   actor: VerifiedIndexProfessional;
   patient: ActiveIndexPatient;
+  index?: RegisteredSubjectIndex;
   purpose: string;
   sections: readonly string[];
 }>;
@@ -138,7 +142,7 @@ export class SubjectIndexAccessManager {
   async evaluate(input: SubjectIndexAccess): Promise<
     typeof DENIED | { status: 'matched'; subjectReference: string; indexProviderDid: string; grantedScopes: string[]; grantedSections: string[] }
   > {
-    const { actor, patient, purpose, sections } = input;
+    const { actor, patient, purpose, sections, index } = input;
     const { tenantVaultId, subjectReference, providerDid, sector } = patient;
     const prefix = `${providerDid}:individual:multibase:`;
     if (!subjectReference.startsWith(prefix)
@@ -153,7 +157,8 @@ export class SubjectIndexAccessManager {
     const now = this.clock();
     const verifiedJurisdiction = isIso3166CountryCode(actor.jurisdiction)
       || isIso3166SubdivisionForCountry(actor.jurisdiction, actor.jurisdiction.slice(0, 2));
-    const validEvidence = actor.sector === sector && verifiedJurisdiction && !!actor.id && !!actor.role
+    const indexBound = index ? index.providerDid === providerDid && index.sector === sector : actor.sector === sector;
+    const validEvidence = indexBound && verifiedJurisdiction && !!actor.id && !!actor.role
       && /^did:web:[A-Za-z0-9.:%_-]{1,240}$/.test(actor.organizationDid)
       && Date.parse(actor.verifiedUntil) > now.getTime();
     const supportedPurpose = purpose === HealthcareConsentPurposes.Treatment

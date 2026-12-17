@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization, and check the native document references. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link through the controller route, repeat the delete and verify that the other authority's link remains usable.
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization, and check the native document references. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Reject an unbound destination or an unsigned transport, deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link through the controller route, repeat the delete and verify that the other authority's link remains usable.
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
@@ -80,6 +80,14 @@ const treatments = [
     purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: false },
   { name: 'veterinary assistant at the verified clinic', kind: 'animal', role: HealthcareActorRoles.VeterinaryTechnicianOrAssistant,
     purpose: HealthcareConsentPurposes.EmergencyTreatment, byOrganization: true },
+  ...(registeredBrowserMatch ? [
+    { name: 'physician with a Foundation one-health index', kind: 'person' as const,
+      role: HealthcareActorRoles.GeneralistMedicalPractitioner, purpose: HealthcareConsentPurposes.EmergencyTreatment,
+      byOrganization: false, indexSector: DataspaceSectors.OneHealthResearch },
+    { name: 'veterinarian with a Foundation animal-research index', kind: 'animal' as const,
+      role: HealthcareActorRoles.Veterinarian, purpose: HealthcareConsentPurposes.EmergencyTreatment,
+      byOrganization: true, indexSector: DataspaceSectors.AnimalResearch },
+  ] : []),
 ] as const;
 
 const selectedTreatments = publicCsiro
@@ -103,12 +111,14 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
   }
   const registeredClientId = randomUUID();
   const browserClientId = randomUUID();
-  const sector = animal ? DataspaceSectors.AnimalCare : DataspaceSectors.HealthCare;
+  const requesterSector = animal ? DataspaceSectors.AnimalCare : DataspaceSectors.HealthCare;
+  const indexSector = 'indexSector' in scenario ? scenario.indexSector : undefined;
+  const sector = indexSector ?? requesterSector;
   const vaultId = getTenantVaultId(sector, tenantId);
   const identitiesPath = `/${tenantId}/cds-ES/v1/${sector}/individual/org.hl7.fhir.api/Subject`;
   const organization = {
     ...routineExample.organization,
-    sector,
+    sector: requesterSector,
     jurisdiction: publicSource?.identifier.jurisdiction ?? routineExample.organization.jurisdiction,
     verifiedUntil: '2099-12-11T18:00:00Z',
   };
@@ -180,10 +190,11 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       SUBJECT_INDEX_ICA_LOOKUP_TOKEN: icaToken, SUBJECT_INDEX_MATCH_SERVICE_TOKEN: token,
       SUBJECT_INDEX_MATCH_PROFILES_JSON: JSON.stringify({
         [browser?.issuer ?? example.identity.issuer]: {
-          sector, clientPurposes: { [example.launch.clientId]: example.launch.purpose }, sections: ['LOINC|48765-2'],
+          sector: requesterSector, clientPurposes: { [example.launch.clientId]: example.launch.purpose }, sections: ['LOINC|48765-2'],
           ...((registeredGatewayMatch || registeredBrowserMatch) && {
             registeredClients: { [example.launch.clientId]: {
               actorDid: subject, clientId: registeredBrowserMatch ? browserClientId : registeredClientId,
+              ...(indexSector && { index: { providerDid: provider, sector: indexSector } }),
             } },
           }),
           roles: { [`${roleSystem}|${roleCode}`]: role },
@@ -553,9 +564,13 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
         jurisdiction: source.jurisdiction, codeValue: source.value, ...authority, discoveryPurposes: [],
       }));
       if (fabric) await expect(fabric.resolveIndexProvider(mspId!, assetId)).resolves.toBeUndefined();
-      const withdrawn = await match();
-      expect(withdrawn.status).toBe(200);
-      expect(withdrawn.body).toEqual({ status: 'no-link' });
+      if (indexSector) {
+        await expect(match()).resolves.toMatchObject({ status: 403, body: { status: 'denied' } });
+      } else {
+        const withdrawn = await match();
+        expect(withdrawn.status).toBe(200);
+        expect(withdrawn.body).toEqual({ status: 'no-link' });
+      }
     }
     if (hospital) {
       const retainedIdentity = {
