@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Pin FHIR Data Utils 0.8.5 and SOS Data Utils 0.8.15 so consented patient matching preserves the canonical Medicare identifier type.
+
 ## 2.4.0 - 2026-12-17
 
 - Allow one named Firestore database per deployment for the vault, replay protection, async responses, incident device authorizations and hosted wallet offers.
