@@ -1,4 +1,4 @@
-// Flow contract: clinical ingestion and consented summary readback preserve the native FHIR document graph, a valid minimal Patient after receiver ID normalization, and the absolute professional coding-system URI.
+// Flow contract: clinical ingestion and scoped summary readback preserve the native FHIR graph, include only authorized clinical attachment references and keep the minimal Patient and absolute professional coding-system URI.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -1332,6 +1332,22 @@ describe('Composition Bundle _search API (integration)', () => {
       expect(completeComposition.identifier.value).toMatch(/^urn:uuid:ips-composition-/u);
       const nativeEntryUrls = new Set(completeSummary.entry.map((entry: any) => entry.fullUrl));
       expect(nativeEntryUrls.size).toBe(completeSummary.entry.length);
+      const sourceAttachmentUrls = ipsBundle.entry
+        .filter((entry: any) => entry.resource.resourceType === ResourceTypesFhirR4.DocumentReference)
+        .flatMap((entry: any) => entry.resource.content.map((content: any) => content.attachment.url))
+        .filter(Boolean);
+      expect(sourceAttachmentUrls).not.toHaveLength(0);
+      const exportedDocumentEntries = completeSummary.entry
+        .filter((entry: any) => entry.resource.resourceType === ResourceTypesFhirR4.DocumentReference);
+      const exportedAttachmentUrls = exportedDocumentEntries
+        .flatMap((entry: any) => entry.resource.content.map((content: any) => content.attachment.url))
+        .filter(Boolean);
+      expect(exportedAttachmentUrls.sort()).toEqual([...sourceAttachmentUrls].sort());
+      const clinicalDocumentReferences = completeComposition.section
+        .flatMap((section: any) => (section.entry ?? []).map((entry: any) => entry.reference));
+      for (const { fullUrl } of exportedDocumentEntries) {
+        expect(clinicalDocumentReferences).toContain(fullUrl);
+      }
       for (const entry of completeSummary.entry) {
         expect(URL.canParse(entry.fullUrl)).toBe(true);
         expect(entry.resource).not.toHaveProperty('meta.claims');
@@ -1514,6 +1530,10 @@ describe('Composition Bundle _search API (integration)', () => {
         ResourceTypesFhirR4.Condition,
         ResourceTypesFhirR4.MedicationStatement,
       ]));
+      expect(returnedScopedResourceTypes).not.toContain(ResourceTypesFhirR4.DocumentReference);
+      for (const attachmentUrl of sourceAttachmentUrls) {
+        expect(JSON.stringify(scopedSummary)).not.toContain(attachmentUrl);
+      }
       expect(returnedScopedResourceTypes).not.toEqual(expect.arrayContaining([
         ResourceTypesFhirR4.AllergyIntolerance,
         ResourceTypesFhirR4.Immunization,
