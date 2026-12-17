@@ -74,12 +74,44 @@ See [durable jobs](security-and-deployment.md#durable-pubsub-jobs),
 and [tenant verifier settings](security-and-deployment.md#tenant-verifier-and-gxdch)
 for provider-specific constraints.
 
+## Compatibility settings
+
+Use the preferred setting for new SOS Gateway deployments. Check the
+effective configuration of each existing deployment before removing a
+fallback or switching a storage layout.
+
+| Preferred setting | Compatibility setting | Effective behavior |
+| --- | --- | --- |
+| `SUBJECT_INDEX_PROVIDER_DID` | `VET_INDEX_PROVIDER_DID` | Subject lookup selects a single provider DID for the deployment. The resolver uses the preferred key first and falls back to the historical veterinary name. Each human or animal provider deployment configures its own value. |
+| `LEDGER_MSP_ID` | `HLF_MSP_ID_ORG1` | The subject identity ledger adapter uses the preferred MSP ID and falls back to the historical Fabric setting. |
+| `FIREBASE_PROJECT_ID` | `FIRESTORE_PROJECT_ID` | Firebase data initialization uses the preferred project ID first. If neither key is set, the cloud project environment and then Firebase Admin defaults apply. |
+| `GW_REQUEST_BODY_LIMIT` | `REQUEST_BODY_LIMIT` | Request parsing uses the preferred value first, then the compatibility value. If both are unset, the limit defaults to 25 MB. |
+| `STORAGE_LAYOUT=scoped-v2` for newly scoped hosts | `STORAGE_LAYOUT=legacy-v1` | The default remains `legacy-v1`. Its preservation of historical physical paths is a storage migration concern. A live host needs record and index readback under the intended paths before any switch. |
+
+For a compatibility key migration, compare the effective non-secret settings
+and secret references in the deployment source, set the preferred key to
+the current effective value, and validate the same operation before removing
+the old key. Coordinate changes to other teams' deployments with their owners.
+
+## Optional features and reserved configuration
+
+| Settings | Status and purpose |
+| --- | --- |
+| `PROFESSIONAL_WALLET_AUTHORIZATION_PROVIDER_PATH` | Optional path to an approved module for authorization-code issuance of professional credentials to a wallet. This is the credential issuer's provider configuration. See [professional credentials and wallet issuance](ORGANIZATION_CREDENTIAL_AUDIT.md). |
+| `PUBLIC_HEALTH_STATISTICS_COUNTRY_ZONES_JSON`, `PUBLIC_HEALTH_STATISTICS_HUMAN_COLLECTION` | Optional reporting configuration. Country zones group approved statistical contributions for aggregation. The collection setting selects the human statistics collection where the feature is configured. See [public health statistics](PUBLIC_HEALTH_STATISTICS.md#demo-regional-collection). |
+| `RESEARCH_STORE_ENABLED`, `RESEARCH_STORE_INDEX_PREFIX`, `RESEARCH_STORE_DEFAULT_LOCALE` and other `RESEARCH_STORE_*` settings | Reserved configuration for a separate research store. The current server parses and validates these settings. The runtime has no store consumer for the resulting configuration. The prefix and locale therefore have no effect on current indexes or clinical terminology. |
+| `CALL_TELEPHONY_PROVIDER`, `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_AUTH_TOKEN` | Optional phone provider selection and credentials for the Twilio adapter. Test or core-only hosts can omit the provider credentials when the integration is disabled. Credentials stay in the operator's secret store. |
+| `VETCHAIN_BILLING_MERCHANT_ID`, `VETCHAIN_LOCAL_TEST_LICENSE_UNIT_PRICE` | Veterinary licence configuration. The merchant is used by the paid licence policy and the local test price applies only in the designated local test environment. These are active product settings. |
+| `KEK_SECRET` | Local/Demo key custody. See [key custody](security-and-deployment.md#key-custody) for the enrolled deployment configuration. |
+| `KEY_MATERIAL_CACHE_MAX_ENTRIES`, `KEY_MATERIAL_CACHE_TTL_MS` | Optional process-local key cache size and expiry. These settings contain counts or times. The cryptographic material itself stays with the runtime custody providers. |
+
 ## Environment key index
 
 This index combines the four templates, including their commented assignments,
 and literal environment keys read by the Gateway TypeScript source. It includes
-provider-specific settings and compatibility aliases. Consult the template
-comments and the corresponding code to determine whether a setting applies.
+provider-specific settings, historical names, and reserved configuration.
+Start with the selected template and the feature sections above to determine
+what a deployment requires.
 Test-runner and deployment-script-only knobs are covered by the relevant
 [release and deployment guides](README.md#reading-order).
 
