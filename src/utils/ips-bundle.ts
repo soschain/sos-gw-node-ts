@@ -42,7 +42,10 @@ type BuildConsolidatedIpsBundleDocumentParams = {
   requiredTypes: string[];
   exactSectionMembership?: boolean;
   nativeR4?: boolean;
-  clinicalAttachments?: { vaultRepository: Pick<IVaultRepository, 'get'>; kmsService: IKmsService };
+  clinicalAttachments?: {
+    vaultRepository: Pick<IVaultRepository, 'get'>;
+    kmsService: Pick<IKmsService, 'unprotectConfidentialData'>;
+  };
   hasCurrentPatient?: () => Promise<boolean>;
 };
 

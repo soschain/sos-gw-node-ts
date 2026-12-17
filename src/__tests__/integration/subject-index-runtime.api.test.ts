@@ -1,5 +1,5 @@
-// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization, and check the native document references. 4. Exercise registered Patient/$match with FHIR Parameters and an encrypted Communication summary bound to the same chart. Reject an unbound destination or an unsigned transport, deny a different chart or assigning authority and prevent polling with another bearer. 5. Deny a different province, allow a matching country and deny after revocation. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link through the controller route, repeat the delete and verify that the other authority's link remains usable.
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match and encrypted Communication summary bound to the same chart, including an authorized protected PDF. 5. Revoke the rule and deny the same actor and chart without disclosing the PDF. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link and verify that the other authority's link remains usable.
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
 import { createServer } from 'node:http';
@@ -7,7 +7,8 @@ import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { decodeJwt } from 'jose';
 import { SchemaOrgOrganizationClaim, SchemaOrgPersonClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
-import { ClaimConsent, ConsentDecisions, ConsentStatuses, HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { ClaimConsent, CompositionClaim, ConsentDecisions, ConsentStatuses, DocumentReferenceClaim, HealthcareConsentPurposes, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { buildScopeSmartCompositionAccess } from 'sos-data-utils-ts/consent-smart-scopes';
 import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-utils-ts/hosted-did';
@@ -19,6 +20,7 @@ import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import type { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
+import { EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64 } from 'sos-data-utils-ts/gateway-flow-examples';
 import { OrganizationRegistrationWallet } from 'sos-sdk-node-ts/organization-registration-wallet';
 import { buildOrganizationRegistrationWalletContext } from 'sos-sdk-node-ts/secure-organization-registration';
 import { SUBJECT_INDEX_MATCH_EXAMPLE as routineExample, SUBJECT_SCOPED_IDENTIFIER_EXAMPLE } from '../../api-examples/subject-index.examples';
@@ -29,7 +31,9 @@ import { AnimalIndividualRegistration, GatewayClaim } from '../../shared/gateway
 import { initializeTenantServicesConfig } from '../../utils/services';
 import { getEnvSectionId } from '../../utils/section-env';
 import { getIndividualSectionId } from '../../utils/individual-sections';
+import { clinicalDocumentAttachmentId } from '../../utils/projected-document-reference';
 import { getTenantVaultId } from '../../utils/tenant';
+import { EntityLifecycleStatus } from '../../gdc-backend-utils-node/models/enums';
 import { testPayloadCreateTenant1 } from '../data/end-to-end.data';
 import { testTenant1TenantId } from '../data/organization.data';
 import { buildDeterministicSignedJwt } from '../utils/deterministic-jwt-fixtures';
@@ -390,6 +394,34 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     }
 
     const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
+    const withPdf = registeredGatewayMatch && nativeSummary && !animal;
+    const pdf = EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64;
+    if (withPdf) {
+      const documentId = 'synthetic-runtime-pdf';
+      const bytes = Buffer.from(pdf, 'base64');
+      const contentHash = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest());
+      const claims = {
+        [DocumentReferenceClaim.Identifier]: [documentId],
+        [DocumentReferenceClaim.Subject]: [subject],
+        [DocumentReferenceClaim.ContentType]: ['application/pdf'],
+        [DocumentReferenceClaim.ContentHash]: [contentHash],
+      };
+      await vaultRepository.put(vaultId, [await kmsService.protectConfidentialData({
+        id: clinicalDocumentAttachmentId(documentId, contentHash),
+        status: EntityLifecycleStatus.Active,
+        sequence: 0,
+        contentType: ResourceTypesFhirR4.DocumentReference,
+        content: { claims: { ...claims, [DocumentReferenceClaim.ContentData]: [pdf] } },
+      }, vaultId)], getIndividualSectionId(subject, 'attachments'));
+      await vaultRepository.put(vaultId, [{
+        id: documentId,
+        [DocumentReferenceClaim.Identifier]: documentId,
+        [DocumentReferenceClaim.Subject]: subject,
+        [DocumentReferenceClaim.ContentType]: 'application/pdf',
+        [DocumentReferenceClaim.ContentHash]: contentHash,
+        [CompositionClaim.Section]: section,
+      }], getIndividualSectionId(subject, DataCollectionIds.documentReferences));
+    }
     const verifiedIssuer = browser?.issuer ?? example.identity.issuer;
     const assertRegisteredSummary = async (allowed: boolean, reference = subject, chartSystem = source.system) => {
       if (!registeredGatewayMatch || !secureSubjectRequest) return;
@@ -423,10 +455,18 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
           resource: { resourceType: 'Bundle', type: 'document' },
         });
         expect(JSON.stringify(decoded)).toContain(summaryText);
+        if (withPdf) expect(decoded.data?.[0]).toMatchObject({ resource: { entry: expect.arrayContaining([{
+          fullUrl: expect.any(String),
+          resource: expect.objectContaining({
+            resourceType: ResourceTypesFhirR4.DocumentReference,
+            content: [{ attachment: { contentType: 'application/pdf', data: pdf } }],
+          }),
+        }]) } });
         expect(JSON.stringify(decoded)).not.toContain(excludedMedication);
       } else {
         expect(decoded.data?.[0]?.response?.status).toBe('403');
         expect(JSON.stringify(decoded)).not.toContain(summaryText);
+        expect(JSON.stringify(decoded)).not.toContain(pdf);
       }
       expect(JSON.stringify(decoded)).not.toContain(source.value);
     };
@@ -481,7 +521,7 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       const allowed = await match();
       expect(allowed.status).toBe(200);
       const entries = allowed.body?.summary?.entry;
-      expect(entries).toHaveLength(nativeSummary ? 4 : 2);
+      expect(entries).toHaveLength(nativeSummary ? 4 + Number(withPdf) : 2);
       const composition = entries[0].resource;
       const allergy = entries[1].resource;
       if (nativeSummary) {
@@ -492,6 +532,10 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
         expect(entries.find((entry: any) => entry.fullUrl === composition.subject.reference)?.resource)
           .toMatchObject({ resourceType: 'Patient' });
         expect(allergy.patient).toEqual(composition.subject);
+        if (withPdf) {
+          const attachment = entries.find((entry: any) => entry.resource.resourceType === ResourceTypesFhirR4.DocumentReference);
+          expect(attachment?.resource.content[0].attachment.data).toBe(pdf);
+        }
         expect(JSON.stringify(allowed.body.summary)).not.toContain(subject);
       }
       expect(allowed.text).not.toContain(source.value);
@@ -558,6 +602,7 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     expect(auditClaims.map(claims => claims['AuditEvent.outcome']).sort()).toEqual(expectedAudit);
     expect(auditClaims.map(claims => claims['AuditEvent.purposeOfEvent'])).toEqual(expectedAudit.map(() => purpose));
     expect(JSON.stringify(auditClaims)).not.toContain(source.value);
+    expect(JSON.stringify(auditClaims)).not.toContain(pdf);
     if (fabric || assigningAuthority) {
       await writeLink('withdraw-smart-runtime-discovery', buildSubjectIdentityBundleEntry({
         subjectKind: kind, cardId: subject, codingSystem: source.codingSystem,
