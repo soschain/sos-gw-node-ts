@@ -42,6 +42,7 @@ import { buildClinicalDocumentSearchAttributes } from '../utils/clinical-documen
 import { flatClaimsToIndexedAttributes, requireClaimsOnlyResourceShape } from '../utils/fhir-flat-claims';
 import {
   buildProjectedPdfArtifact,
+  clinicalDocumentAttachmentId,
   normalizeProjectedDocumentReferenceClaims,
   selectProjectedDocumentReferenceClaims,
 } from '../utils/projected-document-reference';
@@ -60,7 +61,7 @@ import { getEnvSectionId } from '../utils/section-env';
 import { createHash } from 'crypto';
 import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
 import { applyFhirCidVersioningToEntry } from '../utils/fhir-versioning';
-import { canonicalizeFhirClaims, getClaimValue, normalizeContextualizedClaims } from '../utils/claims';
+import { canonicalizeFhirClaims, getClaimValue, normalizeContextualizedClaims, stripKnownFhirClaimContextPrefix } from '../utils/claims';
 import { persistConsentRuleAndAttachment } from '../utils/consent-storage';
 import { SUBJECT_SECTION_DIGITAL_TWIN, SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 import { GatewayResponseEntryTypes } from '../shared/gateway-response-types';
@@ -2055,16 +2056,52 @@ export class CommunicationManager implements IJobProcessor {
         : {}),
       ...(signingKeyId ? { signingKeyId } : {}),
     } : undefined;
+    let indexedClaims = persistedClaims;
+    let clinicalPdfHash: string | undefined;
+    if (!alreadyIndexed && input.resourceType === ResourceTypesFhirR4.DocumentReference
+      && this.getFirstClaimValue(persistedClaims, [DocumentReferenceClaim.ContentType]) === 'application/pdf') {
+      const data = this.getFirstClaimValue(persistedClaims, [DocumentReferenceClaim.ContentData]);
+      const contentHash = data ? this.deriveAttachmentCid(data) : undefined;
+      if (data && contentHash) {
+        const attachmentClaims = normalizeProjectedDocumentReferenceClaims({
+          [DocumentReferenceClaim.Identifier]: identifier,
+          [DocumentReferenceClaim.Subject]: subjectRef,
+          [DocumentReferenceClaim.ContentHash]: contentHash,
+          [DocumentReferenceClaim.ContentType]: 'application/pdf',
+          [DocumentReferenceClaim.ContentData]: Buffer.from(data, 'base64').toString('base64'),
+        });
+        const attachmentId = clinicalDocumentAttachmentId(recordId, contentHash);
+        const attachmentSection = getSubjectScopedSectionId(subjectRef, SUBJECT_SECTION_INDIVIDUAL, 'attachments');
+        if (!await this.vaultRepository.get(input.tenantVaultId, attachmentId, attachmentSection)) {
+          const protectedAttachment = await this.kmsService.protectConfidentialData({
+            id: attachmentId,
+            status: EntityLifecycleStatus.Active,
+            sequence: 0,
+            contentType: ResourceTypesFhirR4.DocumentReference,
+            content: { claims: attachmentClaims },
+          }, input.tenantVaultId);
+          if (!await this.vaultRepository.put(input.tenantVaultId, [protectedAttachment], attachmentSection)) {
+            throw new ManagerError('Clinical document attachment persistence failed.', IssueType.Exception);
+          }
+        }
+        indexedClaims = Object.fromEntries(Object.entries(persistedClaims).filter(([key]) =>
+          ![DocumentReferenceClaim.ContentData, DocumentReferenceClaim.ContentHash]
+            .some(attachmentClaim => attachmentClaim === stripKnownFhirClaimContextPrefix(key))));
+        indexedClaims[DocumentReferenceClaim.ContentHash] = contentHash;
+        clinicalPdfHash = contentHash;
+      }
+    }
     const record: Record<string, any> = {
       id: recordId,
-      ...persistedClaims,
+      ...indexedClaims,
       ...(audit ? { audit } : {}),
       indexed: {
         attributes: buildClinicalDocumentSearchAttributes({
-          claims: projectGatewayClinicalIndexClaims(persistedClaims, config.identifierClaimKeys, indexIdentity.indexValue),
+          claims: projectGatewayClinicalIndexClaims(indexedClaims, config.identifierClaimKeys, indexIdentity.indexValue),
           sector: String(input.job.sector || ''),
           audit,
-        }),
+        }).filter(attribute => !clinicalPdfHash
+          || stripKnownFhirClaimContextPrefix(attribute.name) !== DocumentReferenceClaim.ContentHash),
       },
     };
     if (!alreadyIndexed) {

@@ -6,9 +6,11 @@ import { buildFlatClaimResourceEntry, CodingSystem, ResourceTypesFhirR4 } from '
 import { observationFlatGraphToFhirR4 } from 'fhir-data-utils-ts/converters';
 import { ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
+import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import { DocumentReferenceClaim } from 'fhir-data-utils-ts/claims';
 import { buildFhirResourceFromIndexedClaims } from './fhir-resource-rehydration';
 import { getClaimValue } from './claims';
-import { isProjectedDocumentReference } from './projected-document-reference';
+import { isProjectedDocumentReference, readClinicalDocumentPdf } from './projected-document-reference';
 import { getSubjectScopedSectionId, SubjectSectionScope } from './individual-sections';
 import { determineResourceId } from './resource';
 import {
@@ -40,6 +42,7 @@ type BuildConsolidatedIpsBundleDocumentParams = {
   requiredTypes: string[];
   exactSectionMembership?: boolean;
   nativeR4?: boolean;
+  clinicalAttachments?: { vaultRepository: Pick<IVaultRepository, 'get'>; kmsService: IKmsService };
   hasCurrentPatient?: () => Promise<boolean>;
 };
 
@@ -271,6 +274,20 @@ export async function buildConsolidatedIpsBundleDocument(
     const resource = buildFhirResourceFromIndexedClaims(ResourceTypesFhirR4.DocumentReference, documentReferenceRecord);
     const entryKey = resolveBundleEntryKey(undefined, resource);
     if (!bundleEntries.has(entryKey)) {
+      const attachment = resource.content?.[0]?.attachment;
+      const contentHash = getClaimValue<string>(canonicalizeFhirClaims(documentReferenceRecord), DocumentReferenceClaim.ContentHash);
+      if (params.clinicalAttachments && params.nativeR4 && params.scope === 'individual' && matchingSectionTokens.length
+        && attachment?.contentType === 'application/pdf' && contentHash
+        && isRecordForSubject(documentReferenceRecord, ResourceTypesFhirR4.DocumentReference, params.subject)) {
+        const data = await readClinicalDocumentPdf({
+          ...params.clinicalAttachments, tenantVaultId: params.tenantVaultId, subject: params.subject,
+          documentId: documentReferenceRecord.id, contentHash,
+        });
+        if (data) {
+          attachment.data = data;
+          if (attachment.id === contentHash) delete attachment.id;
+        }
+      }
       bundleEntries.set(entryKey, {
         fullUrl: resolveBundleEntryFullUrl(undefined, { resource }),
         resource,

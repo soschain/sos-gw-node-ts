@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Store clinical IPS PDF bytes in the protected attachment vault and include them only in native R4 summaries that authorize the document's subject and section.
+
 - Bind encrypted registered Patient/$match and Communication summary reads to the configured index DID and sector, independently of the verified clinical requester sector.
 
 - Pin FHIR Data Utils 0.8.5 and SOS Data Utils 0.8.15 so consented patient matching preserves the canonical Medicare identifier type.
