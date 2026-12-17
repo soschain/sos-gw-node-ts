@@ -1,0 +1,254 @@
+# Environment variables
+
+Use the template for the intended environment. Copy it to an ignored
+`.env*` file or set the values through the deployment platform. The templates
+show safe example values. The code defines defaults and validates required
+settings for the enabled providers.
+
+| Profile | Template | Purpose |
+| --- | --- | --- |
+| Local test | [env.test.example](../env.test.example) | Automated tests and local provider checks |
+| Local Demo | [env.demo.example](../env.demo.example) | Demo with synthetic data |
+| Local network | [env.local-network.example](../env.local-network.example) | Local container and network validation |
+| Test Network | [env.staging.example](../env.staging.example) | Staging rollout with configured external providers |
+
+Use [the configuration guide](getting-started.md#local-test-profile) to start
+locally and [the deployment guide](security-and-deployment.md#deployment) to
+prepare an enrolled host. Operator-specific deployments supply private values
+through the approved platform. Store credentials in its secret store.
+
+## Environment and physical storage
+
+| Setting | Meaning and default |
+| --- | --- |
+| `NODE_ENV` | Node runtime environment. In the legacy storage layout, the exact value `production` selects the `prod_` section prefix and all other values select `test_`. |
+| `DEPLOYMENT_ENV` | Explicit deployment environment for scoped storage. The storage layout accepts `dev`, `staging` and `prod`. |
+| `NETWORK_MODE` | Selects the network profile used by the Gateway and ledger. Scoped storage requires an explicit `test`, `test-network` or `network` value. |
+| `SECURITY_MODE` | Selects the transport and verification profile, independently of collection names and database selection. See [verification profiles](security-and-deployment.md#verification-profiles). |
+| `STORAGE_LAYOUT` | Defaults to `legacy-v1`, which preserves historical physical collection names and section prefixes. Choose `scoped-v2` for explicitly scoped physical paths. |
+| `HOST_STORAGE_SCOPE` | Stable host slug required by `scoped-v2`. Together with the environment and network, it forms the prefix `<environment>_<network>_<host-scope>`. The host collection becomes `<prefix>__host` and section IDs use `<prefix>_<section>`. |
+| `HOST_LEGACY_PHYSICAL_COLLECTION` | Optional exact name of the existing physical host collection for a migration. This pin does not derive a name from legal organization metadata. |
+| `DB_PROVIDER` | Selects the vault persistence adapter. The Firestore setting applies the Firebase project and database selection below. |
+| `STORAGE_PROVIDER` | Selects the provider used for confidential blobs. Configure the chosen provider’s storage account or bucket independently of the vault database. |
+| `FIREBASE_PROJECT_ID` | Primary Firebase Admin/data project. When empty, initialization checks `FIRESTORE_PROJECT_ID`, then `GOOGLE_CLOUD_PROJECT`, then `GCLOUD_PROJECT`. |
+| `FIRESTORE_DATABASE_ID` | An optional name of an existing Firestore database **inside** the selected project. Unset or blank uses `(default)`. The setting selects where to open collections and has no effect on their names. |
+| `FIREBASE_ADDITIONAL_AUTH_PROJECT_IDS` | Additional accepted Firebase Auth audiences. This does not select a vault, Firestore database, or blob bucket. |
+| `REPLAY_PROTECTION_PROVIDER` and `REPLAY_FIRESTORE_COLLECTION` | When Firestore is selected for replay, the collection is in the same selected database. The default collection name is the physical host collection followed by `_replay`. |
+
+For an existing deployment, verify the project, database and physical
+collection layout separately before changing any of them. Selecting a
+different database or prefix changes which records are visible to the host.
+The selector opens an existing database; it performs no data migration or
+provisioning. Use the runtime identity to check its permissions on the chosen
+database. See [layout resolution](../src/config/storage-layout.ts),
+[section naming](../src/utils/section-env.ts) and
+[Firestore initialization](../src/utils/firebase.ts).
+
+Use the same host slug across environments of the same host and a distinct
+slug for each distinct host. For example, `HOST_STORAGE_SCOPE=example-host`
+yields `staging_test-network_example-host__host` with
+`DEPLOYMENT_ENV=staging` and `NETWORK_MODE=test-network`, and
+`prod_network_example-host__host` with `DEPLOYMENT_ENV=prod` and
+`NETWORK_MODE=network`. Local Demo can use `dev` and `test`, yielding
+`dev_test_example-host__host` when `scoped-v2` is selected.
+Choose the slug independently of the database name, image version, and
+specific features being tested.
+
+## Optional runtime providers and verification
+
+| Settings | Role |
+| --- | --- |
+| `QUEUE_PROVIDER`, `GCP_PUBSUB_PROJECT_ID`, `GCP_PUBSUB_TOPIC`, `GCP_PUBSUB_SUBSCRIPTION`, `GCP_PUBSUB_JOB_BUCKET` | Select the asynchronous queue and its project, topic, subscription and payload bucket for the Pub/Sub provider. |
+| `ASYNC_RESPONSE_STORE_PROVIDER`, `ASYNC_RESPONSE_FIRESTORE_COLLECTION` | Select the response store and its Firestore collection. The Firestore default collection is `gw_async_responses` when no explicit collection is set in the runtime. |
+| `LEDGER_ENABLED`, `LEDGER_MSP_ID`, `HLF_CONNECTION_PEER` | Select ledger use and identify the Fabric client membership and peer connection. |
+| `LEDGER_GENESIS_VERIFICATION`, `LEDGER_CHANNEL_GENESIS_SHA256` | Configure Fabric channel binding and its expected genesis fingerprints. |
+| `LEDGER_GLOBAL_CHANNEL`, `LEDGER_DATA_CHANNEL_DEFAULT`, `LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT` | Configure the ledger channels used for global, data and organization identity operations. |
+| `SUBJECT_IDENTIFIER_LEDGER_ENABLED`, `LEDGER_SUBJECT_IDENTIFIER_CHAINCODE` | Switch and chaincode for the ledger-backed subject identifier capability. |
+| `AUTH_TOKEN_VERIFIER`, `OIDC_TRUSTED_PROVIDERS_JSON` | Select the token verifier and its allowed issuer and audience configuration. |
+| `SUBJECT_INDEX_PROVIDER_DID`, `SUBJECT_INDEX_MATCH_PROFILES_JSON`, `SUBJECT_INDEX_ICA_LOOKUP_URL` | Configure the registered provider identity and chart-match authorization policy, including the trusted organization evidence endpoint. |
+| `NODE_EXTRA_CA_CERTS` | Node.js certificate bundle supplied by the deployment for additional trusted roots. |
+| `KMS_PROVIDER`, `KMS_KEY_ID`, `KMS_RUNTIME_KEK_ID`, `KMS_RUNTIME_KEK_CIPHERTEXT` | Configure the root provider and encrypted runtime key for the host. See [key custody](security-and-deployment.md#key-custody). |
+
+See [durable jobs](security-and-deployment.md#durable-pubsub-jobs),
+[credential verification](security-and-deployment.md#ica-issuer-trust-and-credential-status)
+and [tenant verifier settings](security-and-deployment.md#tenant-verifier-and-gxdch)
+for provider-specific constraints.
+
+## Environment key index
+
+This index combines the four templates, including their commented assignments,
+and literal environment keys read by the Gateway TypeScript source. It includes
+provider-specific settings and compatibility aliases. Consult the template
+comments and the corresponding code to determine whether a setting applies.
+Test-runner and deployment-script-only knobs are covered by the relevant
+[release and deployment guides](README.md#reading-order).
+
+### A
+
+`ALLOWED_PAYMENT_METHODS`, `ALLOWED_SECTORS`, `ALLOW_NON_STRIPE_PAYMENT_CONFIRMATION`,
+`ARTIFACT_REGISTRY_NAME`, `ASYNC_RESPONSE_FIRESTORE_COLLECTION`, `ASYNC_RESPONSE_STORE_PROVIDER`,
+`ASYNC_RESPONSE_TTL_SECONDS`, `AUTH_TOKEN_VERIFIER`
+
+### B
+
+`BREAK_GLASS_CONSENT_TTL_SECONDS`, `BREAK_GLASS_ENABLED`, `BREAK_GLASS_NOTIFICATION_TOKEN`,
+`BREAK_GLASS_NOTIFICATION_URL`
+
+### C
+
+`CALL_AUTO_RESCHEDULE_ON_NO_RESPONSE`, `CALL_CONTROLLER_EMAIL`, `CALL_DEFAULT_LOCALE`,
+`CALL_ESCALATION_DELAY_MINUTES`, `CALL_GROUP_WINDOW_MINUTES`, `CALL_MAX_ATTEMPTS`,
+`CALL_REMINDERS_API_ENABLED`, `CALL_REMINDERS_AUTO_CLOSE_MINUTES`,
+`CALL_REMINDERS_CONFIRMATION_REQUIRED_DEFAULT`, `CALL_REMINDERS_CSV_ENABLED`,
+`CALL_REMINDERS_DEFAULT_CHANNELS`, `CALL_REMINDERS_ENABLED`, `CALL_REMINDERS_FHIR_ENABLED`,
+`CALL_REMINDERS_WORKER_ENABLED`, `CALL_REMINDER_CONSOLE_LOGS_ENABLED`,
+`CALL_REMINDER_DAEMON_ENABLED`, `CALL_REMINDER_DAEMON_POLL_SECONDS`,
+`CALL_REMINDER_DEBUG_API_ENABLED`, `CALL_REMINDER_PAST_TIME_CAPTURE_ENABLED`,
+`CALL_RETRY_INTERVAL_MINUTES`, `CALL_SMS_ENABLED`, `CALL_TELEPHONY_PROVIDER`, `CALL_TTS_VOICE`,
+`CALL_VERIFY_ENABLED`, `CALL_VOICE_ENABLED`, `CA_EXTERNAL_DOMAIN`, `CHECKPOINT_FILE`,
+`CLAIMS_DEFAULT_STORAGE_MODE`, `CLAIMS_FHIR_CONTEXT_PREFIXES`, `CLAIMS_FHIR_STORAGE_MODE`,
+`CLAIMS_IDENTITY_STORAGE_MODE`, `CLEARING_HOUSE_MODE`, `CLEARING_HOUSE_REQUESTERS_JSON`,
+`CLEARING_HOUSE_TENANTS_JSON`, `CLEARING_HOUSE_URL`, `CONSENT_ACCESS_LEDGER_CHAINCODE`,
+`CREDENTIAL_TRUSTED_ISSUERS_JSON`
+
+### D
+
+`DB_PROVIDER`, `DEMO_ALLOW_INSECURE_BEARER`, `DEPLOYMENT_ENV`, `DEPLOY_REGION`,
+`DEPLOY_SERVICE_NAME`, `DEV_SEED`, `DIDCOMM_LEGACY_PLAINTEXT_MEDIA_TYPE`, `DIDCOMM_PLAIN`
+
+### E
+
+`EIDAS_CLIENT_ID`, `EIDAS_ISSUER`, `EIDAS_JWKS_URI`, `EMAIL_FROM`, `EMAIL_FROM_NAME`,
+`EMAIL_NOTIFICATION_PROVIDER`, `ENVELOPE_PROVIDER`, `EXTERNAL_RESEARCH_TOKEN_TRUSTED_ISSUERS`,
+`EXT_FHIR_API_BATCH_RESOURCES`, `EXT_HOST_FHIR_API_RESOURCES`
+
+### F
+
+`FABRIC_MULTICLOUD_DIR`, `FEDERATED_SMART_TRUSTED_ISSUERS`,
+`FHIR_GOVERNANCE_IMPLEMENTATION_VERSION`, `FHIR_LEGACY`, `FHIR_SUBSCRIPTION_ENDPOINT_HOSTS`,
+`FIREBASE_ADDITIONAL_AUTH_PROJECT_IDS`, `FIREBASE_API_KEY`, `FIREBASE_CLIENT_EMAIL`,
+`FIREBASE_PRIVATE_KEY`, `FIREBASE_PROJECT_ID`, `FIRESTORE_DATABASE_ID`, `FIRESTORE_PROJECT_ID`
+
+### G
+
+`GCLOUD_PROJECT`, `GCP_KMS_KEY_NAME`, `GCP_KMS_RUNTIME_KEK_CIPHERTEXT`, `GCP_KMS_RUNTIME_KEK_ID`,
+`GCP_PUBSUB_JOB_BUCKET`, `GCP_PUBSUB_JOB_PREFIX`, `GCP_PUBSUB_MAX_OUTSTANDING_MESSAGES`,
+`GCP_PUBSUB_PROJECT_ID`, `GCP_PUBSUB_SUBSCRIPTION`, `GCP_PUBSUB_TOPIC`, `GCS_BUCKET_NAME`,
+`GDC_STORAGE_TRACE`, `GDC_STORAGE_TRACE_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLIENT_ID`,
+`GOOGLE_CLOUD_PROJECT`, `GOVERNANCE_SCHEMA_URL`, `GW_MAX_HEADER_SIZE`, `GW_METRICS_BEARER_TOKEN`,
+`GW_METRICS_PORT`, `GXDCH_TENANTS_JSON`
+
+### H
+
+`HASHICORP_NAMESPACE`, `HASHICORP_TRANSIT_BASE_URL`, `HASHICORP_TRANSIT_KEY_NAME`,
+`HASHICORP_TRANSIT_MOUNT_PATH`, `HASHICORP_TRANSIT_TOKEN`, `HLF_CHANNEL_NAME`,
+`HLF_CONNECTION_PEER`, `HLF_DATA_CHANNEL_NAME`, `HLF_MSP_ID_HOST1`, `HLF_MSP_ID_ORG1`,
+`HOST_ADMIN_EMAIL`, `HOST_ADMIN_ROLE`, `HOST_ADMIN_UID`, `HOST_CITY`, `HOST_CN`,
+`HOST_COVERAGE_SCOPE`, `HOST_DEPLOY_URL`, `HOST_DOMAIN`, `HOST_EXTERNAL_DOMAIN`,
+`HOST_EXTERNAL_PORT`, `HOST_ID_TYPE`, `HOST_ID_VALUE`, `HOST_INTERNAL_IP`, `HOST_INTERNAL_PORT`,
+`HOST_JURISDICTION`, `HOST_LEGACY_PHYSICAL_COLLECTION`, `HOST_LEGACY_PUBLIC_URLS`,
+`HOST_LEGACY_REPRESENTATIVE_CONTROLLER`, `HOST_LEGAL_ID_NUMBER`, `HOST_LEGAL_ID_TYPE`,
+`HOST_LEGAL_NAME`, `HOST_ORGANIZATION_AUTHORIZATION_ISSUERS`,
+`HOST_ORGANIZATION_AUTHORIZATION_SIGNERS`, `HOST_POSTAL_ACTIVATION_PEPPER`, `HOST_POSTAL_CODE`,
+`HOST_PUBLIC_URL`, `HOST_REGION`, `HOST_SEED`, `HOST_STORAGE_SCOPE`, `HOST_STREET`, `HOST_TERMS_URL`
+
+### I
+
+`ICA_AUTO_APPROVE`, `ICA_CITY`, `ICA_DID_WEB`, `ICA_DOMAIN`, `ICA_EXTERNAL_DOMAIN`,
+`ICA_FABRIC_CA_AUTH`, `ICA_FABRIC_CA_ENROLL_URL`, `ICA_FABRIC_CA_LABEL`, `ICA_FABRIC_CA_NAME`,
+`ICA_FABRIC_CA_PROFILE`, `ICA_JURISDICTION`, `ICA_LEGAL_ID_NUMBER`, `ICA_LEGAL_ID_TYPE`,
+`ICA_LEGAL_NAME`, `ICA_MODE`, `ICA_MTLS_CA_FILE`, `ICA_MTLS_CA_PEM`, `ICA_MTLS_CERT_FILE`,
+`ICA_MTLS_CERT_PEM`, `ICA_MTLS_KEY_FILE`, `ICA_MTLS_KEY_PEM`, `ICA_POSTAL_CODE`, `ICA_REGION`,
+`ICA_SEED`, `ICA_STREET`, `ICA_TLS_CA_PEM`, `ICA_URL_EXTERNAL`, `ICA_URL_INTERNAL`,
+`INCIDENT_DEVICE_AUTHORITY_NAMESPACE`, `INVOICE_FLOW`, `INVOICE_PROVIDER`, `IPFS_API_URL`,
+`IPFS_GATEWAY_URL`, `IPFS_MFS_ROOT`
+
+### J
+
+`JEST_WORKER_ID`, `JSON_LEGACY`, `JURISDICTION`
+
+### K
+
+`KEK_SECRET`, `KEY_MATERIAL_CACHE_MAX_ENTRIES`, `KEY_MATERIAL_CACHE_TTL_MS`, `KMS_KEY_ID`,
+`KMS_PROVIDER`, `KMS_REGION`, `KMS_RUNTIME_KEK_CIPHERTEXT`, `KMS_RUNTIME_KEK_ID`, `K_CONFIGURATION`,
+`K_REVISION`, `K_SERVICE`
+
+### L
+
+`LEDGER_ARTIFACT_CHAINCODE`, `LEDGER_ARTIFACT_EVENT_CHAINCODE`, `LEDGER_CHANNEL_GENESIS_SHA256`,
+`LEDGER_CRYPTOGRAPHIC_KEY_CHAINCODE`, `LEDGER_DATA_CHANNEL_DEFAULT`, `LEDGER_ENABLED`,
+`LEDGER_FABRIC_ITEM_TYPE`, `LEDGER_FABRIC_MSP_ID`, `LEDGER_GENESIS_VERIFICATION`,
+`LEDGER_GLOBAL_CHANNEL`, `LEDGER_IDENTITY_CHANNEL_DEFAULT`, `LEDGER_MSP_ID`,
+`LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT`, `LEDGER_ORG_CHAINCODE`, `LEDGER_PROVIDER_DEFAULT`,
+`LEDGER_PROVIDER_MAP`, `LEDGER_ROLE_LICENSE_CHAINCODE`, `LEDGER_SUBJECT_IDENTIFIER_CHAINCODE`,
+`LEDGER_SUBJECT_KEY_BINDING_CHAINCODE`, `LEGACY_SIGN_ALG`, `LEGACY_X509_CHAIN_BASE64`,
+`LEGACY_X509_DER_BASE64`, `LLM_PROVIDER`, `LOCAL_CA_ARTIFACTS_DIR`, `LOCAL_ICA_ARTIFACTS_DIR`,
+`LOCAL_SERVICE_ROLE`, `LOG_PROVIDER`
+
+### M
+
+`MAINSECTOR`, `MONGO_DB_NAME`, `MONGO_URI`
+
+### N
+
+`NETWORK_MODE`, `NODE_ENV`, `NODE_EXTRA_CA_CERTS`, `NPM_TOKEN`
+
+### O
+
+`OIDC_JWKS_URI`, `OIDC_TRUSTED_PROVIDERS_JSON`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`
+
+### P
+
+`PATIENT_DEVICE_CATALOG_JSON`, `PAYMENT_ORCHESTRATION_MODE`, `PAYMENT_PROVIDER`,
+`PAYMENT_VERIFICATION_MODE`, `PORT`, `POSTGRES_DB`, `POSTGRES_HOST`, `POSTGRES_MAX_POOL_SIZE`,
+`POSTGRES_PASSWORD`, `POSTGRES_PORT`, `POSTGRES_SCHEMA`, `POSTGRES_SSL`, `POSTGRES_USER`,
+`PROFESSIONAL_WALLET_AUTHORIZATION_PROVIDER_PATH`,
+`PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN`, `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL`,
+`PUBLIC_HEALTH_STATISTICS_COUNTRY_ZONES_JSON`, `PUBLIC_HEALTH_STATISTICS_HUMAN_COLLECTION`
+
+### Q
+
+`QUEUE_PROVIDER`, `QUEUE_STARTUP_FALLBACK`
+
+### R
+
+`REDIS_URL`, `REPLAY_FIRESTORE_COLLECTION`, `REPLAY_PROTECTION_PROVIDER`, `REPLAY_REDIS_KEY_PREFIX`,
+`RESEARCH_STORE_CODE_INDEX_MODE`, `RESEARCH_STORE_DEFAULT_LOCALE`, `RESEARCH_STORE_ENABLED`,
+`RESEARCH_STORE_INDEX_PREFIX`, `RESEARCH_STORE_POSTGRES_DB`, `RESEARCH_STORE_POSTGRES_HOST`,
+`RESEARCH_STORE_POSTGRES_PASSWORD`, `RESEARCH_STORE_POSTGRES_PORT`,
+`RESEARCH_STORE_POSTGRES_SCHEMA`, `RESEARCH_STORE_POSTGRES_SSL`, `RESEARCH_STORE_POSTGRES_USER`,
+`RESEARCH_STORE_PROVIDER`, `RESEARCH_STORE_SEPARATE_DB`, `RESEARCH_STORE_TEXT_SEARCH_MODE`,
+`RESEARCH_TERMINOLOGY_BASE_URL`, `RESEARCH_TERMINOLOGY_LABELS_ENABLED`,
+`RESEARCH_TERMINOLOGY_SERVICE_TOKEN`, `ROOT_CA_CITY`, `ROOT_CA_DOMAIN`, `ROOT_CA_JURISDICTION`,
+`ROOT_CA_LEGAL_ID_NUMBER`, `ROOT_CA_LEGAL_ID_TYPE`, `ROOT_CA_LEGAL_NAME`, `ROOT_CA_POSTAL_CODE`,
+`ROOT_CA_REGION`, `ROOT_CA_SEED`, `ROOT_CA_STREET`
+
+### S
+
+`SECTORS_ALLOWED`, `SECURITY_MODE`, `SENDGRID_API_KEY`, `SIMULATED_FAILURE_COUNT`,
+`SMART_TOKEN_LEGACY`, `SOS_MVP_GW_BASE_URL`, `SOS_MVP_GW_PORT`, `SOS_MVP_NETWORK_KIND`,
+`STARTUP_SKIP_HOST_CACHE_WARMUP_ON_ERROR`, `STORAGE_LAYOUT`, `STORAGE_PROVIDER`, `STORE_FILE`,
+`STRIPE_CANCEL_URL`, `STRIPE_ENABLED`, `STRIPE_SECRET_KEY`, `STRIPE_SUCCESS_URL`,
+`STRIPE_TAX_ENABLED`, `STRIPE_WEBHOOK_SIGNING_SECRET`, `SUBJECT_IDENTIFIER_LEDGER_ENABLED`,
+`SUBJECT_IDENTITY_BINDING_TRUSTED_ISSUERS`, `SUBJECT_INDEX_ICA_LOOKUP_TOKEN`,
+`SUBJECT_INDEX_ICA_LOOKUP_URL`, `SUBJECT_INDEX_MATCH_PROFILES_JSON`,
+`SUBJECT_INDEX_MATCH_SERVICE_TOKEN`, `SUBJECT_INDEX_PROVIDER_DID`, `SUBSECTORSALLOWED`,
+`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `SUPABASE_STORAGE_PUBLIC`, `SUPABASE_URL`
+
+### T
+
+`TEST_ASSISTANT_NAME`, `TEST_CALL_LANGUAGE`, `TEST_CALL_TASK_DELAY`, `TEST_CALL_USE_DAEMON`,
+`TEST_CALL_WAIT_SECONDS`, `TEST_INDIVIDUAL_CONTROLLER_EMAIL`, `TEST_SUBJECT_ALIAS`,
+`TEST_TASK_BASED_ON`, `TEST_TASK_BASED_ON_DISPLAYS`, `TEST_TASK_BASED_ON_DISPLAYS_EN`,
+`TEST_TASK_BASED_ON_DISPLAYS_ES`, `TEST_TASK_MAX_ATTEMPTS`, `TEST_TASK_TIMING_REPEAT_OFFSET`,
+`TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_API_KEY_SID`, `TWILIO_AUTH_TOKEN`,
+`TWILIO_MESSAGING_SERVICE_SID`, `TWILIO_VERIFY_SERVICE_SID`, `TWILIO_VOICE_FLOW_SID`,
+`TWILIO_VOICE_FROM_NUMBER`, `TWILIO_WEBHOOK_SIGNATURE_VALIDATION`
+
+### U
+
+`URN_NAMESPACE`
+
+### V
+
+`VETCHAIN_BILLING_MERCHANT_ID`, `VETCHAIN_LOCAL_TEST_LICENSE_UNIT_PRICE`, `VET_INDEX_PROVIDER_DID`

@@ -43,6 +43,9 @@ tenant key material.
 
 ## Deployment
 
+Use the [environment variable reference](environment-variables.md) to select
+the storage layout, database, network and optional providers for the host.
+
 The service is released as an immutable container image, not as an npm package.
 Validate the complete affected local matrix before building an image. Promote
 the same verified source through local-network and later environments, and
