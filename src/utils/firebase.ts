@@ -2,6 +2,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
 import { getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 let isFirebaseInitialized = false;
 
@@ -49,4 +50,10 @@ export function initializeFirebase(): void {
       process.exit(1);
     }
   }
+}
+
+/** Keeps Gateway persistence on the selected database of the existing data app. */
+export function getGatewayFirestore(env: Readonly<Record<string, string | undefined>> = process.env): Firestore {
+  const databaseId = env.FIRESTORE_DATABASE_ID?.trim();
+  return databaseId ? getFirestore(databaseId) : getFirestore();
 }

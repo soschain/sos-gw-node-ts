@@ -183,6 +183,13 @@ replay key and an `expiresAt` timestamp, using an atomic transaction. It does
 not initialize another database or change vault custody. The collection must
 be separate from the host vault and credential-verification collections.
 
+Set `FIRESTORE_DATABASE_ID` to an existing named database in the initialized
+Firebase data project when a host needs its own database. The Gateway uses
+that instance for the vault, replay protection, durable job responses,
+incident device authorization and hosted wallet offers. An empty setting
+retains the Firebase project's default database. Grant the runtime access to
+the selected database and check that another database rejects the runtime.
+
 Alternatively, `REPLAY_PROTECTION_PROVIDER=redis` requires an explicit
 `REDIS_URL` using `redis:` or `rediss:` and an approved existing durable service.
 The generic deployer defaults to native `CLEARING_HOUSE_MODE=local`. For an

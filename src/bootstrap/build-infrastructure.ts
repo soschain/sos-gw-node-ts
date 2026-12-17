@@ -1,4 +1,4 @@
-import { getFirestore } from 'firebase-admin/firestore';
+import { getGatewayFirestore } from '../utils/firebase';
 import { ReplayProtectionStoreFirestore } from '../adapters/replay-protection-store-firestore';
 import type { IReplayProtectionStore } from '../adapters/replay-protection-store';
 import type { IServerConfig } from '../config';
@@ -103,7 +103,7 @@ export async function buildInfrastructure(options: {
   let vaultRepository: IVaultRepository;
   let patientDeviceRecords: ((collection: string, section?: string) => PatientDeviceAssociationRecords) | undefined;
   if (config.dbProvider === 'firestore') {
-    const db = getFirestore();
+    const db = getGatewayFirestore();
     if (useFirestoreReplay) {
       const collectionName = process.env.REPLAY_FIRESTORE_COLLECTION === undefined
         ? `${hostCollectionName}_replay` : process.env.REPLAY_FIRESTORE_COLLECTION.trim();
