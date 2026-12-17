@@ -1,4 +1,4 @@
-// Flow contract: clinical ingestion and scoped summary readback preserve the native FHIR graph, include only authorized clinical attachment references and keep the minimal Patient and absolute professional coding-system URI.
+// Flow contract: clinical ingestion and scoped summary readback preserve the native FHIR graph, keep PDF bytes out of the document index, and include them only in an authorized clinical section.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -57,6 +57,7 @@ import { ClaimConsent, ConsentStatuses } from "fhir-data-utils-ts/claims";
 import { CommunicationClaim } from "fhir-data-utils-ts/claims";
 import { ServiceCapability } from 'sos-data-utils-ts/service-capabilities';
 import { EXAMPLE_INTER_TENANT_ACCESS_CONTRACT_PROVIDER_ORGANIZATION_URN } from 'sos-data-utils-ts/gateway-resource-flow-examples';
+import { EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64 } from 'sos-data-utils-ts/gateway-flow-examples';
 import {
   DEMO_SMART_ACCESS_LOCAL_IDS,
   buildDemoResearchPermitByRoleConsent,
@@ -1092,6 +1093,8 @@ describe('Composition Bundle _search API (integration)', () => {
         role: EXAMPLE_HEALTHCARE_ACTOR_ROLE_PHYSICIAN, actorDids: [EXAMPLE_PROFESSIONAL_DID],
       }], getClinicalCreatorBindingsSectionId());
       const ipsBundle = loadIpsAllSectionsFixture(subjectDid);
+      const pdfDocument = ipsBundle.entry.find((entry: any) => entry.resource.resourceType === ResourceTypesFhirR4.DocumentReference);
+      pdfDocument.resource.content[0].attachment.data = EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64;
       const documentReference = {
         resourceType: 'DocumentReference',
         id: 'ips-all-sections-document-reference-001',
@@ -1343,6 +1346,19 @@ describe('Composition Bundle _search API (integration)', () => {
         .flatMap((entry: any) => entry.resource.content.map((content: any) => content.attachment.url))
         .filter(Boolean);
       expect(exportedAttachmentUrls.sort()).toEqual([...sourceAttachmentUrls].sort());
+      const exportedPdf = exportedDocumentEntries.find((entry: any) => entry.resource.id === pdfDocument.resource.id)
+        ?.resource.content[0].attachment;
+      expect(exportedPdf?.data).toBe(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
+      expect(exportedPdf).not.toHaveProperty('id');
+      const documentRows = await vaultRepository.listContainersInSection(
+        tenantVaultId, getSubjectScopedSectionId(subjectDid, 'individual', 'document-references'),
+      );
+      expect(JSON.stringify(documentRows)).not.toContain(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
+      const storedAttachments = await vaultRepository.listContainersInSection(
+        tenantVaultId, getSubjectScopedSectionId(subjectDid, 'individual', 'attachments'),
+      );
+      expect(storedAttachments).toHaveLength(2);
+      expect(JSON.stringify(storedAttachments)).not.toContain(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
       const clinicalDocumentReferences = completeComposition.section
         .flatMap((section: any) => (section.entry ?? []).map((entry: any) => entry.reference));
       for (const { fullUrl } of exportedDocumentEntries) {
@@ -1531,6 +1547,7 @@ describe('Composition Bundle _search API (integration)', () => {
         ResourceTypesFhirR4.MedicationStatement,
       ]));
       expect(returnedScopedResourceTypes).not.toContain(ResourceTypesFhirR4.DocumentReference);
+      expect(JSON.stringify(scopedSummary)).not.toContain(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
       for (const attachmentUrl of sourceAttachmentUrls) {
         expect(JSON.stringify(scopedSummary)).not.toContain(attachmentUrl);
       }
