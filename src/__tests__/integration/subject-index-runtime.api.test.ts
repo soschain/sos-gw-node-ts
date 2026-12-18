@@ -1,4 +1,4 @@
-// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match and encrypted Communication summary bound to the same chart, including an authorized protected PDF. 5. Revoke the rule and deny the same actor and chart without disclosing the PDF. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link and verify that the other authority's link remains usable.
+// Flow contract: 1. Start the real Gateway and ICA boundary. 2. Register and bind a synthetic identifier through Subject/_batch and verify the Fabric pointer in network mode. 3. Resolve the match and summary with the verified actor and organization. 4. Exercise registered Patient/$match and encrypted Communication summary bound to the same chart, including an authorized protected PDF and exact browser download when enabled. 5. Revoke the rule and deny the same actor and chart without disclosing the PDF. 6. Check encrypted audit and withdraw discovery. 7. Delete a scoped link and verify that the other authority's link remains usable.
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { jest } from '@jest/globals';
@@ -394,7 +394,8 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     }
 
     const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
-    const withPdf = registeredGatewayMatch && nativeSummary && !animal;
+    const browserPdf = registeredBrowserMatch && process.env.SUBJECT_INDEX_BROWSER_PROTECTED_PDF === '1';
+    const withPdf = (registeredGatewayMatch || browserPdf) && nativeSummary && !animal;
     const pdf = EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64;
     if (withPdf) {
       const documentId = 'synthetic-runtime-pdf';

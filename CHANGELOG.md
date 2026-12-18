@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Exercise exact protected PDF download and post-revocation denial through the registered EHR browser integration.
+
 - Resolve protected clinical PDF attachments in registered EHR summary reads after the provider verifies the clinician and grants the exact clinical section.
 
 - Store clinical IPS PDF bytes in the protected attachment vault and include them only in native R4 summaries that authorize the document's subject and section.
