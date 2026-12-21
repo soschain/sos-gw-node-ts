@@ -18,9 +18,10 @@ import { buildFhirParametersResourceFromSearchParams } from 'fhir-data-utils-ts/
 import { EXAMPLE_BUNDLE_RESOURCE_TYPE, EXAMPLE_BUNDLE_TYPE_BATCH, EXAMPLE_CONTENT_TYPE_APPLICATION_JSON, EXAMPLE_HEALTHCARE_ACTOR_ROLE_GENERALIST_MEDICAL_PRACTITIONER, EXAMPLE_JOB_IDENTIFIER_LICENSE_SEARCH, EXAMPLE_LICENSE_OFFER_ID, EXAMPLE_LICENSE_RUNTIME_DEFAULTS, EXAMPLE_LICENSE_SUBJECT_ID_AVAILABLE, EXAMPLE_SERVICE_PUBLIC_DID, EXAMPLE_THREAD_IDENTIFIER_LICENSE_SEARCH } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { EXAMPLE_API_ORGANIZATION_DID, EXAMPLE_EMAIL_CONTROLLER_ORG, EXAMPLE_JURISDICTION, EXAMPLE_LICENSE_SEAT_UUID_ACTIVE, EXAMPLE_LICENSE_SEAT_UUID_AVAILABLE, EXAMPLE_LICENSE_SUBJECT_ID_ACTIVE, EXAMPLE_ROUTE_VERSION, EXAMPLE_SECTOR, EXAMPLE_TENANT_IDENTIFIER } from 'sos-data-utils-ts/gateway-flow-examples';
 import { LicenseListSearchEditor } from 'sos-sdk-core-ts/license-list-search';
-import { LicenseCategories } from 'sos-data-utils-ts/license-commercial-contract';
+import { buildLicenseSearchEntry, LicenseCategories } from 'sos-data-utils-ts/license-commercial-contract';
+import { normalizeUuid } from 'antifraud-data-utils-ts/organization-identity';
 import { DeviceAppTypes, DeviceUserClasses, LicenseStatuses } from "sos-data-utils-ts/device-license-contract";
-import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrganizationClaim, SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import {
   SearchResponseProfileEnvironment,
   SearchResponseProfiles,
@@ -247,6 +248,46 @@ describe('LicenseManager (_search)', () => {
     expect((response.body as any).data[0]?.response?.status).toBe('403');
     expect((response.body as any).data[0]?.response?.outcome?.issue?.[0]?.diagnostics)
       .toContain('protected profile contact');
+  });
+
+  it('reads only the selected organization member pool after current controller verification', async () => {
+    const ownerId = normalizeUuid(EXAMPLE_LICENSE_SEAT_UUID_ACTIVE)!;
+    const foreignId = normalizeUuid(EXAMPLE_LICENSE_SEAT_UUID_AVAILABLE)!;
+    const organization = { id: ownerId, sequence: 0, status: 'active', jwe: { ciphertext: 'encrypted-owner' } };
+    const kms = mock<IKmsService>();
+    const seats = newDocumentsLicenseSearchFixture();
+    mockVaultRepository.get.mockResolvedValue(organization);
+    kms.unprotectConfidentialData.mockResolvedValue({
+      status: 'active',
+      claims: { [SchemaOrgOrganizationClaim.OwnerEmail]: EXAMPLE_EMAIL_CONTROLLER_ORG },
+    });
+    const scopedSeats: ConfidentialStorageDoc[] = [
+      { ...seats[1]!, content: { ...seats[1]!.content, ownerOrganizationId: ownerId } },
+      { ...seats[1]!, content: { ...seats[1]!.content, ownerOrganizationId: foreignId } },
+      { ...seats[0]!, content: { ...seats[0]!.content, ownerOrganizationId: ownerId } },
+    ];
+    mockVaultRepository.getContainersInSection.mockResolvedValue(scopedSeats);
+    manager = new LicenseManager(mockVaultRepository, kms);
+    const search = (email: string, ownerOrganizationId: string) => {
+      const entry = buildLicenseSearchEntry({ ownerOrganizationId, userClass: DeviceUserClasses.Individual });
+      const job = asRegisteredProfileDirectory(newJobSearchLicense(entry as unknown as Record<string, unknown>), { email });
+      return manager.process({ ...job, section: 'individual' });
+    };
+
+    const owned = await search(EXAMPLE_EMAIL_CONTROLLER_ORG, EXAMPLE_LICENSE_SEAT_UUID_ACTIVE);
+    expect(owned.body.data).toHaveLength(1);
+    expect(owned.body.data[0]).toMatchObject({
+      response: { status: '200' },
+      resource: { id: EXAMPLE_LICENSE_SEAT_UUID_AVAILABLE, meta: { ownerOrganizationId: ownerId } },
+    });
+    expect(mockVaultRepository.get).toHaveBeenCalledWith(TEST_VAULT_ID, ownerId, getEnvSectionId('individual'));
+    await expect(search('foreign-owner@example.test', ownerId)).resolves.toMatchObject({
+      body: { data: [{ response: { status: '403' } }] },
+    });
+    await expect(search(EXAMPLE_EMAIL_CONTROLLER_ORG, `${ownerId},${foreignId}`)).resolves.toMatchObject({
+      body: { data: [{ response: { status: '403' } }] },
+    });
+    expect(mockVaultRepository.getContainersInSection).toHaveBeenCalledTimes(1);
   });
 
   it('decrypts an active DCR-bound seat before projecting the authorized inventory', async () => {
