@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Verify completed Stripe sandbox zero-EUR Checkout Sessions against the exact Order tenant, Offer and quantity before licence fulfilment.
+
 - Exercise exact protected PDF download and post-revocation denial through the registered EHR browser integration.
 
 - Resolve protected clinical PDF attachments in registered EHR summary reads after the provider verifies the clinician and grants the exact clinical section.

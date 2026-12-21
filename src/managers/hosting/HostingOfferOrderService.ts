@@ -250,12 +250,12 @@ export class HostingOfferOrderService {
       throw new ManagerError(`No pending registration or commercial offer found for offerId: '${offerId}'`, IssueType.NotFound);
     }
 
-    const verification = await verifyOrderPaymentConfirmation({ orderClaims, offerClaims: matchedOfferClaims });
+    const tenantId = String(matchedOfferClaims[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
+    const verification = await verifyOrderPaymentConfirmation({ orderClaims, offerClaims: matchedOfferClaims, tenantId });
     if (!verification.verified) {
       throw new ManagerError(`Payment confirmation failed for offerId '${offerId}'.`, IssueType.Conflict);
     }
 
-    const tenantId = String(matchedOfferClaims[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
     const sector = String(matchedOfferClaims[SchemaOrgOfferClaim.Category] || matchedOfferClaims[SchemaOrgServiceClaim.Category] || '').trim();
     if (!tenantId || !sector) {
       throw new ManagerError('Commercial license offer is missing tenant alternateName or sector.', IssueType.Required);
