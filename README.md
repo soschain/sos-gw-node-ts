@@ -7,6 +7,8 @@ professional can use a person's Unified Health Card to locate their health
 index. The index identifies where relevant documents are held, and the
 applicable permission determines what the professional can open.
 
+The [shared SOSChain glossary](https://github.com/soschain/sos-data-utils-ts/blob/770c3bbf009a9b1813f803a755787346294ff85f/docs/GLOSSARY.md) defines the terms used across Personal, Professional, Gateway and the SDKs.
+
 ## How SOSChain protects and exchanges information
 
 ### Digital identity and DIDComm messages
