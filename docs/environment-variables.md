@@ -265,7 +265,7 @@ Test-runner and deployment-script-only knobs are covered by the relevant
 `SMART_TOKEN_LEGACY`, `SOS_MVP_GW_BASE_URL`, `SOS_MVP_GW_PORT`, `SOS_MVP_NETWORK_KIND`,
 `STARTUP_SKIP_HOST_CACHE_WARMUP_ON_ERROR`, `STORAGE_LAYOUT`, `STORAGE_PROVIDER`, `STORE_FILE`,
 `STRIPE_CANCEL_URL`, `STRIPE_ENABLED`, `STRIPE_SECRET_KEY`, `STRIPE_SUCCESS_URL`,
-`STRIPE_TAX_ENABLED`, `STRIPE_WEBHOOK_SIGNING_SECRET`, `SUBJECT_IDENTIFIER_LEDGER_ENABLED`,
+`STRIPE_TAX_ENABLED`, `STRIPE_TEST_LICENSE_CHECKOUT_ENABLED`, `STRIPE_WEBHOOK_SIGNING_SECRET`, `SUBJECT_IDENTIFIER_LEDGER_ENABLED`,
 `SUBJECT_IDENTITY_BINDING_TRUSTED_ISSUERS`, `SUBJECT_INDEX_ICA_LOOKUP_TOKEN`,
 `SUBJECT_INDEX_ICA_LOOKUP_URL`, `SUBJECT_INDEX_MATCH_PROFILES_JSON`,
 `SUBJECT_INDEX_MATCH_SERVICE_TOKEN`, `SUBJECT_INDEX_PROVIDER_DID`, `SUBSECTORSALLOWED`,
@@ -288,3 +288,17 @@ Test-runner and deployment-script-only knobs are covered by the relevant
 ### V
 
 `VETCHAIN_BILLING_MERCHANT_ID`, `VETCHAIN_LOCAL_TEST_LICENSE_UNIT_PRICE`, `VET_INDEX_PROVIDER_DID`
+
+
+### Stripe sandbox licence offers
+
+`STRIPE_TEST_LICENSE_CHECKOUT_ENABLED=true` enables zero-EUR Checkout
+links on the existing additional professional and personal seat Offers.
+Set it on a dedicated `test-network` host using `portal-bff` payment
+orchestration, `live` payment verification against Stripe's sandbox,
+`ALLOWED_PAYMENT_METHODS=Stripe` and a sandbox Stripe API key.
+`STRIPE_SUCCESS_URL` must be the approved HTTPS return URL containing
+Stripe's literal `{CHECKOUT_SESSION_ID}` parameter. Set an HTTPS
+`STRIPE_CANCEL_URL`. Configure a portal return flow before enabling this
+profile. The flag is off by default. The completed session and the
+authorized Offer must both be verified before an Order allocates seats.
