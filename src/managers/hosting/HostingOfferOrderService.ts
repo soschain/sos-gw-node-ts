@@ -132,7 +132,7 @@ export class HostingOfferOrderService {
       ...(virtual ? { [SchemaOrgOfferClaim.Price]: '0.00', [SchemaOrgOfferClaim.PriceCurrency]: 'CAD' } : {}),
       [SchemaOrgOrganizationClaim.AlternateName]: tenantId,
       [SchemaOrgServiceClaim.Category]: sector,
-    }, tenantId, quantity);
+    }, tenantId, quantity, 'professional');
     delete claims[SchemaOrgOfferClaim.SerialNumber];
     const offerId = String(claims[SchemaOrgOfferClaim.Identifier]);
     const document: ConfidentialStorageDoc & { meta?: Record<string, unknown> } = {

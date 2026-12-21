@@ -297,8 +297,19 @@ links on the existing additional professional and personal seat Offers.
 Set it on a dedicated `test-network` host using `portal-bff` payment
 orchestration, `live` payment verification against Stripe's sandbox,
 `ALLOWED_PAYMENT_METHODS=Stripe` and a sandbox Stripe API key.
-`STRIPE_SUCCESS_URL` must be the approved HTTPS return URL containing
-Stripe's literal `{CHECKOUT_SESSION_ID}` parameter. Set an HTTPS
-`STRIPE_CANCEL_URL`. Configure a portal return flow before enabling this
-profile. The flag is off by default. The completed session and the
-authorized Offer must both be verified before an Order allocates seats.
+Configure the return URLs for each portal that issues an additional-seat
+Offer.
+
+| Portal | Success | Cancel |
+| --- | --- | --- |
+| Personal | `STRIPE_TEST_LICENSE_PERSONAL_SUCCESS_URL` | `STRIPE_TEST_LICENSE_PERSONAL_CANCEL_URL` |
+| Professional | `STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL` | `STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL` |
+
+For each portal, use HTTPS URLs on the same origin. The success URL must
+contain the literal query parameter
+`stripe_checkout_session={CHECKOUT_SESSION_ID}`. The cancel URL omits that
+parameter. The Gateway selects the pair from the Offer's seat category.
+The general `STRIPE_SUCCESS_URL` and `STRIPE_CANCEL_URL` still govern the
+existing general Checkout flow. Enable a portal once it can receive the
+return. The flag is off by default. The Gateway verifies the completed
+session and authorized Offer before an Order can allocate seats.
