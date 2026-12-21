@@ -49,6 +49,7 @@ import { issueActivationCodeFromPool, materializeFreeIndividualLicenses } from '
 import { buildPaymentCommunication, readOfferPaymentContext } from '../utils/order-communication';
 import { buildGatewayInvoiceBundle } from '../utils/invoice-bundle';
 import { verifyOrderPaymentConfirmation } from '../utils/payment-confirmation';
+import { persistStripeLicenseFulfillment } from '../utils/stripe-license-fulfillment';
 import { buildClaimsFromIndividualRegistrationPdfAttachment } from '../utils/individual-registration-pdf-attachment';
 import { buildClaimsFromIndividualOrganizationKyc } from '../utils/individual-organization-kyc';
 import { buildIndividualOnboardingPdfDraftResponse } from '../utils/individual-onboarding-pdf-draft';
@@ -1472,7 +1473,9 @@ export class FamilyManager {
       } as any;
       licenseDocs.push({ id: licenseId, status: license.status, sequence: 0, content: license });
     }
-    await this.vaultRepository.put(tenantVaultId, licenseDocs, DEVICE_LICENSE_SECTION);
+    if (!verification.sandboxCheckoutSessionId) {
+      await this.vaultRepository.put(tenantVaultId, licenseDocs, DEVICE_LICENSE_SECTION);
+    }
 
     const tenantDid = await this.tenantsCacheManager.getTenantDid(tenantVaultId);
     if (!tenantDid) {
@@ -1519,6 +1522,27 @@ export class FamilyManager {
       },
       content: { claims: paymentCommunication.claims, invoiceBundle },
     };
+    if (verification.sandboxCheckoutSessionId) {
+      const receipt = await persistStripeLicenseFulfillment({
+        repository: this.vaultRepository,
+        offerId,
+        licenseVault: tenantVaultId,
+        licenseSection: DEVICE_LICENSE_SECTION,
+        receiptVault: tenantCollectionName,
+        receiptSection: getEnvSectionId('communications'),
+        licenseDocs,
+      }, id => this.kmsService.protectConfidentialData({ ...communicationDoc, id }, tenantVaultId));
+      const stored = await this.kmsService.unprotectConfidentialData<{
+        claims: ClaimsRecord;
+        invoiceBundle: Record<string, unknown>;
+      }>(receipt, tenantVaultId);
+      return {
+        type: 'Family-order-response-v1.0',
+        resource: { ...stored.invoiceBundle, meta: { claims: stored.claims } },
+        response: { status: '201' },
+      };
+    }
+
     const secureCommunicationDoc = await this.kmsService.protectConfidentialData(communicationDoc, tenantVaultId);
     await this.vaultRepository.put(tenantCollectionName, [secureCommunicationDoc], getEnvSectionId('communications'));
 

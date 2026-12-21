@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Fulfill each verified Stripe sandbox licence Offer once and resume invoice storage after interrupted member or employee seat purchases.
+
 - Offer opt-in zero-EUR Stripe sandbox Checkout URLs on additional professional and personal licence Offers.
 
 - Verify completed Stripe sandbox zero-EUR Checkout Sessions against the exact Order tenant, Offer and quantity before licence fulfilment.
