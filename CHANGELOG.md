@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Require the current controller for owner-bound individual member Orders and allocate their verified sandbox seats to the organization on the stored Offer.
+
 - Route personal and professional sandbox licence Checkout sessions back to their respective configured portals.
 
 - Fulfill each verified Stripe sandbox licence Offer once and resume invoice storage after interrupted member or employee seat purchases.

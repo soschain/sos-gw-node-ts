@@ -27,7 +27,6 @@ import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderCla
 import { JobRequest, JobStatus } from 'sos-data-utils-ts/confidential-job';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { getSubjectScopedSectionId } from '../../../utils/individual-sections';
-import { FamilyManager } from '../../../managers/FamilyManager';
 import {
   testConfigTenant1,
   testTenant1DidWebExternal,
@@ -56,6 +55,13 @@ import {
 } from 'sos-data-utils-ts/hosted-did';
 import { testFamilyRegisterExpanded } from '../../data/family.data';
 
+const retrieveStripeSession = jest.fn<(sessionId: string) => Promise<object>>();
+class StripeFixture {
+  static Stripe = StripeFixture;
+  checkout = { sessions: { retrieve: retrieveStripeSession } };
+}
+jest.unstable_mockModule('stripe', () => ({ default: StripeFixture }));
+const { FamilyManager } = await import('../../../managers/FamilyManager');
 
 const mockStorageAdapter: jest.Mocked<IStorageAdapter> = {
   upload: jest.fn(),
@@ -807,6 +813,98 @@ describe('FamilyManager - Offer/Order Flow', () => {
     const entry = response.body.data[0];
     expect(entry.response.status).toBe('400');
     expect(entry.response.outcome.issue[0].diagnostics).toContain('route jurisdiction');
+  });
+
+  it('requires the current owner and allocates extra member seats only to the organization on the stored Offer', async () => {
+    const tenantId = testTenant1TenantId;
+    const sector = GatewaySector.HEALTH_CARE;
+    const tenantVaultId = tenantUtils.getTenantVaultId(sector, tenantId);
+    const collection = (await tenantsCacheManager.getCollectionName(tenantVaultId))!;
+    const organizationId = EXAMPLE_PRIVATE_INDIVIDUAL_UUID;
+    const ownerEmail = 'member-owner@example.test';
+    const offerClaims: Record<string, unknown> = {
+      ...generateLicenseOffer(2, 'did:web:host.example.com', 'es', sector, ['Stripe'], 'individual'),
+      [SchemaOrgOfferClaim.Price]: '0.00',
+      [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
+      [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: 'https://checkout.stripe.com/c/pay/cs_test_members',
+    };
+    const offerId = String(offerClaims[SchemaOrgOfferClaim.Identifier]);
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NETWORK_MODE: 'test-network',
+      DEPLOYMENT_ENV: 'staging',
+      PAYMENT_ORCHESTRATION_MODE: 'portal-bff',
+      PAYMENT_VERIFICATION_MODE: 'live',
+      STRIPE_SECRET_KEY: 'sk_test_local_fixture',
+    });
+    try {
+      retrieveStripeSession.mockResolvedValue({
+        id: 'cs_test_members', livemode: false, mode: 'payment', status: 'complete',
+        payment_status: 'no_payment_required', amount_total: 0, currency: 'eur',
+        client_reference_id: tenantId, metadata: { offerId, quantity: '2' },
+      });
+      const protect = async (id: string, content: Record<string, unknown>, claims?: Record<string, unknown>) =>
+        mockKmsService.protectConfidentialData({
+          id, status: EntityLifecycleStatus.Active, sequence: 0, content,
+          ...(claims ? {
+            meta: { claims },
+            indexed: { attributes: buildOfferOrderIndexedAttributes(claims) },
+          } : {}),
+        } as ConfidentialStorageDoc, tenantVaultId);
+      await vaultRepository.put(collection, [await protect(organizationId, {
+        status: EntityLifecycleStatus.Active,
+        claims: { [SchemaOrgOrganizationClaim.OwnerEmail]: ownerEmail },
+      })], getEnvSectionId('individual'));
+      await vaultRepository.put(collection, [await protect(offerId, {
+        claims: offerClaims, ownerOrganizationId: organizationId,
+      }, offerClaims)], getEnvSectionId('communications'));
+
+      function order(issuer: string): JobRequest {
+        const content = structuredClone(FAMILY_ORDER_REQUEST) as any;
+        content.iss = issuer;
+        bindVerifiedOwner(content);
+        content.body.data[0].resource.meta.claims = {
+          [SchemaOrgOrderClaim.AcceptedOfferIdentifier]: offerId,
+          [SchemaOrgOrderClaim.PaymentMethod]: 'Stripe',
+          [SchemaOrgOrderClaim.PartOfInvoice]: 'cs_test_members',
+          [SchemaOrgOrganizationClaim.IdentifierValue]: 'another-organization',
+        };
+        return {
+          id: 'job-scoped-member-order',
+          status: JobStatus.DRAFT,
+          sequence: 0,
+          createdAtTimestamp: Date.now(),
+          tenantId,
+          sector,
+          section: 'individual',
+          format: 'org.schema',
+          action: '_batch',
+          resourceType: 'Order',
+          content,
+        };
+      }
+
+      const readSeats = () => vaultRepository.getContainersInSection<ConfidentialStorageDoc>(
+        tenantVaultId, getEnvSectionId('device-licenses'),
+      );
+      const rejected = await familyManager.process(order('another-owner@example.test'));
+      expect(rejected.body.data[0].response.status).toBe('403');
+      expect(await readSeats()).toHaveLength(0);
+      expect(retrieveStripeSession).not.toHaveBeenCalled();
+
+      const receipt = await familyManager.process(order(ownerEmail));
+      expect(receipt.body.data[0].response.status).toBe('201');
+      const replay = await familyManager.process(order(ownerEmail));
+      expect(replay.body.data[0]).toEqual(receipt.body.data[0]);
+      const seats = await readSeats();
+      expect(seats).toHaveLength(2);
+      expect(seats.map(seat => seat.content)).toEqual([
+        expect.objectContaining({ ownerOrganizationId: organizationId, status: 'available' }),
+        expect.objectContaining({ ownerOrganizationId: organizationId, status: 'available' }),
+      ]);
+    } finally {
+      env.restore();
+    }
   });
 
   it('should accept one portal-managed commercial family Order and emit extra individual seats', async () => {

@@ -515,9 +515,11 @@ export class IndividualManager {
       )) || [];
 
     const individualLicenseDocs = licenseDocs.filter((doc) => {
-      const cls = (doc.content as any)?.userClass;
-      // Backward compatibility: old stored licenses used `customer`.
-      return cls === LICENSE_USER_CLASS_INDIVIDUAL || cls === LICENSE_USER_CLASS_CUSTOMER;
+      const license = doc.content as DeviceLicense | undefined;
+      if (!license || license.ownerOrganizationId) return false;
+      // Backward compatibility: old tenant-capacity licenses used `customer`.
+      const userClass = String(license.userClass);
+      return userClass === LICENSE_USER_CLASS_INDIVIDUAL || userClass === LICENSE_USER_CLASS_CUSTOMER;
     });
     if (individualLicenseDocs.length === 0) {
       // No individual licenses in the vault => licensing not configured; do not gate.
