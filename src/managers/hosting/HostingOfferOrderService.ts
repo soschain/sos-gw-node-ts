@@ -24,7 +24,7 @@ import {
 import { getEnvSectionId } from '../../utils/section-env';
 import { composeHostDidWebId } from '../../utils/did-backend';
 import { getTenantVaultId } from '../../utils/tenant';
-import { buildPaymentCommunication, readOfferPaymentContext } from '../../utils/order-communication';
+import { buildPaymentCommunication, prepareStripeSandboxLicenseOffer, readOfferPaymentContext } from '../../utils/order-communication';
 import { buildGatewayInvoiceBundle } from '../../utils/invoice-bundle';
 import { isTestNetworkVirtualPaymentEnabled, PAYMENT_METHOD_TEST_NETWORK_VIRTUAL, verifyOrderPaymentConfirmation } from '../../utils/payment-confirmation';
 import { generateLicenseOffer } from '../../utils/offer';
@@ -120,7 +120,7 @@ export class HostingOfferOrderService {
     const paymentMethods = this.config.allowedPaymentMethods;
     const virtual = paymentMethods.length === 1 && paymentMethods[0] === PAYMENT_METHOD_TEST_NETWORK_VIRTUAL
       && isTestNetworkVirtualPaymentEnabled();
-    const claims: ClaimsRecord = {
+    const claims: ClaimsRecord = await prepareStripeSandboxLicenseOffer({
       ...generateLicenseOffer(
         quantity,
         composeHostDidWebId(this.config.apiBaseUrl, this.config.hostExternalDomain),
@@ -131,7 +131,7 @@ export class HostingOfferOrderService {
       ...(virtual ? { [SchemaOrgOfferClaim.Price]: '0.00', [SchemaOrgOfferClaim.PriceCurrency]: 'CAD' } : {}),
       [SchemaOrgOrganizationClaim.AlternateName]: tenantId,
       [SchemaOrgServiceClaim.Category]: sector,
-    };
+    }, tenantId, quantity);
     delete claims[SchemaOrgOfferClaim.SerialNumber];
     const offerId = String(claims[SchemaOrgOfferClaim.Identifier]);
     const document: ConfidentialStorageDoc & { meta?: Record<string, unknown> } = {

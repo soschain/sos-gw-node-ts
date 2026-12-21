@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Offer opt-in zero-EUR Stripe sandbox Checkout URLs on additional professional and personal licence Offers.
+
 - Verify completed Stripe sandbox zero-EUR Checkout Sessions against the exact Order tenant, Offer and quantity before licence fulfilment.
 
 - Exercise exact protected PDF download and post-revocation denial through the registered EHR browser integration.

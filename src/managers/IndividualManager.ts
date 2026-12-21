@@ -36,6 +36,7 @@ import { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
 import { EntityLifecycleStatus, EntityType } from '../gdc-backend-utils-node/models/enums';
 import { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
 import { generateLicenseOffer } from '../utils/offer';
+import { prepareStripeSandboxLicenseOffer } from '../utils/order-communication';
 import { getEnvSectionId } from '../utils/section-env';
 import { extractSearchFiltersFromEntry, extractSearchFiltersFromParametersResource } from '../utils/search-request';
 import { getSubjectScopedSectionId } from '../utils/individual-sections';
@@ -528,14 +529,14 @@ export class IndividualManager {
     );
     if (!availableDoc) {
       const allowedPaymentMethods = (process.env.ALLOWED_PAYMENT_METHODS || 'Stripe').split(',').map(s => s.trim()).filter(Boolean);
-      const offerClaims = generateLicenseOffer(
+      const offerClaims = await prepareStripeSandboxLicenseOffer(generateLicenseOffer(
         1,
         this.hostRuntime.hostDid,
         params.jurisdiction,
         params.sector,
         allowedPaymentMethods,
         LICENSE_CATEGORY_INDIVIDUAL,
-      );
+      ), params.tenantId, 1);
       offerClaims[SchemaOrgOrganizationClaim.AlternateName] = params.tenantId;
       await this.persistCommercialIndividualOffer(params.tenantVaultId, offerClaims);
       return {
