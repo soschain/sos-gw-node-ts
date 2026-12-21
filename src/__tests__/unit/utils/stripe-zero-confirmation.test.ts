@@ -28,6 +28,8 @@ const order = {
     [SchemaOrgOfferClaim.Identifier]: 'test-offer',
     [SchemaOrgOfferClaim.Price]: '0',
     [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
+    [SchemaOrgOfferClaim.AcceptedPaymentMethod]: 'Stripe',
+    [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: 'https://checkout.stripe.com/c/pay/cs_test_zero_offer',
     [SchemaOrgOfferClaim.EligibleQuantityValue]: '2',
   },
   orderClaims: {
@@ -50,7 +52,7 @@ describe('Stripe zero-EUR checkout', () => {
 
   it('accepts a completed no-cost session bound to the tenant and offer', async () => {
     await expect(verifyOrderPaymentConfirmation(order)).resolves.toMatchObject({
-      verified: true, invoiceId: session.id,
+      verified: true, invoiceId: session.id, sandboxCheckoutSessionId: session.id,
     });
     expect(retrieve).toHaveBeenCalledWith(session.id);
   });
@@ -71,6 +73,22 @@ describe('Stripe zero-EUR checkout', () => {
   it('requires verification by the payment provider for Stripe at zero EUR', async () => {
     process.env.PAYMENT_VERIFICATION_MODE = 'mock';
     await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('requires provider verification');
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it('rejects a different payment method for a sandbox licence Offer', async () => {
+    await expect(verifyOrderPaymentConfirmation({
+      ...order,
+      orderClaims: { ...order.orderClaims, [SchemaOrgOrderClaim.PaymentMethod]: 'TestNetworkVirtual' },
+    })).rejects.toThrow('requires Stripe Checkout confirmation');
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invoice as proof of the sandbox Checkout', async () => {
+    await expect(verifyOrderPaymentConfirmation({
+      ...order,
+      orderClaims: { ...order.orderClaims, [SchemaOrgOrderClaim.PartOfInvoice]: 'in_unrelated' },
+    })).rejects.toThrow('requires a Checkout Session ID');
     expect(retrieve).not.toHaveBeenCalled();
   });
 
