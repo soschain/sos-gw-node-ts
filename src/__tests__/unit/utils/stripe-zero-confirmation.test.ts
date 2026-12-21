@@ -1,0 +1,82 @@
+// Flow contract: accept a completed Stripe sandbox session for one exact zero-EUR tenant Offer.
+// A pending or mismatched session grants no authority to allocate seats.
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+
+const retrieve = jest.fn<(id: string) => Promise<object>>();
+jest.unstable_mockModule('stripe', () => ({
+  default: class {
+    checkout = { sessions: { retrieve } };
+  },
+}));
+const { verifyOrderPaymentConfirmation } = await import('../../../utils/payment-confirmation');
+
+const session = {
+  id: 'cs_test_zero_offer',
+  livemode: false,
+  mode: 'payment',
+  status: 'complete',
+  payment_status: 'no_payment_required',
+  amount_total: 0,
+  currency: 'eur',
+  client_reference_id: 'test-tenant',
+  metadata: { offerId: 'test-offer', quantity: '2' },
+};
+const order = {
+  tenantId: 'test-tenant',
+  offerClaims: {
+    [SchemaOrgOfferClaim.Identifier]: 'test-offer',
+    [SchemaOrgOfferClaim.Price]: '0',
+    [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
+    [SchemaOrgOfferClaim.EligibleQuantityValue]: '2',
+  },
+  orderClaims: {
+    [SchemaOrgOrderClaim.PaymentMethod]: 'Stripe',
+    [SchemaOrgOrderClaim.PartOfInvoice]: session.id,
+  },
+};
+
+describe('Stripe zero-EUR checkout', () => {
+  const saved = { ...process.env };
+  beforeEach(() => {
+    process.env = {
+      ...saved, STRIPE_SECRET_KEY: 'sk_test_local_fixture',
+      PAYMENT_ORCHESTRATION_MODE: 'portal-bff', PAYMENT_VERIFICATION_MODE: 'live',
+      NETWORK_MODE: 'test-network', DEPLOYMENT_ENV: 'staging',
+    };
+    retrieve.mockReset().mockResolvedValue(session);
+  });
+  afterEach(() => { process.env = saved; });
+
+  it('accepts a completed no-cost session bound to the tenant and offer', async () => {
+    await expect(verifyOrderPaymentConfirmation(order)).resolves.toMatchObject({
+      verified: true, invoiceId: session.id,
+    });
+    expect(retrieve).toHaveBeenCalledWith(session.id);
+  });
+
+  it.each([
+    { status: 'open' },
+    { payment_status: 'paid' },
+    { amount_total: 100 },
+    { currency: 'cad' },
+    { livemode: true },
+    { client_reference_id: 'other-tenant' },
+    { metadata: { offerId: 'other-offer', quantity: '2' } },
+    { metadata: { offerId: 'test-offer', quantity: '3' } },
+  ])('rejects a session with mismatched confirmation fields %j', async (changes) => {
+    retrieve.mockResolvedValue({ ...session, ...changes });
+    await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('Stripe no-cost Checkout did not match');
+  });
+  it('requires verification by the payment provider for Stripe at zero EUR', async () => {
+    process.env.PAYMENT_VERIFICATION_MODE = 'mock';
+    await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('requires provider verification');
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it('rejects a matching sandbox session on Network', async () => {
+    process.env.NETWORK_MODE = 'network';
+    await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('Stripe no-cost Checkout did not match');
+  });
+
+});

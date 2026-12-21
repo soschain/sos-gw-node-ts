@@ -432,15 +432,16 @@ type ProcessActivatedTenantOrderEntryDeps = Readonly<{
 export async function processActivatedTenantOrderEntry(
   deps: ProcessActivatedTenantOrderEntryDeps,
 ): Promise<BundleEntry> {
+  const tenantId = String(deps.matchedOfferClaims[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
   const verification = await verifyOrderPaymentConfirmation({
     orderClaims: deps.orderClaims,
     offerClaims: deps.matchedOfferClaims,
+    tenantId,
   });
   if (!verification.verified) {
     throw new ManagerError(`Payment confirmation failed for offerId '${deps.offerId}'.`, IssueType.Conflict);
   }
 
-  const tenantId = String(deps.matchedOfferClaims[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
   const sector = String(
     deps.matchedOfferClaims[SchemaOrgOfferClaim.Category]
     || deps.matchedOfferClaims[SchemaOrgServiceClaim.Category]

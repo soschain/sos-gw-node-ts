@@ -1444,6 +1444,7 @@ export class FamilyManager {
     const verification = await verifyOrderPaymentConfirmation({
       orderClaims,
       offerClaims: matchedOfferClaims,
+      tenantId,
     });
     if (!verification.verified) {
       throw new ManagerError(`Payment confirmation failed for offerId '${offerId}'.`, IssueType.Conflict);

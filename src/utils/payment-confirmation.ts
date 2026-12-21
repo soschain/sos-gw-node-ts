@@ -42,6 +42,10 @@ function resolveOrderPrice(claims: Record<string, unknown>): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function isExplicitZeroPrice(price: unknown): boolean {
+  return price === 0 || (typeof price === 'string' && /^0(?:\.0+)?$/.test(price.trim()));
+}
+
 export function resolvePaymentOrchestrationMode(): PaymentOrchestrationMode {
   const value = String(process.env.PAYMENT_ORCHESTRATION_MODE || '').trim().toLowerCase();
   if (value === PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF) return PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF;
@@ -81,6 +85,8 @@ function extractStripeReference(
 async function verifyStripePaymentLive(
   invoiceId: string | undefined,
   paymentUrl: string | undefined,
+  offerClaims: Record<string, unknown>,
+  tenantId: string | undefined,
 ): Promise<void> {
   if (!process.env.STRIPE_SECRET_KEY) {
     throw new ManagerError('Stripe live payment verification requires STRIPE_SECRET_KEY.', IssueType.Required);
@@ -96,6 +102,25 @@ async function verifyStripePaymentLive(
   }
   if (refs.checkoutSessionId) {
     const session = await stripeClient.checkout.sessions.retrieve(refs.checkoutSessionId);
+    const testNetworkZeroOffer = process.env.NETWORK_MODE === 'test-network'
+      && isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price]);
+    if (testNetworkZeroOffer || session.payment_status === 'no_payment_required') {
+      const offerId = normalizeText(offerClaims[SchemaOrgOfferClaim.Identifier]);
+      const currency = normalizeText(offerClaims[SchemaOrgOfferClaim.PriceCurrency])?.toLowerCase();
+      const quantity = Number(offerClaims[SchemaOrgOfferClaim.EligibleQuantityValue]);
+      if (process.env.NETWORK_MODE !== 'test-network' || process.env.DEPLOYMENT_ENV === 'production'
+        || !tenantId || !offerId || currency !== 'eur' || !isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price])
+        || !Number.isSafeInteger(quantity) || quantity < 1
+        || session.id !== refs.checkoutSessionId || session.livemode !== false
+        || session.mode !== 'payment' || session.status !== 'complete'
+        || session.payment_status !== 'no_payment_required'
+        || session.amount_total !== 0 || session.currency !== currency
+        || session.client_reference_id !== tenantId || session.metadata?.offerId !== offerId
+        || session.metadata?.quantity !== String(quantity)) {
+        throw new ManagerError('Stripe no-cost Checkout did not match the authorized Test Network Offer.', IssueType.Conflict);
+      }
+      return;
+    }
     if (session.payment_status !== 'paid') {
       throw new ManagerError(`Stripe checkout session '${refs.checkoutSessionId}' is not paid.`, IssueType.Conflict);
     }
@@ -110,6 +135,7 @@ async function verifyStripePaymentLive(
 export async function verifyOrderPaymentConfirmation(input: {
   orderClaims: Record<string, unknown>;
   offerClaims: Record<string, unknown>;
+  tenantId?: string;
 }): Promise<PaymentConfirmationResult> {
   const { orderClaims, offerClaims } = input;
   const amount = resolveOrderPrice(offerClaims);
@@ -148,8 +174,13 @@ export async function verifyOrderPaymentConfirmation(input: {
   }
 
   if (paymentMethod === PAYMENT_METHOD_STRIPE) {
-    if (resolvePaymentVerificationMode() === PAYMENT_VERIFICATION_MODE_LIVE) {
-      await verifyStripePaymentLive(invoiceId, paymentUrl);
+    const verificationMode = resolvePaymentVerificationMode();
+    if (process.env.NETWORK_MODE === 'test-network' && isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price])
+      && verificationMode !== PAYMENT_VERIFICATION_MODE_LIVE) {
+      throw new ManagerError('Stripe no-cost Checkout requires provider verification.', IssueType.Required);
+    }
+    if (verificationMode === PAYMENT_VERIFICATION_MODE_LIVE) {
+      await verifyStripePaymentLive(invoiceId, paymentUrl, offerClaims, input.tenantId);
     }
     return { verified: true, paymentMethod, invoiceId, paymentUrl };
   }
@@ -172,7 +203,7 @@ export async function verifyOrderPaymentConfirmation(input: {
       );
     }
     const price = offerClaims[SchemaOrgOfferClaim.Price];
-    if (price !== 0 && !(typeof price === 'string' && /^0(?:\.0+)?$/.test(price.trim()))) {
+    if (!isExplicitZeroPrice(price)) {
       throw new ManagerError('The virtual payment provider requires a zero-price Offer.', IssueType.Forbidden);
     }
     if (!invoiceId?.startsWith('virtual_test_network_')) {
