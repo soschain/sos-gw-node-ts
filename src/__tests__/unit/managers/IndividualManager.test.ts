@@ -203,7 +203,7 @@ describe('IndividualManager', () => {
         expect(errorEntry.response.outcome.issue[0].diagnostics).toContain('Identifier inconsistency in batch');
     });
 
-    it('should return an Offer when customer licenses exist but none are available', async () => {
+    it('returns a tenant capacity Offer when only organization-owned member seats are available', async () => {
       const job = JSON.parse(JSON.stringify(testCreateCustomerJobRequestProfessionalOnboarding)) as JobRequest;
       mockTenantsCacheManager.getTenantIdentifierUrn.mockResolvedValue(TENANT_URN);
       mockTenantsCacheManager.getTenantDid.mockResolvedValue('did:web:host.example.com');
@@ -220,8 +220,12 @@ describe('IndividualManager', () => {
         reactivationEnabled: false,
         exp: Math.floor(Date.now() / 1000) + 3600,
       };
+      const memberSeat: DeviceLicense = {
+        ...issuedLicense, id: 'member-seat', status: 'available', ownerOrganizationId: 'individual-organization',
+      };
       mockVaultRepository.getContainersInSection.mockResolvedValueOnce([
         { id: issuedLicense.id, sequence: 0, content: issuedLicense } as unknown as ConfidentialStorageDoc,
+        { id: memberSeat.id, sequence: 0, content: memberSeat } as unknown as ConfidentialStorageDoc,
       ]);
 
       const response = await individualManager.process(job);

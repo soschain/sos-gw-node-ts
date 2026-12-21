@@ -1422,20 +1422,44 @@ export class FamilyManager {
       throw new ManagerError(`Tenant not found in cache: '${tenantVaultId}'`, IssueType.NotFound);
     }
 
-    const records = await this.vaultRepository.query(
-      tenantCollectionName,
-      {
-        sectionId: getEnvSectionId('communications'),
-        where: [{ name: SchemaOrgOfferClaim.Identifier, value: offerId }],
-      },
-      { hydrate: false },
+    const communications = getEnvSectionId('communications');
+    const exactOffer = offerId.includes('/') ? undefined : await this.vaultRepository.get<ConfidentialStorageDoc>(
+      tenantCollectionName, offerId, communications,
     );
+    const offerContent = exactOffer?.jwe && await this.kmsService.unprotectConfidentialData<{
+      claims: ClaimsRecord;
+      ownerOrganizationId?: string;
+    }>(exactOffer, tenantVaultId);
+    const ownerOrganizationId = offerContent?.ownerOrganizationId;
     let matchedOfferClaims: Record<string, unknown> | undefined;
-    for (const secureDoc of records as ConfidentialStorageDoc[]) {
-      const candidateClaims = readProjectedOfferOrderClaims(secureDoc);
-      if (String(candidateClaims[SchemaOrgOfferClaim.Identifier] || '').trim() === offerId) {
-        matchedOfferClaims = candidateClaims;
-        break;
+    if (ownerOrganizationId) {
+      // The buyer association is private Offer data. A caller cannot select a
+      // different organization in the Order or carry a previous owner's approval forward.
+      if (offerContent.claims[SchemaOrgOfferClaim.Identifier] !== offerId) {
+        throw new ManagerError('The individual member Offer identifier does not match.', IssueType.Conflict);
+      }
+      const organization = await this.vaultRepository.get<ConfidentialStorageDoc>(
+        tenantCollectionName, ownerOrganizationId, INDIVIDUAL_SECTION,
+      );
+      const owner = organization && await this.kmsService.unprotectConfidentialData<FamilyRegistrationContent>(
+        organization, tenantVaultId,
+      );
+      if (!owner || owner.status !== EntityLifecycleStatus.Active || !this.isVerifiedIndividualController(job, owner.claims)) {
+        throw new ManagerError('Only the current verified individual organization controller may confirm its member Offer.', IssueType.Forbidden);
+      }
+      matchedOfferClaims = offerContent.claims;
+    } else {
+      const records = await this.vaultRepository.query(
+        tenantCollectionName,
+        { sectionId: communications, where: [{ name: SchemaOrgOfferClaim.Identifier, value: offerId }] },
+        { hydrate: false },
+      );
+      for (const secureDoc of records as ConfidentialStorageDoc[]) {
+        const candidateClaims = readProjectedOfferOrderClaims(secureDoc);
+        if (String(candidateClaims[SchemaOrgOfferClaim.Identifier] || '').trim() === offerId) {
+          matchedOfferClaims = candidateClaims;
+          break;
+        }
       }
     }
     if (!matchedOfferClaims) {
@@ -1447,7 +1471,7 @@ export class FamilyManager {
       offerClaims: matchedOfferClaims,
       tenantId,
     });
-    if (!verification.verified) {
+    if (!verification.verified || (ownerOrganizationId && !verification.sandboxCheckoutSessionId)) {
       throw new ManagerError(`Payment confirmation failed for offerId '${offerId}'.`, IssueType.Conflict);
     }
 
@@ -1463,6 +1487,7 @@ export class FamilyManager {
         id: licenseId,
         tenantId,
         orderId: verification.invoiceId || offerId,
+        ...(ownerOrganizationId ? { ownerOrganizationId } : {}),
         userClass: LICENSE_USER_CLASS_INDIVIDUAL,
         type: LICENSE_TYPE_MOBILE,
         status: LICENSE_STATUS_AVAILABLE,
