@@ -55,10 +55,13 @@ import {
 } from 'sos-data-utils-ts/hosted-did';
 import { testFamilyRegisterExpanded } from '../../data/family.data';
 
+import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../../../shared/individual-member-seat-offer-example';
+import { normalizeUuid } from 'antifraud-data-utils-ts/organization-identity';
+const createStripeSession = jest.fn<(parameters: object, options: object) => Promise<object>>();
 const retrieveStripeSession = jest.fn<(sessionId: string) => Promise<object>>();
 class StripeFixture {
   static Stripe = StripeFixture;
-  checkout = { sessions: { retrieve: retrieveStripeSession } };
+  checkout = { sessions: { create: createStripeSession, retrieve: retrieveStripeSession } };
 }
 jest.unstable_mockModule('stripe', () => ({ default: StripeFixture }));
 const { FamilyManager } = await import('../../../managers/FamilyManager');
@@ -820,15 +823,8 @@ describe('FamilyManager - Offer/Order Flow', () => {
     const sector = GatewaySector.HEALTH_CARE;
     const tenantVaultId = tenantUtils.getTenantVaultId(sector, tenantId);
     const collection = (await tenantsCacheManager.getCollectionName(tenantVaultId))!;
-    const organizationId = EXAMPLE_PRIVATE_INDIVIDUAL_UUID;
+    const organizationId = normalizeUuid(EXAMPLE_PRIVATE_INDIVIDUAL_UUID)!;
     const ownerEmail = 'member-owner@example.test';
-    const offerClaims: Record<string, unknown> = {
-      ...generateLicenseOffer(2, 'did:web:host.example.com', 'es', sector, ['Stripe'], 'individual'),
-      [SchemaOrgOfferClaim.Price]: '0.00',
-      [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
-      [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: 'https://checkout.stripe.com/c/pay/cs_test_members',
-    };
-    const offerId = String(offerClaims[SchemaOrgOfferClaim.Identifier]);
     const env = jest.replaceProperty(process, 'env', {
       ...process.env,
       NETWORK_MODE: 'test-network',
@@ -836,28 +832,57 @@ describe('FamilyManager - Offer/Order Flow', () => {
       PAYMENT_ORCHESTRATION_MODE: 'portal-bff',
       PAYMENT_VERIFICATION_MODE: 'live',
       STRIPE_SECRET_KEY: 'sk_test_local_fixture',
+      STRIPE_TEST_LICENSE_CHECKOUT_ENABLED: 'true',
+      STRIPE_TEST_LICENSE_PERSONAL_SUCCESS_URL: 'https://personal.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}',
+      STRIPE_TEST_LICENSE_PERSONAL_CANCEL_URL: 'https://personal.example/en',
     });
     try {
+      createStripeSession.mockResolvedValue({ livemode: false, url: 'https://checkout.stripe.com/c/pay/cs_test_members' });
+      const protect = async (id: string, content: Record<string, unknown>) =>
+        mockKmsService.protectConfidentialData({
+          id, status: EntityLifecycleStatus.Active, sequence: 0, content,
+        }, tenantVaultId);
+      await vaultRepository.put(collection, [await protect(organizationId, {
+        status: EntityLifecycleStatus.Active,
+        claims: { [SchemaOrgOrganizationClaim.OwnerEmail]: ownerEmail },
+      })], getEnvSectionId('individual'));
+      function quote(issuer: string): JobRequest {
+        const content = structuredClone(INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST) as any;
+        content.iss = issuer;
+        bindVerifiedOwner(content);
+        return {
+          id: 'job-scoped-member-offer',
+          status: JobStatus.DRAFT,
+          sequence: 0,
+          createdAtTimestamp: Date.now(),
+          tenantId, sector, jurisdiction: 'es',
+          section: 'individual', format: 'org.schema', action: '_create', resourceType: 'Offer', content,
+        };
+      }
+      const unauthorizedOffer = await familyManager.process(quote('another-owner@example.test'));
+      expect(unauthorizedOffer.body.data[0].response.status).toBe('403');
+      expect(createStripeSession).not.toHaveBeenCalled();
+      const offered = (await familyManager.process(quote(ownerEmail))).body.data[0];
+      expect(offered.response.status).toBe('201');
+      const offerClaims = offered.resource?.meta?.claims;
+      const offerId = String(offerClaims?.[SchemaOrgOfferClaim.Identifier]);
+      expect(offerClaims).toMatchObject({
+        [SchemaOrgOfferClaim.Price]: '0.00',
+        [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
+        [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: 'https://checkout.stripe.com/c/pay/cs_test_members',
+      });
+      expect(offerClaims?.[SchemaOrgOfferClaim.SerialNumber]).toBeUndefined();
+      expect(createStripeSession).toHaveBeenCalledTimes(1);
+      const storedOffer = await vaultRepository.get<ConfidentialStorageDoc>(collection, offerId, getEnvSectionId('communications'));
+      expect(storedOffer).not.toHaveProperty('meta');
+      expect((await mockKmsService.unprotectConfidentialData(storedOffer!, tenantVaultId))).toMatchObject({
+        ownerOrganizationId: organizationId,
+      });
       retrieveStripeSession.mockResolvedValue({
         id: 'cs_test_members', livemode: false, mode: 'payment', status: 'complete',
         payment_status: 'no_payment_required', amount_total: 0, currency: 'eur',
         client_reference_id: tenantId, metadata: { offerId, quantity: '2' },
       });
-      const protect = async (id: string, content: Record<string, unknown>, claims?: Record<string, unknown>) =>
-        mockKmsService.protectConfidentialData({
-          id, status: EntityLifecycleStatus.Active, sequence: 0, content,
-          ...(claims ? {
-            meta: { claims },
-            indexed: { attributes: buildOfferOrderIndexedAttributes(claims) },
-          } : {}),
-        } as ConfidentialStorageDoc, tenantVaultId);
-      await vaultRepository.put(collection, [await protect(organizationId, {
-        status: EntityLifecycleStatus.Active,
-        claims: { [SchemaOrgOrganizationClaim.OwnerEmail]: ownerEmail },
-      })], getEnvSectionId('individual'));
-      await vaultRepository.put(collection, [await protect(offerId, {
-        claims: offerClaims, ownerOrganizationId: organizationId,
-      }, offerClaims)], getEnvSectionId('communications'));
 
       function order(issuer: string): JobRequest {
         const content = structuredClone(FAMILY_ORDER_REQUEST) as any;

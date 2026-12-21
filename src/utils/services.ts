@@ -219,6 +219,12 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
     ['_search']
   ));
 
+  services.push(createDidEndpointConfigFromSelector(
+    { sector, section: SUBJECT_SECTION_INDIVIDUAL, format: 'org.schema' },
+    ['Offer'],
+    ['_create'],
+  ));
+
   /**
    * Individual-organization member licensing.
    *
