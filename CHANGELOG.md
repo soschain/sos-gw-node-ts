@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add controller-authorized individual member-seat Offers on Test Network with an encrypted organization binding and a Stripe sandbox Checkout URL.
+
 - Require the current controller for owner-bound individual member Orders and allocate their verified sandbox seats to the organization on the stored Offer.
 
 - Route personal and professional sandbox licence Checkout sessions back to their respective configured portals.

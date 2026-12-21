@@ -46,7 +46,7 @@ import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import type { ITenantsManager } from './ITenantsManager';
 import { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
 import { issueActivationCodeFromPool, materializeFreeIndividualLicenses } from '../utils/license-issuance';
-import { buildPaymentCommunication, readOfferPaymentContext } from '../utils/order-communication';
+import { buildPaymentCommunication, prepareStripeSandboxLicenseOffer, readOfferPaymentContext } from '../utils/order-communication';
 import { buildGatewayInvoiceBundle } from '../utils/invoice-bundle';
 import { verifyOrderPaymentConfirmation } from '../utils/payment-confirmation';
 import { persistStripeLicenseFulfillment } from '../utils/stripe-license-fulfillment';
@@ -194,6 +194,8 @@ export class FamilyManager {
         try {
           if (job.action === '_search' && job.resourceType === 'Organization') {
             responseEntries.push(await this.processFamilySearchEntry(job, entry, environment));
+          } else if (job.action === '_create' && job.resourceType === 'Offer') {
+            responseEntries.push(await this.createIndividualMemberSeatOffer(job, entry));
           } else if (job.action === '_search' && job.resourceType === 'Offer') {
             responseEntries.push(...await this.processFamilyOfferSearchEntry(job, entry));
           } else if (job.action === '_search' && job.resourceType === 'Order') {
@@ -292,6 +294,87 @@ export class FamilyManager {
       'Owner directory and individual lifecycle operations require a verified owner contact or the target tenant controller.',
       IssueType.Forbidden,
     );
+  }
+
+  private async assertIndividualMemberOfferController(
+    job: JobRequest,
+    tenantCollectionName: string,
+    tenantVaultId: string,
+    ownerOrganizationId: string,
+  ): Promise<void> {
+    const organization = await this.vaultRepository.get<ConfidentialStorageDoc>(
+      tenantCollectionName, ownerOrganizationId, INDIVIDUAL_SECTION,
+    );
+    const owner = organization && await this.kmsService.unprotectConfidentialData<FamilyRegistrationContent>(
+      organization, tenantVaultId,
+    );
+    if (!owner || owner.status !== EntityLifecycleStatus.Active || !this.isVerifiedIndividualController(job, owner.claims)) {
+      throw new ManagerError('Only the current verified individual organization controller may manage its member Offer.', IssueType.Forbidden);
+    }
+  }
+
+  private async createIndividualMemberSeatOffer(job: JobRequest, entry: BundleEntry): Promise<BundleEntry> {
+    if (process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED !== 'true') {
+      throw new ManagerError('Individual member Stripe sandbox Checkout is disabled.', IssueType.NotSupported);
+    }
+    const { tenantId, jurisdiction } = job;
+    const sector = job.sector as GatewaySector | undefined;
+    if (!tenantId || !sector || !jurisdiction) {
+      throw new ManagerError('Individual member Offer requires a tenant, sector and jurisdiction.', IssueType.Required);
+    }
+
+    const resource = entry.resource;
+    const rawClaims = resource?.meta?.claims;
+    if (!rawClaims || Array.isArray(rawClaims) || typeof rawClaims !== 'object'
+      || Object.keys(resource).some(key => key !== 'meta')) {
+      throw new ManagerError('Individual member Offer input must use resource.meta.claims.', IssueType.Invalid);
+    }
+
+    const requestedClaims = normalizeContextualizedClaims(rawClaims);
+    const organizationClaim = SchemaOrgOrganizationClaim.IdentifierValue;
+    const quantityClaim = SchemaOrgOfferClaim.EligibleQuantityValue;
+    if (Object.keys(requestedClaims).some(key => key !== '@context' && key !== organizationClaim && key !== quantityClaim)) {
+      throw new ManagerError('Only the individual organization identifier and seat quantity may be supplied.', IssueType.Invalid);
+    }
+    const ownerOrganizationId = normalizeUuid(requestedClaims[organizationClaim]);
+    const rawQuantity = requestedClaims[quantityClaim];
+    const quantity = typeof rawQuantity === 'number' || (typeof rawQuantity === 'string' && /^\d+$/.test(rawQuantity))
+      ? Number(rawQuantity)
+      : NaN;
+    if (!ownerOrganizationId || !Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+      throw new ManagerError('Individual member Offer requires an organization UUID and a seat quantity from 1 to 100.', IssueType.Invalid);
+    }
+
+    const tenantVaultId = getTenantVaultId(sector, tenantId);
+    const tenantCollectionName = await this.tenantsCacheManager.getCollectionName(tenantVaultId);
+    const tenantDid = await this.tenantsCacheManager.getTenantDid(tenantVaultId);
+    if (!tenantCollectionName || !tenantDid || !(await this.tenantsCacheManager.isTenantOperational(tenantVaultId))) {
+      throw new ManagerError('The individual organization tenant is unavailable.', IssueType.Forbidden);
+    }
+    await this.assertIndividualMemberOfferController(job, tenantCollectionName, tenantVaultId, ownerOrganizationId);
+
+    const claims = await prepareStripeSandboxLicenseOffer(
+      generateLicenseOffer(quantity, tenantDid, jurisdiction, sector, this.config.allowedPaymentMethods, LICENSE_CATEGORY_INDIVIDUAL),
+      tenantId,
+      quantity,
+      'personal',
+    );
+    delete claims[SchemaOrgOfferClaim.SerialNumber];
+    const offerId = String(claims[SchemaOrgOfferClaim.Identifier]);
+    const offer = await this.kmsService.protectConfidentialData({
+      id: offerId,
+      status: EntityLifecycleStatus.Pending,
+      sequence: 0,
+      content: { claims, ownerOrganizationId },
+    }, tenantVaultId);
+    if (!(await this.vaultRepository.put(tenantCollectionName, [offer], getEnvSectionId('communications')))) {
+      throw new ManagerError('The individual member Offer was not saved.', IssueType.Exception);
+    }
+    return {
+      type: GatewayResponseEntryTypes.IndividualLicenseOffer,
+      resource: { meta: { claims } },
+      response: { status: '201' },
+    };
   }
 
   private async processFamilyOfferSearchEntry(job: JobRequest, entry: BundleEntry): Promise<BundleEntry[]> {
@@ -1438,15 +1521,7 @@ export class FamilyManager {
       if (offerContent.claims[SchemaOrgOfferClaim.Identifier] !== offerId) {
         throw new ManagerError('The individual member Offer identifier does not match.', IssueType.Conflict);
       }
-      const organization = await this.vaultRepository.get<ConfidentialStorageDoc>(
-        tenantCollectionName, ownerOrganizationId, INDIVIDUAL_SECTION,
-      );
-      const owner = organization && await this.kmsService.unprotectConfidentialData<FamilyRegistrationContent>(
-        organization, tenantVaultId,
-      );
-      if (!owner || owner.status !== EntityLifecycleStatus.Active || !this.isVerifiedIndividualController(job, owner.claims)) {
-        throw new ManagerError('Only the current verified individual organization controller may confirm its member Offer.', IssueType.Forbidden);
-      }
+      await this.assertIndividualMemberOfferController(job, tenantCollectionName, tenantVaultId, ownerOrganizationId);
       matchedOfferClaims = offerContent.claims;
     } else {
       const records = await this.vaultRepository.query(

@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-16T15:05:17.429Z",
+    "x-profile-generated-at": "2026-12-21T23:00:31.313Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -10379,13 +10379,118 @@
         "x-profile": "core"
       }
     },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Offer/_create": {
+      "post": {
+        "tags": [
+          "4.1 Family Registration"
+        ],
+        "summary": "Quote additional member seats for an individual organization",
+        "description": "With sandbox Checkout enabled, the active organization's verified controller\ncan request 1 to 100 member seats. Use the private organization UUID and\nquantity in resource.meta.claims. The response includes the Stripe Checkout\nURL. Submit the returned session to Order/_batch after Checkout completes.\nThis operation creates an Offer only. Seats are allocated by the confirmed Order.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            },
+            "application/didcomm-plain+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              },
+              "examples": {
+                "quote": {
+                  "$ref": "#/components/examples/IndividualMemberSeatOfferRequest"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the Location URL for the Offer or OperationOutcome."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "404": {
+            "description": "Tenant or route unavailable."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Offer/_create-response": {
+      "post": {
+        "tags": [
+          "4.1 Family Registration"
+        ],
+        "summary": "Poll the individual member-seat Offer",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Offer with a hosted Checkout URL or an entry-level OperationOutcome."
+          },
+          "202": {
+            "description": "Offer request is pending."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Order/_batch": {
       "post": {
         "tags": [
           "4.2 Family Order"
         ],
-        "summary": "Confirm the legacy individual organization order (accept Offer)",
-        "description": "Legacy compatibility only. Submits an Order that accepts the registration Offer to complete the historical onboarding flow.\nThe Offer ID is supplied in the request body as Order.acceptedOffer.identifier and must match the\nOffer returned by the family registration _batch-response.\n",
+        "summary": "Confirm individual registration or an additional member-seat Offer",
+        "description": "Accepts a registration Offer or an additional member-seat Offer.\nSupply the Offer identifier as Order.acceptedOffer.identifier. For a member-seat\nOffer, supply Stripe as Order.paymentMethod and the returned Checkout Session ID\nas Order.partOfInvoice. The Gateway verifies the completed session and the\ncurrent controller before granting seats to the organization on the stored Offer.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"

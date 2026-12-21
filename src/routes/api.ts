@@ -4525,15 +4525,70 @@ export function createApiRouter(
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
    *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Offer/_create:
+   *   post:
+   *     tags:
+   *       - 4.1 Family Registration
+   *     summary: Quote additional member seats for an individual organization
+   *     description: |
+   *       With sandbox Checkout enabled, the active organization's verified controller
+   *       can request 1 to 100 member seats. Use the private organization UUID and
+   *       quantity in resource.meta.claims. The response includes the Stripe Checkout
+   *       URL. Submit the returned session to Order/_batch after Checkout completes.
+   *       This operation creates an Offer only. Seats are allocated by the confirmed Order.
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *         application/didcomm-plain+json:
+   *           schema: { $ref: '#/components/schemas/DidcommPlaintextMessage' }
+   *           examples:
+   *             quote: { $ref: '#/components/examples/IndividualMemberSeatOfferRequest' }
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       '202': { description: Accepted. Poll the Location URL for the Offer or OperationOutcome. }
+   *       '401': { description: Authentication required. }
+   *       '404': { description: Tenant or route unavailable. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Offer/_create-response:
+   *   post:
+   *     tags:
+   *       - 4.1 Family Registration
+   *     summary: Poll the individual member-seat Offer
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
+   *         application/json:
+   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       '200': { description: Offer with a hosted Checkout URL or an entry-level OperationOutcome. }
+   *       '202': { description: Offer request is pending. }
+   *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Order/_batch:
    *   post:
    *     tags:
    *       - 4.2 Family Order
-  *     summary: Confirm the legacy individual organization order (accept Offer)
+  *     summary: Confirm individual registration or an additional member-seat Offer
    *     description: |
-  *       Legacy compatibility only. Submits an Order that accepts the registration Offer to complete the historical onboarding flow.
-   *       The Offer ID is supplied in the request body as Order.acceptedOffer.identifier and must match the
-   *       Offer returned by the family registration _batch-response.
+   *       Accepts a registration Offer or an additional member-seat Offer.
+   *       Supply the Offer identifier as Order.acceptedOffer.identifier. For a member-seat
+   *       Offer, supply Stripe as Order.paymentMethod and the returned Checkout Session ID
+   *       as Order.partOfInvoice. The Gateway verifies the completed session and the
+   *       current controller before granting seats to the organization on the stored Offer.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'
