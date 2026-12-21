@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-21T23:00:31.326Z",
+    "x-profile-generated-at": "2026-12-21T23:01:29.953Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2483,6 +2483,32 @@
           "slotReference": "Slot/plasma-one",
           "expectedRevision": 2,
           "response": "arrived"
+        }
+      },
+      "IndividualMemberSeatOfferRequest": {
+        "summary": "Quote additional member seats for an individual organization",
+        "value": {
+          "jti": "member-seat-offer-request",
+          "thid": "member-seat-offer-thread",
+          "iss": "adult1@example.com",
+          "aud": "did:web:api.example.com",
+          "type": "application/api+json",
+          "body": {
+            "data": [
+              {
+                "type": "Individual-member-seat-offer-request-v1.0",
+                "resource": {
+                  "meta": {
+                    "claims": {
+                      "@context": "org.schema",
+                      "org.schema.Organization.identifier.value": "a87e5b15-aea4-4475-9c7c-40aa88354b6f",
+                      "org.schema.Offer.eligibleQuantity.value": 2
+                    }
+                  }
+                }
+              }
+            ]
+          }
         }
       },
       "IncidentDeviceCapture": {

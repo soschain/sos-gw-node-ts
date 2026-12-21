@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-21T23:00:31.313Z",
+    "x-profile-generated-at": "2026-12-21T23:01:29.941Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2262,6 +2262,32 @@
               "valueString": "did:web:example.invalid:example-tenant:human-index:individual:multibase:zG9MJU4Yjo8Y1E2bzGNuKiw3N9pvm7E3nCLYetSYdL6G5awoCgGSCzWw7PiFhZ8fMNYTh"
             }
           ]
+        }
+      },
+      "IndividualMemberSeatOfferRequest": {
+        "summary": "Quote additional member seats for an individual organization",
+        "value": {
+          "jti": "member-seat-offer-request",
+          "thid": "member-seat-offer-thread",
+          "iss": "adult1@example.com",
+          "aud": "did:web:api.example.com",
+          "type": "application/api+json",
+          "body": {
+            "data": [
+              {
+                "type": "Individual-member-seat-offer-request-v1.0",
+                "resource": {
+                  "meta": {
+                    "claims": {
+                      "@context": "org.schema",
+                      "org.schema.Organization.identifier.value": "a87e5b15-aea4-4475-9c7c-40aa88354b6f",
+                      "org.schema.Offer.eligibleQuantity.value": 2
+                    }
+                  }
+                }
+              }
+            ]
+          }
         }
       },
       "IncidentDeviceCapture": {

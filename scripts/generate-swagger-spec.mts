@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { appointmentOpenApiExamples } from '../src/shared/appointment-reservation-contract.ts';
+import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../src/shared/individual-member-seat-offer-example.ts';
 
 const require = createRequire(import.meta.url);
 const { options, swaggerDefinition } = require('../swagger.config.cjs');
@@ -13,6 +14,10 @@ const apiExamples = await import('../src/api-examples/index.ts');
 swaggerDefinition.components.examples.SubjectIndexMatch = { value: apiExamples.SUBJECT_INDEX_MATCH_EXAMPLE };
 swaggerDefinition.components.examples.SubjectScopedDelete = { value: apiExamples.SUBJECT_SCOPED_DELETE_EXAMPLE };
 Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
+swaggerDefinition.components.examples.IndividualMemberSeatOfferRequest = {
+  summary: 'Quote additional member seats for an individual organization',
+  value: INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST,
+};
 const incidentDeviceExamples = await import('sos-data-utils-ts/gateway-resource-flow-examples');
 swaggerDefinition.components.examples.IncidentDeviceCapture = { value: incidentDeviceExamples.INCIDENT_DEVICE_CAPTURE_EXAMPLE };
 swaggerDefinition.components.examples.IncidentDeviceWithdraw = { value: incidentDeviceExamples.INCIDENT_DEVICE_WITHDRAW_EXAMPLE };
