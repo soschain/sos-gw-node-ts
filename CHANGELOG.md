@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Route personal and professional sandbox licence Checkout sessions back to their respective configured portals.
+
 - Fulfill each verified Stripe sandbox licence Offer once and resume invoice storage after interrupted member or employee seat purchases.
 
 - Offer opt-in zero-EUR Stripe sandbox Checkout URLs on additional professional and personal licence Offers.

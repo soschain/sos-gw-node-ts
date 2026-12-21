@@ -1,5 +1,5 @@
 // Flow contract: an opt-in Test Network licence Offer can open the exact zero-EUR Stripe sandbox Checkout.
-// Unconfigured or unsafe environments preserve policy and never create a session.
+// The Offer issuer chooses which portal can receive its Stripe checkout return.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchemaOrgOfferClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 
@@ -27,8 +27,12 @@ describe('Stripe sandbox licence Offer', () => {
     process.env = {
       ...saved, STRIPE_TEST_LICENSE_CHECKOUT_ENABLED: 'true',
       STRIPE_SECRET_KEY: 'sk_test_local_fixture',
-      STRIPE_SUCCESS_URL: 'https://portal.example/checkout?session={CHECKOUT_SESSION_ID}',
-      STRIPE_CANCEL_URL: 'https://portal.example/checkout/cancel',
+      STRIPE_SUCCESS_URL: 'https://general.example/checkout?stripe_checkout_session={CHECKOUT_SESSION_ID}',
+      STRIPE_CANCEL_URL: 'https://general.example/checkout/cancel',
+      STRIPE_TEST_LICENSE_PERSONAL_SUCCESS_URL: 'https://personal.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}',
+      STRIPE_TEST_LICENSE_PERSONAL_CANCEL_URL: 'https://personal.example/en',
+      STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: 'https://professional.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}',
+      STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL: 'https://professional.example/en',
       PAYMENT_ORCHESTRATION_MODE: 'portal-bff', PAYMENT_VERIFICATION_MODE: 'live',
       NETWORK_MODE: 'test-network', DEPLOYMENT_ENV: 'staging',
     };
@@ -36,11 +40,13 @@ describe('Stripe sandbox licence Offer', () => {
   });
   afterEach(() => { process.env = saved; });
 
-  it('creates a correlated EUR 0 hosted session for the requested seat quantity', async () => {
-    const offer = await prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2);
+  it.each(['personal', 'professional'] as const)('creates a correlated EUR 0 hosted session that returns to the %s portal', async portal => {
+    const offer = await prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, portal);
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'payment',
+        success_url: `https://${portal}.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}`,
+        cancel_url: `https://${portal}.example/en`,
         client_reference_id: 'test-tenant',
         metadata: { offerId: 'test-offer', quantity: '2' },
         line_items: [expect.objectContaining({
@@ -59,7 +65,7 @@ describe('Stripe sandbox licence Offer', () => {
 
   it('preserves ordinary pricing while the sandbox feature is disabled', async () => {
     delete process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED;
-    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2)).resolves.toBe(claims);
+    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional')).resolves.toBe(claims);
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -68,15 +74,19 @@ describe('Stripe sandbox licence Offer', () => {
     { DEPLOYMENT_ENV: 'production' },
     { STRIPE_SECRET_KEY: 'sk_live_local_fixture' },
     { PAYMENT_VERIFICATION_MODE: 'mock' },
-    { STRIPE_SUCCESS_URL: 'https://portal.example/checkout' },
+    { STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: '' },
+    { STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: 'https://professional.example/en' },
+    { STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: 'https://professional.example/en?session={CHECKOUT_SESSION_ID}' },
+    { STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: 'https://professional.example/en?stripe_checkout_session=%7BCHECKOUT_SESSION_ID%7D' },
+    { STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL: 'https://personal.example/en' },
   ])('does not contact Stripe with unsafe configuration %j', async (changes) => {
     Object.assign(process.env, changes);
-    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2)).rejects.toThrow();
+    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional')).rejects.toThrow();
     expect(create).not.toHaveBeenCalled();
   });
 
   it('rejects a Checkout destination outside the approved Stripe origin', async () => {
     create.mockResolvedValue({ url: 'https://unrelated.example/c/pay/test', livemode: false });
-    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2)).rejects.toThrow();
+    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional')).rejects.toThrow();
   });
 });

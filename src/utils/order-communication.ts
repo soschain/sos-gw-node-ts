@@ -115,20 +115,27 @@ export async function prepareStripeSandboxLicenseOffer<T extends Record<string, 
   claims: T,
   tenantId: string,
   quantity: number,
+  portal: 'personal' | 'professional',
 ): Promise<T> {
   if (process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED !== 'true') return claims;
 
   const key = process.env.STRIPE_SECRET_KEY || '';
-  const successUrl = process.env.STRIPE_SUCCESS_URL || '';
-  const cancelUrl = process.env.STRIPE_CANCEL_URL || '';
+  const env = `STRIPE_TEST_LICENSE_${portal.toUpperCase()}`;
+  const successUrl = process.env[`${env}_SUCCESS_URL`]?.trim() || '';
+  const cancelUrl = process.env[`${env}_CANCEL_URL`]?.trim() || '';
+  const success = URL.canParse(successUrl) ? new URL(successUrl) : undefined;
+  const cancel = URL.canParse(cancelUrl) ? new URL(cancelUrl) : undefined;
+  const sessionParam = 'stripe_checkout_session';
   if (process.env.NETWORK_MODE !== 'test-network' || process.env.DEPLOYMENT_ENV === 'production'
     || resolvePaymentOrchestrationMode() !== PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF
     || resolvePaymentVerificationMode() !== PAYMENT_VERIFICATION_MODE_LIVE
-    || !/^(sk|rk)_test_/.test(key) || !successUrl.includes('{CHECKOUT_SESSION_ID}')
-    || !URL.canParse(successUrl) || !URL.canParse(cancelUrl)
-    || new URL(successUrl).protocol !== 'https:' || new URL(cancelUrl).protocol !== 'https:'
+    || !/^(sk|rk)_test_/.test(key) || !success || !cancel
+    || success.protocol !== 'https:' || cancel.origin !== success.origin
+    || success.username || success.password || cancel.username || cancel.password
+    || !success.search.slice(1).split('&').includes(`${sessionParam}={CHECKOUT_SESSION_ID}`)
+    || success.searchParams.getAll(sessionParam).length !== 1 || cancel.searchParams.has(sessionParam)
     || claims[SchemaOrgOfferClaim.AcceptedPaymentMethod] !== PAYMENT_METHOD_STRIPE) {
-    throw new ManagerError('Stripe sandbox licence Checkout is not configured for this host.', IssueType.Required);
+    throw new ManagerError(`Stripe sandbox licence Checkout is not configured for the ${portal} portal.`, IssueType.Required);
   }
 
   const offerId = claims[SchemaOrgOfferClaim.Identifier];

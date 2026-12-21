@@ -536,7 +536,7 @@ export class IndividualManager {
         params.sector,
         allowedPaymentMethods,
         LICENSE_CATEGORY_INDIVIDUAL,
-      ), params.tenantId, 1);
+      ), params.tenantId, 1, 'personal');
       offerClaims[SchemaOrgOrganizationClaim.AlternateName] = params.tenantId;
       await this.persistCommercialIndividualOffer(params.tenantVaultId, offerClaims);
       return {
