@@ -20,6 +20,11 @@ export function ehrSummaryResponseId(pollPath: string, authorization: string, th
   return createHash('sha256').update(JSON.stringify(['ehr-summary', pollPath, authorization, thid])).digest('base64url');
 }
 
+/** Qualifies a response that requires a fresh emergency-consent check when polled. */
+export function emergencySummaryResponseId(pollPath: string, authorization: string, thid: string): string {
+  return createHash('sha256').update(JSON.stringify(['emergency-summary', pollPath, authorization, thid])).digest('base64url');
+}
+
 export async function enqueueAsyncJob(params: {
   responseStore: IAsyncResponseStore;
   queueAdapter: QueueAdapter;

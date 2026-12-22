@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-21T23:01:29.929Z",
+    "x-profile-generated-at": "2026-12-22T02:02:45.464Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -4611,6 +4611,9 @@
           },
           "400": {
             "description": "Missing or invalid thid."
+          },
+          "403": {
+            "description": "Emergency consent is no longer active."
           },
           "404": {
             "description": "thid not found."

@@ -55,7 +55,7 @@ import {
 import { decodeJwt, flattenedVerify, importJWK, type JWK as JoseJwk } from 'jose';
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house';
 import { randomUUID } from 'node:crypto';
-import { appointmentReplyResponseId, ehrSummaryResponseId, enqueueAsyncJob } from '../services/async-job-submission';
+import { appointmentReplyResponseId, ehrSummaryResponseId, emergencySummaryResponseId, enqueueAsyncJob } from '../services/async-job-submission';
 import type { FederatedSmartVerificationManager } from '../managers/FederatedSmartVerificationManager';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
@@ -1055,9 +1055,27 @@ export function createApiRouter(
 
     const scopedSummaryId = isRegisteredSummaryPoll ? ehrSummaryResponseId(req.path, authorization, thid) : undefined;
     const scopedSummary = scopedSummaryId ? await asyncResponseStore.get(scopedSummaryId) : undefined;
-    const responseId = scopedSummary && scopedSummaryId ? scopedSummaryId
+    const isEmergencySummaryPoll = req.params.section === 'individual'
+      && ['org.hl7.fhir.api', 'org.hl7.fhir.r4'].includes(String(req.params.format))
+      && String(req.params.resourceType).toLowerCase() === 'communication' && req.params.actionResponse === '_batch-response'
+      && req.method === 'POST' && /^Bearer\s+\S+$/i.test(authorization);
+    const emergencySummaryId = isEmergencySummaryPoll ? emergencySummaryResponseId(req.path, authorization, thid) : undefined;
+    const emergencySummary = emergencySummaryId ? await asyncResponseStore.get(emergencySummaryId) : undefined;
+    if (emergencySummary) {
+      try {
+        const registration = await controllerProofRegistrationContext(String(req.params.tenantId), String(req.params.sector));
+        if (!appAuthManager || !registration || registration.vaultId !== emergencySummary.vaultId) {
+          throw new Error('Emergency summary tenant is unavailable.');
+        }
+        await appAuthManager.verifySmartAccessToken(authorization.replace(/^Bearer\s+/iu, ''), registration);
+      } catch {
+        return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Emergency summary access is no longer authorized.');
+      }
+    }
+    const responseId = emergencySummary && emergencySummaryId ? emergencySummaryId
+      : scopedSummary && scopedSummaryId ? scopedSummaryId
       : isProtectedAppointmentPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
-    const job = scopedSummary ?? await asyncResponseStore.get(responseId);
+    const job = emergencySummary ?? scopedSummary ?? await asyncResponseStore.get(responseId);
     if (!job) {
       return sendDidcommEarlyError(req, res, 404, IssueType.NotFound);
     }
@@ -2449,6 +2467,7 @@ export function createApiRouter(
    *           application/x-www-form-urlencoded:
    *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
    *       '202': { description: Processing. }
+   *       '403': { description: Emergency consent is no longer active. }
    *       '404': { description: Thread not found for this credential. }
    *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Communication/_batch:
@@ -2533,6 +2552,7 @@ export function createApiRouter(
    *           application/x-www-form-urlencoded:
    *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
    *       '400': { description: Missing or invalid thid. }
+   *       '403': { description: Emergency consent is no longer active. }
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
    *
@@ -5968,6 +5988,9 @@ export function createApiRouter(
     const hasEhrLaunch = jobRequest.content && Object.hasOwn(jobRequest.content, 'ehrLaunch');
     const isRegisteredSummary = hasEhrLaunch && section === 'individual' && format === 'org.hl7.fhir.api'
       && normalizedResourceType === 'communication' && normalizedAction === '_batch';
+    const isEmergencySummary = verifiedBearerPayload.emergency === true && section === 'individual'
+      && ['org.hl7.fhir.api', 'org.hl7.fhir.r4'].includes(format)
+      && normalizedResourceType === 'communication' && normalizedAction === '_batch';
     if (hasEhrLaunch && (isDirectPatientMatch || isRegisteredSummary) && !authenticatedTransport) {
       return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Registered encrypted transport is required for EHR launch evidence.');
     }
@@ -6144,7 +6167,9 @@ export function createApiRouter(
       request: jobRequest,
       pending: { status: 'PENDING', vaultId },
       ...(protectedAppointmentResult && { responseStoreId: appointmentReplyResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
-      ...(isRegisteredSummary && { responseStoreId: ehrSummaryResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
+      ...(isEmergencySummary
+        ? { responseStoreId: emergencySummaryResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }
+        : isRegisteredSummary && { responseStoreId: ehrSummaryResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
     });
 
     // --- 6. Success Response ---
