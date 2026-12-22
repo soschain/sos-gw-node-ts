@@ -103,13 +103,17 @@ const caseTitle = registeredBrowserMatch
 
 it.each(selectedTreatments)(caseTitle, async (scenario) => {
   const { kind, role, purpose, byOrganization } = scenario;
+  const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
+  const browserPdf = registeredBrowserMatch && process.env.SUBJECT_INDEX_BROWSER_PROTECTED_PDF === '1';
   if (publicCsiro && !browserRunner) throw new Error('The public CSIRO case requires the CH Professional browser fixture.');
   const fixture = browserRunner ? await import(browserRunner) : undefined;
   const publicSource = publicCsiro ? await fixture.readPublicCsiroSyntheticChart() : undefined;
   if (publicSource) expect(Object.values(SecureIdTypesIndividual)).toContain(publicSource.identifier.codingSystem.split('.').at(-1));
   const animal = kind === 'animal';
+  const syntheticRunId = fabricMode ? randomUUID() : undefined;
   const registeredGatewayMatch = !fixture
     && (strictLocalNetwork || process.env.SUBJECT_INDEX_RUNTIME_REGISTERED_MEMORY === '1');
+  const withPdf = (registeredGatewayMatch || browserPdf) && nativeSummary && !animal;
   if (registeredBrowserMatch && !fixture) {
     throw new Error('Registered browser matches require the real CH Professional browser fixture.');
   }
@@ -130,6 +134,7 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
   const microchipSystem = 'urn:iso:std:iso:11784-11785';
   const hospital = 'testAssigningAuthority' in scenario ? {
     ...SUBJECT_SCOPED_IDENTIFIER_EXAMPLE,
+    value: syntheticRunId ? `Chart-${syntheticRunId}` : SUBJECT_SCOPED_IDENTIFIER_EXAMPLE.value,
     otherSystem: new URL('/hospital-b/patient-id', REPOSITORY_SAFE_EXAMPLES.httpsBaseUrl).href,
   } : undefined;
   const assigningAuthority = hospital?.system ?? publicSource?.identifier.system;
@@ -139,8 +144,10 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
     launch: { clientId: `${routineExample.launch.clientId}-${purpose}`, purpose },
     identifiers: hospital ? [{ system: hospital.system, codingSystem: hospital.codingSystem,
       jurisdiction: hospital.jurisdiction, value: hospital.value }] : publicSource ? [publicSource.identifier]
-      : animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '', value: '981020000123456' }]
-      : routineExample.identifiers,
+      : animal ? [{ system: microchipSystem, codingSystem: microchipSystem, jurisdiction: '',
+        value: syntheticRunId ? `981020${randomInt(100_000_000, 1_000_000_000)}` : '981020000123456' }]
+      : routineExample.identifiers.map(identifier => syntheticRunId
+        ? { ...identifier, value: `${identifier.value}-${syntheticRunId}` } : identifier),
     assignment: publicSource ? publicSource.assignment : animal ? { ...routineExample.assignment, codes: [{
       system: 'https://clinic.example.test/fhir/CodeSystem/staff-role', code: role.split('|')[1],
     }] } : routineExample.assignment,
@@ -160,7 +167,11 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
   let browser: BrowserFixture | undefined;
   try {
     if (fixture) {
-      browser = await fixture.startEhrBrowserFixture({ example, organization, serviceToken: token, icaToken, summaryText, forbiddenText: animal ? [ownerContact, excludedMedication] : [] });
+      browser = await fixture.startEhrBrowserFixture({
+        example, organization, serviceToken: token, icaToken, summaryText,
+        expectProtectedPdf: withPdf,
+        forbiddenText: animal ? [ownerContact, excludedMedication] : [],
+      });
       expect(browser?.icaUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/organization-domains\/resolve$/u);
     }
     const mspId = process.env.LEDGER_MSP_ID;
@@ -393,9 +404,6 @@ it.each(selectedTreatments)(caseTitle, async (scenario) => {
       }], getIndividualSectionId(subject, DataCollectionIds.medications));
     }
 
-    const nativeSummary = purpose === HealthcareConsentPurposes.EmergencyTreatment;
-    const browserPdf = registeredBrowserMatch && process.env.SUBJECT_INDEX_BROWSER_PROTECTED_PDF === '1';
-    const withPdf = (registeredGatewayMatch || browserPdf) && nativeSummary && !animal;
     const pdf = EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64;
     if (withPdf) {
       const documentId = 'synthetic-runtime-pdf';
