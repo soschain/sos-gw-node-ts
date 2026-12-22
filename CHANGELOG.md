@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Keep pending organization Offer projections without a DID out of the Gateway runtime cache so discovery sees the committed provider activation.
+
 - Reject Firebase bearer tokens for disabled accounts or revoked sessions before processing Gateway requests.
 
 - Initialize Firebase ID token verification for the configured project when the Gateway uses a local vault or a different storage project.
