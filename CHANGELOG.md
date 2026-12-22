@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Initialize Firebase ID token verification for the configured project when the Gateway uses a local vault or a different storage project.
+
 - Recheck incident consent for signed emergency SMART access and again before releasing a queued individual Communication summary.
 
 - Permit an authenticated registered individual controller to read only the member-seat inventory of the active organization they currently control.
