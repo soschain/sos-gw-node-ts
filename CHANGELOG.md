@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Reject Firebase bearer tokens for disabled accounts or revoked sessions before processing Gateway requests.
+
 - Initialize Firebase ID token verification for the configured project when the Gateway uses a local vault or a different storage project.
 
 - Recheck incident consent for signed emergency SMART access and again before releasing a queued individual Communication summary.
