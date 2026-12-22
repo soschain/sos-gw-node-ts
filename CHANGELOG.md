@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Require verification of every requested owner contact for individual directory searches and contact-bound disable and purge operations. Retain the target-tenant controller authorization path.
+
 - Keep pending organization Offer projections without a DID out of the Gateway runtime cache so discovery sees the committed provider activation.
 
 - Reject Firebase bearer tokens for disabled accounts or revoked sessions before processing Gateway requests.
