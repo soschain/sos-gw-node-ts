@@ -1,3 +1,4 @@
+// Flow contract: Gateway Firebase verification binds the issuer project and rejects unavailable sessions.
 import { readFileSync } from 'node:fs';
 import { FirebaseTokenVerifier } from '../../../auth/FirebaseTokenVerifier';
 import { allowedFirebaseProjectIds, firebaseTokenAudience } from '../../../auth/firebase-token-policy';
@@ -42,6 +43,19 @@ describe('FirebaseTokenVerifier project boundary', () => {
       payload: { uid: 'employee-1' },
     });
     expect(forProject).toHaveBeenCalledWith('primary-project', 'primary-project');
+  });
+
+  it.each(['auth/user-disabled', 'auth/id-token-revoked'])('rejects a session reported by Firebase as %s', async code => {
+    const payload = Buffer.from(JSON.stringify({ aud: 'primary-project' })).toString('base64url');
+    const verifyIdToken = jest.fn(async (_token: string, checkRevoked?: boolean) => {
+      if (checkRevoked) throw Object.assign(new Error(code), { code });
+      return { uid: 'synthetic-account' };
+    });
+    const forProject = jest.fn().mockResolvedValue({ verifyIdToken });
+    const verifier = new FirebaseTokenVerifier({ forProject }, { FIREBASE_PROJECT_ID: 'primary-project' });
+
+    await expect(verifier.verify(`header.${payload}.signature`)).resolves.toMatchObject({ valid: false });
+    expect(verifyIdToken).toHaveBeenCalledWith(`header.${payload}.signature`, true);
   });
 
   it('documents both variables in deployment templates and the release skill', () => {

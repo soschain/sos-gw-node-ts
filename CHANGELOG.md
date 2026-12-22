@@ -1,5 +1,13 @@
 ## Unreleased
 
+- Require verification of every requested owner contact for individual directory searches and contact-bound disable and purge operations. Retain the target-tenant controller authorization path.
+
+- Keep pending organization Offer projections without a DID out of the Gateway runtime cache so discovery sees the committed provider activation.
+
+- Reject Firebase bearer tokens for disabled accounts or revoked sessions before processing Gateway requests.
+
+- Initialize Firebase ID token verification for the configured project when the Gateway uses a local vault or a different storage project.
+
 - Recheck incident consent for signed emergency SMART access and again before releasing a queued individual Communication summary.
 
 - Permit an authenticated registered individual controller to read only the member-seat inventory of the active organization they currently control.

@@ -280,7 +280,7 @@ export class FamilyManager {
       })),
     ];
     if (requestedOwnerIdentifiers.length === 0) return;
-    if (requestedOwnerIdentifiers.some(identifier => authenticatedIdentifiers.has(identifier))) return;
+    if (requestedOwnerIdentifiers.every(identifier => authenticatedIdentifiers.has(identifier))) return;
 
     const actorDid = String(job.content?.iss || '').trim();
     if (actorDid.includes(':employee:') && actorDid.split(':').includes(HealthcareActorRoleCodes.Controller)) {
@@ -291,7 +291,7 @@ export class FamilyManager {
       }
     }
     throw new ManagerError(
-      'Owner directory and individual lifecycle operations require a verified owner contact or the target tenant controller.',
+      'Owner directory and individual lifecycle operations require verified owner contacts or the target tenant controller.',
       IssueType.Forbidden,
     );
   }

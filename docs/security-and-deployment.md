@@ -193,6 +193,14 @@ incident device authorization and hosted wallet offers. An empty setting
 retains the Firebase project's default database. Grant the runtime access to
 the selected database and check that another database rejects the runtime.
 
+When `AUTH_TOKEN_VERIFIER=firebase`, the Gateway checks Firebase account status
+and token revocation for each bearer token it accepts. The workload identity
+needs Identity Platform account lookup permission (`firebaseauth.users.get`)
+in each configured Firebase authentication project, including any additional
+allowed projects. Verify the permission and an authenticated request before
+promotion. Account-status lookup is a runtime dependency for Firebase requests.
+[Identity Platform permissions](https://docs.cloud.google.com/identity-platform/docs/access-control)
+
 Alternatively, `REPLAY_PROTECTION_PROVIDER=redis` requires an explicit
 `REDIS_URL` using `redis:` or `rediss:` and an approved existing durable service.
 The generic deployer defaults to native `CLEARING_HOUSE_MODE=local`. For an

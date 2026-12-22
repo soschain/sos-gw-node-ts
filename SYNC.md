@@ -1,5 +1,20 @@
 # GDC Core to SOSChain GW synchronization
 
+## Historical host and tenant signing custody
+
+Read-only comparison of Gateway Core `92e5657` from November 2025,
+the `KmsService.txt` reference included in GDC Common Utils `147fd36`,
+and Gateway Core custody changes `bfff51e` and `e576a90`.
+
+| Historical behavior | Disposition in SOS Gateway |
+| --- | --- |
+| The November implementation used one service facade for operations. It signed with a private key from the process keyset and provided a separate helper that reconstructed an employee key from two seed parts. | The distinct paths are already present. The reconstructed-key helper does not establish isolated custody for the active tenant issuer path. |
+| GDC Common Utils later included a reference copy of the service and shared cryptographic interfaces. | Historical ancestry. The SOS implementation uses the independent Antifraud cryptography interface and its own custody composition. |
+| Gateway Core added pluggable envelope custody in June 2026 and aligned external providers on one runtime key unwrap in September 2026. | Already equivalent for the reviewed startup and wrapping pattern. The application process retains the runtime key and can locally open stored tenant key material. |
+| Move existing issuer keys or operations into an isolated module. | Blocked as a cross-version adoption until provider capabilities, authorization, key rotation and verification of existing credentials have been demonstrated. A shared library alone does not establish isolation. |
+
+The comparison does not establish Test Network or production configuration.
+
 ## Controller Bearer thumbprint compatibility
 
 Adopted the controller key lookup invariant reviewed in Gateway Core at

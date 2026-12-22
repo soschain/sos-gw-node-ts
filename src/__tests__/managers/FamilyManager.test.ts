@@ -1267,6 +1267,30 @@ describe('FamilyManager', () => {
   // -------------------------------------------------------------------------
 
   describe('_search / processFamilySearchEntry', () => {
+    it.each([
+      { phoneVerified: true, expectedStatus: '200', expectedQueries: 2 },
+      { phoneVerified: false, expectedStatus: '403', expectedQueries: 0 },
+    ])('requires a verified identity for each owner contact ($phoneVerified)', async ({
+      phoneVerified, expectedStatus, expectedQueries,
+    }) => {
+      mockVaultRepository.query.mockResolvedValue([]);
+      const response = await manager.process(makeSearchJob({
+        [SchemaOrgOrganizationClaim.OwnerEmail]: SAFE.individualEmail,
+        [SchemaOrgOrganizationClaim.OwnerTelephone]: SAFE.phoneE164,
+        [SchemaOrgOrganizationClaim.AlternateName]: '',
+      }, {
+        sub: 'verified-owner-account',
+        email: SAFE.individualEmail,
+        email_verified: true,
+        phone_number: SAFE.phoneE164,
+        phone_number_verified: phoneVerified,
+      }));
+      const entry = (response.body as BundleJsonApi).data[0] as BundleEntry;
+
+      expect(entry.response?.status).toBe(expectedStatus);
+      expect(mockVaultRepository.query).toHaveBeenCalledTimes(expectedQueries);
+    });
+
     it('rejects an authenticated individual that requests another owner directory', async () => {
       const response = await manager.process(makeSearchJob({
         [SchemaOrgOrganizationClaim.OwnerTelephone]: '',
