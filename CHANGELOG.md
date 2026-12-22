@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Recheck incident consent for signed emergency SMART access and again before releasing a queued individual Communication summary.
+
 - Permit an authenticated registered individual controller to read only the member-seat inventory of the active organization they currently control.
 
 - Add controller-authorized individual member-seat Offers on Test Network with an encrypted organization binding and a Stripe sandbox Checkout URL.

@@ -2,6 +2,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // File: src/__tests__/unit/managers/HostingManager.test.ts
 
+import * as uuid from 'uuid';
 import { REPOSITORY_SAFE_EXAMPLES as SAFE } from 'sos-data-utils-ts/repository-privacy';
 import { jest } from '@jest/globals';
 import {
@@ -45,6 +46,7 @@ import { testTenant1LegalName } from '../../data/organization.data';
 import { composeHostDidWebId, createHostedDidWeb } from '../../../utils/did-backend';
 
 const uuidMock = {
+  ...uuid,
   v4: jest.fn(),
   validate: jest.fn(),
 };

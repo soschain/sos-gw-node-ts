@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-21T23:01:29.953Z",
+    "x-profile-generated-at": "2026-12-22T02:02:45.495Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -8293,6 +8293,9 @@
           "202": {
             "description": "Processing."
           },
+          "403": {
+            "description": "Emergency consent is no longer active."
+          },
           "404": {
             "description": "Thread not found for this credential."
           }
@@ -8453,6 +8456,9 @@
           },
           "400": {
             "description": "Missing or invalid thid."
+          },
+          "403": {
+            "description": "Emergency consent is no longer active."
           },
           "404": {
             "description": "thid not found."

@@ -282,6 +282,12 @@ clinic DID. The signed Clearing House request and receipt bind that DID to the
 verification. The patient index checks the incident consent and independently
 requests current workforce evidence from its configured clinic.
 
+Verification of a tenant-signed emergency SMART token also checks the
+current consent for its responder, patient, scope and incident. Individual
+Communication summaries queued under the grant bind their response to the
+submitting bearer. Polling rechecks consent before returning the pending or
+completed response. A revoked or expired authorization prevents delivery.
+
 For remote equipment reservations, the patient index's entry in
 `CLEARING_HOUSE_TENANTS_JSON` can include `equipmentSources`, keyed by the
 equipment owner's exact tenant DID. Each entry uses the same trust shape as a
