@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Require the registered profile to authorize every contact in a personal licence search before reading the tenant's seat inventory.
+
 - Require verification of every requested owner contact for individual directory searches and contact-bound disable and purge operations. Retain the target-tenant controller authorization path.
 
 - Keep pending organization Offer projections without a DID out of the Gateway runtime cache so discovery sees the committed provider activation.

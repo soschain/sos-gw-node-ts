@@ -1,5 +1,6 @@
 // Flow contract: License search returns 0..n actual resources as Bundle
-// entries; a FHIR resource is never replaced by a nested `{ total, data }` list.
+// entries. The registered profile must authorize each requested contact before
+// the manager reads any tenant seats.
 import { HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import { mock, MockProxy } from 'jest-mock-extended';
 
@@ -239,6 +240,12 @@ describe('LicenseManager (_search)', () => {
       label: 'queries another contact',
       entry: new LicenseListSearchEditor().setEmail('attacker@example.org').buildSearchEntry(),
     },
+    {
+      label: 'contains a contact outside the verified profile',
+      entry: new LicenseListSearchEditor()
+        .setEmail(`${EXAMPLE_EMAIL_CONTROLLER_ORG},other-profile@example.test`)
+        .buildSearchEntry(),
+    },
   ])('rejects a registered-profile directory search that $label', async ({ entry }) => {
     const response = await manager.process(asRegisteredProfileDirectory(
       newJobSearchLicense(entry as unknown as Record<string, unknown>),
@@ -248,6 +255,7 @@ describe('LicenseManager (_search)', () => {
     expect((response.body as any).data[0]?.response?.status).toBe('403');
     expect((response.body as any).data[0]?.response?.outcome?.issue?.[0]?.diagnostics)
       .toContain('protected profile contact');
+    expect(mockVaultRepository.getContainersInSection).not.toHaveBeenCalled();
   });
 
   it('reads only the selected organization member pool after current controller verification', async () => {

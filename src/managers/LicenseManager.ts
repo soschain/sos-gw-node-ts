@@ -441,14 +441,16 @@ export class LicenseManager implements IJobProcessor {
       filters.userClass = [LICENSE_USER_CLASS_INDIVIDUAL];
       return;
     }
-    const requestedEmails = (filters[SchemaOrgPersonClaim.Email] || [])
-      .map(normalizeIndexedEmail)
-      .filter((value): value is string => Boolean(value));
-    const requestedPhones = (filters[SchemaOrgPersonClaim.Telephone] || [])
-      .map(normalizeIndexedPhone)
-      .filter((value): value is string => Boolean(value));
-    if ((expectedEmail && requestedEmails.includes(expectedEmail))
-      || (expectedPhone && requestedPhones.includes(expectedPhone))) return;
+    const requestedEmails = filters[SchemaOrgPersonClaim.Email] ?? [];
+    const requestedPhones = filters[SchemaOrgPersonClaim.Telephone] ?? [];
+    // Values within a search filter are alternatives. Each one needs authority.
+    const emailScopeAllowed = requestedEmails.every(
+      (value) => Boolean(expectedEmail) && normalizeIndexedEmail(value) === expectedEmail,
+    );
+    const phoneScopeAllowed = requestedPhones.every(
+      (value) => Boolean(expectedPhone) && normalizeIndexedPhone(value) === expectedPhone,
+    );
+    if ((requestedEmails.length || requestedPhones.length) && emailScopeAllowed && phoneScopeAllowed) return;
 
     throw new ManagerError(
       'Pre-SMART licence directory search must match the protected profile contact.',
