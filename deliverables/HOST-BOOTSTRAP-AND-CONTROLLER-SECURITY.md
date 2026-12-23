@@ -62,6 +62,15 @@ Gateway revision that requires it. An older ICA response leaves the case
 in review. Deploy the controller decision endpoint that accepts the signed
 application reference before the Gateway sends it with the decision request.
 
+The Local Network admission client uses the same HTTPS contract with an
+Antifraud ICA instance configured for `local-network`. Configure a TLS
+endpoint trusted by the Gateway and dedicated service credentials for that
+network. The client takes its network from the resolved Gateway configuration.
+A governed Local Network organization transaction additionally needs an
+application proof bound to the authenticated controller and a host decision
+for that same network. The Test Network admission credential remains
+restricted to Test Network and its explicitly scoped in-memory simulation.
+
 ## 4. Activate the tenant and register the device
 
 The standard new-tenant flow submits `Organization/_transaction`, obtains an Offer and confirms it through `Order/_batch`. The resulting activation context is used with the controller proof in `Token/_exchange` to obtain an initial access token. The portal then performs Dynamic Client Registration (DCR) through `Device/_dcr`. The Gateway binds the authorized client instance and its public keys to the license. A valid login by itself leaves this registration pending. Subsequent requests use the resulting client and profile context under the applicable authorization policy.

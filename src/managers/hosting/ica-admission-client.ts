@@ -1,5 +1,6 @@
 import { SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
+import { parseNetworkMode } from '../../config/server-config';
 import { resolveOrganizationRouteJurisdiction } from '../../utils/tenant';
 
 export type IcaAdmissionRequest = Readonly<{
@@ -23,11 +24,14 @@ export function createIcaAdmissionClient(
     throw new Error('ICA admission service configuration is invalid');
   }
 
+  const configuredNetwork = parseNetworkMode(environment.NETWORK_MODE, environment.NODE_ENV ?? 'development');
+  const supportsAdmission = configuredNetwork === 'local-network' || configuredNetwork === 'test-network';
+
   return async ({ hostDid, network, sector, controllerDid, claims, applicationProof }) => {
     const jurisdiction = resolveOrganizationRouteJurisdiction(claims);
     const value = String(claims[SchemaOrgOrganizationClaim.IdentifierValue] || '').trim();
     const identifierType = String(claims[SchemaOrgOrganizationClaim.IdentifierType] || '').trim().toUpperCase();
-    if (network !== 'test-network' || !controllerDid || !jurisdiction || !value || !identifierType
+    if (!supportsAdmission || network !== configuredNetwork || !controllerDid || !jurisdiction || !value || !identifierType
       || !applicationProof || !/^[a-zA-Z0-9._:-]{1,200}$/.test(applicationProof.applicationId)
       || !/^[a-fA-F0-9]{64}$/.test(applicationProof.pdfSha256)) return undefined;
     const proofReference = `urn:sha256:${applicationProof.pdfSha256.toLowerCase()}`;

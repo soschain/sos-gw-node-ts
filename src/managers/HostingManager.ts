@@ -292,7 +292,7 @@ export class HostingManager {
   private tenantDirectoryService: HostTenantDirectoryService;
   private cryptographyService?: ICryptography;
   private readonly authorizeNewOffer = createNewOfferAdmissionAuthorizer(process.env);
-  private readonly verifyIcaAdmission = createIcaAdmissionClient(process.env);
+  private readonly verifyIcaAdmission: ReturnType<typeof createIcaAdmissionClient>;
 
   constructor(
     vaultRepository: IVaultRepository,
@@ -312,6 +312,7 @@ export class HostingManager {
     this.storageAdapter = storageAdapter;
     this.logger = logger;
     this.config = config;
+    this.verifyIcaAdmission = createIcaAdmissionClient({ ...process.env, NETWORK_MODE: config.networkMode });
     this.hostRuntime = hostRuntime || {
       hostCollectionName: 'host',
       hostDid: composeHostDidWebId(config.apiBaseUrl, config.hostExternalDomain),

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Scope the ICA admission client used by HostingManager to the configured Gateway network. Support Local Network evidence over the same HTTPS contract and reject requests and evidence from a different network.
+
 - Return HTTP 410 for retired individual Composition write and polling routes. Preserve clinical Communication, internal composition processing and Digital Twin working selections.
 
 - Require the registered profile to authorize every contact in a personal licence search before reading the tenant's seat inventory.
