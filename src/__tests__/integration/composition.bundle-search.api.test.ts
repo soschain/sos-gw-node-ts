@@ -1,4 +1,4 @@
-// Flow contract: clinical ingestion and scoped summary readback preserve the native FHIR graph, keep PDF bytes out of the document index, and include them only in an authorized clinical section.
+// Flow contract: clinical ingestion and scoped summary readback preserve the native FHIR graph, retire direct individual Composition HTTP writes and polling, keep PDF bytes out of the document index, and include them only in an authorized clinical section.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -10,12 +10,14 @@ import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 // the separate consent/offboarding lifecycle contracts remain intact.
 // TDD contract: write this test red first; make it green only with complete behavior.
 import { invokeExpress } from './helpers/invokeExpress';
+import { CompositionManager } from '../../managers/CompositionManager';
 import { createHash } from 'crypto';
 import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
 import { Isco08Hl7CodingSystem, readIsco08Code } from 'antifraud-data-utils-ts/isco-08';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
+import { JobStatus } from 'sos-data-utils-ts/confidential-job';
 import { BlockchainAdapterMem } from '../../adapters/BlockchainAdapterMem';
 import { readFileSync } from 'fs';
 import { getTenantVaultId, generateTenantCollectionNameFromClaims } from '../../utils/tenant';
@@ -285,61 +287,47 @@ describe('Composition Bundle _search API (integration)', () => {
         },
       };
 
-      const thidBatch = 'composition-batch-001';
-      const submitResp = await invokeExpress(app, {
-        method: 'POST',
-        url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch`,
-        headers: { 'content-type': 'application/json', authorization: 'Bearer demo-token' },
-        body: {
-          thid: thidBatch,
-          body: {
-            data: [submittedComposition],
-          },
+      for (const format of ['org.hl7.fhir.r4', 'org.hl7.fhir.api', 'org.schema']) {
+        const path = `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/${format}/Composition`;
+        const headers = { 'content-type': 'application/json', authorization: 'Bearer demo-token' };
+        const retired = await invokeExpress(app, {
+          method: 'POST', url: `${path}/_batch`, headers,
+          body: { thid: 'retired-composition-submit', body: { data: [submittedComposition] } },
+        });
+        expect(retired.status).toBe(410);
+        for (const method of ['POST', 'GET'] as const) {
+          const poll = await invokeExpress(app, {
+            method, url: `${path}/_batch-response`, headers,
+            body: { thid: 'retired-composition-submit' },
+          });
+          expect(poll.status).toBe(410);
+        }
+      }
+
+      const internalManager = new CompositionManager(vaultRepository, undefined, tenantManager, kmsService);
+      const internalJob = {
+        id: REPOSITORY_SAFE_EXAMPLES.resourceUuid, sequence: 0, status: JobStatus.SENT, createdAtTimestamp: Date.now(),
+        tenantId: testTenant1TenantId,
+        jurisdiction: 'ES',
+        sector: GatewaySector.HEALTH_CARE,
+        section: 'individual',
+        format: 'org.hl7.fhir.r4',
+        resourceType: ResourceTypesFhirR4.Composition,
+        action: '_batch',
+        content: {
+          thid: 'internal-composition-batch', jti: REPOSITORY_SAFE_EXAMPLES.resourceUuid,
+          iss: EXAMPLE_PROFESSIONAL_DID, aud: EXAMPLE_TENANT_SERVICE_DID,
+          type: 'application/bundle-api+json', body: { data: [submittedComposition] },
         },
-      });
-      expect(submitResp.status).toBe(202);
+      } satisfies Parameters<CompositionManager['process']>[0];
+      const created = await internalManager.process(structuredClone(internalJob));
+      expect(created.body).toMatchObject({ resourceType: 'Bundle', data: [{ response: { status: '201' } }] });
 
-      let batchPayload: any;
-      for (let i = 0; i < 50; i++) {
-        const pollResp = await invokeExpress(app, {
-          method: 'POST',
-          url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch-response`,
-          headers: { 'content-type': 'application/json' },
-          body: { thid: thidBatch },
-        });
-        if (pollResp.status === 200) {
-          batchPayload = JSON.parse(pollResp.text);
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(batchPayload?.resourceType).toBe('Bundle');
-      expect(batchPayload?.data?.[0]?.response?.status).toBe('201');
-
-      const overwriteThid = 'composition-overwrite-001';
-      const overwriteSubmit = await invokeExpress(app, {
-        method: 'POST',
-        url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch`,
-        headers: { 'content-type': 'application/json', authorization: 'Bearer demo-token' },
-        body: { thid: overwriteThid, body: { data: [submittedComposition] } },
+      const overwrite = await internalManager.process({
+        ...internalJob, content: { ...internalJob.content, thid: 'internal-composition-overwrite' },
       });
-      expect(overwriteSubmit.status).toBe(202);
-      let overwritePayload: any;
-      for (let i = 0; i < 50; i++) {
-        const pollResp = await invokeExpress(app, {
-          method: 'POST',
-          url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch-response`,
-          headers: { 'content-type': 'application/json' },
-          body: { thid: overwriteThid },
-        });
-        if (pollResp.status === 200) {
-          overwritePayload = JSON.parse(pollResp.text);
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(overwritePayload?.data?.[0]?.response?.status).toBe('403');
-      expect(JSON.stringify(overwritePayload)).toContain('repeated author URN');
+      expect(overwrite.body).toMatchObject({ data: [{ response: { status: '403' } }] });
+      expect(JSON.stringify(overwrite.body)).toContain('repeated author URN');
 
       const thidSearch = 'bundle-search-001';
       const searchResp = await invokeExpress(app, {

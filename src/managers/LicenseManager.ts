@@ -66,6 +66,7 @@ import { normalizeIndexedEmail, normalizeIndexedPhone, splitIndexedEmails, split
 import { normalizeUuid } from 'antifraud-data-utils-ts/organization-identity';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import { REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META } from '../utils/secure-route-bearer-binding';
+import { verifiedBearerContacts } from '../utils/authenticated-job-actor';
 
 /**
  * Manages the business logic for creating device activation licenses.
@@ -406,7 +407,8 @@ export class LicenseManager implements IJobProcessor {
     tenantVaultId: string,
     filters: ReturnType<typeof extractLicenseSearchFilters>,
   ): Promise<void> {
-    const binding = (job.content as any)?.meta?.[REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META];
+    const meta = (job.content as any)?.meta;
+    const binding = meta?.[REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META];
     if (!binding) return;
 
     const expectedEmail = normalizeIndexedEmail(binding.authenticatedEmail);
@@ -443,14 +445,36 @@ export class LicenseManager implements IJobProcessor {
     }
     const requestedEmails = filters[SchemaOrgPersonClaim.Email] ?? [];
     const requestedPhones = filters[SchemaOrgPersonClaim.Telephone] ?? [];
-    // Values within a search filter are alternatives. Each one needs authority.
-    const emailScopeAllowed = requestedEmails.every(
+    const boundEmails = requestedEmails.filter(
       (value) => Boolean(expectedEmail) && normalizeIndexedEmail(value) === expectedEmail,
     );
-    const phoneScopeAllowed = requestedPhones.every(
+    const boundPhones = requestedPhones.filter(
       (value) => Boolean(expectedPhone) && normalizeIndexedPhone(value) === expectedPhone,
     );
-    if ((requestedEmails.length || requestedPhones.length) && emailScopeAllowed && phoneScopeAllowed) return;
+    if (boundEmails.length || boundPhones.length) {
+      if (boundEmails.length === requestedEmails.length && boundPhones.length === requestedPhones.length) return;
+
+      // A linked login may add another verified contact to the account token.
+      // The active DCR profile still owns the licence scope from enrollment.
+      const bearer = meta?.bearer?.jwt?.payload;
+      const contacts = verifiedBearerContacts(bearer);
+      const verifiedEmails = new Set(contacts.filter(contact => contact.kind === 'email')
+        .map(contact => normalizeIndexedEmail(contact.value)).filter(Boolean));
+      const verifiedPhones = new Set(contacts.filter(contact => contact.kind === 'phone')
+        .map(contact => normalizeIndexedPhone(contact.value)).filter(Boolean));
+      const allEmailsVerified = requestedEmails.every(value => boundEmails.includes(value)
+        || verifiedEmails.has(normalizeIndexedEmail(value)));
+      const allPhonesVerified = requestedPhones.every(value => boundPhones.includes(value)
+        || verifiedPhones.has(normalizeIndexedPhone(value)));
+      if (binding.authenticatedSubject && bearer?.sub === binding.authenticatedSubject
+        && allEmailsVerified && allPhonesVerified) {
+        if (boundEmails.length) filters[SchemaOrgPersonClaim.Email] = boundEmails;
+        else delete filters[SchemaOrgPersonClaim.Email];
+        if (boundPhones.length) filters[SchemaOrgPersonClaim.Telephone] = boundPhones;
+        else delete filters[SchemaOrgPersonClaim.Telephone];
+        return;
+      }
+    }
 
     throw new ManagerError(
       'Pre-SMART licence directory search must match the protected profile contact.',

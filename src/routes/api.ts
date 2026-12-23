@@ -18,6 +18,8 @@ import { createJobName } from '../utils/naming';
 import { isRequestValid } from '../utils/request-validator';
 import { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
+import type { OrganizationAdmissionTransport } from '../managers/hosting/process-organization-verification';
+import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { Content } from 'antifraud-data-utils-ts/cryptography';
@@ -928,6 +930,16 @@ export function createApiRouter(
 
   const cdsRoutePrefix = '/:tenantId/cds-:jurisdiction/v1/:sector/:section/:format/:resourceType';
 
+  // The clinical Communication flow calls Composition internally. Retired
+  // individual write and polling paths must stop before generic job dispatch.
+  const retiredIndividualCompositionRoute = '/:tenantId/cds-:jurisdiction/v1/:sector/individual/:format/Composition';
+  router.all(
+    [`${retiredIndividualCompositionRoute}/_batch`, `${retiredIndividualCompositionRoute}/_batch-response`],
+    (req, res) => sendDidcommEarlyError(
+      req, res, 410, IssueType.NotSupported, 'Individual Composition writes now use Communication/_batch.',
+    ),
+  );
+
   /**
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/smart/token/_verify:
@@ -1599,6 +1611,8 @@ export function createApiRouter(
    *       - return three ICA credentials when controller identity and JWK evidence are complete: OrganizationCredential, LegalRepresentativeCredential and ServiceControllerCredential
    *       - on Test Network only, accept `OrganizationTestNetworkCredential` plus exactly those three domain credentials marked `TestNetworkCredential`, verify the reviewer's ML-DSA-65 proofs and return the three domain credentials in `vc[]` without calling ICA
    *       - carry that admission VC only in `body.data[].resource.organizationTestNetworkCredential` and the three domain VCs in `body.data[].resource.testNetworkCredentials`; no authorization-named alias is accepted
+   *       - on a governed Local Network host, put the signed application ID and PDF SHA-256 digest in `body.data[].resource.verification.applicationProof` using `applicationId` and `pdfSha256`
+   *       - for that Local Network flow, verify the bearer and signed envelope, obtain evidence from Antifraud ICA for the same controller key, and obtain the host's approval before storing any Offer
    *
    *       Separation of concerns:
    *       - `meta.jws` / `meta.jwe` remain communication/runtime keys of the portal app, confidential app, device profile, or BFF
@@ -2553,100 +2567,6 @@ export function createApiRouter(
    *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
    *       '400': { description: Missing or invalid thid. }
    *       '403': { description: Emergency consent is no longer active. }
-   *       '404': { description: thid not found. }
-   *       '500': { description: Job failed or response decode failed. }
-   *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch:
-   *   post:
-   *     tags:
-   *       - 7. Composition
-   *     deprecated: true
-   *     x-contract-level: compatibility-deprecated
-   *     summary: Deprecated compatibility update of the individual index (FHIR Composition)
-   *     description: |
-   *       Deprecated compatibility route retained without behavioral changes for existing integrations.
-   *       New integrations submit complete FHIR documents or typed section changes through `Communication/_batch`,
-   *       normally via the SDK `updateClinicalSummary(...)` or `updateSubjectSection(...)` facades.
-   *     parameters:
-   *       - $ref: '#/components/parameters/AppId'
-   *       - $ref: '#/components/parameters/AppVersion'
-   *       - $ref: "#/components/parameters/TenantId"
-   *       - $ref: "#/components/parameters/Jurisdiction"
-   *       - $ref: "#/components/parameters/Sector"
-   *     requestBody:
-   *       description: |
-   *         Production: only `application/x-www-form-urlencoded` is accepted (secure JWE envelope with `request=`).
-   *         Demo/Test-Network: `application/didcomm-plain+json` is canonical, and `application/json` is also accepted for simplicity.
-   *         Legacy mode (non-production only): `application/fhir+json` may be used to send a raw FHIR Bundle without DIDComm envelope.
-   *       required: true
-   *       content:
-   *         application/didcomm-plain+json:
-   *           schema:
-   *             $ref: '#/components/schemas/DidcommPlaintextMessage'
-   *           examples:
-   *             message:
-   *               $ref: '#/components/examples/CompositionUpdatePlaintextMessage'
-   *         application/json:
-   *           schema:
-   *             $ref: '#/components/schemas/DidcommPlaintextMessage'
-   *         application/x-www-form-urlencoded:
-   *           schema:
-   *             $ref: '#/components/schemas/SecureRequest'
-   *         application/fhir+json:
-   *           schema:
-   *             type: object
-   *           description: |
-   *             Legacy FHIR JSON (raw Bundle without DIDComm envelope). Allowed only in non-production environments and only for `org.hl7.fhir.*` endpoints.
-   *             This mode is still asynchronous: submit with `_batch` and poll `_batch-response`.
-   *     security:
-   *       - BearerAuth: []
-   *     responses:
-   *       '202':
-   *         description: Accepted.
-   *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch-response:
-   *   post:
-   *     tags:
-   *       - 7. Composition
-   *     deprecated: true
-   *     x-contract-level: compatibility-deprecated
-   *     summary: Poll a deprecated compatibility Composition job
-   *     parameters:
-   *       - $ref: '#/components/parameters/AppId'
-   *       - $ref: '#/components/parameters/AppVersion'
-   *       - $ref: "#/components/parameters/TenantId"
-   *       - $ref: "#/components/parameters/Jurisdiction"
-   *       - $ref: "#/components/parameters/Sector"
-   *     security:
-   *       - BearerAuth: []
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
-   *           examples:
-   *             message: { $ref: '#/components/examples/CompositionPollRequest' }
-   *         application/x-www-form-urlencoded:
-   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
-   *           examples:
-   *             message: { $ref: '#/components/examples/CompositionPollRequest' }
-   *     responses:
-   *       '202':
-   *         description: Pending. Retry later.
-   *         headers:
-   *           Retry-After:
-   *             schema: { type: string, example: '5' }
-   *         content:
-   *           application/json:
-   *             schema: { $ref: '#/components/schemas/AsyncPollPending' }
-   *       '200':
-   *         description: Completed.
-   *         content:
-   *           application/json:
-   *             schema: { type: object }
-   *           application/x-www-form-urlencoded:
-   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
-   *       '400': { description: Missing or invalid thid. }
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
    *
@@ -5498,6 +5418,7 @@ export function createApiRouter(
     let jobRequest: JobRequest;
     let verifiedBearerPayload: Record<string, any> = {};
     let authenticatedTransport: RegisteredDidcommTransportEvidence | undefined;
+    let organizationAdmissionTransport: OrganizationAdmissionTransport | undefined;
 
     try {
       if (
@@ -5816,6 +5737,14 @@ export function createApiRouter(
             senderSigningKey,
             cryptographyService,
           );
+          if (sector === 'local-network' && action === '_transaction'
+            && isHostOrganizationVerificationRoute(tenantId, sector, section, req.params.format, resourceType, action)
+            && requireBearerHeader && verifiedBearerPayload.sub) {
+            organizationAdmissionTransport = {
+              actorDid: senderDid,
+              controllerKeyThumbprint: toJwkThumbprintSha256Urn(senderSigningKey as PublicJwk),
+            };
+          }
           if (!reviewedBootstrapKeys) {
             authenticatedTransport = {
               kind: 'registered-didcomm', actorDid: String(senderDid),
@@ -5972,6 +5901,8 @@ export function createApiRouter(
     // A decoded envelope can contain hostile top-level fields. Overwrite this
     // server-only fact for every transport, including unsigned bootstrap input.
     (jobRequest as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport = authenticatedTransport;
+    (jobRequest as JobRequest & { organizationAdmissionTransport?: OrganizationAdmissionTransport })
+      .organizationAdmissionTransport = organizationAdmissionTransport;
 
     // Ensure contentType is always present for downstream handling (e.g. worker response encryption paths).
     (jobRequest as any).contentType = (jobRequest as any).contentType || contentType;

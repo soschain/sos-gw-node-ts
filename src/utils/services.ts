@@ -135,7 +135,7 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
   const entityResources = ['Employee', 'EmployeeRole', 'Place', 'Organization', 'Bundle'];
   // NOTE: `Organization`/`Order` under `individual/org.schema` is used for the Family onboarding flow
   // (the "family" is modelled as an Organization representing a household).
-  const individualResources = ['Person', 'Organization', 'Order', 'Composition', 'Communication', 'RelatedPerson', 'Bundle'];
+  const individualResources = ['Person', 'Organization', 'Order', 'Communication', 'RelatedPerson', 'Bundle'];
 
   services.push(createDidEndpointConfigFromSelector(
     { sector, section: 'organization', format: 'org.schema' },
@@ -250,7 +250,6 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
     const fhirR4CoreBatchResources = [
       'Consent',
       'Communication',
-      'Composition',
       'DocumentReference',
       'Patient',
       'AllergyIntolerance',
@@ -271,7 +270,6 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
     const fhirApiCoreBatchResources = [
       'Consent',
       'Communication',
-      'Composition',
       'DocumentReference',
       'Patient',
       'AllergyIntolerance',

@@ -1,5 +1,6 @@
 import { SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
+import { parseNetworkMode } from '../../config/server-config';
 import { resolveOrganizationRouteJurisdiction } from '../../utils/tenant';
 
 export type IcaAdmissionRequest = Readonly<{
@@ -7,6 +8,7 @@ export type IcaAdmissionRequest = Readonly<{
   network: string | undefined;
   sector: string;
   controllerDid?: string;
+  controllerKeyThumbprint?: string;
   claims: ClaimsRecord;
   applicationProof?: Readonly<{ applicationId: string; pdfSha256: string }>;
 }>;
@@ -23,11 +25,16 @@ export function createIcaAdmissionClient(
     throw new Error('ICA admission service configuration is invalid');
   }
 
-  return async ({ hostDid, network, sector, controllerDid, claims, applicationProof }) => {
+  const configuredNetwork = parseNetworkMode(environment.NETWORK_MODE, environment.NODE_ENV ?? 'development');
+  const supportsAdmission = configuredNetwork === 'local-network' || configuredNetwork === 'test-network';
+
+  return async ({ hostDid, network, sector, controllerDid, controllerKeyThumbprint, claims, applicationProof }) => {
+    const localNetwork = configuredNetwork === 'local-network';
     const jurisdiction = resolveOrganizationRouteJurisdiction(claims);
     const value = String(claims[SchemaOrgOrganizationClaim.IdentifierValue] || '').trim();
     const identifierType = String(claims[SchemaOrgOrganizationClaim.IdentifierType] || '').trim().toUpperCase();
-    if (network !== 'test-network' || !controllerDid || !jurisdiction || !value || !identifierType
+    if (!supportsAdmission || network !== configuredNetwork || !controllerDid || !jurisdiction || !value || !identifierType
+      || (localNetwork && !/^urn:ietf:params:oauth:jwk-thumbprint:sha-256:[A-Za-z0-9_-]{43}$/.test(controllerKeyThumbprint || ''))
       || !applicationProof || !/^[a-zA-Z0-9._:-]{1,200}$/.test(applicationProof.applicationId)
       || !/^[a-fA-F0-9]{64}$/.test(applicationProof.pdfSha256)) return undefined;
     const proofReference = `urn:sha256:${applicationProof.pdfSha256.toLowerCase()}`;
@@ -38,6 +45,7 @@ export function createIcaAdmissionClient(
         headers: {
           authorization: `Bearer ${token}`, 'content-type': 'application/json',
           'x-admission-actor': controllerDid, 'x-admission-application-id': applicationProof.applicationId,
+          ...(localNetwork && controllerKeyThumbprint ? { 'x-admission-controller-key': controllerKeyThumbprint } : {}),
         },
         body: JSON.stringify({
           network, sector, jurisdiction, identifier: { scheme, value },
@@ -48,6 +56,7 @@ export function createIcaAdmissionClient(
       const evidence = await response.json();
       if (evidence?.network !== network || evidence.jurisdiction !== jurisdiction || evidence.sector !== sector
         || evidence.admissionBinding?.hostDid !== hostDid || evidence.admissionBinding.applicationId !== applicationProof.applicationId
+        || (localNetwork && evidence.admissionBinding.controllerKeyThumbprint !== controllerKeyThumbprint)
         || evidence.actorReference !== controllerDid || evidence.proof?.submittedReference !== proofReference
         || typeof evidence.proof?.reference !== 'string' || !evidence.proof.reference.trim()
         || !Array.isArray(evidence.checks) || evidence.checks.some((check: unknown) => typeof check !== 'string')) return undefined;

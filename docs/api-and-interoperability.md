@@ -27,6 +27,40 @@ URLs and valid UUID URNs where available. Other entry references receive a
 UUID URN within the document. References to those entries resolve to the
 projected URLs, while business identifiers remain in their resource fields.
 
+## Gateway request contract and compatibility
+
+Application code calls the high-level SDK for the operation. A frontend can
+call a private BFF path. The BFF supplies the verified actor and provider and
+uses the SDK to validate, author and submit the Gateway request. Route
+assembly, DIDComm packaging, polling and result decoding belong in the
+shared SDK. Reuse the existing operation and canonical example before
+proposing a new public path.
+
+For a resource batch, use an outer POST and place the method and explicit
+target in each entry's `request`. Reuse `BundleEditor`, `BundleReader` or
+their shared Communication extensions. SOS operational Bundles use `data[]`.
+Native FHIR Bundles use `entry[]` at their explicit FHIR boundary. A clinical
+document uses a document Bundle with Composition first. A collection of
+independently authorized documents belongs in an outer batch, with an
+outcome for each entry. Commands such as DCR, appointment reservation and
+notification delivery retain their documented protocol and purpose.
+
+The public individual clinical index uses `Communication/_batch` and the SDK's
+clinical facades. The Gateway resolves internal Composition work and summary
+operations after authorization. Retired individual `Composition/_batch` and
+`Composition/_batch-response` return HTTP 410 before dispatch. The Digital Twin
+Composition batch accepts researcher working selections. Canonical twins are
+consent-governed projections; a protected summary can return a document
+Bundle beginning with Composition.
+
+Review changes to an external method, path, envelope, payload or authorization
+scope before implementing them. The review records the SDK owner, existing
+callers, generated OpenAPI difference, migration and retirement criteria, and
+tests in the affected portal and provider environments. Compatibility adapters
+reuse one validation and persistence implementation. Remove an old interface
+only at its agreed retirement point. Verify rejection at runtime and remove
+the old operation from the advertised profiles and examples.
+
 ## SDK and data repositories
 
 - [antifraud-data-utils-ts](https://github.com/antifraudservices/antifraud-data-utils-ts)

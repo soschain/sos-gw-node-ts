@@ -14,6 +14,7 @@ export type NewOfferAdmission = Readonly<{
   sector: string;
   organizationDid?: string;
   controllerDid?: string;
+  controllerKeyThumbprint?: string;
   claims: ClaimsRecord;
   applicationProof?: IcaAdmissionRequest['applicationProof'];
   evidence: unknown;
@@ -24,10 +25,12 @@ export type NewOfferAdmission = Readonly<{
 function projectAdmissionEvidence(input: NewOfferAdmission, jurisdiction: string) {
   if (input.evidenceSource !== 'ica' || !input.evidence || typeof input.evidence !== 'object') return undefined;
   const evidence = input.evidence as Record<string, unknown>;
-  const binding = evidence.admissionBinding as { hostDid?: unknown; applicationId?: unknown } | undefined;
+  const binding = evidence.admissionBinding as { hostDid?: unknown; applicationId?: unknown; controllerKeyThumbprint?: unknown } | undefined;
   const proof = evidence.proof as { reference?: unknown } | undefined;
   if (evidence.network !== input.network || evidence.jurisdiction !== jurisdiction || evidence.sector !== input.sector
     || binding?.hostDid !== input.hostDid || typeof binding.applicationId !== 'string' || !binding.applicationId.trim()
+    || (input.network === 'local-network' && (!input.controllerKeyThumbprint || binding.controllerKeyThumbprint !== input.controllerKeyThumbprint
+      || binding.applicationId !== input.applicationProof?.applicationId || evidence.actorReference !== input.controllerDid))
     || typeof proof?.reference !== 'string' || !proof.reference.trim()
     || !Array.isArray(evidence.checks) || evidence.checks.some(check => typeof check !== 'string')) return undefined;
   return { applicationId: binding.applicationId, reference: proof.reference, checks: evidence.checks };
@@ -57,6 +60,9 @@ export function createNewOfferAdmissionAuthorizer(
     }
     const scope = { hostDid, network, jurisdiction, sector };
     const verifiedEvidence = projectAdmissionEvidence(input, jurisdiction);
+    if (network === 'local-network' && !verifiedEvidence) {
+      throw new ManagerError('Verified admission evidence is required', IssueType.Security);
+    }
     const stableProof = verifiedEvidence?.checks.includes('legal-identifier-match')
       && verifiedEvidence.checks.includes('official-registry-active')
       ? { applicationId: verifiedEvidence.applicationId, proofReference: verifiedEvidence.reference }
@@ -65,7 +71,10 @@ export function createNewOfferAdmissionAuthorizer(
     const payload = canonicalize({
       scope, organizationDid, controllerDid, claims,
       ...(applicationProof
-        ? { applicationId: applicationProof.applicationId, pdfSha256: applicationProof.pdfSha256.toLowerCase() }
+        ? {
+          applicationId: applicationProof.applicationId, pdfSha256: applicationProof.pdfSha256.toLowerCase(),
+          ...(network === 'local-network' ? { controllerKeyThumbprint: input.controllerKeyThumbprint } : {}),
+        }
         : { evidenceSource, ...(stableProof ? stableProof : { evidence, credentials }) }),
     });
     if (!payload) {

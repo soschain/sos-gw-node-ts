@@ -138,8 +138,7 @@ describe('Swagger Spec Generation', () => {
       '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch',
       '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch-response',
     ]) {
-      expect(spec.paths[path]?.post?.deprecated).toBe(true);
-      expect(spec.paths[path]?.post?.['x-contract-level']).toBe('compatibility-deprecated');
+      expect(spec.paths[path]).toBeUndefined();
     }
     expect(spec.paths['/{tenantId}/cds-{jurisdiction}/v1/{sector}/digitaltwin/org.hl7.fhir.api/Composition/_batch']).toBeDefined();
     expect(spec.paths['/{tenantId}/cds-{jurisdiction}/v1/{sector}/digitaltwin/org.hl7.fhir.api/Composition/_batch-response']).toBeDefined();
@@ -242,6 +241,7 @@ describe('Swagger Spec Generation', () => {
     // Required examples for the onboarding journey. We treat example-payloads.ts as source of truth,
     // and Swagger generation must include them to stay aligned with API_INTEGRATORS_GUIDE.
     const exampleKeys = Object.keys(spec.components?.examples || {});
+    expect(exampleKeys).not.toContain('CompositionUpdatePlaintextMessage');
     expect(exampleKeys).toEqual(
       expect.arrayContaining([
         'OrganizationRegistrationPlaintextMessage',
@@ -263,7 +263,6 @@ describe('Swagger Spec Generation', () => {
         'FamilyOrderPlaintextMessage',
         'ConsentCreationPlaintextMessage',
         'CommunicationCreationPlaintextMessage',
-        'CompositionUpdatePlaintextMessage',
         'ResearchCompositionIngestionPlaintextMessage',
         'FamilyMemberRelationshipPlaintextMessage',
         'AsyncPollRequest',
@@ -291,7 +290,6 @@ describe('Swagger Spec Generation', () => {
       'FamilyOrderPlaintextMessage',
       'ConsentCreationPlaintextMessage',
       'CommunicationCreationPlaintextMessage',
-      'CompositionUpdatePlaintextMessage',
       'ResearchCompositionIngestionPlaintextMessage',
       'FamilyMemberRelationshipPlaintextMessage',
       'AsyncPollRequest',

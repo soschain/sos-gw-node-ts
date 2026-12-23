@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-22T02:02:45.495Z",
+    "x-profile-generated-at": "2026-12-23T06:09:03.355Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -1896,89 +1896,6 @@
                       "Communication.content-attachment-type": "application/fhir+json"
                     }
                   }
-                }
-              }
-            ]
-          }
-        }
-      },
-      "CompositionUpdatePlaintextMessage": {
-        "summary": "Plaintext Message for FHIR Composition Update",
-        "description": "A DIDComm-like message wrapper containing a FHIR Composition bundle entry in the `body`. This is the lower-level update route; the canonical story starts with `Bundle` `type=\"document\"` and teaches `Communication` as the transport/read wrapper.",
-        "value": {
-          "jti": "composition-update-request-<test-id>",
-          "thid": "composition-update-thread-<test-id>",
-          "iss": "{{physicianDid}}",
-          "aud": "did:web:api.acme.org",
-          "exp": 1678886460,
-          "iat": 1678886400,
-          "nbf": 1678886400,
-          "type": "org.hl7.fhir.r4.Bundle",
-          "body": {
-            "resourceType": "Bundle",
-            "type": "batch",
-            "entry": [
-              {
-                "type": "Composition",
-                "resource": {
-                  "resourceType": "Composition",
-                  "status": "final",
-                  "meta": {
-                    "claims": {
-                      "@context": "org.hl7.fhir.api",
-                      "@type": "Composition:IndexEntry",
-                      "Composition.subject": "{{individualDid}}",
-                      "Composition.section": "LOINC|48765-2",
-                      "Composition.entry": "https://ehr.hospital.example.com/fhir/AllergyIntolerance/12345,https://ehr.hospital.example.com/fhir/DiagnosticReport/67890",
-                      "Composition.date": "2025-11-26T10:00:00Z",
-                      "Composition.author": "{{physicianDid}}",
-                      "Composition.title": "Allergies and Intolerances: hospital.example.com (2025-11-26T10:00:00Z)",
-                      "Composition.type": "LOINC|60591-5"
-                    }
-                  },
-                  "subject": {
-                    "reference": "{{individualDid}}"
-                  },
-                  "date": "2025-11-26T10:00:00Z",
-                  "author": [
-                    {
-                      "reference": "{{physicianDid}}"
-                    }
-                  ],
-                  "title": "Allergies and Intolerances: hospital.example.com (2025-11-26T10:00:00Z)",
-                  "type": {
-                    "coding": [
-                      {
-                        "system": "http://loinc.org",
-                        "code": "60591-5"
-                      }
-                    ]
-                  },
-                  "section": [
-                    {
-                      "title": "Allergies and Intolerances",
-                      "code": {
-                        "coding": [
-                          {
-                            "system": "http://loinc.org",
-                            "code": "48765-2"
-                          }
-                        ]
-                      },
-                      "entry": [
-                        {
-                          "reference": "https://ehr.hospital.example.com/fhir/AllergyIntolerance/12345"
-                        },
-                        {
-                          "reference": "https://ehr.hospital.example.com/fhir/DiagnosticReport/67890"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                "request": {
-                  "method": "POST",
-                  "url": "individual/org.hl7.fhir.r4/Composition"
                 }
               }
             ]
@@ -6601,7 +6518,7 @@
           "1.1 Organization Registration"
         ],
         "summary": "Submit the first legal-organization onboarding transaction to ICA or Test Network review",
-        "description": "Canonical first host-side onboarding step for a legal organization.\n\nResponsibilities of this transaction:\n- carry the signed terms PDF evidence or PDF URL attachment\n- carry flattened application claims only in `body.data[].resource.meta.claims`; entry-level `meta.claims` is rejected\n- carry the controller business binding key in `body.data[].resource.controller.publicKeyJwk`\n- optionally carry the organization VC-signing public key in `body.data[].resource.organization.publicKeyJwk`\n- carry the legal organization claims and representative payload that GW CORE forwards to ICA `_verify`\n- return three ICA credentials when controller identity and JWK evidence are complete: OrganizationCredential, LegalRepresentativeCredential and ServiceControllerCredential\n- on Test Network only, accept `OrganizationTestNetworkCredential` plus exactly those three domain credentials marked `TestNetworkCredential`, verify the reviewer's ML-DSA-65 proofs and return the three domain credentials in `vc[]` without calling ICA\n- carry that admission VC only in `body.data[].resource.organizationTestNetworkCredential` and the three domain VCs in `body.data[].resource.testNetworkCredentials`; no authorization-named alias is accepted\n\nSeparation of concerns:\n- `meta.jws` / `meta.jwe` remain communication/runtime keys of the portal app, confidential app, device profile, or BFF\n- `body.data[].resource.controller.publicKeyJwk` is the controller business/operation-signing key that ICA projects into `ServiceControllerCredential.owner.hasCredential.material`\n- `body.data[].resource.controller.email` is the technical controller; it is not inferred from the separate legal representative payload\n- LegalRepresentativeCredential defaults to `hasOccupation.occupationalCategory = ISCO-08|1120`; ServiceControllerCredential uses `owner.additionalType = RESPRSN` plus controller occupation `ISCO-08|1330` unless the signed PDF provides an explicit occupation\n- `body.data[].resource.organization.publicKeyJwk` is the organization credential-signing key when the hosting operator/runtime already knows it\n- this route is distinct from `Organization/_activate`, which starts from an already-issued ICA proof (`vp_token`)\n- existing-tenant deployment-authorized legacy re-registration returns no new Offer or Order continuation\n\nBFF/confidential-app note:\n- a BFF or confidential app may protect the DIDComm/FAPI envelope with its own communication key\n- that communication key must not replace the controller business binding key sent in the business payload\n",
+        "description": "Canonical first host-side onboarding step for a legal organization.\n\nResponsibilities of this transaction:\n- carry the signed terms PDF evidence or PDF URL attachment\n- carry flattened application claims only in `body.data[].resource.meta.claims`; entry-level `meta.claims` is rejected\n- carry the controller business binding key in `body.data[].resource.controller.publicKeyJwk`\n- optionally carry the organization VC-signing public key in `body.data[].resource.organization.publicKeyJwk`\n- carry the legal organization claims and representative payload that GW CORE forwards to ICA `_verify`\n- return three ICA credentials when controller identity and JWK evidence are complete: OrganizationCredential, LegalRepresentativeCredential and ServiceControllerCredential\n- on Test Network only, accept `OrganizationTestNetworkCredential` plus exactly those three domain credentials marked `TestNetworkCredential`, verify the reviewer's ML-DSA-65 proofs and return the three domain credentials in `vc[]` without calling ICA\n- carry that admission VC only in `body.data[].resource.organizationTestNetworkCredential` and the three domain VCs in `body.data[].resource.testNetworkCredentials`; no authorization-named alias is accepted\n- on a governed Local Network host, put the signed application ID and PDF SHA-256 digest in `body.data[].resource.verification.applicationProof` using `applicationId` and `pdfSha256`\n- for that Local Network flow, verify the bearer and signed envelope, obtain evidence from Antifraud ICA for the same controller key, and obtain the host's approval before storing any Offer\n\nSeparation of concerns:\n- `meta.jws` / `meta.jwe` remain communication/runtime keys of the portal app, confidential app, device profile, or BFF\n- `body.data[].resource.controller.publicKeyJwk` is the controller business/operation-signing key that ICA projects into `ServiceControllerCredential.owner.hasCredential.material`\n- `body.data[].resource.controller.email` is the technical controller; it is not inferred from the separate legal representative payload\n- LegalRepresentativeCredential defaults to `hasOccupation.occupationalCategory = ISCO-08|1120`; ServiceControllerCredential uses `owner.additionalType = RESPRSN` plus controller occupation `ISCO-08|1330` unless the signed PDF provides an explicit occupation\n- `body.data[].resource.organization.publicKeyJwk` is the organization credential-signing key when the hosting operator/runtime already knows it\n- this route is distinct from `Organization/_activate`, which starts from an already-issued ICA proof (`vp_token`)\n- existing-tenant deployment-authorized legacy re-registration returns no new Offer or Order continuation\n\nBFF/confidential-app note:\n- a BFF or confidential app may protect the DIDComm/FAPI envelope with its own communication key\n- that communication key must not replace the controller business binding key sent in the business payload\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -8459,179 +8376,6 @@
           },
           "403": {
             "description": "Emergency consent is no longer active."
-          },
-          "404": {
-            "description": "thid not found."
-          },
-          "500": {
-            "description": "Job failed or response decode failed."
-          }
-        },
-        "x-profile": "core"
-      }
-    },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch": {
-      "post": {
-        "tags": [
-          "7. Composition"
-        ],
-        "deprecated": true,
-        "x-contract-level": "compatibility-deprecated",
-        "summary": "Deprecated compatibility update of the individual index (FHIR Composition)",
-        "description": "Deprecated compatibility route retained without behavioral changes for existing integrations.\nNew integrations submit complete FHIR documents or typed section changes through `Communication/_batch`,\nnormally via the SDK `updateClinicalSummary(...)` or `updateSubjectSection(...)` facades.\n",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AppId"
-          },
-          {
-            "$ref": "#/components/parameters/AppVersion"
-          },
-          {
-            "$ref": "#/components/parameters/TenantId"
-          },
-          {
-            "$ref": "#/components/parameters/Jurisdiction"
-          },
-          {
-            "$ref": "#/components/parameters/Sector"
-          }
-        ],
-        "requestBody": {
-          "description": "Production: only `application/x-www-form-urlencoded` is accepted (secure JWE envelope with `request=`).\nDemo/Test-Network: `application/didcomm-plain+json` is canonical, and `application/json` is also accepted for simplicity.\nLegacy mode (non-production only): `application/fhir+json` may be used to send a raw FHIR Bundle without DIDComm envelope.\n",
-          "required": true,
-          "content": {
-            "application/didcomm-plain+json": {
-              "schema": {
-                "$ref": "#/components/schemas/DidcommPlaintextMessage"
-              },
-              "examples": {
-                "message": {
-                  "$ref": "#/components/examples/CompositionUpdatePlaintextMessage"
-                }
-              }
-            },
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DidcommPlaintextMessage"
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/SecureRequest"
-              }
-            },
-            "application/fhir+json": {
-              "schema": {
-                "type": "object"
-              },
-              "description": "Legacy FHIR JSON (raw Bundle without DIDComm envelope). Allowed only in non-production environments and only for `org.hl7.fhir.*` endpoints.\nThis mode is still asynchronous: submit with `_batch` and poll `_batch-response`.\n"
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Accepted."
-          }
-        },
-        "x-profile": "core"
-      }
-    },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch-response": {
-      "post": {
-        "tags": [
-          "7. Composition"
-        ],
-        "deprecated": true,
-        "x-contract-level": "compatibility-deprecated",
-        "summary": "Poll a deprecated compatibility Composition job",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AppId"
-          },
-          {
-            "$ref": "#/components/parameters/AppVersion"
-          },
-          {
-            "$ref": "#/components/parameters/TenantId"
-          },
-          {
-            "$ref": "#/components/parameters/Jurisdiction"
-          },
-          {
-            "$ref": "#/components/parameters/Sector"
-          }
-        ],
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AsyncPollRequest"
-              },
-              "examples": {
-                "message": {
-                  "$ref": "#/components/examples/CompositionPollRequest"
-                }
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/AsyncPollRequest"
-              },
-              "examples": {
-                "message": {
-                  "$ref": "#/components/examples/CompositionPollRequest"
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              },
-              "application/x-www-form-urlencoded": {
-                "schema": {
-                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "Pending. Retry later.",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "string",
-                  "example": "5"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AsyncPollPending"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Missing or invalid thid."
           },
           "404": {
             "description": "thid not found."

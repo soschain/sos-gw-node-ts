@@ -108,6 +108,8 @@ or turns a directory failure into “no card”. Human and animal adapters reuse
 the lifecycle without treating demographics, species, breed, race or ethnicity
 as interchangeable fields.
 
+For a registered individual profile, licence search preserves the contact scope recorded at device enrollment. A current, verified alias from the same account may appear alongside that contact. The Gateway removes the additional alias from licence filtering and still requires a matching registered contact. The signed device profile and the authenticated account binding remain required.
+
 ## Clinical data, documents and IPS
 
 | Operation | Stable behavior | Status |

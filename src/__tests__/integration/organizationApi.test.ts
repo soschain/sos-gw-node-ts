@@ -51,6 +51,7 @@ import type { IHostRuntime } from '../../managers/IHostRuntime';
 import { AdapterCryptoSdkNode } from '../../gdc-backend-utils-node/adapters/node/crypto';
 import { SchemaOrgOrganizationClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { getEnvSectionId } from '../../utils/section-env';
+import { initializeHostServicesConfig } from '../../utils/services';
 import { AppAuthorizationManager } from '../../managers/AppAuthorizationManager';
 import { testAnimalResearchRegistrationClaims } from '../data/organization-registration-replay.data';
 
@@ -807,8 +808,9 @@ describe('Organization Registration API', () => {
      * proves possession of the exact communication keys carried by its
      * transaction controller binding; the host verifies those keys before
      * queueing and retains the encryption key for the protected response.
+     * Only Local Network attaches the server-authored admission key binding.
      */
-    it('accepts the reviewed controller communication binding before DCR', async () => {
+    it.each(['test', 'local-network'])('accepts the reviewed controller communication binding before DCR on %s', async network => {
       const controllerDid = 'did:web:host.example.com:7654321:cds-CA-BC:v1:animal-research:employee:controller:RESPRSN';
       const signerJwk = { kid: 'bootstrap-comm-signing', kty: 'AKP', alg: 'ML-DSA-44', pub: 'bootstrap-signing-public', use: 'sig' } as any;
       const encrypterJwk = { kid: 'bootstrap-comm-encryption', kty: 'OKP', crv: 'ML-KEM-768', x: 'bootstrap-encryption-public', use: 'enc' } as any;
@@ -816,6 +818,8 @@ describe('Organization Registration API', () => {
       const content = structuredClone(ORGANIZATION_REGISTRATION_REQUEST) as any;
       decodedJob.content = content;
       content.iss = controllerDid;
+      content.jti = uuidv4();
+      content.thid = uuidv4();
       content.meta = {
         jws: { protected: { kid: signerJwk.kid, alg: signerJwk.alg }, signature: 'bootstrap-signature' },
         jwe: { header: { skid: encrypterJwk.kid } },
@@ -824,25 +828,40 @@ describe('Organization Registration API', () => {
         ...content.body.data[0].resource,
         controller: { did: controllerDid, jwks: { keys: [signerJwk, encrypterJwk] } },
       };
+      Object.assign(decodedJob, { organizationAdmissionTransport: { actorDid: 'unverified-caller-value' } });
       mockKmsService.decodeRequest.mockResolvedValueOnce(decodedJob);
       const verify = jest.spyOn(CryptographyService.prototype, 'verifyDetachedJws').mockResolvedValueOnce(true);
 
-      const response = await invokeExpress(app, {
-        method: 'POST',
-        url: '/host/cds-001/v1/test/registry/org.schema/Organization/_transaction',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Authorization: 'Bearer fake-oidc-id-token',
-        },
-        body: { request: 'reviewed-bootstrap-jwe' },
-      });
+      const previousNetwork = process.env.NETWORK_MODE;
+      const hostServices = jest.spyOn(tenantsCacheManager, 'getDidServiceConfig')
+        .mockResolvedValueOnce(initializeHostServicesConfig(mockConfig.sectorsAllowed, 'test', network));
+      try {
+        process.env.NETWORK_MODE = network;
+        const response = await invokeExpress(app, {
+          method: 'POST',
+          url: `/host/cds-001/v1/${network}/registry/org.schema/Organization/_transaction`,
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Authorization: 'Bearer fake-oidc-id-token',
+          },
+          body: { request: 'reviewed-bootstrap-jwe' },
+        });
 
-      expect(response.status).toBe(202);
-      expect(verify).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(String), signerJwk);
-      const queued = (mockQueueAdapter.addJob as jest.Mock).mock.calls[0][1] as JobRequest;
-      expect(queued.content?.meta?.jws?.protected?.jwk).toEqual(signerJwk);
-      expect((queued.content?.meta?.jwe?.header as any)?.jwk).toEqual(encrypterJwk);
-      verify.mockRestore();
+        expect(response.status).toBe(202);
+        expect(verify).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(String), signerJwk);
+        const queued = (mockQueueAdapter.addJob as jest.Mock).mock.calls[0][1] as JobRequest;
+        expect(queued.content?.meta?.jws?.protected?.jwk).toEqual(signerJwk);
+        expect((queued.content?.meta?.jwe?.header as any)?.jwk).toEqual(encrypterJwk);
+        const admission = (queued as JobRequest & { organizationAdmissionTransport?: unknown }).organizationAdmissionTransport;
+        expect(admission).toEqual(network === 'local-network'
+          ? { actorDid: controllerDid, controllerKeyThumbprint: toJwkThumbprintSha256Urn(signerJwk) }
+          : undefined);
+      } finally {
+        if (previousNetwork === undefined) delete process.env.NETWORK_MODE;
+        else process.env.NETWORK_MODE = previousNetwork;
+        verify.mockRestore();
+        hostServices.mockRestore();
+      }
     });
 
     /**
