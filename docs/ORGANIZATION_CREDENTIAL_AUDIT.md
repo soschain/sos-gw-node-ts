@@ -52,6 +52,36 @@ uses the independently configured tenant algorithm.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
 
+## Organization signing and the isolated signer pilot
+
+The organization hosted by SOS Gateway is the issuer. The professional binds
+the credential request to an authorized wallet. The Gateway checks the
+current actor, tenant, authorization and issuance purpose. The issuer key
+signs the approved credential. This also applies when the organization issues
+a SMART Health Card. The clinical attester and the organization issuer may
+have different signing roles in that flow.
+
+The current Gateway deployment design unwraps its runtime protection key at
+process startup. It uses that key locally to open protected key material
+when required. The EHR client key held by a portal identifies that portal to
+an EHR and serves a different purpose.
+
+The isolated signing pilot moves the organization signing step behind a
+private service boundary. The local employee-credential prototype requires
+mutually authenticated TLS and maps the calling certificate to an authorized
+issuer. The Gateway production path still needs integration with that service.
+The proposed AMD EPYC confidential runtime must prove attestation and
+restricted key release before the pilot can count as production custody.
+Start with employee credentials. Verify the separate SMART Health Card
+issuer signing and companion attester proof before switching that flow.
+
+Record the issuer, tenant, approved signing purpose, key location, public key,
+expiry, revocation and accepted failover behavior. Verify that every supported
+operation uses the intended boundary and that a protected signer outage
+cannot silently switch production back to in-process signing. The acceptance
+work supports OWASP ASVS 5.0.0 13.3.3 and is tracked in
+[SOS-149](https://soschain.atlassian.net/browse/SOS-149).
+
 For OpenID4VP, configure `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL` with
 the protected HTTPS verifier API. If the wallet fetches request objects from
 a separate origin, set `PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN` to
