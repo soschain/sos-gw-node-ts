@@ -68,7 +68,12 @@ endpoint trusted by the Gateway and dedicated service credentials for that
 network. The client takes its network from the resolved Gateway configuration.
 A governed Local Network organization transaction additionally needs an
 application proof bound to the authenticated controller and a host decision
-for that same network. The Test Network admission credential remains
+for that same network. Include `verification.applicationProof` in the signed
+transaction resource with the application ID and PDF digest. The Gateway
+records the thumbprint of the key it actually verified. ICA compares it with
+the provider's verified proof binding. The host decision binds approval to
+that key as well as the application, digest, organization, and controller.
+The Test Network admission credential remains
 restricted to Test Network and its explicitly scoped in-memory simulation.
 
 ## 4. Activate the tenant and register the device

@@ -18,6 +18,8 @@ import { createJobName } from '../utils/naming';
 import { isRequestValid } from '../utils/request-validator';
 import { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
+import type { OrganizationAdmissionTransport } from '../managers/hosting/process-organization-verification';
+import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { Content } from 'antifraud-data-utils-ts/cryptography';
@@ -1609,6 +1611,8 @@ export function createApiRouter(
    *       - return three ICA credentials when controller identity and JWK evidence are complete: OrganizationCredential, LegalRepresentativeCredential and ServiceControllerCredential
    *       - on Test Network only, accept `OrganizationTestNetworkCredential` plus exactly those three domain credentials marked `TestNetworkCredential`, verify the reviewer's ML-DSA-65 proofs and return the three domain credentials in `vc[]` without calling ICA
    *       - carry that admission VC only in `body.data[].resource.organizationTestNetworkCredential` and the three domain VCs in `body.data[].resource.testNetworkCredentials`; no authorization-named alias is accepted
+   *       - on a governed Local Network host, put the signed application ID and PDF SHA-256 digest in `body.data[].resource.verification.applicationProof` using `applicationId` and `pdfSha256`
+   *       - for that Local Network flow, verify the bearer and signed envelope, obtain evidence from Antifraud ICA for the same controller key, and obtain the host's approval before storing any Offer
    *
    *       Separation of concerns:
    *       - `meta.jws` / `meta.jwe` remain communication/runtime keys of the portal app, confidential app, device profile, or BFF
@@ -5414,6 +5418,7 @@ export function createApiRouter(
     let jobRequest: JobRequest;
     let verifiedBearerPayload: Record<string, any> = {};
     let authenticatedTransport: RegisteredDidcommTransportEvidence | undefined;
+    let organizationAdmissionTransport: OrganizationAdmissionTransport | undefined;
 
     try {
       if (
@@ -5732,6 +5737,14 @@ export function createApiRouter(
             senderSigningKey,
             cryptographyService,
           );
+          if (sector === 'local-network' && action === '_transaction'
+            && isHostOrganizationVerificationRoute(tenantId, sector, section, req.params.format, resourceType, action)
+            && requireBearerHeader && verifiedBearerPayload.sub) {
+            organizationAdmissionTransport = {
+              actorDid: senderDid,
+              controllerKeyThumbprint: toJwkThumbprintSha256Urn(senderSigningKey as PublicJwk),
+            };
+          }
           if (!reviewedBootstrapKeys) {
             authenticatedTransport = {
               kind: 'registered-didcomm', actorDid: String(senderDid),
@@ -5888,6 +5901,8 @@ export function createApiRouter(
     // A decoded envelope can contain hostile top-level fields. Overwrite this
     // server-only fact for every transport, including unsigned bootstrap input.
     (jobRequest as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport = authenticatedTransport;
+    (jobRequest as JobRequest & { organizationAdmissionTransport?: OrganizationAdmissionTransport })
+      .organizationAdmissionTransport = organizationAdmissionTransport;
 
     // Ensure contentType is always present for downstream handling (e.g. worker response encryption paths).
     (jobRequest as any).contentType = (jobRequest as any).contentType || contentType;

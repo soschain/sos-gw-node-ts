@@ -74,6 +74,33 @@ describe('new Offer admission authorization', () => {
     expect(new Set(bindings).size).toBe(3);
   });
 
+  it('keeps Local Network approval bound to the controller key verified by ICA', async () => {
+    const bindings: string[] = [];
+    const transport = jest.fn<typeof fetch>(async (_url, init) => {
+      const { binding } = JSON.parse(String(init?.body));
+      bindings.push(binding);
+      return Response.json({ binding, decision: 'approved', reference: 'urn:example:admission-decision' });
+    });
+    const authorize = createNewOfferAdmissionAuthorizer(config, transport)!;
+    const applicationProof = { applicationId: 'local-example', pdfSha256: 'a'.repeat(64) };
+    const original = { ...verified, network: 'local-network', controllerDid: 'did:web:controller.example', applicationProof, evidenceSource: 'ica' as const };
+    const withKey = (controllerKeyThumbprint: string) => ({
+      ...original, controllerKeyThumbprint,
+      evidence: {
+        network: original.network, sector: original.sector, jurisdiction: 'ES-MD', actorReference: original.controllerDid,
+        admissionBinding: { hostDid: original.hostDid, applicationId: applicationProof.applicationId, controllerKeyThumbprint },
+        proof: { reference: 'urn:example:verified-application' }, checks: ['legal-identifier-match', 'official-registry-active'],
+      },
+    });
+    const first = withKey('local-controller-key');
+    await authorize(first);
+    await authorize(withKey('other-controller-key'));
+    expect(new Set(bindings).size).toBe(2);
+    const differentBinding = { ...first, controllerKeyThumbprint: 'different-from-evidence' };
+    await expect(authorize(differentBinding)).rejects.toThrow('Verified admission evidence is required');
+    expect(bindings).toHaveLength(2);
+  });
+
   it('forwards only scoped decision evidence from the verified ICA path', async () => {
     const transport = jest.fn<typeof fetch>(async (_url, init) => {
       const { binding } = JSON.parse(String(init?.body));
