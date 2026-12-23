@@ -25,7 +25,7 @@ function firebaseIdentityValues(
     .filter(Boolean);
 }
 
-function verifiedBearerContacts(
+export function verifiedBearerContacts(
   payload: VerifiedBearerPayload | undefined,
 ): ReadonlyArray<Readonly<{ kind: 'email' | 'phone'; value: string }>> {
   const contacts: Array<Readonly<{ kind: 'email' | 'phone'; value: string }>> = [];

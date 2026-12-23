@@ -6,7 +6,7 @@
 
 - Return HTTP 410 for retired individual Composition write and polling routes. Preserve clinical Communication, internal composition processing and Digital Twin working selections.
 
-- Require the registered profile to authorize every contact in a personal licence search before reading the tenant's seat inventory.
+- Keep registered personal licence searches scoped to the device profile contacts. When the same verified account adds a sign-in contact, omit the new alias from licence filtering. Reject searches with unverified aliases or without a protected profile contact.
 
 - Require verification of every requested owner contact for individual directory searches and contact-bound disable and purge operations. Retain the target-tenant controller authorization path.
 

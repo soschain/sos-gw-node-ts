@@ -27,6 +27,7 @@ import {
   SearchResponseProfileEnvironment,
   SearchResponseProfiles,
 } from '../../utils/didcomm-response';
+import { REPOSITORY_SAFE_EXAMPLES as safe } from 'sos-data-utils-ts/repository-privacy';
 import { REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META } from '../../utils/secure-route-bearer-binding';
 
 const TEST_TENANT_ID = EXAMPLE_TENANT_IDENTIFIER;
@@ -229,6 +230,51 @@ describe('LicenseManager (_search)', () => {
     ));
 
     expect((response.body as any).data[0]?.response?.status).toBe('200');
+  });
+
+  function migratedProfileLicenseSearch(email: string, emailVerified: boolean, subjectMatches = true, includePhone = true) {
+    const job = asRegisteredProfileDirectory(newJobSearchLicense({
+      resource: { meta: { status: LicenseStatuses.Active, claims: {
+        [SchemaOrgPersonClaim.Email]: email,
+        ...(includePhone ? { [SchemaOrgPersonClaim.Telephone]: safe.phoneE164 } : {}),
+      } } },
+    }), { telephone: safe.phoneE164 });
+    const meta = (job.content as any).meta;
+    meta.bearer = { jwt: { payload: {
+      sub: subjectMatches ? meta[REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META].authenticatedSubject : safe.resourceUuid,
+      email: safe.individualEmail,
+      email_verified: emailVerified,
+      phone_number: safe.phoneE164,
+    } } };
+    return job;
+  }
+
+  it('retains only the registered phone licence after the same account links a verified email', async () => {
+    const [bound, other] = newDocumentsLicenseSearchFixture();
+    mockVaultRepository.getContainersInSection.mockResolvedValue([
+      { ...bound, content: { ...bound.content, issuedToEmail: undefined, issuedToPhone: safe.phoneE164 } },
+      { ...other, status: LicenseStatuses.Active, content: { ...other.content,
+        status: LicenseStatuses.Active, issuedToEmail: safe.individualEmail } },
+    ] as any);
+
+    const response = await manager.process(migratedProfileLicenseSearch(safe.individualEmail, true));
+
+    expect((response.body as any).data.map((row: any) => [row.resource.id, row.response.status]))
+      .toEqual([[bound.id, '200']]);
+  });
+
+  it.each([
+    ['unverified email', safe.individualEmail, false, true, true],
+    ['different email', safe.firstContactEmail, true, true, true],
+    ['different account', safe.individualEmail, true, false, true],
+    ['missing registered filter', safe.individualEmail, true, true, false],
+  ] as const)('denies a linked-contact search with %s before reading the tenant', async (
+    _label, email, verified, sameAccount, includePhone,
+  ) => {
+    const response = await manager.process(migratedProfileLicenseSearch(email, verified, sameAccount, includePhone));
+
+    expect((response.body as any).data[0]?.response?.status).toBe('403');
+    expect(mockVaultRepository.getContainersInSection).not.toHaveBeenCalled();
   });
 
   it.each([
