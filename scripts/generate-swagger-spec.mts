@@ -105,8 +105,6 @@ swaggerDefinition.components.examples.ConsentCreationPlaintextMessage.value =
   examples.CONSENT_CREATION_MESSAGE;
 swaggerDefinition.components.examples.CommunicationCreationPlaintextMessage.value =
   apiExamples.COMMUNICATION_INGESTION_MESSAGE_EXAMPLE;
-swaggerDefinition.components.examples.CompositionUpdatePlaintextMessage.value =
-  examples.COMPOSITION_UPDATE_MESSAGE;
 swaggerDefinition.components.examples.ResearchCompositionIngestionPlaintextMessage.value =
   examples.RESEARCH_COMPOSITION_INGESTION_MESSAGE;
 swaggerDefinition.components.examples.FamilyMemberRelationshipPlaintextMessage.value =

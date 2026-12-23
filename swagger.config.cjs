@@ -409,12 +409,6 @@ const swaggerDefinition = {
           'A DIDComm-like message wrapper containing a FHIR Communication resource in the `body`. For current individual document cases, the payload should carry a `Bundle` `type="document"` with `Composition` first, and the bundle should be the main teaching shape rather than DocumentReference plumbing.',
         value: {},
       },
-      CompositionUpdatePlaintextMessage: {
-        summary: 'Plaintext Message for FHIR Composition Update',
-        description:
-          'A DIDComm-like message wrapper containing a FHIR Composition bundle entry in the `body`. This is the lower-level update route; the canonical story starts with `Bundle` `type="document"` and teaches `Communication` as the transport/read wrapper.',
-        value: {},
-      },
       ResearchCompositionIngestionPlaintextMessage: {
         summary: 'Plaintext Message for Research Digital Twin Composition Ingestion',
         description:

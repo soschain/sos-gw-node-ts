@@ -1368,6 +1368,7 @@ export class HostingManager {
       const retainedCustomServices = (tenant.didDocument.service || []).filter((service) => (
         !canonicalIds.has(service.id)
         && !this.isObsoleteDigitalTwinSearchService(tenant.didDocument!.id, service)
+        && !this.isRetiredIndividualCompositionService(tenant.didDocument!.id, service)
       ));
       const nextServices = [...canonicalServices, ...retainedCustomServices];
       const publicCatalogIsCanonical =
@@ -1405,6 +1406,12 @@ export class HostingManager {
     if (!id.startsWith(prefix) || !id.endsWith(':_search')) return false;
     const resourceType = id.slice(prefix.length, -':_search'.length).split(':').at(-1);
     return resourceType !== 'researchsubject';
+  }
+
+  private isRetiredIndividualCompositionService(tenantDid: string, service: DidService): boolean {
+    const id = String(service?.id || '').trim().toLowerCase();
+    const did = tenantDid.trim().toLowerCase();
+    return id.startsWith(did) && /^#individual:[^:]+:composition:_batch(?:-response)?$/.test(id.slice(did.length));
   }
 
   private async processOrganizationIssue(job: JobRequest): Promise<IDecodedDidcommPayload> {

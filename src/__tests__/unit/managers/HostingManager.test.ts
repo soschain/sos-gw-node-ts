@@ -404,7 +404,7 @@ describe('HostingManager', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it('[1.2c TENANT] preserves regional jurisdiction when reprojecting a hosted service catalog', async () => {
+  it('[1.2c TENANT] preserves regional jurisdiction and removes retired individual Composition advertisements', async () => {
     const tenantId = SAFE.tenantId, sector = GatewaySector.HEALTH_CARE;
     const vaultId = tenantUtils.getTenantVaultId(sector, tenantId);
     const collection = await mockTenantsCacheManager.getCollectionName('host') as string;
@@ -417,7 +417,12 @@ describe('HostingManager', () => {
       [SchemaOrgOrganizationClaim.IdentifierValue]:SAFE.resourceUuid,
       [SchemaOrgServiceClaim.Category]:sector,
     };
-    const tenant = {status:'active',claims,didConfig:{service:[]},didDocument:{'@context':'https://www.w3.org/ns/did/v1',id:did,service:[]}};
+    const retiredServices = ['_batch', '_batch-response'].map(action => ({
+      id: `${did}#individual:org.hl7.fhir.r4:composition:${action}`,
+      type: 'DataService',
+      serviceEndpoint: `${SAFE.httpsBaseUrl}/individual/org.hl7.fhir.r4/Composition/${action}`,
+    }));
+    const tenant = {status:'active',claims,didConfig:{service:[]},didDocument:{'@context':'https://www.w3.org/ns/did/v1',id:did,service:retiredServices}};
     await vaultRepository.put(collection,[await mockKmsService.protectConfidentialData({id:vaultId,status:'active',sequence:0,content:tenant},'host')],getEnvSectionId('tenants'));
     expect(await hostingManager.reconcileTenantServiceCatalog()).toBe(1);
     const stored = await vaultRepository.get<ConfidentialStorageDoc>(collection,vaultId,getEnvSectionId('tenants'));
