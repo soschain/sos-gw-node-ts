@@ -75,21 +75,6 @@ routes the validated subject locator but does not proxy that public DID route.
 Personal and professional BFFs retrieve cards through their authenticated
 subject-directory operation; controller BFFs expose no subject-card operation.
 
-## Terminology client
-
-Create one module-level `TerminologyClient`. Its bounded cache stores candidate
-queries briefly and exact labels/ValueSet expansions longer. Language is part
-of every cache key, so English and each supported user language are independent.
-Use a shared `TerminologyCache` adapter when server replicas need a common cache.
-
-The BFF passes sector and jurisdiction from the active profile, not from query
-parameters. It may accept both `param` and the compatible `claim` alias. Return
-dropdown entries as arrays containing `system`, `code`, localized `text` and
-English `display`; never collapse a multi-system ValueSet to `code -> display`.
-
-See the copyable route examples shipped by `terminology-sdk-node-ts` in its
-`docs/NEXTJS_BFF_INTEGRATION.md`.
-
 ## Compatibility migration
 
 1. Add the neutral capability manifest and server-owned authorization context.

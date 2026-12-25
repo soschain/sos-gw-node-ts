@@ -15,20 +15,11 @@ Use this repository's generated OpenAPI as the endpoint inventory. This page
 does not duplicate it. A portal must advertise only the capability families
 that its deployed GW profile and BFF actually implement.
 
-## Terminology
+## Structured input
 
-Use `terminology-sdk-node-ts` in the BFF for candidate search, complete
-ValueSet options and exact labels. The terminology bearer remains server-side.
-Derive sector and jurisdiction from the authenticated wallet/DCR context.
-
-SOS GW uses the same SDK for exact research label enrichment. Structured
-research persists/searches the canonical `system|code`, indexes English
-`code-display`, and may index localized `code-text` under the resource language.
-A terminology outage keeps the code and defers enrichment; it never promotes
-an untrusted source label into a terminology-verified research field.
-
-`param` is the preferred high-level name and `claim` remains compatible. FHIR
-version is not portal input in the high-level terminology API.
+The Gateway preserves canonical identifiers and accepts validated claims from
+the authorized integration path. A missing presentation label does not change
+an identifier or grant access.
 
 ## Authorization
 

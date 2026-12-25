@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Clarify Gateway input validation and authorization boundaries in the integration guides, including which presentation choices belong to consuming applications.
+
 - Require a verified controller, matching Antifraud ICA evidence and an independent host approval for governed Local Network organization transactions before issuing an Offer.
 
 - Scope the ICA admission client used by HostingManager to the configured Gateway network. Support Local Network evidence over the same HTTPS contract and reject requests and evidence from a different network.
