@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes.
+- Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes. Registered card controllers can read and write support drafts through the existing Communication batch.
 
 - Clarify Gateway input validation and authorization boundaries in the integration guides, including which presentation choices belong to consuming applications.
 

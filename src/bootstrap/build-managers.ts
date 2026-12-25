@@ -1,4 +1,5 @@
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
+import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import { verifyIcaIssuedCredential } from '../services/IcaActivationVerifier';
 import { verifyHostOrganizationCredential } from '../services/verify-host-organization-credential';
 import { scopePhysicalCollectionName } from '../config/storage-layout';
@@ -42,6 +43,8 @@ import { CompositionManager } from '../managers/CompositionManager';
 import { TwinCompositionManager } from '../managers/TwinCompositionManager';
 import { DocumentReferenceManager } from '../managers/DocumentReferenceManager';
 import { CommunicationManager, type DeviceCollectionImport } from '../managers/CommunicationManager';
+import { EmergencyPanelManager } from '../managers/EmergencyPanelManager';
+import { processEmergencyPanelCommunication } from '../managers/EmergencyPanelCommunication';
 import { SubscriptionManager } from '../managers/SubscriptionManager';
 import { DeviceRegistrationManager } from '../managers/DeviceRegistrationManager';
 import { LicenseManager } from '../managers/LicenseManager';
@@ -53,7 +56,7 @@ import { OpenIdAuthManager } from '../managers/OpenIdAuthManager';
 import { MedicationStatementManager } from '../managers/MedicationStatementManager';
 import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
-import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCalendarSearchAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireRegisteredTaskSearchAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
+import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCalendarSearchAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireRegisteredIndividualController, requireRegisteredTaskSearchAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { requirePublicNotificationPublisher } from '../utils/public-notification-authority';
 import { DirectoryManager } from '../managers/DirectoryManager';
@@ -316,6 +319,7 @@ export function buildManagers(options: {
     }) }),
   });
   const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
+  const emergencyPanels = new EmergencyPanelManager(vaultRepository, kmsService);
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -325,6 +329,16 @@ export function buildManagers(options: {
     taskManager,
     blockchainAdapter,
     importDeviceCollection: options.importDeviceCollection,
+    ...(resolveSubject && { processEmergencyPanel: (job, claims) => processEmergencyPanelCommunication(
+      job, claims, emergencyPanels, async (job, panelCode) => {
+        if (job.sector !== DataspaceSectors.HealthCare) return undefined;
+        const { vaultId, subjectReference } = await requireRegisteredIndividualController({
+          job, resolveSubject, vaultRepository, kmsService, tenantManager,
+        });
+        const collectionName = await tenantManager.getCollectionName(vaultId);
+        return collectionName ? { vaultId, collectionName, subject: subjectReference, panelCode } : undefined;
+      },
+    ) }),
     readRegisteredEhrSummary: async (input, subject) => {
       const access = await resolveRegisteredEhrPatient(input);
       if (!access || access.patient.subjectReference !== subject) throw forbidden();

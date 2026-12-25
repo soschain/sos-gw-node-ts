@@ -20,7 +20,7 @@ import {
   type FlatClaims,
 } from '../utils/fhir-flat-claims';
 
-const resourceType = 'QuestionnaireResponse';
+export const emergencyPanelResourceType = 'QuestionnaireResponse';
 const sectionId = 'emergency-questionnaire-responses';
 const approvedSectionId = 'approved-emergency-questionnaire-responses';
 const indexedClaims = new Set([QuestionnaireResponseClaim.Questionnaire]);
@@ -48,7 +48,7 @@ export class EmergencyPanelManager {
     const record = await this.repository.get<ConfidentialStorageDoc>(scope.collectionName, id, sectionId);
     if (!record) return undefined;
     const claims = await this.readStoredClaims(scope, record);
-    return { revision: record.sequence, resource: buildClaimsOnlyResource(resourceType, id, claims) };
+    return { revision: record.sequence, resource: buildClaimsOnlyResource(emergencyPanelResourceType, id, claims) };
   }
 
   /** The caller must pass the revision from the current responder grant. */
@@ -59,7 +59,7 @@ export class EmergencyPanelManager {
     if (!record) return undefined;
     if (record.sequence !== revision) throw new ManagerError('Approved panel revision is invalid.', IssueType.Invalid);
     const claims = await this.readStoredClaims(scope, record);
-    return { revision, resource: buildClaimsOnlyResource(resourceType, id, claims) };
+    return { revision, resource: buildClaimsOnlyResource(emergencyPanelResourceType, id, claims) };
   }
 
   async publish(scope: EmergencyPanelScope, revision: number) {
@@ -80,7 +80,7 @@ export class EmergencyPanelManager {
   }
 
   async save(scope: EmergencyPanelScope, revision: number, resource: unknown) {
-    requireClaimsOnlyResourceShape(resource, resourceType, 'Emergency panel');
+    requireClaimsOnlyResourceShape(resource, emergencyPanelResourceType, 'Emergency panel');
     const id = emergencyPanelResponseId(scope);
     if (resource.id !== id || !Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER) {
       throw new ManagerError('Emergency panel identifier or revision is invalid.', IssueType.Invalid);
@@ -100,7 +100,7 @@ export class EmergencyPanelManager {
       }
       const nextRevision = revision + 1;
       transaction.write(address, await this.protect(scope, id, nextRevision, claims));
-      return { revision: nextRevision, resource: buildClaimsOnlyResource(resourceType, id, claims) };
+      return { revision: nextRevision, resource: buildClaimsOnlyResource(emergencyPanelResourceType, id, claims) };
     });
   }
 

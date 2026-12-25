@@ -20,6 +20,8 @@ import type { RegisteredDidcommTransportEvidence } from '../utils/individual-reg
 import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorization';
 import { BundleType } from '../utils/bundle';
 import { buildTransactionResponse } from '../utils/didcomm-response';
+import { emergencyPanelBatchReference, type processEmergencyPanelCommunication } from './EmergencyPanelCommunication';
+import { emergencyPanelResourceType } from './EmergencyPanelManager';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildOperationalClaimsContentCid } from '../utils/operational-claims-content-cid';
 import {
@@ -289,6 +291,7 @@ interface CommunicationManagerOptions {
   importDeviceCollection?: DeviceCollectionImport;
   readAppointmentNotices?: AppointmentNoticeReader;
   readRegisteredEhrSummary?: (input: RegisteredEhrPatientRequest, subject: string) => Promise<Record<string, unknown>>;
+  processEmergencyPanel?: (job: JobRequest, claims: Readonly<Record<string, string>>) => ReturnType<typeof processEmergencyPanelCommunication>;
 }
 
 const COMMUNICATION_RESOURCE_TYPE = 'Communication' as const;
@@ -346,8 +349,9 @@ export class CommunicationManager implements IJobProcessor {
   private readonly readAppointmentNotices?: AppointmentNoticeReader;
 
   private readonly readRegisteredEhrSummary?: CommunicationManagerOptions['readRegisteredEhrSummary'];
+  private readonly processEmergencyPanel?: CommunicationManagerOptions['processEmergencyPanel'];
 
-  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary }: CommunicationManagerOptions) {
+  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary, processEmergencyPanel }: CommunicationManagerOptions) {
     this.tenantsCacheManager = tenantsCacheManager;
     this.vaultRepository = vaultRepository;
     this.kmsService = kmsService;
@@ -358,6 +362,7 @@ export class CommunicationManager implements IJobProcessor {
     this.importDeviceCollection = importDeviceCollection;
     this.readAppointmentNotices = readAppointmentNotices;
     this.readRegisteredEhrSummary = readRegisteredEhrSummary;
+    this.processEmergencyPanel = processEmergencyPanel;
   }
 
   /**
@@ -384,6 +389,31 @@ export class CommunicationManager implements IJobProcessor {
       (Array.isArray(body?.data) && body.data) ||
       (Array.isArray(body?.entry) && body.entry) ||
       [body];
+
+    const emergencyEntry = entries.find(entry => {
+      const claims = this.resolveCommunicationResource(entry)?.meta?.claims;
+      if (!claims) return false;
+      const reference = getClaimValue<unknown>(claims, CommunicationClaim.ContentReference);
+      return typeof reference === 'string' && reference.trim() === emergencyPanelBatchReference;
+    });
+    if (emergencyEntry) {
+      if (!this.processEmergencyPanel || entries.length !== 1) {
+        throw new ManagerError('A single protected emergency panel operation is required.', IssueType.Forbidden);
+      }
+      const resource = this.resolveCommunicationResource(emergencyEntry);
+      requireClaimsOnlyResourceShape(resource, ResourceTypesFhirR4.Communication, 'Emergency panel Communication');
+      const claims = normalizeCommunicationStorageClaims(resource.meta.claims);
+      const result = await this.processEmergencyPanel(job, claims);
+      const data: BundleEntryResponse[] = result ? [{
+        type: emergencyPanelResourceType,
+        id: result.resource.id,
+        response: { status: String(HttpStatusCodes.Ok), etag: `W/"${result.revision}"` },
+        resource: result.resource,
+      }] : [];
+      return buildTransactionResponse(job, {
+        resourceType: ResourceTypesFhirR4.Bundle, type: BundleType.BatchResponse, data, total: data.length,
+      });
+    }
 
     for (const entry of entries) {
       let deviceCollectionImport = false;

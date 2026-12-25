@@ -113,7 +113,7 @@ export async function requireAppointmentInboxAuthority(input: AppointmentRecipie
   const { job } = input;
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api'
     || job.resourceType !== 'Appointment' || !['_search', '_respond', '_reserve', '_availability', '_confirm-attendance'].includes(String(job.action))) return denyReply();
-  return requireRegisteredAppointmentRecipient(input);
+  return requireRegisteredIndividualController(input);
 }
 
 /** Managed Communications follow the exact card authority used by appointment readback. */
@@ -124,7 +124,7 @@ export async function readRegisteredAppointmentNotices(
 ) {
   const { job } = input;
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api' || job.resourceType !== 'Communication' || job.action !== '_search') return [];
-  const authority = await requireRegisteredAppointmentRecipient(input).catch(error => {
+  const authority = await requireRegisteredIndividualController(input).catch(error => {
     if (error instanceof ManagerError && error.code === IssueType.Forbidden) return undefined;
     throw error;
   });
@@ -138,7 +138,7 @@ export async function requireRegisteredTaskSearchAuthority(
   const { job, subjectReference, tenantManager } = input;
   const deny = (): never => { throw new ManagerError('Current registered Task subject authority is required.', IssueType.Forbidden); };
   if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api' || job.resourceType !== 'Task' || job.action !== '_search') return deny();
-  const authority = await requireRegisteredAppointmentRecipient(input);
+  const authority = await requireRegisteredIndividualController(input);
   if (authority.subjectReference !== subjectReference) {
     const alias = await input.resolveSubject({ vaultId: authority.vaultId, subjectDid: subjectReference });
     if (alias?.reference !== authority.subjectReference) return deny();
@@ -148,7 +148,7 @@ export async function requireRegisteredTaskSearchAuthority(
   return { subjectReference, providerDid };
 }
 
-async function requireRegisteredAppointmentRecipient(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
+export async function requireRegisteredIndividualController(input: AppointmentRecipientAuthorityInput): Promise<AppointmentInboxAuthority> {
   const { job, tenantManager } = input;
   if (!job.tenantId || !job.sector) return denyReply();
   const actor = job.content?.iss;
