@@ -208,20 +208,11 @@ animal blood donation and simple public-health hazards. Dataset names remain
 readable and code-free for the MVP. Publishers never receive subscriber
 identity, distance, donation interval or device destinations.
 
-## Terminology and schema-driven forms
+## Schema-driven forms
 
-| Operation | Stable behavior | Status |
-| --- | --- | --- |
-| capabilities | return sources and fields allowed by server policy | Portal adapter |
-| candidate search | search reviewed text-to-code candidates server-side | Implemented shared rule |
-| exact labels | resolve `system|code` to localized text and English display | Implemented shared rule |
-| ValueSet options | return complete allowed options for a governed parameter | Implemented shared rule |
-| form definition | render the same versioned JSON Schema rules across channels | Implemented shared rule |
-| validated submission | normalize values before mapping them to claims-first resources | Implemented shared rule |
-
-The browser never receives terminology credentials. Selecting a code is a user
-decision; free text or machine candidates do not silently become authoritative
-coding.
+Use versioned JSON Schema rules consistently across channels. Validate a
+submission before mapping it into canonical claims. A generated suggestion
+requires user review and carries no authorization.
 
 ## Assistant and channel adapters
 
@@ -252,4 +243,4 @@ Each row records:
 This common map is not proof that every portal implements every capability.
 Conversely, a product-specific handler does not become shared merely because
 it calls the Gateway. Shared behavior belongs in neutral data and SDK layers;
-sector terminology, screens and policies remain adapter configuration.
+sector-specific screens and policies remain adapter configuration.

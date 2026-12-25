@@ -124,7 +124,7 @@ at 300 dpi. Physical thermal printing and scanning are separate acceptance
 checks. The standalone Node CLI accepts PNG, SVG and PDF, returns the verified
 JSON:API flat claims, and can export the supported vaccination to FHIR R4 using
 FHIR Data Utils. Its Spanish and English HTML previews show translated names,
-dates, status, lot, terminology code and the signed claims dialog.
+dates, status, lot, canonical code and the signed claims dialog.
 [Signed vaccination PDF](https://github.com/antifraudservices/antifraud-data-utils-ts/blob/2641a9fc5ee4532bdde47135a84b9067ef7aced8/tools/pqc-card-cli/test/vaccination.pdf) · [CLI and reproduction instructions](https://github.com/antifraudservices/antifraud-data-utils-ts/tree/2641a9fc5ee4532bdde47135a84b9067ef7aced8/tools/pqc-card-cli) · [Bilingual website source](https://github.com/soschain/soschain-info/tree/a111d6ae772042beac54254bff7e6ec473bb40c2/docs)
 
 ### Patient DID after a provider change
@@ -165,10 +165,7 @@ lot and coded vaccine. The synthetic animal identity keeps both name
 scripts, the common name, year, microchip, species, breed, coat and eye
 colour, weight, and the related person's DID.
 
-Reverse-DNS vaccine aliases belong to this profile. The rabies example
-expands `no.whocc.atcvet` to `http://www.whocc.no/atcvet`. The tetanus
-example expands `org.hl7.fhir.sid.cvx` to `http://hl7.org/fhir/sid/cvx`
-and uses code 113 for adult Td. [JSON:API attributes](https://jsonapi.org/format/#document-resource-object-attributes) · [CDC CVX code table](https://www2.cdc.gov/vaccines/iis/iisstandards/vaccines.asp?rpt=cvx)
+Each compact code alias resolves to its canonical system identifier before verification. [JSON:API attributes](https://jsonapi.org/format/#document-resource-object-attributes)
 
 | Synthetic document | Minified JSON | zlib of JSON alone | Verified on 60 mm L | Verified on 58 mm M | Verified on 55 mm M |
 | --- | ---: | ---: | --- | --- | --- |
@@ -291,10 +288,8 @@ Care workflows can record blood pressure and temperature with time, units and
 source, including in home and residential settings. Emergency workflows can
 present a minimal set of authorized alerts such as allergies and implants.
 The portable artifact does not grant clinical record access. Prescription
-copies preserve the official prescribing and dispensing workflow, including
-Mi Salud@UE where applicable. Population-level reporting is a separate
+copies preserve the official prescribing and dispensing workflow, where prescribed by the approving authority. Population-level reporting is a separate
 authorized, aggregate workflow.
-[Spain's Ministry of Health on ePrescription](https://www.sanidad.gob.es/areas/saludDigital/recetaElectronicaUE/home.htm)
 
 Proposed checkpoints for the March target:
 

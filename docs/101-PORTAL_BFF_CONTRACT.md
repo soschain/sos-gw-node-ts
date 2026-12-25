@@ -130,7 +130,6 @@ A conforming product advertises which families it implements:
 - host and tenant lifecycle;
 - organization, licence and workforce lifecycle;
 - subject/card directory and subject-scoped operations;
-- terminology candidates, ValueSet options and exact labels;
 - product extensions such as emergency, research or insurance flows.
 
 Clients must not expose a method merely because another portal implements it.
@@ -432,14 +431,7 @@ writes to a managed appointment or a Slot with an active reservation. A
 projection into another Gateway requires a separate authorized delivery and
 readback.
 
-## Terminology boundary
+## Input validation
 
-Portal terminology is server-only and uses `terminology-sdk-node-ts`:
-
-- `searchCodeCandidatesFromText` for a reviewed text-to-code choice;
-- `getCodeOptionsForParameter` for complete, multi-system dropdown options;
-- `resolveCodeLabels` for exact `system|code` labels.
-
-`param` is the preferred FHIR SearchParameter name; `claim` remains a
-compatible alias. `source` is optional provider/policy provenance and is not a
-replacement for `Coding.system`.
+The BFF supplies canonical identifiers and the verified request context.
+Presentation labels carry no authorization.

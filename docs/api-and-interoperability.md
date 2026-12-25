@@ -96,10 +96,10 @@ Keep the downloadable terms separate from the evidence submitted for
 verification. Resolve the evidence policy by exact jurisdiction, then by
 its jurisdiction family when the authority publishes one.
 
-| Jurisdiction | Evidence |
+| Configured verification method | Evidence |
 | --- | --- |
-| CA-BC | Use a verified controller presentation or governed host preauthorization without an applicant-signed PDF. For a marketplace claim, use the official registry entry and the contact verification required by the active admission policy. |
-| ES | The certificate-PDF workflow submits the applicable agreement signed with a supported representative certificate. Preserve the original attachment and verify the certificate trust and the represented organization. |
+| Verified presentation | Supply the verified controller evidence or the applicable host preauthorization. Apply the active policy to any contact verification. |
+| Signed document | Supply the versioned agreement and signature evidence. Preserve the original attachment and verify certificate trust and representation. |
 
 Use the host's published terms URL for the downloadable agreement. When a
 workflow requires a signed template, bind the applicable document version to
