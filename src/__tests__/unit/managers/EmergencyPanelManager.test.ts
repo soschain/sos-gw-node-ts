@@ -1,9 +1,12 @@
 // Flow contract: the Gateway validates coded panel claims and stores encrypted responses in the card's provider vault with optimistic revisions.
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { EmergencyPanelManager, emergencyPanelResponseId } from '../../../managers/EmergencyPanelManager';
-import { encodeEmergencySupportAnswers } from 'sos-data-utils-ts/emergency-questionnaire';
+import { emergencyActiveDiagnosesPanel, encodeEmergencyDiagnosisSelection, encodeEmergencySupportAnswers } from 'sos-data-utils-ts/emergency-questionnaire';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { FhirResourceTypeDataCollections } from 'sos-data-utils-ts/gateway-data-collections';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
+import { CompositionAttesterModes, CompositionClaim, ConditionClaim, ConditionClinicalStatuses, ConditionVerificationStatuses } from 'fhir-data-utils-ts';
+import { getIndividualSectionId } from '../../../utils/individual-sections';
 
 const id = REPOSITORY_SAFE_EXAMPLES.resourceUuid;
 const scope = {
@@ -24,7 +27,7 @@ async function createHarness() {
     protectConfidentialData: jest.fn(async (record: ConfidentialStorageDoc) => record),
     unprotectConfidentialData: jest.fn().mockImplementation(async (record: ConfidentialStorageDoc) => record.content),
   };
-  return { manager: new EmergencyPanelManager(repository, kms), kms };
+  return { manager: new EmergencyPanelManager(repository, kms), kms, repository };
 }
 
 describe('EmergencyPanelManager', () => {
@@ -61,5 +64,30 @@ describe('EmergencyPanelManager', () => {
     await expect(manager.publish(scope, 1)).rejects.toThrow(/revision/u);
     expect(await manager.readApproved(scope, 1)).toEqual({ revision: 1, resource });
     expect(await manager.readApproved(scope, 2)).toBeUndefined();
+  });
+
+  it('only accepts existing clinically confirmed and active diagnoses on the selected card', async () => {
+    const { manager, repository } = await createHarness();
+    const diagnosisScope = { ...scope, panelCode: emergencyActiveDiagnosesPanel.code };
+    const diagnosis = encodeEmergencyDiagnosisSelection(scope.subject, [`Condition/${id}`]);
+    const selection = { ...resource, id: emergencyPanelResponseId(diagnosisScope), meta: {
+      claims: Object.fromEntries(Object.entries(diagnosis).map(([name, value]) => [name, [value]])),
+    } };
+    const section = getIndividualSectionId(scope.subject, FhirResourceTypeDataCollections.Condition);
+    const condition = {
+      id,
+      [ConditionClaim.Subject]: scope.subject,
+      [ConditionClaim.Code]: 'SNOMED|35919005',
+      [ConditionClaim.ClinicalStatus]: ConditionClinicalStatuses.Active,
+      [ConditionClaim.VerificationStatus]: ConditionVerificationStatuses.Confirmed,
+      [CompositionClaim.Attester]: `PractitionerRole/${id}`,
+      [CompositionClaim.AttesterMode]: CompositionAttesterModes.Professional,
+    };
+
+    await expect(manager.save(diagnosisScope, 0, selection)).rejects.toThrow(/confirmed/u);
+    await repository.put(scope.collectionName, [{ ...condition, [ConditionClaim.Subject]: `${scope.subject}-other` }], section);
+    await expect(manager.save(diagnosisScope, 0, selection)).rejects.toThrow(/confirmed/u);
+    await repository.put(scope.collectionName, [condition], section);
+    await expect(manager.save(diagnosisScope, 0, selection)).resolves.toMatchObject({ resource: selection });
   });
 });

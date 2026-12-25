@@ -1,5 +1,6 @@
 import { v5 as uuidv5 } from 'uuid';
-import { QuestionnaireResponseClaim } from 'fhir-data-utils-ts/claims';
+import { ConditionClinicalStatuses, ConditionVerificationStatuses } from 'fhir-data-utils-ts';
+import { CompositionAttesterModes, CompositionClaim, ConditionClaim, QuestionnaireResponseClaim } from 'fhir-data-utils-ts/claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import {
   decodeEmergencyDiagnosisSelection,
@@ -7,10 +8,14 @@ import {
   emergencyActiveDiagnosesPanel,
 } from 'sos-data-utils-ts/emergency-questionnaire';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { FhirResourceTypeDataCollections } from 'sos-data-utils-ts/gateway-data-collections';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
+import { getClaimValue, normalizeContextualizedClaims } from '../utils/claims';
+import { extractTokenCode } from '../utils/fhir-data-utils';
+import { getIndividualSectionId } from '../utils/individual-sections';
 import {
   buildClaimsOnlyResource,
   claimsOnlyContent,
@@ -24,6 +29,9 @@ export const emergencyPanelResourceType = 'QuestionnaireResponse';
 const sectionId = 'emergency-questionnaire-responses';
 const approvedSectionId = 'approved-emergency-questionnaire-responses';
 const indexedClaims = new Set([QuestionnaireResponseClaim.Questionnaire]);
+const activeDiagnosisStatuses: ReadonlySet<string> = new Set([
+  ConditionClinicalStatuses.Active, ConditionClinicalStatuses.Relapse, ConditionClinicalStatuses.Recurrence,
+]);
 
 /** Issued by the authorization boundary for an exact card and its owning provider vault. */
 export type EmergencyPanelScope = Readonly<{
@@ -59,6 +67,7 @@ export class EmergencyPanelManager {
     if (!record) return undefined;
     if (record.sequence !== revision) throw new ManagerError('Approved panel revision is invalid.', IssueType.Invalid);
     const claims = await this.readStoredClaims(scope, record);
+    await this.requireCurrentDiagnoses(scope, claims);
     return { revision, resource: buildClaimsOnlyResource(emergencyPanelResourceType, id, claims) };
   }
 
@@ -73,6 +82,7 @@ export class EmergencyPanelManager {
           throw new ManagerError('Emergency panel revision changed.', IssueType.Conflict);
         }
         const claims = await this.readStoredClaims(scope, draft);
+        await this.requireCurrentDiagnoses(scope, claims);
         if (!transaction.read(snapshotAddress)) {
           transaction.write(snapshotAddress, await this.protect(scope, snapshotAddress.documentId, revision, claims));
         }
@@ -88,6 +98,7 @@ export class EmergencyPanelManager {
     const claims = readClaimsOnlyContent({ claims: resource.meta.claims });
     if (!claims) throw new ManagerError('Emergency panel flat claims are required.', IssueType.Invalid);
     validatePanelClaims(scope, claims);
+    await this.requireCurrentDiagnoses(scope, claims);
     const address = { sectionId, documentId: id };
     return this.repository.transactVaultDocuments<ConfidentialStorageDoc, {
       revision: number;
@@ -125,6 +136,26 @@ export class EmergencyPanelManager {
     validatePanelClaims(scope, claims);
     return claims;
   }
+
+  private async requireCurrentDiagnoses(scope: EmergencyPanelScope, claims: FlatClaims) {
+    if (scope.panelCode !== emergencyActiveDiagnosesPanel.code) return;
+    const references = decodeEmergencyDiagnosisSelection(scope.subject, scalarClaims(claims));
+    const conditionSection = getIndividualSectionId(scope.subject, FhirResourceTypeDataCollections.Condition);
+    for (const reference of references) {
+      const id = reference.slice('Condition/'.length);
+      const record = await this.repository.get(scope.vaultId, id, conditionSection);
+      const condition = record && normalizeContextualizedClaims(record);
+      const read = (key: string) => String(condition ? getClaimValue(condition, key) ?? '' : '');
+      const modes = read(CompositionClaim.AttesterMode).split(',');
+      const attesters = read(CompositionClaim.Attester).split(',');
+      const professionalAttestation = modes.some((mode, index) => mode.trim() === CompositionAttesterModes.Professional && attesters[index]?.trim());
+      if (!condition || read(ConditionClaim.Subject) !== scope.subject || !read(ConditionClaim.Code)
+        || extractTokenCode(read(ConditionClaim.VerificationStatus)) !== ConditionVerificationStatuses.Confirmed
+        || !activeDiagnosisStatuses.has(extractTokenCode(read(ConditionClaim.ClinicalStatus))) || !professionalAttestation) {
+        throw new ManagerError('Active diagnoses must reference a confirmed clinical record on the selected card.', IssueType.Forbidden);
+      }
+    }
+  }
 }
 
 function approvedAddress(id: string, revision: number) {
@@ -135,11 +166,7 @@ function approvedAddress(id: string, revision: number) {
 }
 
 function validatePanelClaims(scope: EmergencyPanelScope, claims: FlatClaims) {
-  const entries = Object.entries(claims);
-  if (entries.some(([, values]) => values.length !== 1)) {
-    throw new ManagerError('Emergency panel claims must have one value per indexed path.', IssueType.Invalid);
-  }
-  const flattened = Object.fromEntries(entries.map(([name, [value]]) => [name, value]));
+  const flattened = scalarClaims(claims);
   try {
     if (scope.panelCode === emergencyActiveDiagnosesPanel.code) {
       decodeEmergencyDiagnosisSelection(scope.subject, flattened);
@@ -150,4 +177,12 @@ function validatePanelClaims(scope: EmergencyPanelScope, claims: FlatClaims) {
     const message = error instanceof Error ? error.message : 'emergency_support_invalid';
     throw new ManagerError(message, IssueType.Invalid);
   }
+}
+
+function scalarClaims(claims: FlatClaims) {
+  const entries = Object.entries(claims);
+  if (entries.some(([, values]) => values.length !== 1)) {
+    throw new ManagerError('Emergency panel claims must have one value per indexed path.', IssueType.Invalid);
+  }
+  return Object.fromEntries(entries.map(([name, [value]]) => [name, value]));
 }

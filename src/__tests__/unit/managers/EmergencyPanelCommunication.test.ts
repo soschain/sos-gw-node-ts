@@ -23,7 +23,7 @@ const resource = {
 const job = { section: 'individual', resourceType: 'Communication', action: '_batch', format: Format.FHIR_API } as JobRequest;
 
 function requestClaims(method: 'GET' | 'PUT') {
-  const command = { method, url: reference, ...(method === 'PUT' && { ifMatch: 'W/"0"' }) };
+  const command = { method, url: method === 'GET' ? 'QuestionnaireResponse' : reference, ...(method === 'PUT' && { ifMatch: 'W/"0"' }) };
   const batch = { resourceType: 'Bundle', type: 'batch', data: [{ request: command, ...(method === 'PUT' && { resource }) }] };
   return {
     [CommunicationClaim.ContentReference]: 'QuestionnaireResponse/_batch',
@@ -48,4 +48,12 @@ it('binds draft writes and readback to a verified controller scope', async () =>
   authorize.mockResolvedValueOnce({ ...scope, subject: `${scope.subject}-other` });
   await expect(processEmergencyPanelCommunication(job, requestClaims('GET'), vault, authorize)).rejects.toThrow(/card/u);
   expect(vault.read).toHaveBeenCalledTimes(1);
+});
+
+it('returns a server-derived draft identifier for an empty authorized panel', async () => {
+  const vault = { save: jest.fn(), read: jest.fn(async () => undefined) };
+  const authorize = async () => scope;
+  await expect(emergencyTransport.processEmergencyPanelCommunication(job, requestClaims('GET'), vault, authorize))
+    .resolves.toEqual({ revision: 0, resource: { id: resourceId, resourceType: 'QuestionnaireResponse', meta: { claims: {} } } });
+  expect(vault.save).not.toHaveBeenCalled();
 });

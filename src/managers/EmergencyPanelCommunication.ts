@@ -3,8 +3,8 @@ import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { Format, HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
-import { emergencyActiveDiagnosesPanel } from 'sos-data-utils-ts/emergency-questionnaire';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { buildClaimsOnlyResource } from '../utils/fhir-flat-claims';
 import { emergencyPanelResourceType, emergencyPanelResponseId, type EmergencyPanelManager, type EmergencyPanelScope } from './EmergencyPanelManager';
 
 export const emergencyPanelBatchReference = `${emergencyPanelResourceType}/_batch`;
@@ -34,17 +34,17 @@ export async function processEmergencyPanelCommunication(
   }
   const entry = readCommand(claims);
   const resourceId = emergencyPanelResponseId(scope);
-  if (entry.request?.url !== `${emergencyPanelResourceType}/${resourceId}`) {
+  const instance = `${emergencyPanelResourceType}/${resourceId}`;
+  const request = entry.request;
+  if (request?.method === HttpRequestMethods.Get && entry.resource === undefined && request.ifMatch === undefined
+    && (request.url === instance || request.url === emergencyPanelResourceType)) {
+    return await storage.read(scope) ?? { revision: 0, resource: buildClaimsOnlyResource(emergencyPanelResourceType, resourceId, {}) };
+  }
+  if (request?.url !== instance) {
     throw new ManagerError('The request does not address the selected card and panel.', IssueType.Invalid);
   }
-  if (entry.request.method === HttpRequestMethods.Get && !entry.resource && !entry.request.ifMatch) {
-    return storage.read(scope);
-  }
-  if (entry.request.method === HttpRequestMethods.Put && entry.resource) {
-    if (panelCode === emergencyActiveDiagnosesPanel.code) {
-      throw new ManagerError('Active diagnoses must come from verified clinical references.', IssueType.Forbidden);
-    }
-    const revision = /^W\/"(0|[1-9][0-9]*)"$/u.exec(entry.request.ifMatch ?? '')?.[1];
+  if (request.method === HttpRequestMethods.Put && entry.resource) {
+    const revision = /^W\/"(0|[1-9][0-9]*)"$/u.exec(request.ifMatch ?? '')?.[1];
     if (revision !== undefined) return storage.save(scope, Number(revision), entry.resource);
   }
   throw new ManagerError('An emergency panel read or revision-bound write is required.', IssueType.Invalid);

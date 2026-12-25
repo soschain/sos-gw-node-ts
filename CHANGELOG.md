@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes. Registered card controllers can read and write support drafts through the existing Communication batch.
+- Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes. Registered card controllers can read and write drafts through the existing Communication batch. Active Diagnoses only accepts existing, professionally attested and confirmed clinical Conditions on the selected card.
 
 - Clarify Gateway input validation and authorization boundaries in the integration guides, including which presentation choices belong to consuming applications.
 
