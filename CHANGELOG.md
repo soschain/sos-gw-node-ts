@@ -2,6 +2,8 @@
 
 - Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes. Registered card controllers can read and write drafts through the existing Communication batch. Active Diagnoses only accepts existing, professionally attested and confirmed clinical Conditions on the selected card.
 
+- Add encrypted emergency panel consent storage. Bind each whole-panel grant to its approved response revision and an organization, role and jurisdiction. Require a matching live incident assignment for responder readback and invalidate withdrawn grants.
+
 - Clarify Gateway input validation and authorization boundaries in the integration guides, including which presentation choices belong to consuming applications.
 
 - Require a verified controller, matching Antifraud ICA evidence and an independent host approval for governed Local Network organization transactions before issuing an Offer.
