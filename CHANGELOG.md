@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes.
+
 - Clarify Gateway input validation and authorization boundaries in the integration guides, including which presentation choices belong to consuming applications.
 
 - Require a verified controller, matching Antifraud ICA evidence and an independent host approval for governed Local Network organization transactions before issuing an Offer.
