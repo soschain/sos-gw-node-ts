@@ -2443,6 +2443,9 @@ export function createApiRouter(
    *       Communication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence
    *       and the linked chart identifier. The provider checks the source binding, current chart link,
    *       organization, role, jurisdiction and consent, then audits the decision before disclosure.
+   *       A registered card controller can load or revise one emergency panel draft through the
+   *       QuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to
+   *       the current registered controller. A draft write requires the current weak ETag.
    *     security:
    *       - BearerAuth: []
    *     parameters:

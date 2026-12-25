@@ -1,22 +1,26 @@
-import { CommunicationClaim, FhirCodeSystems, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { ClaimConsent, CommunicationClaim, ConsentDecisions, FhirCodeSystems, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { Format, HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
+import { EmergencyProfessionalRoles } from 'sos-data-utils-ts/emergency-professional-roles';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
-import { buildClaimsOnlyResource } from '../utils/fhir-flat-claims';
+import { buildClaimsOnlyResource, readClaimsOnlyContent, requireClaimsOnlyResourceShape } from '../utils/fhir-flat-claims';
 import { emergencyPanelResourceType, emergencyPanelResponseId, type EmergencyPanelManager, type EmergencyPanelScope } from './EmergencyPanelManager';
+import type { EmergencyPanelDisclosureManager } from './EmergencyPanelDisclosureManager';
 
 export const emergencyPanelBatchReference = `${emergencyPanelResourceType}/_batch`;
 
 type PanelDraftAuthority = (job: JobRequest, panelCode: string) => Promise<EmergencyPanelScope | undefined>;
 type PanelDraftStorage = Pick<EmergencyPanelManager, 'save' | 'read'>;
+type PanelDisclosure = Pick<EmergencyPanelDisclosureManager, 'approve' | 'withdraw'>;
 
 export async function processEmergencyPanelCommunication(
   job: JobRequest,
   claims: Readonly<Record<string, string>>,
   storage: PanelDraftStorage,
   authorize: PanelDraftAuthority,
+  disclosure?: PanelDisclosure,
 ) {
   if (job.section !== 'individual' || job.resourceType !== ResourceTypesFhirR4.Communication
     || job.action !== '_batch' || job.format !== Format.FHIR_API) {
@@ -33,6 +37,10 @@ export async function processEmergencyPanelCommunication(
     throw new ManagerError('Current authority for the selected emergency card is required.', IssueType.Forbidden);
   }
   const entry = readCommand(claims);
+  if (entry.request?.url === ResourceTypesFhirR4.Consent) {
+    if (!disclosure) throw new ManagerError('Emergency panel consent is unavailable.', IssueType.NoStore);
+    return processConsent(scope, entry, disclosure);
+  }
   const resourceId = emergencyPanelResponseId(scope);
   const instance = `${emergencyPanelResourceType}/${resourceId}`;
   const request = entry.request;
@@ -51,6 +59,37 @@ export async function processEmergencyPanelCommunication(
 }
 
 type PanelBatchEntry = { request?: {url?: string; method?: string; ifMatch?: string}; resource?: unknown };
+
+const consentCommandClaims: ReadonlySet<string> = new Set([
+  ClaimConsent.subject, ClaimConsent.action, ClaimConsent.actorIdentifier, ClaimConsent.actorRole, ClaimConsent.decision,
+]);
+
+async function processConsent(scope: EmergencyPanelScope, entry: PanelBatchEntry, disclosure: PanelDisclosure) {
+  const invalid = () => new ManagerError('An exact panel, recipient organization, role and jurisdiction are required.', IssueType.Invalid);
+  if (entry.request?.method !== HttpRequestMethods.Put) throw invalid();
+  requireClaimsOnlyResourceShape(entry.resource, ResourceTypesFhirR4.Consent, 'Emergency panel consent');
+  const claims = readClaimsOnlyContent({ claims: entry.resource.meta.claims });
+  if (!claims || Object.keys(claims).some(name => !consentCommandClaims.has(name))) throw invalid();
+  const one = (name: ClaimConsent) => claims[name]?.length === 1 ? claims[name][0] : undefined;
+  if (one(ClaimConsent.subject) !== scope.subject || one(ClaimConsent.action) !== `${FhirCodeSystems.Loinc}|${scope.panelCode}`) {
+    throw invalid();
+  }
+  const recipient = claims[ClaimConsent.actorIdentifier] ?? [];
+  const [organizationDid, place] = recipient;
+  const jurisdiction = /^urn:iso:3166(-2)?:([A-Z]{2}(?:-[A-Z0-9]{1,3})?)$/u.exec(place ?? '');
+  const occupation = Object.values(EmergencyProfessionalRoles).find(role => role.claim === one(ClaimConsent.actorRole));
+  if (recipient.length !== 2 || !organizationDid || !jurisdiction || !occupation
+    || Boolean(jurisdiction[1]) !== jurisdiction[2].includes('-')) throw invalid();
+  const audience = { organizationDid, jurisdiction: jurisdiction[2], role: occupation.id };
+  if (one(ClaimConsent.decision) === ConsentDecisions.Deny && entry.request.ifMatch === undefined) {
+    return disclosure.withdraw(scope, audience);
+  }
+  const match = /^W\/"([1-9][0-9]*)"$/u.exec(entry.request.ifMatch ?? '');
+  if (one(ClaimConsent.decision) === ConsentDecisions.Permit && match && Number.isSafeInteger(Number(match[1]))) {
+    return disclosure.approve(scope, audience, Number(match[1]));
+  }
+  throw invalid();
+}
 
 function readCommand(claims: Readonly<Record<string, string>>): PanelBatchEntry {
   const encoded = claims[CommunicationClaim.ContentAttachmentData];

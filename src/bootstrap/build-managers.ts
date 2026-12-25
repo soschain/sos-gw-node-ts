@@ -44,6 +44,7 @@ import { TwinCompositionManager } from '../managers/TwinCompositionManager';
 import { DocumentReferenceManager } from '../managers/DocumentReferenceManager';
 import { CommunicationManager, type DeviceCollectionImport } from '../managers/CommunicationManager';
 import { EmergencyPanelManager } from '../managers/EmergencyPanelManager';
+import { EmergencyPanelDisclosureManager } from '../managers/EmergencyPanelDisclosureManager';
 import { processEmergencyPanelCommunication } from '../managers/EmergencyPanelCommunication';
 import { SubscriptionManager } from '../managers/SubscriptionManager';
 import { DeviceRegistrationManager } from '../managers/DeviceRegistrationManager';
@@ -320,6 +321,7 @@ export function buildManagers(options: {
   });
   const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
   const emergencyPanels = new EmergencyPanelManager(vaultRepository, kmsService);
+  const emergencyDisclosure = new EmergencyPanelDisclosureManager(vaultRepository, kmsService, emergencyPanels);
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -337,7 +339,7 @@ export function buildManagers(options: {
         });
         const collectionName = await tenantManager.getCollectionName(vaultId);
         return collectionName ? { vaultId, collectionName, subject: subjectReference, panelCode } : undefined;
-      },
+      }, emergencyDisclosure,
     ) }),
     readRegisteredEhrSummary: async (input, subject) => {
       const access = await resolveRegisteredEhrPatient(input);

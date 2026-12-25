@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-23T06:09:03.342Z",
+    "x-profile-generated-at": "2026-12-25T13:57:23.251Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -7044,7 +7044,7 @@
           "6. Communication"
         ],
         "summary": "Submit a claims-first Communication",
-        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\n",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\n",
         "security": [
           {
             "BearerAuth": []

@@ -8,7 +8,7 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
-import { claimsOnlyContent, flatClaimsToIndexedAttributes, readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
+import { buildClaimsOnlyResource, claimsOnlyContent, flatClaimsToIndexedAttributes, readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
 import { emergencyPanelResponseId, type EmergencyPanelManager, type EmergencyPanelScope } from './EmergencyPanelManager';
 
 const sectionId = 'emergency-panel-consents';
@@ -43,12 +43,12 @@ export class EmergencyPanelDisclosureManager {
       [dataMeaning]: ['instance'],
       [dataReference]: [`${panelReference(scope)}${revision}`],
     };
-    await this.update(scope, binding.id, async () => claims);
+    return this.update(scope, binding.id, async () => claims);
   }
 
   async withdraw(scope: EmergencyPanelScope, audience: EmergencyPanelAudience) {
     const { id } = consentBinding(scope, audience);
-    await this.update(scope, id, async current => {
+    return this.update(scope, id, async current => {
       if (!current) return undefined;
       const claims = await this.readClaims(scope, current);
       return { ...claims, [ClaimConsent.status]: [ConsentStatuses.Inactive], [ClaimConsent.decision]: [ConsentDecisions.Deny] };
@@ -79,19 +79,23 @@ export class EmergencyPanelDisclosureManager {
   private async update(scope: EmergencyPanelScope, documentId: string,
     change: (previous: ConfidentialStorageDoc | undefined) => Promise<FlatClaims | undefined>) {
     const address = { sectionId, documentId };
-    await this.vault.transactVaultDocuments<ConfidentialStorageDoc, void>(scope.collectionName, [address], async transaction => {
+    return this.vault.transactVaultDocuments<ConfidentialStorageDoc, {
+      revision: number; resource: ReturnType<typeof buildClaimsOnlyResource>;
+    } | undefined>(scope.collectionName, [address], async transaction => {
       const current = transaction.read(address);
       const claims = await change(current);
       if (!claims) return;
       const attributes = flatClaimsToIndexedAttributes(claims, indexed).map(attribute => ({ ...attribute, type: 'string' }));
       const protectedAttributes = await this.kms.protectAttributesNameAndValue(attributes, scope.vaultId);
+      const revision = (current?.sequence ?? 0) + 1;
       transaction.write(address, await this.kms.protectConfidentialData({
         id: documentId,
-        sequence: (current?.sequence ?? 0) + 1,
+        sequence: revision,
         status: EntityLifecycleStatus.Active,
         content: claimsOnlyContent(claims),
         indexed: { attributes: protectedAttributes },
       }, scope.vaultId));
+      return { revision, resource: buildClaimsOnlyResource('Consent', documentId, claims) };
     });
   }
 

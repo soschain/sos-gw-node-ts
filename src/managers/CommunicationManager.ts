@@ -21,7 +21,6 @@ import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorizat
 import { BundleType } from '../utils/bundle';
 import { buildTransactionResponse } from '../utils/didcomm-response';
 import { emergencyPanelBatchReference, type processEmergencyPanelCommunication } from './EmergencyPanelCommunication';
-import { emergencyPanelResourceType } from './EmergencyPanelManager';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildOperationalClaimsContentCid } from '../utils/operational-claims-content-cid';
 import {
@@ -405,7 +404,7 @@ export class CommunicationManager implements IJobProcessor {
       const claims = normalizeCommunicationStorageClaims(resource.meta.claims);
       const result = await this.processEmergencyPanel(job, claims);
       const data: BundleEntryResponse[] = result ? [{
-        type: emergencyPanelResourceType,
+        type: result.resource.resourceType,
         id: result.resource.id,
         response: { status: String(HttpStatusCodes.Ok), etag: `W/"${result.revision}"` },
         resource: result.resource,
