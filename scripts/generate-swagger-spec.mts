@@ -11,6 +11,7 @@ const { options, swaggerDefinition } = require('../swagger.config.cjs');
 // Dynamic examples from the same TS source of truth used in tests and docs.
 const examples = await import('../src/__tests__/data/example-payloads.ts');
 const apiExamples = await import('../src/api-examples/index.ts');
+swaggerDefinition.components.examples.DemoEmergencyPanel = { value: apiExamples.DEMO_EMERGENCY_PANEL_EXAMPLE };
 swaggerDefinition.components.examples.SubjectIndexMatch = { value: apiExamples.SUBJECT_INDEX_MATCH_EXAMPLE };
 swaggerDefinition.components.examples.SubjectScopedDelete = { value: apiExamples.SUBJECT_SCOPED_DELETE_EXAMPLE };
 Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);

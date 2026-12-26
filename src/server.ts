@@ -36,6 +36,7 @@ if (!isTestEnv && (
 }
 
 import { Worker } from './worker';
+import { configureDemoEmergencyPanelRouter } from './routes/demo-emergency-panel';
 import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
@@ -823,6 +824,8 @@ async function startServer(options?: StartServerOptions) {
     resolveSubjectIndexMatch, config.networkMode === 'network' ? 'network' : 'test-network',
   );
   if (subjectIndexMatchRouter) app.use('/', subjectIndexMatchRouter);
+  const demoEmergencyPanels = configureDemoEmergencyPanelRouter({ repository: vaultRepository, kms: kmsService }, config.networkMode);
+  if (demoEmergencyPanels) app.use('/', demoEmergencyPanels);
   registerCoreRouters({
     app,
     discoveryRouter,

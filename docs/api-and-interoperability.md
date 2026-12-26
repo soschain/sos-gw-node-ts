@@ -152,3 +152,20 @@ change its licence or repeat ledger registration. Historical profiles without a
 server-stored replay binding are not inferred to have one. The response retains
 the actual registration fields; it does not manufacture a registration access
 token. These manager/API tests do not establish online or blockchain acceptance.
+
+### Personal Demo emergency panel drafts
+
+The Personal Demo BFF verifies the current PIN-bound manager of the exact
+synthetic human card before sending a coded Communication batch to
+`POST /api/internal/demo/emergency-panels`. The deployment enables the
+endpoint with `DEMO_EMERGENCY_PANEL_SERVICE_TOKEN` and
+`DEMO_EMERGENCY_PANEL_SCOPE`. The scope uses the configured deployment,
+Demo network, portal family and tenant key. The service credential is
+dedicated to the Personal BFF and the endpoint is disabled on the production
+network.
+
+The Gateway uses the standard emergency panel manager, protected flat claims,
+revision checks and vault adapter. The workspace key and generation
+partition its storage from registered card data and from earlier Demo
+generations. This endpoint currently admits questionnaire draft reads and
+revision-bound writes for the six functional panels.

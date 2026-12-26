@@ -1,0 +1,59 @@
+// Flow contract: only the configured Personal Demo service can submit a current synthetic card's coded Communication; revisions persist per panel and workspace generation.
+import express from 'express';
+import request from 'supertest';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
+import { encodeEmergencySupportAnswers, emergencySupportAnswerLists, emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
+import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
+import { buildEmergencyPanelRequest } from 'sos-sdk-core-ts/emergency-panel-request';
+import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
+import { AdapterCryptoSdkNode } from '../../gdc-backend-utils-node/adapters/node/crypto';
+import { TenantsCacheManager } from '../../managers/TenantsCacheManager';
+import { KmsService } from '../../services/KmsService';
+import { createDemoEmergencyPanelRouter } from '../../routes/demo-emergency-panel';
+
+it('stores flat claims through the Gateway and refuses invalid authority, stale revisions and other generations', async () => {
+  const repository = new VaultMemRepository();
+  let kms: KmsService;
+  const tenants = new TenantsCacheManager(repository, () => kms, 'host');
+  kms = new KmsService(new CryptographyService(new AdapterCryptoSdkNode()), tenants);
+  await kms.init();
+  try {
+    await repository.createNewVault({ id: 'host' });
+    const token = randomBytes(32).toString('base64url');
+    const scope = buildDemoWorkspaceScope({ deployment: 'test', network: 'demo', portalFamily: 'soschain', tenantId: 'demo-soschain' });
+    const route = '/api/internal/demo/emergency-panels';
+    const app = express().use(createDemoEmergencyPanelRouter({ repository, kms, scope, token }));
+    const subject = `urn:uuid:${randomUUID()}`;
+    const sender = `urn:uuid:${randomUUID()}`;
+    const panel = emergencySupportPanels[0];
+    const question = panel.items[0];
+    const options = emergencySupportAnswerLists[question.answerList];
+    const generationId = randomUUID();
+    const expiresAt = Date.now() + 60_000;
+    const read = buildEmergencyPanelRequest({ subject, sender, panelCode: panel.code, operation: { kind: 'read' } }).body;
+    const call = (body: object, credential = token) => request(app).post(route).set('Authorization', `Bearer ${credential}`)
+      .send({ scopeKey: scope.key, generationId, expiresAt, ...body });
+
+    await call({ communication: read }, randomBytes(32).toString('base64url')).expect(401);
+    await call({ communication: read, scopeKey: 'another-workspace' }).expect(403);
+    await call({ communication: read, expiresAt: Date.now() - 1 }).expect(403);
+    const initial = await call({ communication: read }).expect(200);
+    expect(initial.body.revision).toBe(0);
+    const claims = encodeEmergencySupportAnswers(panel.code, subject, { [question.id]: `${options.system}|${options.options[0].code}` });
+    const resource = { resourceType: 'QuestionnaireResponse' as const, id: initial.body.resource.id,
+      meta: { claims: Object.fromEntries(Object.entries(claims).flatMap(([name, value]) => value === undefined ? [] : [[name, [value]]])) } };
+    const write = buildEmergencyPanelRequest({ subject, sender, panelCode: panel.code, operation: { kind: 'write', revision: 0, resource } }).body;
+
+    const [entry] = write.data;
+    await call({ communication: { data: [{ ...entry, resource: { ...entry.resource, status: 'completed' } }] } }).expect(400);
+    await call({ communication: write }).expect(200, { revision: 1, resource });
+    await call({ communication: read }).expect(200, { revision: 1, resource });
+    await call({ communication: write }).expect(409);
+    const next = await call({ communication: read, generationId: randomUUID() }).expect(200);
+    expect(next.body.revision).toBe(0);
+    expect(next.body.resource.id).not.toBe(resource.id);
+  } finally {
+    kms.destroy();
+  }
+});

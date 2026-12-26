@@ -149,6 +149,9 @@ Test-runner and deployment-script-only knobs are covered by the relevant
 
 ### D
 
+- `DEMO_EMERGENCY_PANEL_SCOPE` selects the one synthetic workspace allowed on the Personal Demo emergency panel backchannel. Use the exact workspace key produced by the Personal BFF.
+- `DEMO_EMERGENCY_PANEL_SERVICE_TOKEN` authenticates that Personal BFF to the private Gateway endpoint. Provide it through runtime secrets and use a separate value per deployment.
+
 `DB_PROVIDER`, `DEMO_ALLOW_INSECURE_BEARER`, `DEPLOYMENT_ENV`, `DEPLOY_REGION`,
 `DEPLOY_SERVICE_NAME`, `DEV_SEED`, `DIDCOMM_LEGACY_PLAINTEXT_MEDIA_TYPE`, `DIDCOMM_PLAIN`
 

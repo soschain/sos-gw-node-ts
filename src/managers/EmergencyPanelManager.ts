@@ -43,10 +43,13 @@ export type EmergencyPanelScope = Readonly<{
   collectionName: string;
   subject: string;
   panelCode: string;
+  demoWorkspaceGeneration?: string;
 }>;
 
 export function emergencyPanelResponseId(scope: EmergencyPanelScope): string {
-  return uuidv5(JSON.stringify([sectionId, scope.vaultId, scope.subject, scope.panelCode]), uuidv5.URL);
+  const address = [sectionId, scope.vaultId, scope.subject, scope.panelCode];
+  if (scope.demoWorkspaceGeneration) address.push(scope.demoWorkspaceGeneration);
+  return uuidv5(JSON.stringify(address), uuidv5.URL);
 }
 
 type EmergencyPanelProtection = Pick<IKmsService,

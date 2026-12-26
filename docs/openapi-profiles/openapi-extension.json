@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-26T18:53:27.939Z",
+    "x-profile-generated-at": "2026-12-26T21:21:18.059Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2223,6 +2223,33 @@
                 "severity": "error",
                 "code": "required",
                 "diagnostics": "Missing or invalid \"thid\" parameter."
+              }
+            ]
+          }
+        }
+      },
+      "DemoEmergencyPanel": {
+        "value": {
+          "scopeKey": "test/demo/soschain/demo-soschain",
+          "generationId": "00000000-0000-4000-8000-000000000012",
+          "expiresAt": 1798318800000,
+          "communication": {
+            "data": [
+              {
+                "type": "Communication",
+                "resource": {
+                  "resourceType": "Communication",
+                  "meta": {
+                    "claims": {
+                      "Communication.content-reference": "QuestionnaireResponse/_batch",
+                      "Communication.subject": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                      "Communication.sender": "urn:uuid:00000000-0000-4000-8000-000000000012",
+                      "Communication.topic": "http://loinc.org|93186-5",
+                      "Communication.content-attachment-type": "application/fhir+json",
+                      "Communication.content-attachment-data": "eyJyZXNvdXJjZVR5cGUiOiJCdW5kbGUiLCJ0eXBlIjoiYmF0Y2giLCJkYXRhIjpbeyJ0eXBlIjoiUXVlc3Rpb25uYWlyZVJlc3BvbnNlIiwicmVxdWVzdCI6eyJtZXRob2QiOiJHRVQiLCJ1cmwiOiJRdWVzdGlvbm5haXJlUmVzcG9uc2UifX1dfQ=="
+                    }
+                  }
+                }
               }
             ]
           }
@@ -5833,6 +5860,56 @@
           },
           "503": {
             "description": "Host publication is unavailable"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/api/internal/demo/emergency-panels": {
+      "post": {
+        "summary": "Read or revise a synthetic card's emergency panel",
+        "description": "Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller before issuing the request. The Gateway partitions the coded response by workspace generation, card and LOINC panel.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "scopeKey",
+                  "generationId",
+                  "expiresAt",
+                  "communication"
+                ]
+              },
+              "examples": {
+                "readPanel": {
+                  "$ref": "#/components/examples/DemoEmergencyPanel"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current coded panel revision"
+          },
+          "400": {
+            "description": "Invalid panel command"
+          },
+          "401": {
+            "description": "Invalid Personal Demo service credential"
+          },
+          "403": {
+            "description": "Invalid or expired synthetic workspace"
+          },
+          "409": {
+            "description": "Stale panel revision"
           }
         },
         "x-profile": "core"
