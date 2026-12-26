@@ -26,7 +26,7 @@ function syntheticIdentifier(value: unknown): value is string {
 function readAssignment(value: unknown): { id: string; audience: EmergencyPanelAudience } | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { id, audience } = value as { id?: unknown; audience?: Record<string, unknown> };
-  if (typeof id !== 'string' || !/^[A-Za-z0-9.-]{1,64}$/u.test(id) || !audience) return undefined;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/u.test(id) || !audience) return undefined;
   const { organizationDid, jurisdiction, role } = audience;
   if (typeof organizationDid !== 'string' || !/^did:web:[^\s/?#]{1,512}$/u.test(organizationDid)
     || typeof jurisdiction !== 'string' || typeof role !== 'string' || !Object.hasOwn(EmergencyProfessionalRoles, role)) return undefined;

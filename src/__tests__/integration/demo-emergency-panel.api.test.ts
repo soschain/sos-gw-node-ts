@@ -59,7 +59,7 @@ it('stores flat claims through the Gateway and refuses invalid authority, stale 
     const { id: role, claim: roleClaim } = EmergencyProfessionalRoles.paramedic;
     const audience = { organizationDid: REPOSITORY_SAFE_EXAMPLES.didWeb, jurisdiction: 'CA-BC', role };
     const consentAudience = { organizationDid: audience.organizationDid, jurisdiction: audience.jurisdiction, roleClaim };
-    const assignment = { id: randomUUID(), audience };
+    const assignment = { id: `assistance-${randomBytes(32).toString('hex')}`, audience };
     const approve = buildEmergencyPanelRequest({ subject, sender, panelCode: panel.code,
       operation: { kind: 'approve', revision: 1, audience: consentAudience } }).body;
     const withdraw = buildEmergencyPanelRequest({ subject, sender, panelCode: panel.code,
