@@ -46,8 +46,14 @@ outcome for each entry. Commands such as DCR, appointment reservation and
 notification delivery retain their documented protocol and purpose.
 
 For emergency panels, the controller uses the registered individual
-Communication batch to save a revision and manage panel consent. The
-registered responder uses the organization Communication batch with the
+Communication batch to save a revision and manage panel consent. A Healthcare
+contributor uses the organization Communication batch with the draft-edit
+category. The Gateway verifies the contributor's current organization grant
+and the controller's editing consent for the exact card, panel and staff
+identity. Saving a draft advances its revision. Responders continue to receive
+the revision that the controller approved.
+
+The registered responder uses the organization Communication batch with the
 exact card and panel. If the portal supplies a triage Task, it must match the
 current assignment. Otherwise the Gateway requires exactly one current
 assignment for that responder and card. Disclosure requires an active organization
