@@ -68,6 +68,24 @@ it('stores flat claims through the Gateway and refuses invalid authority, stale 
     await call({ communication: read, assignment }).expect(200, 'null');
     await call({ communication: approve }).expect(200);
     await call({ communication: read, assignment }).expect(200, { revision: 1, resource });
+    const editorActor = randomUUID();
+    const editorDid = `${audience.organizationDid}:employee:${editorActor}`;
+    const delegatedRead = buildEmergencyPanelRequest({ subject, sender: `urn:uuid:${editorActor}`, panelCode: panel.code,
+      mode: 'delegated-draft', operation: { kind: 'read' } }).body;
+    const delegatedWrite = buildEmergencyPanelRequest({ subject, sender: `urn:uuid:${editorActor}`, panelCode: panel.code,
+      mode: 'delegated-draft', operation: { kind: 'write', revision: 1, resource } }).body;
+    const editGrant = (allowed: boolean) => buildEmergencyPanelRequest({ subject, sender, panelCode: panel.code,
+      operation: { kind: 'set-draft-editor', editorDid, allowed } }).body;
+    await call({ communication: delegatedRead }).expect(403);
+    await call({ communication: delegatedRead, editorDid }).expect(403);
+    await call({ communication: editGrant(true) }).expect(200);
+    await call({ communication: delegatedRead, editorDid: `${audience.organizationDid}:employee:${randomUUID()}` }).expect(403);
+    await call({ communication: delegatedRead, editorDid }).expect(200, { revision: 1, resource });
+    await call({ communication: delegatedWrite, editorDid }).expect(200, { revision: 2, resource });
+    await call({ communication: read, assignment }).expect(200, { revision: 1, resource });
+    await call({ communication: editGrant(false) }).expect(200);
+    await call({ communication: delegatedRead, editorDid }).expect(403);
+
     await call({ communication: read, assignment, generationId: randomUUID() }).expect(200, 'null');
     await call({ communication: read, assignment: { ...assignment, audience: { ...audience, jurisdiction: 'CA-ON' } } }).expect(200, 'null');
     const otherPanel = buildEmergencyPanelRequest({ subject, sender, panelCode: emergencySupportPanels[1].code, operation: { kind: 'read' } }).body;

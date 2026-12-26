@@ -172,3 +172,8 @@ withdrawal of those six panels. For responder reads, the Personal BFF verifies
 the current assigned case through the authenticated Professional peer and
 supplies the organization, jurisdiction and occupation of the responder.
 Unshared panels return an empty result.
+
+For delegated editing, the Personal BFF verifies the Healthcare worker through
+the authenticated Professional peer and supplies the worker’s synthetic identity.
+The Gateway requires a current edit grant for the exact card and panel. The
+controller approves a revision separately for responder access.

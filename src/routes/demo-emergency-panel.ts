@@ -8,6 +8,7 @@ import { buildDemoWorkspaceScope, type DemoWorkspaceScope } from 'sos-data-utils
 import { EmergencyProfessionalRoles, type EmergencyProfessionalRoleId } from 'sos-data-utils-ts/emergency-professional-roles';
 import { emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { emergencyPanelDraftCategory } from 'sos-sdk-core-ts/emergency-panel-request';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { processEmergencyPanelCommunication } from '../managers/EmergencyPanelCommunication';
@@ -38,7 +39,7 @@ function readAssignment(value: unknown): { id: string; audience: EmergencyPanelA
  * /api/internal/demo/emergency-panels:
  *   post:
  *     summary: Read, revise or share a synthetic card's emergency panel
- *     description: Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller for draft and consent requests, or verifies a current responder assignment for professional reads. The Gateway partitions the coded response by workspace generation, card and LOINC panel.
+ *     description: Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller for draft and consent requests, or verifies the current professional identity for delegated edits or assigned-responder reads. The Gateway partitions the coded response by workspace generation, card and LOINC panel.
  *     security:
  *       - BearerAuth: []
  *     requestBody:
@@ -49,6 +50,9 @@ function readAssignment(value: unknown): { id: string; audience: EmergencyPanelA
  *             type: object
  *             required: [scopeKey, generationId, expiresAt, communication]
  *             properties:
+ *               editorDid:
+ *                 type: string
+ *                 description: Synthetic editor identity verified by the Personal BFF for a delegated draft operation.
  *               assignment:
  *                 type: object
  *                 description: Current incident ID and organization, role and jurisdiction verified by the Personal BFF for a responder read.
@@ -72,7 +76,6 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
   const expected = digest(`Bearer ${token}`);
   const panels = new EmergencyPanelManager(repository, kms);
   const disclosure = new EmergencyPanelDisclosureManager(repository, kms, panels);
-  const drafts = { read: panels.read.bind(panels), save: panels.save.bind(panels) };
   const router = Router();
   router.post('/api/internal/demo/emergency-panels', (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
@@ -82,7 +85,7 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
     }
     next();
   }, json({ limit: '48kb' }), async (req, res) => {
-    const { scopeKey, generationId, expiresAt, communication, assignment: assignmentInput } = req.body ?? {};
+    const { scopeKey, generationId, expiresAt, communication, assignment: assignmentInput, editorDid } = req.body ?? {};
     const now = Date.now();
     if (scopeKey !== scope.key || typeof generationId !== 'string' || !isUuid(generationId)
       || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt - now > maximumWorkspaceLifetime) {
@@ -102,6 +105,12 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
       if (!syntheticIdentifier(subject) || !syntheticIdentifier(claims[CommunicationClaim.Sender])) return invalid();
       const assignment = readAssignment(assignmentInput);
       if (assignmentInput !== undefined && !assignment) return invalid();
+      const delegated = claims[CommunicationClaim.Category] === emergencyPanelDraftCategory;
+      const editorActor = typeof editorDid === 'string' && /^did:web:[^\s/?#]{1,450}:employee:([0-9a-f-]{36})$/u.exec(editorDid)?.[1];
+      if (delegated ? assignment || !editorActor || claims[CommunicationClaim.Sender] !== `urn:uuid:${editorActor}`
+        : editorDid !== undefined) {
+        return res.status(403).json({ error: 'demo_emergency_panel_editor_forbidden' });
+      }
       const panelScope = async (_job: unknown, panelCode: string) => {
         if (!emergencySupportPanels.some(panel => panel.code === panelCode)) return undefined;
         return { vaultId: 'host', collectionName: 'host', subject, panelCode,
@@ -109,14 +118,17 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
       };
       const result = await processEmergencyPanelCommunication({
         id: randomUUID(), status: JobStatus.DRAFT, sequence: 0, createdAtTimestamp: now,
-        section: assignment ? 'organization' : 'individual',
+        section: assignment || delegated ? 'organization' : 'individual',
         format: Format.FHIR_API, resourceType: ResourceTypesFhirR4.Communication, action: '_batch',
-      }, claims, drafts, panelScope, disclosure, assignment && (async (job, _subject, panelCode) => {
+      }, claims, panels, panelScope, disclosure, assignment && (async (job, _subject, panelCode) => {
         const authorizedScope = await panelScope(job, panelCode);
         if (!authorizedScope) return undefined;
         return { scope: authorizedScope, assignment: { ...assignment, subject, active: true },
           isCurrent: async () => expiresAt > Date.now() };
-      }));
+      }), typeof editorDid === 'string' && delegated ? async (job, _subject, panelCode) => {
+        const authorizedScope = await panelScope(job, panelCode);
+        return authorizedScope && { scope: authorizedScope, editorDid };
+      } : undefined);
       return res.json(result ?? null);
     } catch (error) {
       return res.status(error instanceof ManagerError ? Number(error.status) : 500)

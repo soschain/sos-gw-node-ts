@@ -4787,7 +4787,7 @@
     "/api/internal/demo/emergency-panels": {
       "post": {
         "summary": "Read, revise or share a synthetic card's emergency panel",
-        "description": "Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller for draft and consent requests, or verifies a current responder assignment for professional reads. The Gateway partitions the coded response by workspace generation, card and LOINC panel.",
+        "description": "Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller for draft and consent requests, or verifies the current professional identity for delegated edits or assigned-responder reads. The Gateway partitions the coded response by workspace generation, card and LOINC panel.",
         "security": [
           {
             "BearerAuth": []
@@ -4806,6 +4806,10 @@
                   "communication"
                 ],
                 "properties": {
+                  "editorDid": {
+                    "type": "string",
+                    "description": "Synthetic editor identity verified by the Personal BFF for a delegated draft operation."
+                  },
                   "assignment": {
                     "type": "object",
                     "description": "Current incident ID and organization, role and jurisdiction verified by the Personal BFF for a responder read."

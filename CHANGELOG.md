@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Require an exact, current per-panel editor grant for delegated Demo draft reads and writes. Keep responder access bound to the approved revision.
+
 - Apply and withdraw synthetic workspace emergency panel grants and disclose only the approved revision to an assigned responder through the existing Consent manager.
 
 - Persist Personal Demo questionnaire drafts through the same claims-first Communication processor and vault as registered emergency panels. Require a dedicated BFF credential and partition every response by the verified synthetic workspace generation.
