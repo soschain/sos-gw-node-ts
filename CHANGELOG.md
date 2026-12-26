@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Resolve organization sharing recipients against current signed sector registrations in the isolated loopback memory profile. Require the Fabric binding in network environments.
+
 - Permit an authorized Healthcare worker to edit one emergency panel draft when the card controller grants access to that exact employee. Recheck the grant and draft revision together in the vault transaction.
 
 - Authorize emergency panel responses using the dedicated organization workflow grant, active employee and registered device, and the assigned incident. Resolve the responder's occupation independently of clinical author provenance.

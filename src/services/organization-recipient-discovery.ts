@@ -25,9 +25,11 @@ export type OrganizationRecipientLedgerBinding = Readonly<{
   credential: OrganizationCredential;
 }>;
 
+export type FindOrganizationRecipientRegistrations = (did: string, sector: string) => Promise<readonly Registration[]>;
+
 type Dependencies = Readonly<{
   hostDid: string;
-  findRegistrations(did: string, sector: string): Promise<readonly Registration[]>;
+  findRegistrations: FindOrganizationRecipientRegistrations;
   verifyCredential(credential: OrganizationCredential): Promise<boolean>;
   verifyLedgerBinding(binding: OrganizationRecipientLedgerBinding): Promise<boolean>;
 }>;
