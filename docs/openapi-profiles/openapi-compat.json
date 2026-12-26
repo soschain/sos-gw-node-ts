@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-26T21:21:18.047Z",
+    "x-profile-generated-at": "2026-12-26T21:36:03.500Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -4786,8 +4786,8 @@
     },
     "/api/internal/demo/emergency-panels": {
       "post": {
-        "summary": "Read or revise a synthetic card's emergency panel",
-        "description": "Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller before issuing the request. The Gateway partitions the coded response by workspace generation, card and LOINC panel.",
+        "summary": "Read, revise or share a synthetic card's emergency panel",
+        "description": "Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller for draft and consent requests, or verifies a current responder assignment for professional reads. The Gateway partitions the coded response by workspace generation, card and LOINC panel.",
         "security": [
           {
             "BearerAuth": []
@@ -4804,7 +4804,13 @@
                   "generationId",
                   "expiresAt",
                   "communication"
-                ]
+                ],
+                "properties": {
+                  "assignment": {
+                    "type": "object",
+                    "description": "Current incident ID and organization, role and jurisdiction verified by the Personal BFF for a responder read."
+                  }
+                }
               },
               "examples": {
                 "readPanel": {
@@ -4816,7 +4822,7 @@
         },
         "responses": {
           "200": {
-            "description": "Current coded panel revision"
+            "description": "Coded panel revision or consent receipt. Unshared panels return null."
           },
           "400": {
             "description": "Invalid panel command"

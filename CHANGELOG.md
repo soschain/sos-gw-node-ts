@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Apply and withdraw synthetic workspace emergency panel grants and disclose only the approved revision to an assigned responder through the existing Consent manager.
+
 - Persist Personal Demo questionnaire drafts through the same claims-first Communication processor and vault as registered emergency panels. Require a dedicated BFF credential and partition every response by the verified synthetic workspace generation.
 
 - Resolve organization sharing recipients against current signed sector registrations in the isolated loopback memory profile. Require the Fabric binding in network environments.

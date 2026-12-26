@@ -5,6 +5,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
 import { encodeEmergencySupportAnswers, emergencySupportAnswerLists, emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
+import { EmergencyProfessionalRoles } from 'sos-data-utils-ts/emergency-professional-roles';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { buildEmergencyPanelRequest } from 'sos-sdk-core-ts/emergency-panel-request';
 import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
 import { AdapterCryptoSdkNode } from '../../gdc-backend-utils-node/adapters/node/crypto';
@@ -53,6 +55,27 @@ it('stores flat claims through the Gateway and refuses invalid authority, stale 
     const next = await call({ communication: read, generationId: randomUUID() }).expect(200);
     expect(next.body.revision).toBe(0);
     expect(next.body.resource.id).not.toBe(resource.id);
+
+    const { id: role, claim: roleClaim } = EmergencyProfessionalRoles.paramedic;
+    const audience = { organizationDid: REPOSITORY_SAFE_EXAMPLES.didWeb, jurisdiction: 'CA-BC', role };
+    const consentAudience = { organizationDid: audience.organizationDid, jurisdiction: audience.jurisdiction, roleClaim };
+    const assignment = { id: randomUUID(), audience };
+    const approve = buildEmergencyPanelRequest({ subject, sender, panelCode: panel.code,
+      operation: { kind: 'approve', revision: 1, audience: consentAudience } }).body;
+    const withdraw = buildEmergencyPanelRequest({ subject, sender, panelCode: panel.code,
+      operation: { kind: 'withdraw', audience: consentAudience } }).body;
+
+    await call({ communication: read, assignment }).expect(200, 'null');
+    await call({ communication: approve }).expect(200);
+    await call({ communication: read, assignment }).expect(200, { revision: 1, resource });
+    await call({ communication: read, assignment, generationId: randomUUID() }).expect(200, 'null');
+    await call({ communication: read, assignment: { ...assignment, audience: { ...audience, jurisdiction: 'CA-ON' } } }).expect(200, 'null');
+    const otherPanel = buildEmergencyPanelRequest({ subject, sender, panelCode: emergencySupportPanels[1].code, operation: { kind: 'read' } }).body;
+    await call({ communication: otherPanel, assignment }).expect(200, 'null');
+    await call({ communication: withdraw, assignment }).expect(403);
+    await call({ communication: withdraw }).expect(200);
+    await call({ communication: read, assignment }).expect(200, 'null');
+
   } finally {
     kms.destroy();
   }

@@ -5,11 +5,13 @@ import { CommunicationClaim, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { JobStatus } from 'sos-data-utils-ts/confidential-job';
 import { buildDemoWorkspaceScope, type DemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
+import { EmergencyProfessionalRoles, type EmergencyProfessionalRoleId } from 'sos-data-utils-ts/emergency-professional-roles';
 import { emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { processEmergencyPanelCommunication } from '../managers/EmergencyPanelCommunication';
+import { EmergencyPanelDisclosureManager, type EmergencyPanelAudience } from '../managers/EmergencyPanelDisclosureManager';
 import { EmergencyPanelManager } from '../managers/EmergencyPanelManager';
 import { requireClaimsOnlyResourceShape } from '../utils/fhir-flat-claims';
 
@@ -21,12 +23,22 @@ function syntheticIdentifier(value: unknown): value is string {
     && value === value.toLowerCase();
 }
 
+function readAssignment(value: unknown): { id: string; audience: EmergencyPanelAudience } | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { id, audience } = value as { id?: unknown; audience?: Record<string, unknown> };
+  if (typeof id !== 'string' || !/^[A-Za-z0-9.-]{1,64}$/u.test(id) || !audience) return undefined;
+  const { organizationDid, jurisdiction, role } = audience;
+  if (typeof organizationDid !== 'string' || !/^did:web:[^\s/?#]{1,512}$/u.test(organizationDid)
+    || typeof jurisdiction !== 'string' || typeof role !== 'string' || !Object.hasOwn(EmergencyProfessionalRoles, role)) return undefined;
+  return { id, audience: { organizationDid, jurisdiction, role: role as EmergencyProfessionalRoleId } };
+}
+
 /**
  * @openapi
  * /api/internal/demo/emergency-panels:
  *   post:
- *     summary: Read or revise a synthetic card's emergency panel
- *     description: Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller before issuing the request. The Gateway partitions the coded response by workspace generation, card and LOINC panel.
+ *     summary: Read, revise or share a synthetic card's emergency panel
+ *     description: Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller for draft and consent requests, or verifies a current responder assignment for professional reads. The Gateway partitions the coded response by workspace generation, card and LOINC panel.
  *     security:
  *       - BearerAuth: []
  *     requestBody:
@@ -36,11 +48,15 @@ function syntheticIdentifier(value: unknown): value is string {
  *           schema:
  *             type: object
  *             required: [scopeKey, generationId, expiresAt, communication]
+ *             properties:
+ *               assignment:
+ *                 type: object
+ *                 description: Current incident ID and organization, role and jurisdiction verified by the Personal BFF for a responder read.
  *           examples:
  *             readPanel:
  *               $ref: '#/components/examples/DemoEmergencyPanel'
  *     responses:
- *       '200': { description: Current coded panel revision }
+ *       '200': { description: Coded panel revision or consent receipt. Unshared panels return null. }
  *       '400': { description: Invalid panel command }
  *       '401': { description: Invalid Personal Demo service credential }
  *       '403': { description: Invalid or expired synthetic workspace }
@@ -55,6 +71,7 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
   const digest = (authorization: string) => createHash('sha256').update(authorization).digest();
   const expected = digest(`Bearer ${token}`);
   const panels = new EmergencyPanelManager(repository, kms);
+  const disclosure = new EmergencyPanelDisclosureManager(repository, kms, panels);
   const drafts = { read: panels.read.bind(panels), save: panels.save.bind(panels) };
   const router = Router();
   router.post('/api/internal/demo/emergency-panels', (req, res, next) => {
@@ -65,7 +82,7 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
     }
     next();
   }, json({ limit: '48kb' }), async (req, res) => {
-    const { scopeKey, generationId, expiresAt, communication } = req.body ?? {};
+    const { scopeKey, generationId, expiresAt, communication, assignment: assignmentInput } = req.body ?? {};
     const now = Date.now();
     if (scopeKey !== scope.key || typeof generationId !== 'string' || !isUuid(generationId)
       || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt - now > maximumWorkspaceLifetime) {
@@ -83,15 +100,24 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
       const claims = Object.fromEntries(entries);
       const subject = claims[CommunicationClaim.Subject];
       if (!syntheticIdentifier(subject) || !syntheticIdentifier(claims[CommunicationClaim.Sender])) return invalid();
-      const result = await processEmergencyPanelCommunication({
-        id: randomUUID(), status: JobStatus.DRAFT, sequence: 0, createdAtTimestamp: now,
-        section: 'individual', format: Format.FHIR_API, resourceType: ResourceTypesFhirR4.Communication, action: '_batch',
-      }, claims, drafts, async (_job, panelCode) => {
+      const assignment = readAssignment(assignmentInput);
+      if (assignmentInput !== undefined && !assignment) return invalid();
+      const panelScope = async (_job: unknown, panelCode: string) => {
         if (!emergencySupportPanels.some(panel => panel.code === panelCode)) return undefined;
         return { vaultId: 'host', collectionName: 'host', subject, panelCode,
           demoWorkspaceGeneration: JSON.stringify([scope.key, generationId.toLowerCase()]) };
-      });
-      return res.json(result);
+      };
+      const result = await processEmergencyPanelCommunication({
+        id: randomUUID(), status: JobStatus.DRAFT, sequence: 0, createdAtTimestamp: now,
+        section: assignment ? 'organization' : 'individual',
+        format: Format.FHIR_API, resourceType: ResourceTypesFhirR4.Communication, action: '_batch',
+      }, claims, drafts, panelScope, disclosure, assignment && (async (job, _subject, panelCode) => {
+        const authorizedScope = await panelScope(job, panelCode);
+        if (!authorizedScope) return undefined;
+        return { scope: authorizedScope, assignment: { ...assignment, subject, active: true },
+          isCurrent: async () => expiresAt > Date.now() };
+      }));
+      return res.json(result ?? null);
     } catch (error) {
       return res.status(error instanceof ManagerError ? Number(error.status) : 500)
         .json({ error: 'demo_emergency_panel_failed' });

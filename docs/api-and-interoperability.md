@@ -167,5 +167,8 @@ network.
 The Gateway uses the standard emergency panel manager, protected flat claims,
 revision checks and vault adapter. The workspace key and generation
 partition its storage from registered card data and from earlier Demo
-generations. This endpoint currently admits questionnaire draft reads and
-revision-bound writes for the six functional panels.
+generations. This endpoint accepts draft reads, revision-bound writes, and approval and
+withdrawal of those six panels. For responder reads, the Personal BFF verifies
+the current assigned case through the authenticated Professional peer and
+supplies the organization, jurisdiction and occupation of the responder.
+Unshared panels return an empty result.
