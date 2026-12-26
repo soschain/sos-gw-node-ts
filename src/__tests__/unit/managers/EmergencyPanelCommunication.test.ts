@@ -1,4 +1,4 @@
-// Flow contract: a registered exact-card controller can put and read a panel through a Communication attachment, while invalid requests cannot reach the vault.
+// Flow contract: the registered controller manages a panel's audience and draft editor. A delegate works on a private draft and the assigned responder reads only the approved snapshot.
 import { ClaimConsent, CommunicationClaim, ConsentDecisions, FhirCodeSystems } from 'fhir-data-utils-ts';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
@@ -84,4 +84,63 @@ it('allows the exact registered controller to grant and revoke one panel audienc
     .rejects.toThrow(/card/u);
   expect(disclosure.approve).toHaveBeenCalledTimes(1);
   expect(vault.save).not.toHaveBeenCalled();
+});
+
+it('reads only the approved snapshot for the verified assigned responder', async () => {
+  const responderJob = { ...job, section: 'organization' } as JobRequest;
+  const incidentId = example.resourceUuid;
+  const claims = { ...requestClaims('GET'), [CommunicationClaim.About]: `Task/${incidentId}` };
+  const audience = { organizationDid: example.didWeb, jurisdiction: 'ES', role: EmergencyProfessionalRoleIds.PoliceOfficer };
+  const assignment = { id: incidentId, subject: scope.subject, active: true, audience };
+  const approved = { revision: 1, resource };
+  const vault = { save: jest.fn(), read: jest.fn() };
+  const controller = jest.fn(async () => scope);
+  const isCurrent = jest.fn(async () => true);
+  const authorizeResponder = jest.fn(async () => ({ scope, assignment, isCurrent }));
+  const disclosure = { approve: jest.fn(), withdraw: jest.fn(),
+    readForAssignedResponder: jest.fn(async (): Promise<typeof approved | undefined> => approved) };
+  const process = (request = claims) => emergencyTransport.processEmergencyPanelCommunication(
+    responderJob, request, vault, controller, disclosure, authorizeResponder,
+  );
+  await expect(process()).resolves.toEqual(approved);
+  expect(authorizeResponder).toHaveBeenCalledWith(responderJob, scope.subject, scope.panelCode, incidentId);
+  expect(disclosure.readForAssignedResponder).toHaveBeenCalledWith(scope, audience, assignment);
+  expect(vault.read).not.toHaveBeenCalled();
+  expect(controller).not.toHaveBeenCalled();
+
+  disclosure.readForAssignedResponder.mockImplementationOnce(async () => undefined);
+  await expect(process()).resolves.toBeUndefined();
+  await expect(process({ ...requestClaims('PUT'), [CommunicationClaim.About]: `Task/${incidentId}` }))
+    .rejects.toThrow(/read/u);
+  authorizeResponder.mockResolvedValueOnce({ scope: { ...scope, subject: 'Patient/other' }, assignment, isCurrent });
+  await expect(process()).rejects.toThrow(/assignment/u);
+  isCurrent.mockResolvedValueOnce(false);
+  await expect(process()).resolves.toBeUndefined();
+  expect(disclosure.readForAssignedResponder).toHaveBeenCalledTimes(3);
+  expect(vault.save).not.toHaveBeenCalled();
+});
+
+it('allows one authorized delegate to edit the private draft without submitting panel consent', async () => {
+  const editorDid = `${example.didWeb}:employee:synthetic:ISCO-08%7C3258`;
+  const delegatedJob = { ...job, section: 'organization' } as JobRequest;
+  const saved = { revision: 1, resource };
+  const vault = { save: jest.fn(), read: jest.fn(), readAsEditor: jest.fn(async () => saved),
+    saveAsEditor: jest.fn(async () => saved), setDraftEditor: jest.fn() };
+  const controller = jest.fn(async () => scope);
+  const authorizeEditor = jest.fn(async () => ({ scope, editorDid }));
+  const category = 'urn:soschain:emergency-panel-operation|edit-draft';
+  const process = (claims: Record<string, string>) => emergencyTransport.processEmergencyPanelCommunication(
+    delegatedJob, { ...claims, [CommunicationClaim.Category]: category }, vault, controller, undefined, undefined, authorizeEditor,
+  );
+  await expect(process(requestClaims('GET'))).resolves.toEqual(saved);
+  await expect(process(requestClaims('PUT'))).resolves.toEqual(saved);
+  expect(vault.readAsEditor).toHaveBeenCalledWith(scope, editorDid);
+  expect(vault.saveAsEditor).toHaveBeenCalledWith(scope, editorDid, 0, resource);
+  const consentBatch = { resourceType: 'Bundle', type: 'batch', data: [{ request: { method: 'PUT', url: 'Consent' } }] };
+  await expect(process({
+    ...requestClaims('GET'), [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify(consentBatch)).toString('base64'),
+  })).rejects.toThrow(/controller/iu);
+  expect(vault.setDraftEditor).not.toHaveBeenCalled();
+  expect(vault.save).not.toHaveBeenCalled();
+  expect(controller).not.toHaveBeenCalled();
 });

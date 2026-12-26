@@ -2446,6 +2446,9 @@ export function createApiRouter(
    *       A registered card controller can load or revise one emergency panel draft through the
    *       QuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to
    *       the current registered controller. A draft write requires the current weak ETag.
+   *       A Consent attachment shares an approved revision with one organization, role and jurisdiction,
+   *       or withdraws that audience's permission. The draft-edit category instead grants or withdraws
+   *       editing permission for one registered professional and the selected panel.
    *     security:
    *       - BearerAuth: []
    *     parameters:
@@ -2485,6 +2488,57 @@ export function createApiRouter(
    *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
    *       '202': { description: Processing. }
    *       '403': { description: Emergency consent is no longer active. }
+   *       '404': { description: Thread not found for this credential. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Communication/_batch:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Submit a registered organization Communication
+   *     description: |
+   *       An assigned responder sends an emergency QuestionnaireResponse batch read for the exact card,
+   *       LOINC panel and optional Task reference in Communication.about. Without a Task reference,
+   *       the Gateway requires one current assignment for that card and responder. It checks
+   *       workforce identity, incident assignment and whole-panel consent. An unshared panel yields
+   *       no entries. Active Diagnoses can include the selected confirmed Condition codes.
+   *       The draft-edit category opens a private draft for a registered Healthcare contributor
+   *       with the card controller's separate per-panel editing grant.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Accepted for authorization. Poll with the submitting credential. }
+   *       '403': { description: Unauthorized registered transport. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Communication/_batch-response:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Poll a registered organization Communication
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '200':
+   *         description: Encrypted and signed result or OperationOutcome.
+   *         content:
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
+   *       '202': { description: Processing. }
    *       '404': { description: Thread not found for this credential. }
    *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Communication/_batch:

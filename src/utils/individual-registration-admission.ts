@@ -24,6 +24,8 @@ import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-t
 import type { PublicJwk } from 'antifraud-data-utils-ts/cryptography';
 import { buildOrganizationAuthorizationUrnCds } from 'sos-data-utils-ts/organization-authorization-urn';
 import { parseTenantUrn } from './urn';
+import { resolveEmergencyResponderOccupation } from './emergency-responder-workforce';
+import { OrganizationWorkflowCapabilities } from 'sos-data-utils-ts/organization-workflow-access';
 
 /** Internal queued provenance, authored only by API registered-key verification. */
 export type RegisteredDidcommTransportEvidence = Readonly<{
@@ -109,6 +111,7 @@ export async function requireProfessionalOrganizationWorkflow(input: {
   kmsService: IKmsService;
   tenantManager: ITenantsManager;
   capabilityFor: (organizationReference: string) => string | readonly string[];
+  emergencyResponse?: true;
   deny: () => never;
 }): Promise<NonNullable<IndividualRegistrationAdmission['professionalCreator']>> {
   const { job, vaultRepository: repository, kmsService: kms, deny } = input;
@@ -141,20 +144,12 @@ export async function requireProfessionalOrganizationWorkflow(input: {
   }
   const collectionName = await input.tenantManager.getCollectionName(tenantVaultId);
   if (!collectionName) return deny();
-  const records = await repository.listContainersInSection<ClinicalCreatorBinding & { id: string }>(tenantVaultId, getClinicalCreatorBindingsSectionId());
-  const bindings = records.filter(binding => binding?.kind === 'professional'
-    && binding.ownerIdentifier === expectedOrganizationOwner && binding.actorDids?.includes(actorDid)
-    && normalizeCodeSystemAndValue(binding.role) === normalizeCodeSystemAndValue(identity.role));
-  if (bindings.length !== 1) return deny();
-  const binding = bindings[0];
-  const clientId = String((job.content as any)?.client_id || '').trim();
-  if (!clientId || !binding.dcrClientIds?.includes(clientId)) return deny();
+  const clientId = signedClientId;
   const profileDocument = await repository.get<any>(tenantVaultId, clientId, getEnvSectionId('device-profiles'));
   if (profileDocument?.status !== 'active') return deny();
   const profile = await kms.unprotectConfidentialData<any>(profileDocument, tenantVaultId);
-  if (profile?.clientId !== clientId || profile.stableActorIdentifier !== identity.stableActorIdentifier
-    || !normalizeUuid(binding.actorIdentifier)
-    || normalizeUuid(profile.subjectId) !== normalizeUuid(binding.actorIdentifier)) return deny();
+  const employeeId = normalizeUuid(profile?.subjectId);
+  if (profile?.clientId !== clientId || profile.stableActorIdentifier !== identity.stableActorIdentifier || !employeeId) return deny();
   const methodIds = Array.isArray(profile.verificationMethodIds) ? profile.verificationMethodIds : [];
   if (methodIds.length > 0 && !methodIds.some((id: unknown) => typeof id === 'string'
     && id.endsWith(`#${transport.signingKeyId}`))) return deny();
@@ -173,15 +168,29 @@ export async function requireProfessionalOrganizationWorkflow(input: {
     }
   }
   if (!matchedDeviceKey) return deny();
-  if (!(await hasActiveProfessionalIdentityAndLicense({
-    tenantVaultId, employeeCollectionName: collectionName, identity,
-    vaultRepository: repository, kmsService: kms,
-  }))) return deny();
-
-  const practitioner = canonicalPractitionerRoleFromAuthor(binding.authorIdentifier);
+  const workforce = { tenantVaultId, employeeCollectionName: collectionName, vaultRepository: repository, kmsService: kms };
+  const role = normalizeCodeSystemAndValue(identity.role);
+  let authorIdentifier: string | undefined;
+  if (input.emergencyResponse) {
+    authorIdentifier = await resolveEmergencyResponderOccupation({
+      ...workforce, organizationDid: tenantProviderDid, role, selection: { employeeId, actorDid, clientId },
+    });
+  } else {
+    const records = await repository.listContainersInSection<ClinicalCreatorBinding & { id: string }>(tenantVaultId, getClinicalCreatorBindingsSectionId());
+    const bindings = records.filter(binding => binding?.kind === 'professional'
+      && binding.ownerIdentifier === expectedOrganizationOwner && binding.actorDids?.includes(actorDid)
+      && normalizeCodeSystemAndValue(binding.role) === role);
+    const binding = bindings[0];
+    if (bindings.length !== 1 || !binding?.dcrClientIds?.includes(clientId)
+      || normalizeUuid(binding.actorIdentifier) !== employeeId
+      || !await hasActiveProfessionalIdentityAndLicense({ ...workforce, identity })) return deny();
+    authorIdentifier = binding.authorIdentifier;
+  }
+  const practitioner = authorIdentifier && canonicalPractitionerRoleFromAuthor(authorIdentifier);
   if (!practitioner) return deny();
   const organization = `Organization/${tenantId}`;
-  const capabilities = [input.capabilityFor(organization)].flat();
+  const capabilities = input.emergencyResponse ? [OrganizationWorkflowCapabilities.EmergencyPanelRead]
+    : [input.capabilityFor(organization)].flat();
   const consentDocuments = await repository.listContainersInSection<any>(collectionName, ORGANIZATION_WORKFLOW_CONSENT_SECTION);
   const readClaims = async (document: any): Promise<FlatClaims | undefined> => readClaimsOnlyContent(await kms.unprotectConfidentialData<unknown>(document, tenantVaultId));
   for (const document of consentDocuments) {
@@ -209,7 +218,7 @@ export async function requireProfessionalOrganizationWorkflow(input: {
     const memberDocument: any = await repository.get<any>(collectionName, buildGroupMemberProjectionId(groupId, practitioner), buildGroupMemberSectionId(groupId));
     const member: FlatClaims | undefined = memberDocument ? await readClaims(memberDocument) : undefined;
     if (member?.['Group.member']?.[0] === practitioner) return {
-      actorDid, clientId, authorIdentifier: binding.authorIdentifier,
+      actorDid, clientId, authorIdentifier: authorIdentifier!,
       ownerIdentifier: expectedOrganizationOwner,
       role: normalizeCodeSystemAndValue(identity.role),
     };

@@ -1,4 +1,4 @@
-// Flow contract: the Gateway validates coded panel claims and stores encrypted responses in the card's provider vault with optimistic revisions.
+// Flow contract: the Gateway stores coded panel claims with revisions. Approved diagnoses expose only selected and still-confirmed codes from the same card.
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { EmergencyPanelManager, emergencyPanelResponseId } from '../../../managers/EmergencyPanelManager';
 import { emergencyActiveDiagnosesPanel, encodeEmergencyDiagnosisSelection, encodeEmergencySupportAnswers } from 'sos-data-utils-ts/emergency-questionnaire';
@@ -89,5 +89,10 @@ describe('EmergencyPanelManager', () => {
     await expect(manager.save(diagnosisScope, 0, selection)).rejects.toThrow(/confirmed/u);
     await repository.put(scope.collectionName, [condition], section);
     await expect(manager.save(diagnosisScope, 0, selection)).resolves.toMatchObject({ resource: selection });
+    await manager.publish(diagnosisScope, 1);
+    await expect(manager.readApproved(diagnosisScope, 1)).resolves.toEqual({
+      revision: 1, resource: selection,
+      diagnoses: [{ resourceType: 'Condition', id, meta: { claims: { [ConditionClaim.Code]: ['SNOMED|35919005'] } } }],
+    });
   });
 });

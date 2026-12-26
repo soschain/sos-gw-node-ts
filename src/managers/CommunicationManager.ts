@@ -21,6 +21,7 @@ import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorizat
 import { BundleType } from '../utils/bundle';
 import { buildTransactionResponse } from '../utils/didcomm-response';
 import { emergencyPanelBatchReference, type processEmergencyPanelCommunication } from './EmergencyPanelCommunication';
+import { isEmergencyResponseOnlySector } from '../utils/sector';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildOperationalClaimsContentCid } from '../utils/operational-claims-content-cid';
 import {
@@ -371,8 +372,9 @@ export class CommunicationManager implements IJobProcessor {
    * @returns A promise that resolves to a payload response containing the converted messages.
    */
   public async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
-    if (job.content && Object.hasOwn(job.content, 'ehrLaunch')) return this.processRegisteredEhrSummary(job);
-    if (job.action === '_search') {
+    const emergencyOnly = job.section === 'organization' && isEmergencyResponseOnlySector(job.sector);
+    if (!emergencyOnly && job.content && Object.hasOwn(job.content, 'ehrLaunch')) return this.processRegisteredEhrSummary(job);
+    if (!emergencyOnly && job.action === '_search') {
       return this.processSearch(job);
     }
 
@@ -409,10 +411,15 @@ export class CommunicationManager implements IJobProcessor {
         response: { status: String(HttpStatusCodes.Ok), etag: `W/"${result.revision}"` },
         resource: result.resource,
       }] : [];
+      for (const diagnosis of result?.diagnoses ?? []) {
+        data.push({ type: diagnosis.resourceType, id: diagnosis.id,
+          response: { status: String(HttpStatusCodes.Ok) }, resource: diagnosis });
+      }
       return buildTransactionResponse(job, {
         resourceType: ResourceTypesFhirR4.Bundle, type: BundleType.BatchResponse, data, total: data.length,
       });
     }
+    if (emergencyOnly) throw new ManagerError('This Communication route accepts only emergency panel requests.', IssueType.Forbidden);
 
     for (const entry of entries) {
       let deviceCollectionImport = false;

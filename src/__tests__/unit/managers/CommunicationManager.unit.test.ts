@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: Communication preserves the selected route's authorization before processing attachments and changes.
 // Communication ingestion persists authorized resources and
 // returns independent per-entry outcomes for mixed clinical batch operations.
 // Authorization invariant: only the exact subject's creator or the same
@@ -198,6 +198,17 @@ describe('CommunicationManager Unit Tests', () => {
       sector: 'health-care', tenantId: 'acme', jurisdiction: 'CA-BC',
       content: { ...summary, aud: testServerDid, iss: EXAMPLE_PROFESSIONAL_DID,
         ehrLaunch: { identity: { issuer: 'https://ehr.example.test', subject: 'synthetic-clinician' } } },
+    } as unknown as JobRequest;
+    await expect(communicationManager.process(job)).rejects.toMatchObject({ code: IssueType.Forbidden });
+    expect(mockCompositionManager.process).not.toHaveBeenCalled();
+    expect(mockVaultRepository.put).not.toHaveBeenCalled();
+  });
+
+  it('does not route an ordinary Communication through the public safety emergency panel surface', async () => {
+    const job = {
+      action: '_batch', resourceType: 'Communication', section: 'organization', format: 'org.hl7.fhir.api',
+      sector: 'public-safety', tenantId: 'acme', jurisdiction: 'CA-BC',
+      content: { thid: randomUUID(), body: { data: [{ resource: { resourceType: 'Communication', meta: { claims: {} } } }] } },
     } as unknown as JobRequest;
     await expect(communicationManager.process(job)).rejects.toMatchObject({ code: IssueType.Forbidden });
     expect(mockCompositionManager.process).not.toHaveBeenCalled();

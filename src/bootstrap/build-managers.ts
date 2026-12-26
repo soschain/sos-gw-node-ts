@@ -59,6 +59,7 @@ import { SchedulingManager } from '../managers/SchedulingManager';
 import { SchedulingAppointmentReservation } from '../managers/SchedulingAppointmentReservation';
 import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority, requireAppointmentCalendarSearchAuthority, requireAppointmentCentreReplyAuthority, requireAppointmentDonorReservationAuthority, requireAppointmentInboxAuthority, requireAppointmentReplyAuthority, requireAppointmentAvailabilityAuthority, requireAppointmentSchedulingAuthority, requirePublishedAppointmentDirectoryAuthority, requireRegisteredIndividualController, requireRegisteredTaskSearchAuthority, type AppointmentRecipientResolver } from '../utils/appointment-scheduling-authority';
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
+import { openEmergencyPanelEditorAuthority, openEmergencyPanelResponderAuthority, type EmergencyPanelPatientResolver } from '../utils/emergency-panel-responder-authority';
 import { requirePublicNotificationPublisher } from '../utils/public-notification-authority';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -166,6 +167,7 @@ export function buildManagers(options: {
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
   hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>;
   resolveAppointmentRecipient?: AppointmentRecipientResolver;
+  resolveEmergencyPanelPatient?: EmergencyPanelPatientResolver;
   resolveClinicalDevicePatient?: NonNullable<ConstructorParameters<typeof OpenIdAuthManager>[5]>['resolveClinicalDevicePatient'];
 }) {
   const { config, vaultRepository, kmsService, tenantManager, storageAdapter, logger, cryptographyService } = options;
@@ -322,6 +324,11 @@ export function buildManagers(options: {
   const appointmentReservations = new SchedulingAppointmentReservation(vaultRepository, kmsService, tenantManager);
   const emergencyPanels = new EmergencyPanelManager(vaultRepository, kmsService);
   const emergencyDisclosure = new EmergencyPanelDisclosureManager(vaultRepository, kmsService, emergencyPanels);
+  const emergencyAuthority = options.resolveEmergencyPanelPatient && {
+    vaultRepository, kmsService, tenantManager, resolvePatient: options.resolveEmergencyPanelPatient,
+  };
+  const authorizeEmergencyResponder = emergencyAuthority && openEmergencyPanelResponderAuthority(emergencyAuthority);
+  const authorizeEmergencyEditor = emergencyAuthority && openEmergencyPanelEditorAuthority(emergencyAuthority);
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -339,7 +346,7 @@ export function buildManagers(options: {
         });
         const collectionName = await tenantManager.getCollectionName(vaultId);
         return collectionName ? { vaultId, collectionName, subject: subjectReference, panelCode } : undefined;
-      }, emergencyDisclosure,
+      }, emergencyDisclosure, authorizeEmergencyResponder, authorizeEmergencyEditor,
     ) }),
     readRegisteredEhrSummary: async (input, subject) => {
       const access = await resolveRegisteredEhrPatient(input);

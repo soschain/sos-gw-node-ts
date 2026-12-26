@@ -45,6 +45,16 @@ independently authorized documents belongs in an outer batch, with an
 outcome for each entry. Commands such as DCR, appointment reservation and
 notification delivery retain their documented protocol and purpose.
 
+For emergency panels, the controller uses the registered individual
+Communication batch to save a revision and manage panel consent. The
+registered responder uses the organization Communication batch with the
+exact card and panel. If the portal supplies a triage Task, it must match the
+current assignment. Otherwise the Gateway requires exactly one current
+assignment for that responder and card. Disclosure requires an active organization
+emergency panel workflow grant, the Task assignment and the controller's
+current grant to the responder's organization, occupation and jurisdiction.
+Public safety and public health use this same Communication contract.
+
 The public individual clinical index uses `Communication/_batch` and the SDK's
 clinical facades. The Gateway resolves internal Composition work and summary
 operations after authorization. Retired individual `Composition/_batch` and

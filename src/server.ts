@@ -405,6 +405,7 @@ async function startServer(options?: StartServerOptions) {
       return patient?.target.reference === subjectDid;
     },
     resolveAppointmentRecipient: async input => (await resolvePatient({ ...input, allowPrintedCard: true }))?.target,
+    resolveEmergencyPanelPatient: resolvePatient,
     async resolveClinicalDevicePatient(input) {
       const patient = await resolvePatient({ ...input, allowPrintedCard: true, includeCardAliases: true });
       if (patient) return { ...patient.target, cardAliases: patient.cardAliases };

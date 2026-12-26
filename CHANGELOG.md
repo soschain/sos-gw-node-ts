@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Permit an authorized Healthcare worker to edit one emergency panel draft when the card controller grants access to that exact employee. Recheck the grant and draft revision together in the vault transaction.
+
+- Authorize emergency panel responses using the dedicated organization workflow grant, active employee and registered device, and the assigned incident. Resolve the responder's occupation independently of clinical author provenance.
+
+- Return a shared emergency panel to a registered responder with a current incident assignment and a matching card, role, organization and jurisdiction. For Active Diagnoses, return the selected confirmed Condition codes without the clinical summary.
 - Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes. Registered card controllers can read and write drafts through the existing Communication batch. Active Diagnoses only accepts existing, professionally attested and confirmed clinical Conditions on the selected card.
 
 - Add encrypted emergency panel consent storage. Bind each whole-panel grant to its approved response revision and an organization, role and jurisdiction. Require a matching live incident assignment for responder readback and invalidate withdrawn grants.
