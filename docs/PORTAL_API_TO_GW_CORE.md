@@ -208,11 +208,20 @@ animal blood donation and simple public-health hazards. Dataset names remain
 readable and code-free for the MVP. Publishers never receive subscriber
 identity, distance, donation interval or device destinations.
 
-## Schema-driven forms
+## Terminology and schema-driven forms
 
 Use versioned JSON Schema rules consistently across channels. Validate a
 submission before mapping it into canonical claims. A generated suggestion
 requires user review and carries no authorization.
+
+Keep question and answer codes stable across languages. Resolve display
+labels in the requested locale and preserve BCP 47 tags for language answers.
+The emergency questionnaire definitions use LOINC panels and coded options.
+For a registered human card, Personal and authorized Healthcare staff save
+flat claims through the Gateway. The controller approves a revision for an
+exact card, panel and responder audience. Professional reads the approved
+revision for the assigned incident. Active Diagnoses references selected,
+confirmed clinical Conditions.
 
 ## Assistant and channel adapters
 
