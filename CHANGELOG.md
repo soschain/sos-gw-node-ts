@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 2.4.1 - 2026-12-27
+
 - Pin the verified FHIR Data and SOS SDK release versions for the emergency panel routes.
 
 - Validate the coded Active Diagnoses panel against current evidence supplied by the authenticated Personal Demo BFF. Disclose only approved Condition codes.
