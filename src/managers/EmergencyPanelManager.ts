@@ -44,6 +44,7 @@ export type EmergencyPanelScope = Readonly<{
   subject: string;
   panelCode: string;
   demoWorkspaceGeneration?: string;
+  diagnosisEvidence?: ReadonlyMap<string, string>;
 }>;
 
 export function emergencyPanelResponseId(scope: EmergencyPanelScope): string {
@@ -211,6 +212,12 @@ export class EmergencyPanelManager {
     const diagnoses = [];
     for (const reference of references) {
       const id = reference.slice('Condition/'.length);
+      if (scope.demoWorkspaceGeneration) {
+        const code = scope.diagnosisEvidence?.get(reference);
+        if (!code) throw new ManagerError('Active diagnoses must reference a confirmed clinical record on the selected card.', IssueType.Forbidden);
+        diagnoses.push(buildClaimsOnlyResource('Condition', id, { [ConditionClaim.Code]: [code] }));
+        continue;
+      }
       const record = await this.repository.get(scope.vaultId, id, conditionSection);
       const condition = record && normalizeContextualizedClaims(record);
       const read = (key: string) => String(condition ? getClaimValue(condition, key) ?? '' : '');

@@ -167,8 +167,11 @@ network.
 The Gateway uses the standard emergency panel manager, protected flat claims,
 revision checks and vault adapter. The workspace key and generation
 partition its storage from registered card data and from earlier Demo
-generations. This endpoint accepts draft reads, revision-bound writes, and approval and
-withdrawal of those six panels. For responder reads, the Personal BFF verifies
+generations. This endpoint accepts draft reads, revision-bound writes,
+approval and withdrawal. For Active Diagnoses, the authenticated Personal BFF
+supplies code-only evidence from the card’s professionally attested original
+clinical documents. The Gateway checks the selected references before saving,
+approving or disclosing them. For responder reads, the Personal BFF verifies
 the current assigned case through the authenticated Professional peer and
 supplies the organization, jurisdiction and occupation of the responder.
 Unshared panels return an empty result.

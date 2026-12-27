@@ -6,7 +6,7 @@ import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { JobStatus } from 'sos-data-utils-ts/confidential-job';
 import { buildDemoWorkspaceScope, type DemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
 import { EmergencyProfessionalRoles, type EmergencyProfessionalRoleId } from 'sos-data-utils-ts/emergency-professional-roles';
-import { emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
+import { emergencyActiveDiagnosesPanel, emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { emergencyPanelDraftCategory } from 'sos-sdk-core-ts/emergency-panel-request';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
@@ -34,6 +34,19 @@ function readAssignment(value: unknown): { id: string; audience: EmergencyPanelA
   return { id, audience: { organizationDid, jurisdiction, role: role as EmergencyProfessionalRoleId } };
 }
 
+function readDiagnosisEvidence(value: unknown) {
+  if (!Array.isArray(value)) return undefined;
+  const result = new Map<string, string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Object.keys(entry).length !== 2
+      || typeof entry.reference !== 'string' || !/^Condition\/[a-f0-9]{64}$/u.test(entry.reference)
+      || typeof entry.code !== 'string' || !/^[^|,\s]+\|[^|,\s]+(?:,[^|,\s]+\|[^|,\s]+)*$/u.test(entry.code)
+      || result.has(entry.reference)) return undefined;
+    result.set(entry.reference, entry.code);
+  }
+  return result;
+}
+
 /**
  * @openapi
  * /api/internal/demo/emergency-panels:
@@ -50,6 +63,15 @@ function readAssignment(value: unknown): { id: string; audience: EmergencyPanelA
  *             type: object
  *             required: [scopeKey, generationId, expiresAt, communication]
  *             properties:
+ *               diagnosisEvidence:
+ *                 type: array
+ *                 description: Current code-only Condition evidence resolved by the trusted Personal BFF from professionally attested originals on this synthetic card.
+ *                 items:
+ *                   type: object
+ *                   required: [reference, code]
+ *                   properties:
+ *                     reference: { type: string }
+ *                     code: { type: string }
  *               editorDid:
  *                 type: string
  *                 description: Synthetic editor identity verified by the Personal BFF for a delegated draft operation.
@@ -85,7 +107,7 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
     }
     next();
   }, json({ limit: '48kb' }), async (req, res) => {
-    const { scopeKey, generationId, expiresAt, communication, assignment: assignmentInput, editorDid } = req.body ?? {};
+    const { scopeKey, generationId, expiresAt, communication, assignment: assignmentInput, editorDid, diagnosisEvidence: diagnosisInput } = req.body ?? {};
     const now = Date.now();
     if (scopeKey !== scope.key || typeof generationId !== 'string' || !isUuid(generationId)
       || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt - now > maximumWorkspaceLifetime) {
@@ -111,10 +133,13 @@ export function createDemoEmergencyPanelRouter({ repository, kms, scope, token }
         : editorDid !== undefined) {
         return res.status(403).json({ error: 'demo_emergency_panel_editor_forbidden' });
       }
+      const diagnosisEvidence = readDiagnosisEvidence(diagnosisInput);
+      if (diagnosisInput !== undefined && !diagnosisEvidence) return invalid();
       const panelScope = async (_job: unknown, panelCode: string) => {
-        if (!emergencySupportPanels.some(panel => panel.code === panelCode)) return undefined;
+        const isDiagnosis = panelCode === emergencyActiveDiagnosesPanel.code;
+        if (isDiagnosis ? delegated || !diagnosisEvidence : diagnosisEvidence || !emergencySupportPanels.some(panel => panel.code === panelCode)) return undefined;
         return { vaultId: 'host', collectionName: 'host', subject, panelCode,
-          demoWorkspaceGeneration: JSON.stringify([scope.key, generationId.toLowerCase()]) };
+          demoWorkspaceGeneration: JSON.stringify([scope.key, generationId.toLowerCase()]), diagnosisEvidence };
       };
       const result = await processEmergencyPanelCommunication({
         id: randomUUID(), status: JobStatus.DRAFT, sequence: 0, createdAtTimestamp: now,

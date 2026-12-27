@@ -2,8 +2,9 @@
 import express from 'express';
 import request from 'supertest';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { ConditionClaim, FhirCodeSystems } from 'fhir-data-utils-ts';
 import { CryptographyService } from 'antifraud-data-utils-ts/cryptography';
-import { encodeEmergencySupportAnswers, emergencySupportAnswerLists, emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
+import { encodeEmergencyDiagnosisSelection, emergencyActiveDiagnosesPanel, encodeEmergencySupportAnswers, emergencySupportAnswerLists, emergencySupportPanels } from 'sos-data-utils-ts/emergency-questionnaire';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
 import { EmergencyProfessionalRoles } from 'sos-data-utils-ts/emergency-professional-roles';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
@@ -93,6 +94,29 @@ it('stores flat claims through the Gateway and refuses invalid authority, stale 
     await call({ communication: withdraw, assignment }).expect(403);
     await call({ communication: withdraw }).expect(200);
     await call({ communication: read, assignment }).expect(200, 'null');
+
+    const diagnosisPanel = emergencyActiveDiagnosesPanel.code;
+    const diagnosisId = randomBytes(32).toString('hex');
+    const diagnosisReference = `Condition/${diagnosisId}`;
+    const diagnosisCode = `${FhirCodeSystems.SnomedCt}|35919005`;
+    const diagnosisEvidence = [{ reference: diagnosisReference, code: diagnosisCode }];
+    const diagnosisRead = buildEmergencyPanelRequest({ subject, sender, panelCode: diagnosisPanel, operation: { kind: 'read' } }).body;
+    const diagnosisInitial = await call({ communication: diagnosisRead, diagnosisEvidence }).expect(200);
+    const diagnosisResource = { resourceType: 'QuestionnaireResponse' as const, id: diagnosisInitial.body.resource.id,
+      meta: { claims: Object.fromEntries(Object.entries(encodeEmergencyDiagnosisSelection(subject, [diagnosisReference]))
+        .flatMap(([name, value]) => value === undefined ? [] : [[name, [value]]])) } };
+    const diagnosisWrite = buildEmergencyPanelRequest({ subject, sender, panelCode: diagnosisPanel,
+      operation: { kind: 'write', revision: 0, resource: diagnosisResource } }).body;
+    await call({ communication: diagnosisWrite, diagnosisEvidence }, randomBytes(32).toString('base64url')).expect(401);
+    await call({ communication: diagnosisWrite, diagnosisEvidence: [{ reference: `Condition/${randomBytes(32).toString('hex')}`, code: diagnosisCode }] }).expect(403);
+    await call({ communication: diagnosisWrite, diagnosisEvidence }).expect(200);
+    await call({ communication: diagnosisRead, diagnosisEvidence, assignment }).expect(200, 'null');
+    const diagnosisApprove = buildEmergencyPanelRequest({ subject, sender, panelCode: diagnosisPanel,
+      operation: { kind: 'approve', revision: 1, audience: consentAudience } }).body;
+    await call({ communication: diagnosisApprove, diagnosisEvidence }).expect(200);
+    const approvedDiagnosis = await call({ communication: diagnosisRead, diagnosisEvidence, assignment }).expect(200);
+    expect(approvedDiagnosis.body.diagnoses).toEqual([{ resourceType: 'Condition', id: diagnosisId,
+      meta: { claims: { [ConditionClaim.Code]: [diagnosisCode] } } }]);
 
   } finally {
     kms.destroy();

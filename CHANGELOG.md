@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Validate the coded Active Diagnoses panel against current evidence supplied by the authenticated Personal Demo BFF. Disclose only approved Condition codes.
+
 - Require an exact, current per-panel editor grant for delegated Demo draft reads and writes. Keep responder access bound to the approved revision.
 
 - Apply and withdraw synthetic workspace emergency panel grants and disclose only the approved revision to an assigned responder through the existing Consent manager.
