@@ -106,3 +106,22 @@ it('validates real ML-DSA-65 host proof bytes and rejects changes to the credent
   const modified = { ...signedCredential, id: safe.didWeb };
   await expect(verifyHostOrganizationCredential(modified, unsigned.issuer, jwks, cryptography)).rejects.toThrow();
 });
+
+it('uses the exact current signed sector registration as the binding in isolated loopback memory', async () => {
+  const { createOrganizationRecipientBindingVerifier } = await import('../../../services/verify-organization-recipient-ledger');
+  const findRegistrations = jest.fn(async (_did: string, _sector: string) => [registration]);
+  const config = { networkMode: 'test', securityMode: 'demo', nodeEnv: 'test', dbProvider: 'mem', apiBaseUrl: 'http://127.0.0.1:3299' } as const;
+  const verifyBinding = createOrganizationRecipientBindingVerifier(config, findRegistrations);
+  const binding = { claims, did, sector, credential };
+  await expect(verifyBinding(binding)).resolves.toBe(true);
+  expect(findRegistrations).toHaveBeenCalledWith(did, sector);
+  findRegistrations.mockResolvedValueOnce([{ ...registration, meta: { tenantAuthorization: { status: 'revoked' } } }]);
+  await expect(verifyBinding(binding)).resolves.toBe(false);
+  findRegistrations.mockResolvedValueOnce([{ ...registration, governanceVc: { ...credential, id: safe.organizationBusinessNumber } }]);
+  await expect(verifyBinding(binding)).resolves.toBe(false);
+  findRegistrations.mockResolvedValueOnce([registration, registration]);
+  await expect(verifyBinding(binding)).resolves.toBe(false);
+  const remote = createOrganizationRecipientBindingVerifier({ ...config, apiBaseUrl: safe.httpsBaseUrl }, findRegistrations);
+  await expect(remote(binding)).rejects.toThrow('ledger is unavailable');
+  expect(findRegistrations).toHaveBeenCalledTimes(4);
+});

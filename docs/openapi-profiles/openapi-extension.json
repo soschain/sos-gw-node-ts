@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-23T06:09:03.355Z",
+    "x-profile-generated-at": "2026-12-27T17:39:07.763Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2223,6 +2223,33 @@
                 "severity": "error",
                 "code": "required",
                 "diagnostics": "Missing or invalid \"thid\" parameter."
+              }
+            ]
+          }
+        }
+      },
+      "DemoEmergencyPanel": {
+        "value": {
+          "scopeKey": "test/demo/soschain/demo-soschain",
+          "generationId": "00000000-0000-4000-8000-000000000012",
+          "expiresAt": 1798318800000,
+          "communication": {
+            "data": [
+              {
+                "type": "Communication",
+                "resource": {
+                  "resourceType": "Communication",
+                  "meta": {
+                    "claims": {
+                      "Communication.content-reference": "QuestionnaireResponse/_batch",
+                      "Communication.subject": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                      "Communication.sender": "urn:uuid:00000000-0000-4000-8000-000000000012",
+                      "Communication.topic": "http://loinc.org|93186-5",
+                      "Communication.content-attachment-type": "application/fhir+json",
+                      "Communication.content-attachment-data": "eyJyZXNvdXJjZVR5cGUiOiJCdW5kbGUiLCJ0eXBlIjoiYmF0Y2giLCJkYXRhIjpbeyJ0eXBlIjoiUXVlc3Rpb25uYWlyZVJlc3BvbnNlIiwicmVxdWVzdCI6eyJtZXRob2QiOiJHRVQiLCJ1cmwiOiJRdWVzdGlvbm5haXJlUmVzcG9uc2UifX1dfQ=="
+                    }
+                  }
+                }
               }
             ]
           }
@@ -5838,6 +5865,85 @@
         "x-profile": "core"
       }
     },
+    "/api/internal/demo/emergency-panels": {
+      "post": {
+        "summary": "Read, revise or share a synthetic card's emergency panel",
+        "description": "Private Personal Demo service endpoint. The Personal BFF verifies the current PIN-bound card controller for draft and consent requests, or verifies the current professional identity for delegated edits or assigned-responder reads. The Gateway partitions the coded response by workspace generation, card and LOINC panel.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "scopeKey",
+                  "generationId",
+                  "expiresAt",
+                  "communication"
+                ],
+                "properties": {
+                  "diagnosisEvidence": {
+                    "type": "array",
+                    "description": "Current code-only Condition evidence resolved by the trusted Personal BFF from professionally attested originals on this synthetic card.",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "reference",
+                        "code"
+                      ],
+                      "properties": {
+                        "reference": {
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "editorDid": {
+                    "type": "string",
+                    "description": "Synthetic editor identity verified by the Personal BFF for a delegated draft operation."
+                  },
+                  "assignment": {
+                    "type": "object",
+                    "description": "Current incident ID and organization, role and jurisdiction verified by the Personal BFF for a responder read."
+                  }
+                }
+              },
+              "examples": {
+                "readPanel": {
+                  "$ref": "#/components/examples/DemoEmergencyPanel"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Coded panel revision or consent receipt. Unshared panels return null."
+          },
+          "400": {
+            "description": "Invalid panel command"
+          },
+          "401": {
+            "description": "Invalid Personal Demo service credential"
+          },
+          "403": {
+            "description": "Invalid or expired synthetic workspace"
+          },
+          "409": {
+            "description": "Stale panel revision"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
     "/auth/token": {
       "post": {
         "tags": [
@@ -8125,7 +8231,7 @@
           "6. Communication"
         ],
         "summary": "Submit a claims-first Communication",
-        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\n",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\n",
         "security": [
           {
             "BearerAuth": []
@@ -8212,6 +8318,103 @@
           },
           "403": {
             "description": "Emergency consent is no longer active."
+          },
+          "404": {
+            "description": "Thread not found for this credential."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Communication/_batch": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Submit a registered organization Communication",
+        "description": "An assigned responder sends an emergency QuestionnaireResponse batch read for the exact card,\nLOINC panel and optional Task reference in Communication.about. Without a Task reference,\nthe Gateway requires one current assignment for that card and responder. It checks\nworkforce identity, incident assignment and whole-panel consent. An unshared panel yields\nno entries. Active Diagnoses can include the selected confirmed Condition codes.\nThe draft-edit category opens a private draft for a registered Healthcare contributor\nwith the card controller's separate per-panel editing grant.\n",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for authorization. Poll with the submitting credential."
+          },
+          "403": {
+            "description": "Unauthorized registered transport."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Communication/_batch-response": {
+      "post": {
+        "tags": [
+          "6. Communication"
+        ],
+        "summary": "Poll a registered organization Communication",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Encrypted and signed result or OperationOutcome.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Processing."
           },
           "404": {
             "description": "Thread not found for this credential."

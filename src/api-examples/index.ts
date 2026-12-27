@@ -6,3 +6,5 @@ export * from './composition.examples';
 
 export * from './patient-device-association.examples';
 export * from './subject-index.examples';
+
+export * from './demo-emergency-panel.examples';

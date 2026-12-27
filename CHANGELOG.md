@@ -1,5 +1,26 @@
 ## Unreleased
 
+- Pin the verified FHIR Data and SOS SDK release versions for the emergency panel routes.
+
+- Validate the coded Active Diagnoses panel against current evidence supplied by the authenticated Personal Demo BFF. Disclose only approved Condition codes.
+
+- Require an exact, current per-panel editor grant for delegated Demo draft reads and writes. Keep responder access bound to the approved revision.
+
+- Apply and withdraw synthetic workspace emergency panel grants and disclose only the approved revision to an assigned responder through the existing Consent manager.
+
+- Persist Personal Demo questionnaire drafts through the same claims-first Communication processor and vault as registered emergency panels. Require a dedicated BFF credential and partition every response by the verified synthetic workspace generation.
+
+- Resolve organization sharing recipients against current signed sector registrations in the isolated loopback memory profile. Require the Fabric binding in network environments.
+
+- Permit an authorized Healthcare worker to edit one emergency panel draft when the card controller grants access to that exact employee. Recheck the grant and draft revision together in the vault transaction.
+
+- Authorize emergency panel responses using the dedicated organization workflow grant, active employee and registered device, and the assigned incident. Resolve the responder's occupation independently of clinical author provenance.
+
+- Return a shared emergency panel to a registered responder with a current incident assignment and a matching card, role, organization and jurisdiction. For Active Diagnoses, return the selected confirmed Condition codes without the clinical summary.
+- Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes. Registered card controllers can read and write drafts through the existing Communication batch. Active Diagnoses only accepts existing, professionally attested and confirmed clinical Conditions on the selected card.
+
+- Add encrypted emergency panel consent storage. Bind each whole-panel grant to its approved response revision and an organization, role and jurisdiction. Require a matching live incident assignment for responder readback and invalidate withdrawn grants.
+
 - Clarify Gateway input validation and authorization boundaries in the integration guides, including which presentation choices belong to consuming applications.
 
 - Require a verified controller, matching Antifraud ICA evidence and an independent host approval for governed Local Network organization transactions before issuing an Offer.

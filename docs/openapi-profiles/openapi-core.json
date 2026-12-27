@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-23T06:09:03.326Z",
+    "x-profile-generated-at": "2026-12-26T21:36:03.487Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2034,6 +2034,33 @@
                 "severity": "error",
                 "code": "required",
                 "diagnostics": "Missing or invalid \"thid\" parameter."
+              }
+            ]
+          }
+        }
+      },
+      "DemoEmergencyPanel": {
+        "value": {
+          "scopeKey": "test/demo/soschain/demo-soschain",
+          "generationId": "00000000-0000-4000-8000-000000000012",
+          "expiresAt": 1798318800000,
+          "communication": {
+            "data": [
+              {
+                "type": "Communication",
+                "resource": {
+                  "resourceType": "Communication",
+                  "meta": {
+                    "claims": {
+                      "Communication.content-reference": "QuestionnaireResponse/_batch",
+                      "Communication.subject": "urn:uuid:00000000-0000-4000-8000-000000000001",
+                      "Communication.sender": "urn:uuid:00000000-0000-4000-8000-000000000012",
+                      "Communication.topic": "http://loinc.org|93186-5",
+                      "Communication.content-attachment-type": "application/fhir+json",
+                      "Communication.content-attachment-data": "eyJyZXNvdXJjZVR5cGUiOiJCdW5kbGUiLCJ0eXBlIjoiYmF0Y2giLCJkYXRhIjpbeyJ0eXBlIjoiUXVlc3Rpb25uYWlyZVJlc3BvbnNlIiwicmVxdWVzdCI6eyJtZXRob2QiOiJHRVQiLCJ1cmwiOiJRdWVzdGlvbm5haXJlUmVzcG9uc2UifX1dfQ=="
+                    }
+                  }
+                }
               }
             ]
           }

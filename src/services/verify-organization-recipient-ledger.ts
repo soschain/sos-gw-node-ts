@@ -1,4 +1,4 @@
-import { SchemaOrgOrganizationClaim as Organization } from 'antifraud-data-utils-ts/schema-org-claims';
+import { SchemaOrgOrganizationClaim as Organization, SchemaOrgServiceClaim as Service } from 'antifraud-data-utils-ts/schema-org-claims';
 import { buildLegalSectorOrganizationAssetId, buildLegalSectorOrganizationUrn } from 'sos-data-utils-ts/legal-sector-organization-urn';
 import { buildPublicAliasLedgerAssetId } from 'sos-data-utils-ts/public-alias-ledger';
 import { ManageAssetArtifact } from '../blockchain/fabric/v3/manageAssetArtifact';
@@ -8,7 +8,32 @@ import { isSameOrganizationCredentialIdentity } from '../utils/ledger-organizati
 import { resolveOrganizationIdentityChannel } from '../utils/ledger';
 import { resolveLedgerOrganizationId } from '../utils/ledger-organization-registration-helpers';
 import { resolveOrganizationRouteJurisdiction } from '../utils/tenant';
-import type { OrganizationRecipientLedgerBinding } from './organization-recipient-discovery';
+import { isLocalDemoSecurityModeForConfiguration } from '../security/runtime-security-policy';
+import { isTenantAuthorizationOperational } from '../utils/tenant-lifecycle';
+import type { FindOrganizationRecipientRegistrations, OrganizationRecipientLedgerBinding } from './organization-recipient-discovery';
+
+/** The isolated memory profile binds recipient discovery to its current registered sector evidence. */
+export function createOrganizationRecipientBindingVerifier(
+  config: Pick<IServerConfig, 'ledger' | 'networkMode' | 'securityMode' | 'nodeEnv' | 'dbProvider' | 'apiBaseUrl'>,
+  findRegistrations: FindOrganizationRecipientRegistrations,
+): (binding: OrganizationRecipientLedgerBinding) => Promise<boolean> {
+  const origin = URL.parse(config.apiBaseUrl);
+  const memory = config.dbProvider === 'mem' && isLocalDemoSecurityModeForConfiguration(config)
+    && origin && ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname);
+  if (!memory) return binding => verifyOrganizationRecipientLedger(binding, config);
+
+  return async ({ claims, did, sector, credential }) => {
+    const current = (await findRegistrations(did, sector)).filter(registration =>
+      registration.didDocument?.id === did && registration.claims?.[Service.Category] === sector
+      && isTenantAuthorizationOperational(registration));
+    if (current.length !== 1) return false;
+    const [registration] = current;
+    const freshCredential = registration.governanceVc;
+    return Boolean(freshCredential?.id === credential.id && freshCredential.credentialSubject.id === did
+      && registration.claims && resolveLedgerOrganizationId(registration.claims) === resolveLedgerOrganizationId(claims)
+      && isSameOrganizationCredentialIdentity(freshCredential, credential));
+  };
+}
 
 export async function verifyOrganizationRecipientLedger(
   { claims, did, sector, credential }: OrganizationRecipientLedgerBinding,

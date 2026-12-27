@@ -21,7 +21,7 @@ import {
   ContinuityServiceCapability,
   isContinuityProviderCapability,
 } from 'sos-data-utils-ts/continuity-service-capabilities';
-import { isFhirSector, isResearchSector } from './sector';
+import { isEmergencyResponseOnlySector, isFhirSector, isResearchSector } from './sector';
 import {
   ACTION_DISABLE,
   ACTION_ENABLE,
@@ -246,6 +246,20 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
 
   // FHIR endpoints are exposed under explicit FHIR formats (as documented in API_INTEGRATORS_GUIDE and Swagger).
   // Keep them separate from `org.schema` so request validation matches the URL path format segment.
+  if (isEmergencyResponseOnlySector(sector)) {
+    services.push(
+      createDidEndpointConfigFromSelector(
+        { sector, section: 'organization', format: 'org.hl7.fhir.api' },
+        ['Communication'],
+        ['_batch'],
+      ),
+      createDidEndpointConfigFromSelector(
+        { sector, section: 'organization', format: 'org.hl7.fhir.r5' },
+        ['Group', 'Consent'],
+        ['_batch'],
+      ),
+    );
+  }
   if (isFhir) {
     const fhirR4CoreBatchResources = [
       'Consent',

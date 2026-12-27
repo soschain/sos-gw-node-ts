@@ -45,6 +45,22 @@ independently authorized documents belongs in an outer batch, with an
 outcome for each entry. Commands such as DCR, appointment reservation and
 notification delivery retain their documented protocol and purpose.
 
+For emergency panels, the controller uses the registered individual
+Communication batch to save a revision and manage panel consent. A Healthcare
+contributor uses the organization Communication batch with the draft-edit
+category. The Gateway verifies the contributor's current organization grant
+and the controller's editing consent for the exact card, panel and staff
+identity. Saving a draft advances its revision. Responders continue to receive
+the revision that the controller approved.
+
+The registered responder uses the organization Communication batch with the
+exact card and panel. If the portal supplies a triage Task, it must match the
+current assignment. Otherwise the Gateway requires exactly one current
+assignment for that responder and card. Disclosure requires an active organization
+emergency panel workflow grant, the Task assignment and the controller's
+current grant to the responder's organization, occupation and jurisdiction.
+Public safety and public health use this same Communication contract.
+
 The public individual clinical index uses `Communication/_batch` and the SDK's
 clinical facades. The Gateway resolves internal Composition work and summary
 operations after authorization. Retired individual `Composition/_batch` and
@@ -136,3 +152,31 @@ change its licence or repeat ledger registration. Historical profiles without a
 server-stored replay binding are not inferred to have one. The response retains
 the actual registration fields; it does not manufacture a registration access
 token. These manager/API tests do not establish online or blockchain acceptance.
+
+### Personal Demo emergency panel drafts
+
+The Personal Demo BFF verifies the current PIN-bound manager of the exact
+synthetic human card before sending a coded Communication batch to
+`POST /api/internal/demo/emergency-panels`. The deployment enables the
+endpoint with `DEMO_EMERGENCY_PANEL_SERVICE_TOKEN` and
+`DEMO_EMERGENCY_PANEL_SCOPE`. The scope uses the configured deployment,
+Demo network, portal family and tenant key. The service credential is
+dedicated to the Personal BFF and the endpoint is disabled on the production
+network.
+
+The Gateway uses the standard emergency panel manager, protected flat claims,
+revision checks and vault adapter. The workspace key and generation
+partition its storage from registered card data and from earlier Demo
+generations. This endpoint accepts draft reads, revision-bound writes,
+approval and withdrawal. For Active Diagnoses, the authenticated Personal BFF
+supplies code-only evidence from the card’s professionally attested original
+clinical documents. The Gateway checks the selected references before saving,
+approving or disclosing them. For responder reads, the Personal BFF verifies
+the current assigned case through the authenticated Professional peer and
+supplies the organization, jurisdiction and occupation of the responder.
+Unshared panels return an empty result.
+
+For delegated editing, the Personal BFF verifies the Healthcare worker through
+the authenticated Professional peer and supplies the worker’s synthetic identity.
+The Gateway requires a current edit grant for the exact card and panel. The
+controller approves a revision separately for responder access.

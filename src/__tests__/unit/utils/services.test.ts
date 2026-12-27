@@ -16,6 +16,7 @@ import { EntityLifecycleStatus, EntityType } from '../../../gdc-backend-utils-no
 import { SERVICE_ADDITIONAL_TYPE_CLAIM } from '../../../utils/service-capability-claims';
 import { ContinuityServiceCapability } from 'sos-data-utils-ts/continuity-service-capabilities';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../../../constants/domain';
+import { CrossSectorOperationalSectors } from 'sos-data-utils-ts/cross-sector-access-policy';
 
 // Create a mock config object for the tests.
 const mockConfig: IServerConfig = {
@@ -59,6 +60,20 @@ const createTestTenantConfig = (
 describe('Service Initialization Utilities', () => {
 
   describe('initializeTenantServicesConfig', () => {
+    it.each([CrossSectorOperationalSectors.PublicSafety, CrossSectorOperationalSectors.PublicHealth])(
+      'advertises emergency panel and workflow operations for the %s sector without individual clinical routes',
+      sector => {
+        const services = initializeTenantServicesConfig(sector as GatewaySector);
+        const batch = (format: string, resource: string) => services.some(service =>
+          service.selector?.section === 'organization' && service.selector.format === format
+          && service.actions?.includes('_batch') && service.serviceEndpoint.split(',').includes(resource));
+        expect(batch('org.hl7.fhir.api', 'Communication')).toBe(true);
+        expect(batch('org.hl7.fhir.r5', 'Group')).toBe(true);
+        expect(batch('org.hl7.fhir.r5', 'Consent')).toBe(true);
+        expect(services.some(service => service.selector?.section === SUBJECT_SECTION_INDIVIDUAL
+          && service.selector.format === 'org.hl7.fhir.r4')).toBe(false);
+      },
+    );
     it.each([GatewaySector.HEALTH_CARE, 'animal-care' as GatewaySector])('advertises individual Communication searches for %s notices', sector => {
       const services = initializeTenantServicesConfig(sector);
       const search = services.find(service => service.selector?.section === SUBJECT_SECTION_INDIVIDUAL

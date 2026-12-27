@@ -1,5 +1,5 @@
-import { resolveOrganizationRecipient } from './services/organization-recipient-discovery';
-import { verifyOrganizationRecipientLedger } from './services/verify-organization-recipient-ledger';
+import { resolveOrganizationRecipient, type FindOrganizationRecipientRegistrations } from './services/organization-recipient-discovery';
+import { createOrganizationRecipientBindingVerifier } from './services/verify-organization-recipient-ledger';
 import { createReviewedWalletAuthority, readReviewedWalletAuthority } from './services/ReviewedWalletAuthority';
 import { EudiVerifierClient, loadOpenId4VciAuthorizationProvider } from 'antifraud-sdk-node-ts';
 import { signTenantBackendAssertion } from './services/ClearingHouseService';
@@ -36,6 +36,7 @@ if (!isTestEnv && (
 }
 
 import { Worker } from './worker';
+import { configureDemoEmergencyPanelRouter } from './routes/demo-emergency-panel';
 import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
@@ -405,6 +406,7 @@ async function startServer(options?: StartServerOptions) {
       return patient?.target.reference === subjectDid;
     },
     resolveAppointmentRecipient: async input => (await resolvePatient({ ...input, allowPrintedCard: true }))?.target,
+    resolveEmergencyPanelPatient: resolvePatient,
     async resolveClinicalDevicePatient(input) {
       const patient = await resolvePatient({ ...input, allowPrintedCard: true, includeCardAliases: true });
       if (patient) return { ...patient.target, cardAliases: patient.cardAliases };
@@ -531,20 +533,22 @@ async function startServer(options?: StartServerOptions) {
   // This is the FHIR-specific AuthorizationManager, not our AppAuthorizationManager.
   const authManager: IAuthorizationManager = options?.authManager || new SmartAuthorizationManager();
 
+  const findRecipientRegistrations: FindOrganizationRecipientRegistrations = async (did, sector) => {
+    const vaultIds = await tenantManager.findTenantVaultIdsByDid(did, sector);
+    const registrations = await Promise.all(vaultIds.map(async vaultId => (
+      await tenantManager.isTenantOperational(vaultId) ? tenantManager.getTenant(vaultId) : undefined
+    )));
+    return registrations.filter(registration => registration != null);
+  };
+  const verifyRecipientBinding = createOrganizationRecipientBindingVerifier(config, findRecipientRegistrations);
   const discoveryRouter = createDiscoveryRouter(
     tenantManager, discoveryService, kmsService, logger, vaultRepository, cryptographyService,
     publicOfferingCatalogManager, config.apiBaseUrl, config.host,
     input => resolveOrganizationRecipient(input, {
       hostDid: composeHostDidWebId(config.apiBaseUrl, config.hostExternalDomain),
-      async findRegistrations(did, sector) {
-        const vaultIds = await tenantManager.findTenantVaultIdsByDid(did, sector);
-        const registrations = await Promise.all(vaultIds.map(async vaultId => (
-          await tenantManager.isTenantOperational(vaultId) ? tenantManager.getTenant(vaultId) : undefined
-        )));
-        return registrations.filter(Boolean);
-      },
+      findRegistrations: findRecipientRegistrations,
       verifyCredential: verifyRecipientCredential,
-      verifyLedgerBinding: binding => verifyOrganizationRecipientLedger(binding, config),
+      verifyLedgerBinding: verifyRecipientBinding,
     }),
   );
 
@@ -820,6 +824,8 @@ async function startServer(options?: StartServerOptions) {
     resolveSubjectIndexMatch, config.networkMode === 'network' ? 'network' : 'test-network',
   );
   if (subjectIndexMatchRouter) app.use('/', subjectIndexMatchRouter);
+  const demoEmergencyPanels = configureDemoEmergencyPanelRouter({ repository: vaultRepository, kms: kmsService }, config.networkMode);
+  if (demoEmergencyPanels) app.use('/', demoEmergencyPanels);
   registerCoreRouters({
     app,
     discoveryRouter,
