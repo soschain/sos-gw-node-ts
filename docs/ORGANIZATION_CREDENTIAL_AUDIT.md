@@ -66,14 +66,49 @@ process startup. It uses that key locally to open protected key material
 when required. The EHR client key held by a portal identifies that portal to
 an EHR and serves a different purpose.
 
-The isolated signing pilot moves the organization signing step behind a
-private service boundary. The local employee-credential prototype requires
-mutually authenticated TLS and maps the calling certificate to an authorized
-issuer. The Gateway production path still needs integration with that service.
-The proposed AMD EPYC confidential runtime must prove attestation and
-restricted key release before the pilot can count as production custody.
-Start with employee credentials. Verify the separate SMART Health Card
-issuer signing and companion attester proof before switching that flow.
+### OpenBao Transit deployment profile
+
+The professional SD-JWT issuance flow can use OpenBao Transit for the
+organization signature. The Gateway authorizes the employee and binds the
+holder wallet before requesting the signature. It checks the returned
+signature against the pinned issuer public key and rechecks employment
+before releasing the credential. A configured remote signer fails closed
+when unavailable. SMART Health Cards and other issuer flows require their
+own migration evidence.
+
+Use a single Swiss OpenBao endpoint with dedicated Transit mounts and
+application identities for each product and environment. The SOS client
+requires the mount named for the active network mode. Antifraud can use the
+same endpoint with its own mounts and credentials.
+
+| Product | Test Network Transit mount | Production Transit mount |
+| --- | --- | --- |
+| SOS Gateway | `sos-test-network` | `sos-network` |
+| Antifraud Gateway | `antifraud-test-network` | `antifraud-network` |
+
+These names are OpenBao mount names. Fabric channels remain configured
+independently by sector, jurisdiction and network. Sharing an instance also
+shares its administrative trust and availability boundaries.
+
+For each configured SOS wallet issuer, set
+`PROFESSIONAL_WALLET_OPENBAO_JSON` with `origin` (HTTPS), `mount`,
+`keyName`, `keyVersion`, `keyId`, `tenantVaultId`, `tenantDid` and
+`publicJwk` (the public AKP JWK containing `kty`, `alg` and `pub`).
+Set `PROFESSIONAL_WALLET_OPENBAO_TOKEN_FILE` to the absolute path of a
+managed token file and set the wallet issuer profile to ML-DSA-65. Give
+the token only update permission on the exact Transit sign path and use
+dedicated key management credentials for provisioning. Disable key export,
+plaintext backups and implicit key creation. Pin the published issuer key
+and verify its equality before enabling the gateway. Use wrapped key import
+to preserve the issuer identity. Verify after restart and preserve the public
+verification history. For existing issuers, importing a copy preserves identity
+but leaves the historical private key reachable through its current custody
+path. Before calling the migration complete, inventory and migrate the other
+writers sharing that credential key, then remove Gateway access to its
+historical private copy while retaining the public key for verification. The local contract is exercised by
+`node scripts/tests/openbao-wallet-live.mjs`, which uses Docker and synthetic
+keys. The AMD EPYC confidential runtime still needs hosted attestation,
+restricted secret release and verification with the actual workload identity.
 
 Record the issuer, tenant, approved signing purpose, key location, public key,
 expiry, revocation and accepted failover behavior. Verify that every supported
