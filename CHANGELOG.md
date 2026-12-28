@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow professional wallet SD-JWT issuance to use a tenant- and environment-bound OpenBao Transit key with pinned ML-DSA-65 verification. Keep issuer authorization in Gateway and fail closed when configured signing is unavailable.
+
 ## 2.4.1 - 2026-12-27
 
 - Pin the verified FHIR Data and SOS SDK release versions for the emergency panel routes.

@@ -12,9 +12,12 @@
 // 6. Request a verifier transaction for the same reviewed profile. A key-binding presentation
 // finishes only for the initiating client. A verifier token or a repeated result stays private.
 // 7. Advertise opt-in proof algorithms, redeem a P-384 or ML-DSA wallet proof, and verify the exact tenant signature.
+// 8. With the remote signer selected, verify that the route returns a credential signed by its pinned issuer key.
+import { jest } from '@jest/globals';
+import { createOpenBaoWalletSigner } from '../../services/openbao-wallet-signer';
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign, verify, X509Certificate } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from 'jose';
@@ -221,7 +224,14 @@ it.each([
   { kind: 'identity', issuerAlgorithm: 'ES384', holderAlgorithm: 'Ed25519' },
   { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-44' },
   { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-65' },
-] as const)('redeems reviewed employer $kind with $holderAlgorithm and issues $issuerAlgorithm', async ({ kind, issuerAlgorithm, holderAlgorithm }) => {
+  { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-65', openBao: true },
+] as const)('redeems reviewed employer $kind with $holderAlgorithm and issues $issuerAlgorithm', async scenario => {
+  const { kind, issuerAlgorithm, holderAlgorithm } = scenario;
+  const labFile = 'openBao' in scenario ? process.env.SOS_OPENBAO_WALLET_ROUTE_LAB : undefined;
+  const lab = labFile ? JSON.parse(readFileSync(labFile, 'utf8')) : undefined;
+  const remoteKeys = 'openBao' in scenario && !lab ? generateKeyPairSync('ml-dsa-65') : undefined;
+  const remotePublic = lab ? { ...lab.config.publicJwk, kid: lab.config.keyId }
+    : remoteKeys && { ...remoteKeys.publicKey.export({ format: 'jwk' }), kid: e.resourceUuid };
   const profile = { tenantId: e.tenantId, jurisdiction: 'EU', sector: 'health-care',
     configurationId: 'employee', credentialSigningAlgorithm: 'ML-DSA-65' as const, vct: `${e.httpsBaseUrl}/types/employee` };
   const reviewedIdentity = { configurationId: 'reviewed-employer-identity', credentialSigningAlgorithm: issuerAlgorithm,
@@ -256,11 +266,23 @@ it.each([
     period: { end: new Date(qualificationExpiry * 1000).toISOString() },
   };
   let currentQualification: ProfessionalQualification = qualification;
+  const signRequest = remoteKeys && jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, request) => {
+    const { input } = JSON.parse(String(request?.body));
+    const signature = sign(null, Buffer.from(input, 'base64'), remoteKeys.privateKey);
+    return Response.json({ data: { signature: 'vault:v1:' + signature.toString('base64') } });
+  });
+  const issuerSigner = lab
+    ? createOpenBaoWalletSigner({ ...lab.config, tenantVaultId, tenantDid: e.didWeb }, async () => lab.token)
+    : remoteKeys && createOpenBaoWalletSigner({
+    origin: e.httpsBaseUrl, mount: 'sos-test', keyName: e.tenantId, keyVersion: 1,
+    tenantVaultId, tenantDid: e.didWeb, keyId: e.resourceUuid, publicJwk: remoteKeys.publicKey.export({ format: 'jwk' }),
+    }, async () => e.resourceUuid);
+
   try {
     await kms.init();
     await kms.provisionKeys(tenantVaultId);
     const manager = new ProfessionalWalletIssuanceManager({
-      repository: vault, kms, replay: new ReplayProtectionStoreMem(),
+      repository: vault, kms, replay: new ReplayProtectionStoreMem(), issuerSigner,
       verify: async input => {
         expect(input).toMatchObject({ tenantVaultId, tenantDid: e.didWeb, authorizationAudience: e.httpsBaseUrl + path + '/_authorize' });
         return { actorDid, employeeId: e.resourceUuid, role: HealthcareActorRoles.GeneralistMedicalPractitioner,
@@ -335,7 +357,8 @@ it.each([
     const [headerPart, payloadPart, signaturePart] = credential.split('.');
     const header = JSON.parse(Buffer.from(headerPart, 'base64url').toString('utf8'));
     const payload = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
-    const signingKey = await kms.getPublicVerificationKey(tenantVaultId, issuerAlgorithm, 'vc_sign');
+    const signingKey = remotePublic ?? await kms.getPublicVerificationKey(tenantVaultId, issuerAlgorithm, 'vc_sign');
+    if (signRequest) expect(signRequest).toHaveBeenCalledTimes(1);
     expect(header).toMatchObject({ alg: issuerAlgorithm, typ: 'dc+sd-jwt', kid: signingKey?.kid });
     const signature = Buffer.from(signaturePart, 'base64url');
     const signed = Buffer.from(headerPart + '.' + payloadPart, 'ascii');
@@ -357,7 +380,7 @@ it.each([
     } else {
       expect(disclosed).toEqual(['givenName', givenName]);
     }
-  } finally { kms.destroy(); vault.clear(); }
+  } finally { signRequest?.mockRestore(); kms.destroy(); vault.clear(); }
 });
 
 

@@ -300,8 +300,9 @@ async function startServer(options?: StartServerOptions) {
     kmsService,
     asyncJobPayloadProtection,
     infrastructureReplayProtectionStore,
+    walletIssuerSigner,
   } = await buildInfrastructure({
-    config, hostCollectionName, initializeKms: false,
+    config, hostCollectionName, initializeKms: false, walletProfile: walletProfile?.profile,
     es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(
       walletProfile?.profile,
       reviewedWalletAuthority?.reviewedIdentity ?? options?.reviewedEmployerIdentity,
@@ -800,7 +801,7 @@ async function startServer(options?: StartServerOptions) {
   const professionalWalletManager = walletProfile && new ProfessionalWalletIssuanceManager({
     repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
     verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
-    reviewedIdentity, reviewedQualification, presentationVerifier,
+    reviewedIdentity, reviewedQualification, presentationVerifier, issuerSigner: walletIssuerSigner,
   });
   const professionalWalletRouter = walletProfile && professionalWalletManager ? createProfessionalWalletRouter({
     ...walletProfile, apiBase: config.apiBaseUrl, tenants: tenantManager,
