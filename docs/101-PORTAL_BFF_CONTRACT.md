@@ -317,6 +317,16 @@ test transport provenance at the Gateway manager boundary and a local KMS
 adapter. Browser authentication and the deployed Test Network and Stripe sandbox
 gates require their own acceptance runs.
 
+The [signed Local Network run](evidence/donation-pilot-signed-local-network-2026-12-29.json)
+exercised the Gateway's Organization and Order HTTP routes with a signed local OIDC
+fixture and the packed SDK candidate. The Gateway used strict security, Redis
+replay protection and real Fabric. It denied an anonymous request before
+admission, then verified the controllers' encrypted and signed requests and
+returned signed results. Both sponsored Orders preserved the three original
+seats after retry. This run used synthetic organization documents and registry
+evidence. The browser-to-BFF and deployed Test Network acceptances are separate
+gates.
+
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
 traceability and integrations have their own commercial terms, permissions

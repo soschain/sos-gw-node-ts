@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record the signed SDK-to-Gateway Local Network admission and Order acceptance for both sponsored organization types, with anonymous denial, exact seat replay and authoritative Fabric readback.
+
 - Record the reviewed HTTPS ICA admission and committed Local Network Fabric Order lifecycle for both sponsored pilot organization types, including controller key and PDF digest denials before Offer creation.
 
 - Record the isolated Local Network sponsored Order and Fabric readback for both pilot organization types, including the three-seat inventory and replay.
