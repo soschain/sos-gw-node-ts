@@ -808,9 +808,13 @@ describe('Organization Registration API', () => {
      * proves possession of the exact communication keys carried by its
      * transaction controller binding; the host verifies those keys before
      * queueing and retains the encryption key for the protected response.
-     * Only Local Network attaches the server-authored admission key binding.
+     * Local Network attaches that binding only for the authenticated controller account.
      */
-    it.each(['test', 'local-network'])('accepts the reviewed controller communication binding before DCR on %s', async network => {
+    it.each([
+      ['test', true],
+      ['local-network', true],
+      ['local-network', false],
+    ] as const)('checks the reviewed controller account before DCR on %s (matching account: %s)', async (network, matchingAccount) => {
       const controllerDid = 'did:web:host.example.com:7654321:cds-CA-BC:v1:animal-research:employee:controller:RESPRSN';
       const signerJwk = { kid: 'bootstrap-comm-signing', kty: 'AKP', alg: 'ML-DSA-44', pub: 'bootstrap-signing-public', use: 'sig' } as any;
       const encrypterJwk = { kid: 'bootstrap-comm-encryption', kty: 'OKP', crv: 'ML-KEM-768', x: 'bootstrap-encryption-public', use: 'enc' } as any;
@@ -831,6 +835,9 @@ describe('Organization Registration API', () => {
       Object.assign(decodedJob, { organizationAdmissionTransport: { actorDid: 'unverified-caller-value' } });
       mockKmsService.decodeRequest.mockResolvedValueOnce(decodedJob);
       const verify = jest.spyOn(CryptographyService.prototype, 'verifyDetachedJws').mockResolvedValueOnce(true);
+      jest.mocked(mockAppAuthManager.verifyBearerToken).mockResolvedValueOnce({
+        payload: { sub: matchingAccount ? controllerDid : 'different-verified-account' },
+      } as Awaited<ReturnType<AppAuthorizationManager['verifyBearerToken']>>);
 
       const previousNetwork = process.env.NETWORK_MODE;
       const hostServices = jest.spyOn(tenantsCacheManager, 'getDidServiceConfig')
@@ -847,6 +854,11 @@ describe('Organization Registration API', () => {
           body: { request: 'reviewed-bootstrap-jwe' },
         });
 
+        if (!matchingAccount) {
+          expect(response.status).toBe(401);
+          expect(mockQueueAdapter.addJob).not.toHaveBeenCalled();
+          return;
+        }
         expect(response.status).toBe(202);
         expect(verify).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(String), signerJwk);
         const queued = (mockQueueAdapter.addJob as jest.Mock).mock.calls[0][1] as JobRequest;

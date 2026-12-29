@@ -5840,6 +5840,9 @@ export function createApiRouter(
           if (sector === 'local-network' && action === '_transaction'
             && isHostOrganizationVerificationRoute(tenantId, sector, section, req.params.format, resourceType, action)
             && requireBearerHeader && verifiedBearerPayload.sub) {
+            if (!isVerifiedBearerBoundToActorDid(verifiedBearerPayload, senderDid)) {
+              throw new Error('Verified bearer identity does not match the reviewed organization controller.');
+            }
             organizationAdmissionTransport = {
               actorDid: senderDid,
               controllerKeyThumbprint: toJwkThumbprintSha256Urn(senderSigningKey as PublicJwk),
