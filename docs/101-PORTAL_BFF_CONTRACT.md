@@ -272,6 +272,11 @@ organizations in the decision service for each environment. Validate role
 reservations, the available seat, replay and a separate paid sandbox order
 before promoting the pilot.
 
+In the isolated local Demo runtime, the ICA client can use an explicit
+loopback HTTPS endpoint with synthetic evidence. The Gateway applies the same
+scope, signed application, controller and PDF digest checks to the response.
+The browser fixture issues a grant only for its designated donation centre.
+
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
 traceability and integrations have their own commercial terms, permissions
