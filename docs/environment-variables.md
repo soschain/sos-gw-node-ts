@@ -241,6 +241,9 @@ on the configured API origin and the host communication signing key.
 
 `MAINSECTOR`, `MONGO_DB_NAME`, `MONGO_URI`
 
+`MONGO_DB_NAME` and `MONGO_URI` are historical configuration metadata.
+Use `DB_PROVIDER` to select the supported vault backend.
+
 ### N
 
 `NETWORK_MODE`, `NODE_ENV`, `NODE_EXTRA_CA_CERTS`, `NPM_TOKEN`
