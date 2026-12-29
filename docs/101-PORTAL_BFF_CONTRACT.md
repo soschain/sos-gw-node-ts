@@ -148,6 +148,25 @@ at their respective boundaries.
 See the [CH Personal public publication use case](https://github.com/Fundacion-UNID/connect-health-personal-next/blob/main/USE_CASES.md#browse-public-data-space-publications) for examples
 and current acceptance status.
 
+#### Portal trust and catalogue discovery
+
+In this pilot, Personal uses explicitly configured publisher sources.
+Antifraud ICA verifies the publishing organization's admission evidence. The
+Gateway publishes host and tenant DID documents, public JWK sets and Data
+Space catalogues. The public key endpoints support signature verification.
+The publisher's admission, the employee's publication grant and the
+subscriber's preference are separate checks.
+
+Federating a Personal or Professional BFF through ICA requires a separate
+portal admission and discovery flow. Its acceptance must bind the approved
+deployment origin to its service identity and keys, including its DID
+document when using `did:web`. Its advertised services should identify the
+supported white-label profile, sectors, jurisdictions and capabilities.
+Consumer BFFs must check that approval before enabling a discovered peer and
+recheck it when refreshing cached entries. The pilot uses configured sources
+while this flow remains pending. See [Gateway discovery endpoints](../src/routes/discovery.ts)
+and the [existing discovery boundary](PATIENT_DEVICE_INTEGRATION.md).
+
 ## BFF capability families
 
 A conforming product advertises which families it implements:
