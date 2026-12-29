@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Document the donation pilot's configured portal sources and the acceptance required for ICA discovery of approved BFFs.
+
 - Record strict Local Network controller token exchange and DCR for both sponsored donation organization types, including device readback and the unchanged three-seat inventory.
 
 - Record the signed SDK-to-Gateway Local Network admission and Order acceptance for both sponsored organization types, with anonymous denial, exact seat replay and authoritative Fabric readback.
