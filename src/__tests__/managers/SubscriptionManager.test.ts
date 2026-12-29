@@ -1,4 +1,4 @@
-// Flow contract: a tenant registers an exact R5 topic/subscription, authorized public writes enter a durable outbox, and the BFF rest-hook receives notifications without widening scope or carrying a private publication.
+// Flow contract: a tenant registers an exact R5 topic/subscription, authorized public writes enter a durable outbox, and the admitted BFF rest-hook receives notices only while its exact service and subscription remain active.
 import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
 import { PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { SubscriptionManager } from '../../managers/SubscriptionManager';
@@ -186,6 +186,72 @@ describe('SubscriptionManager independent R5 notification boundary', () => {
 });
 
 describe('public institutional notice rest-hook', () => {
+  it('checks the admitted receiver before registration and before each public delivery', async () => {
+    const vaultRepository = new VaultMemRepository();
+    const base = {tenantId:'synthetic-centre', sector:'health-care', jurisdiction:'CA-BC', section:'entity', format:'org.hl7.fhir.r5', action:'_batch'};
+    const tenantVaultId = getTenantVaultId(base.sector, base.tenantId);
+    await vaultRepository.createNewVault({id:tenantVaultId});
+    await vaultRepository.createNewVault({id:'synthetic-host-vault'});
+    await vaultRepository.put('synthetic-host-vault', [{id:'host'}, {id:tenantVaultId}], getEnvSectionId('tenants'));
+    const serviceDid = 'did:web:receiver.example.invalid:bff';
+    const endpoint = 'https://receiver.example.invalid/events';
+    const resolve = jest.fn(async (_query: {serviceDid: string; endpoint: string; sector: string; jurisdiction: string}) => true);
+    resolve.mockImplementation(async query => query.serviceDid === serviceDid && query.endpoint === endpoint
+      && query.sector === base.sector && query.jurisdiction === base.jurisdiction);
+    const fetchFn = jest.fn(async () => ({ok:true, status:202}));
+    const manager = new SubscriptionManager({vaultRepository, kmsService:mockKmsService, fetchFn, authorizePublicationReceiver:resolve});
+    const dataset = 'ca-bc_health-care_public_blood-donation_whole-blood_o-rh-negative';
+    const filterParameter = PublicAlertOperationalClaim.DatasetName;
+    const topic = 'https://publisher.example.invalid/SubscriptionTopic/approved-receiver';
+    const register = async (resource: any) => ((await manager.process({
+      ...base, resourceType:resource.resourceType, content:{body:{entry:[{resource}]}},
+    } as any)).body as any).data[0].response.status;
+    expect(await register({
+      resourceType:'SubscriptionTopic', id:'publication', url:topic, status:'active',
+      resourceTrigger:[{resource:'CommunicationRequest'}],
+      canFilterBy:[{resource:'CommunicationRequest', filterParameter, comparator:['eq']}],
+    })).toBe('201');
+    const subscription = (url: string, withIdentity = true) => ({
+      resourceType:'Subscription', id:'receiver', status:'requested', topic, endpoint:url,
+      channelType:{code:'rest-hook'}, content:'id-only',
+      filterBy:[{resourceType:'CommunicationRequest', filterParameter, comparator:'eq', value:dataset}],
+      ...(withIdentity ? {extension:[{url:'urn:antifraud:subscription:receiver-service:v1',valueReference:{reference:serviceDid}}]} : {}),
+    });
+    expect(await register(subscription(endpoint, false))).toBe('400');
+    expect(await register(subscription('https://receiver.example.invalid/wrong'))).toBe('400');
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(await register(subscription(endpoint))).toBe('201');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const resource = {resourceType:'CommunicationRequest', id:'appeal', meta:{claims:{
+      [filterParameter]:[dataset], [CommunicationRequestClaim.Status]:['active'],
+      [CommunicationRequestClaim.Intent]:['order'], [CommunicationRequestClaim.InformationProvider]:[`Organization/${base.tenantId}`],
+      [CommunicationRequestClaim.AuthoredOn]:[new Date(Date.now() - 60_000).toISOString()],
+      [CommunicationRequestClaim.OccurrencePeriodEnd]:[new Date(Date.now() + 60_000).toISOString()],
+    }}};
+    const notify = () => manager.captureEvents({
+      ...base, section:'organization', resourceType:'CommunicationRequest', content:{body:{data:[{resource}]}},
+    } as any);
+    await notify();
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    resolve.mockResolvedValue(false);
+    await notify();
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(resolve).toHaveBeenLastCalledWith({serviceDid,endpoint,jurisdiction:base.jurisdiction,sector:base.sector});
+    jest.useFakeTimers();
+    try {
+      resolve.mockResolvedValue(true);
+      fetchFn.mockResolvedValueOnce({ok:false, status:503});
+      await notify();
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+      resolve.mockResolvedValue(false);
+      await jest.advanceTimersByTimeAsync(2100);
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+      expect(resolve).toHaveBeenCalledTimes(6);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('sends id-only signals for a publication and committed withdrawal on the subscribed dataset', async () => {
     const vaultRepository = new VaultMemRepository();
     const tenantId = 'synthetic-blood-centre';

@@ -1,0 +1,17 @@
+{
+  "result": "ICA_APPROVED_RECEIVER_LOCAL_HTTPS",
+  "nodeVersion": "26.15.1",
+  "icaMain": "c980f4ce49e1ed24f31559e817f818a64ef60035",
+  "scope": "Built Gateway SubscriptionManager and ICA Local Network admission runtime over loopback HTTPS with a synthetic provider and receiver",
+  "vault": "in-memory",
+  "authoritativeProviderReadbacks": 4,
+  "exactEndpointMismatchDenied": true,
+  "admittedHandshake": true,
+  "idOnlyNotificationDelivered": true,
+  "revokedReceiverDeliveryDenied": true,
+  "validation": {
+    "focusedTestsPassed": 16,
+    "build": "pass",
+    "projectBoundaries": "pass"
+  }
+}
