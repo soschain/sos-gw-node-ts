@@ -4,6 +4,19 @@ SOSCHAIN Gateway is fail-closed. Production startup and protected operations
 must reject missing or untrusted authentication, tenant authority, subject
 scope, consent, key custody or persistence configuration.
 
+## OWASP verification for portal and Vitals migrations
+
+Use [OWASP ASVS 5.0.0](https://asvs.owasp.org/) for application verification and the [OWASP API Security Top 10](https://api-security.owasp.org/editions/2023/en/0x11-t10/) to track API risks. Record the environment and the exact operations exercised for each result.
+
+| Risk | Evidence in the local changes | Evidence for the deployed environment |
+| --- | --- | --- |
+| API1 and API5 | The signed device test saves and reads back a reading only for the exact registered controller and device. It refuses publishing without the current licence. Professional route tests cover exact-device read authorization and the separate grant for corrections. | Exercise the portal read before and after revocation with the current registered responder profile and exact card and device. |
+| API2 and API3 | Personal tests cover the expiry, withdrawal and scope of the upload-only code, reject unexpected fields and prevent its use for controller actions. Gateway tests cover signed transport and replay rejection. | Verify isolation of mobile code, profile session and Gateway credentials in the deployed traffic and logs. |
+| API4 | Personal bounds the capture body to 4 KiB and two measurements. Professional bounds observation pagination and the opt-in polling session. | Verify request rate limits and operational alerting for the deployed endpoints. |
+| API8 and API9 | The BFF responses use `Cache-Control: no-store`. [The portal API inventory](PORTAL_API_TO_GW_CORE.md#consumer-migrations-and-gateway-compatibility) records what must be verified before withdrawing compatibility routes. | Verify HTTPS, log redaction, production dependencies and actual use of compatibility routes in that environment. |
+
+The signed Gateway boundary is covered by [the device and replay integration suite](../src/__tests__/integration/secure-didcomm-replay.api.test.ts). These are results for the listed controls. A full ASVS assessment has its own scope and evidence.
+
 ## Secrets
 
 - Never commit private keys, bearer tokens, cloud credentials or populated
