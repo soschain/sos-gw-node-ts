@@ -378,7 +378,7 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
     ...readOfferPaymentContext(processedClaims),
   });
   paymentCommunication.claims[GatewayClaim.OrganizationDid] = tenantDid;
-  const invoiceBundle = buildGatewayInvoiceBundle({
+  const invoiceBundle = await buildGatewayInvoiceBundle({
     invoiceId: String(
       paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice]
       || paymentCommunication.claims[SchemaOrgOrderClaim.AcceptedOfferIdentifier]
@@ -391,7 +391,9 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
       paymentCommunication.claims['org.schema.Order.invoiceIssuedAt']
       || new Date().toISOString(),
     ),
-    amount: String(processedClaims[SchemaOrgOfferClaim.Price] || ''),
+    quantity: Number(initialEmployeeSeats) || undefined,
+    itemName: 'Employee licences',
+    amount: String(processedClaims[SchemaOrgOfferClaim.Price] ?? ''),
     currency: String(processedClaims[SchemaOrgOfferClaim.PriceCurrency] || ''),
     paymentMethod: claims[SchemaOrgOrderClaim.PaymentMethod] as string | undefined,
     paymentUrl: claims[SchemaOrgOrderClaim.PaymentUrl] as string | undefined,
@@ -544,7 +546,7 @@ export async function processActivatedTenantOrderEntry(
   });
   paymentCommunication.claims[SchemaOrgOrganizationClaim.AlternateName] = tenantId;
 
-  const invoiceBundle = buildGatewayInvoiceBundle({
+  const invoiceBundle = await buildGatewayInvoiceBundle({
     invoiceId: String(
       paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice]
       || verification.invoiceId
@@ -557,7 +559,9 @@ export async function processActivatedTenantOrderEntry(
       paymentCommunication.claims['org.schema.Order.invoiceIssuedAt']
       || new Date().toISOString(),
     ),
-    amount: String(deps.matchedOfferClaims[SchemaOrgOfferClaim.Price] || ''),
+    quantity: quantity || undefined,
+    itemName: 'Employee licences',
+    amount: String(deps.matchedOfferClaims[SchemaOrgOfferClaim.Price] ?? ''),
     currency: String(deps.matchedOfferClaims[SchemaOrgOfferClaim.PriceCurrency] || ''),
     paymentMethod: verification.paymentMethod,
     paymentUrl: verification.paymentUrl,

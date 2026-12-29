@@ -1,0 +1,107 @@
+// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. The verified Checkout Session remains separate from the issued invoice identifier.
+import { expect, it, jest } from '@jest/globals';
+import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, EXAMPLE_SECTOR, EXAMPLE_TENANT_IDENTIFIER } from 'sos-data-utils-ts/gateway-flow-examples';
+import { LICENSE_CATEGORY_PROFESSIONAL } from '../../../constants/domain';
+import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
+import { getEnvSectionId } from '../../../utils/section-env';
+import { buildGatewayInvoiceBundle } from '../../../utils/invoice-bundle';
+import { getTenantVaultId } from '../../../utils/tenant';
+
+const sessionId = 'cs_test_professional_invoice';
+const checkoutUrl = `https://checkout.stripe.com/c/pay/${sessionId}`;
+const retrieveSession = jest.fn<() => Promise<object>>();
+class StripeFixture {
+  static Stripe = StripeFixture;
+  checkout = { sessions: { create: async () => ({ url: checkoutUrl, livemode: false }), retrieve: retrieveSession } };
+}
+jest.unstable_mockModule('stripe', () => ({ default: StripeFixture }));
+const { HostingOfferOrderService } = await import('../../../managers/hosting/HostingOfferOrderService');
+
+type ServiceDependencies = ConstructorParameters<typeof HostingOfferOrderService>;
+
+it('persists exactly one professional invoice and allocation despite repeated confirmations', async () => {
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    NETWORK_MODE: 'test-network', DEPLOYMENT_ENV: 'staging',
+    PAYMENT_ORCHESTRATION_MODE: 'portal-bff', PAYMENT_VERIFICATION_MODE: 'live',
+    STRIPE_SECRET_KEY: 'sk_test_fixture', STRIPE_TEST_LICENSE_CHECKOUT_ENABLED: 'true',
+    STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: 'https://professional.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}',
+    STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL: 'https://professional.example/en',
+  });
+  try {
+    const repository = new VaultMemRepository();
+    const hostVault = 'host-collection';
+    const service = new HostingOfferOrderService(repository, {
+      protectConfidentialData: async (doc: ConfidentialStorageDoc) => doc,
+      unprotectConfidentialData: async (doc: ConfidentialStorageDoc) => doc.content,
+    } as unknown as ServiceDependencies[1], { isTenantOperational: async () => true } as unknown as ServiceDependencies[2], {
+      apiBaseUrl: 'https://gw.example.test', hostExternalDomain: 'gw.example.test',
+      host: { jurisdiction: 'CA-BC' }, allowedPaymentMethods: [EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE],
+    } as ServiceDependencies[3], { hostCollectionName: hostVault } as ServiceDependencies[4]);
+    const quantity = 2;
+    const offer = await service.processEmployeeLicenseOfferCreateEntry({ tenantId: EXAMPLE_TENANT_IDENTIFIER, sector: EXAMPLE_SECTOR }, {
+      type: 'License:Purchase', resource: { resourceType: 'Offer', meta: { claims: {
+        '@context': 'org.schema',
+        [SchemaOrgIndividualProductClaim.Category]: LICENSE_CATEGORY_PROFESSIONAL,
+        [SchemaOrgOfferClaim.EligibleQuantityValue]: quantity,
+      } } },
+    });
+    const offerId = String(offer.resource?.meta?.claims?.[SchemaOrgOfferClaim.Identifier]);
+    const session = {
+      id: sessionId, livemode: false, mode: 'payment', status: 'complete',
+      payment_status: 'no_payment_required', amount_total: 0, currency: 'eur',
+      client_reference_id: EXAMPLE_TENANT_IDENTIFIER, metadata: { offerId, quantity: String(quantity) },
+    };
+    const confirm = () => service.processLicenseOrderEntry({
+      [SchemaOrgOrderClaim.PaymentMethod]: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE,
+      [SchemaOrgOrderClaim.PartOfInvoice]: sessionId,
+    }, offerId);
+    const seats = () => repository.getContainersListInSection(getTenantVaultId(EXAMPLE_SECTOR, EXAMPLE_TENANT_IDENTIFIER), getEnvSectionId('device-licenses'));
+
+    retrieveSession.mockResolvedValueOnce({ ...session, client_reference_id: `${EXAMPLE_TENANT_IDENTIFIER}-other` });
+    await expect(confirm()).rejects.toThrow(/did not match/);
+    expect(await seats()).toHaveLength(0);
+
+    retrieveSession.mockResolvedValue(session);
+    const [first, concurrent] = await Promise.all([confirm(), confirm()]);
+    const repeated = await confirm();
+    expect(first.response?.status).toBe('201');
+    expect(concurrent.resource).toEqual(first.resource);
+    expect(repeated.resource).toEqual(first.resource);
+    expect(await seats()).toHaveLength(quantity);
+    const communications = getEnvSectionId('communications');
+    const records = await repository.listContainersInSection<ConfidentialStorageDoc>(hostVault, communications);
+    expect(records).toHaveLength(2);
+    const receiptRecord = records.find(record => record.content?.paymentReceipt);
+    const receipt = receiptRecord?.content;
+
+    const bundle = first.resource as { entry: { resource: { id: string; identifier?: { value: string }[]; content?: { attachment: { contentType: string; data: string } }[] } }[] };
+    const resources = bundle.entry.map(entry => entry.resource);
+    const attachments = resources.flatMap(resource => resource.content ?? []).map(content => content.attachment);
+    const pdf = attachments.find(attachment => attachment.contentType === 'application/pdf');
+    const xml = attachments.find(attachment => attachment.contentType === 'application/xml');
+    expect(Buffer.from(pdf?.data ?? '', 'base64').toString('ascii', 0, 5)).toBe('%PDF-');
+    const invoiceReference = resources[0].identifier?.[0]?.value;
+    expect(invoiceReference).toEqual(expect.any(String));
+    expect(invoiceReference).not.toBe(sessionId);
+    expect(Buffer.from(xml?.data ?? '', 'base64').toString('utf8')).toContain(`<cbc:ID>${invoiceReference}</cbc:ID>`);
+    expect(receipt).toMatchObject({
+      claims: {[SchemaOrgOrderClaim.PartOfInvoice]: invoiceReference},
+      paymentReceipt: {paymentMethod: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, checkoutSessionId: sessionId},
+    });
+    expect(resources.map(resource => resource.id)).toEqual(resources.map(() => expect.stringMatching(/^[A-Za-z0-9.-]{1,64}$/)));
+
+    const historicalClaims = { ...first.resource?.meta?.claims, [SchemaOrgOrderClaim.PartOfInvoice]: sessionId };
+    const historicalBundle = await buildGatewayInvoiceBundle({
+      invoiceId: sessionId, subjectReference: `urn:tenant:${EXAMPLE_TENANT_IDENTIFIER}`,
+      issuedAt: '2026-01-21T00:00:00Z', amount: '0.00', currency: 'EUR', quantity,
+    });
+    await repository.put(hostVault, [{ ...receiptRecord!, content: { claims: historicalClaims, invoiceBundle: historicalBundle } }], communications);
+    expect((await confirm()).resource).toEqual({ ...historicalBundle, meta: { claims: historicalClaims } });
+    expect(await seats()).toHaveLength(quantity);
+  } finally {
+    env.restore();
+  }
+});

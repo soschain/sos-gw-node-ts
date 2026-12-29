@@ -221,6 +221,35 @@ personal user never inherit controller authority from the screen they opened.
 The reusable standalone administration template and compatibility mapping are
 defined in [Host and tenant administration](HOST_AND_TENANT_ADMINISTRATION.md).
 
+## Licence order invoices
+
+The Gateway's licence order confirmation projects the invoice as a FHIR R4
+compatibility Bundle with a readable PDF and structured JSON. For an order
+with a usable monetary total and currency, it also supplies UBL 2.4 Invoice
+XML. The XML uses the issued invoice identifier, issuer, buyer and licence
+quantity from the order flow. Payment references stay unchanged in business
+identifiers. Resource IDs are stable FHIR IDs. The FHIR attachment leaves its optional
+SHA-1 hash unset. Detached invoice verification uses the signed evidence for
+the exact original bytes. Zero is a valid total. A legacy
+confirmation with incomplete pricing still returns its PDF and JSON.
+
+A confirmation is the commercial Order response. New professional sandbox
+orders keep the verified Checkout Session in the protected payment receipt and
+assign a distinct, stable invoice reference. Repeated confirmations read the
+stored result. Delivery to another index
+uses the governed Communication flow. In SOS Gateway, the operational
+Communication carries a Bundle with the invoice references. In Antifraud,
+the JSON:API primary document carries the document and version references,
+and DIDComm attachments carry the exact PDF and UBL or approved retrieval
+references. Payment, issuance and delivery retain separate receipts and
+references. The FHIR export is a view for authorized health applications.
+
+The XML projection was verified against the OASIS Invoice XSD for synthetic
+zero-total member and priced employee licences. Jurisdiction-specific
+invoicing profiles, signed invoice credentials and the optional R5 export
+have separate acceptance criteria.
+[OASIS UBL 2.4](https://docs.oasis-open.org/ubl/UBL-2.4.html)
+
 ## Scheduling and care boundary
 
 Scheduling is split by operation, not profession title:

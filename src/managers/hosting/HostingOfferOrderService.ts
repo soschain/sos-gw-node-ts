@@ -1,5 +1,5 @@
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import { BundleEntry } from 'sos-data-utils-ts/bundle-contract';
 import { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
@@ -263,6 +263,11 @@ export class HostingOfferOrderService {
     }
 
     const tenantVaultId = getTenantVaultId(sector as GatewaySector, tenantId);
+    const hostDid = composeHostDidWebId(this.config.apiBaseUrl, this.config.hostExternalDomain);
+    const checkoutSessionId = verification.sandboxCheckoutSessionId;
+    const invoiceId = checkoutSessionId
+      ? uuidv5(JSON.stringify(['professional-licence-invoice', hostDid, tenantId, offerId]), uuidv5.URL)
+      : verification.invoiceId;
     const quantity = Number(matchedOfferClaims[SchemaOrgOfferClaim.EligibleQuantityValue] || 1);
     const expiryDate = new Date(Date.now());
     expiryDate.setFullYear(expiryDate.getFullYear() + 1);
@@ -273,7 +278,7 @@ export class HostingOfferOrderService {
       const license: DeviceLicense = {
         id: licenseId,
         tenantId,
-        orderId: verification.invoiceId || offerId,
+        orderId: invoiceId || offerId,
         userClass: 'employee',
         userCategory: 'default',
         type: 'mobile',
@@ -285,11 +290,10 @@ export class HostingOfferOrderService {
       };
       licenseDocs.push({ id: licenseId, status: license.status, sequence: 0, content: license });
     }
-    if (!verification.sandboxCheckoutSessionId) {
+    if (!checkoutSessionId) {
       await this.vaultRepository.put(tenantVaultId, licenseDocs, getEnvSectionId('device-licenses'));
     }
 
-    const hostDid = composeHostDidWebId(this.config.apiBaseUrl, this.config.hostExternalDomain);
     const paymentCommunication = await buildPaymentCommunication({
       offerId,
       tenantId,
@@ -297,18 +301,20 @@ export class HostingOfferOrderService {
       senderDid: hostDid,
       paymentMethod: verification.paymentMethod,
       paymentUrl: verification.paymentUrl,
-      invoiceId: verification.invoiceId,
+      invoiceId,
       paymentConfirmed: true,
       ...readOfferPaymentContext(matchedOfferClaims),
     });
     paymentCommunication.claims[SchemaOrgOrganizationClaim.AlternateName] = tenantId;
-    const invoiceBundle = buildGatewayInvoiceBundle({
-      invoiceId: String(paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice] || verification.invoiceId || offerId),
+    const invoiceBundle = await buildGatewayInvoiceBundle({
+      invoiceId: String(paymentCommunication.claims[SchemaOrgOrderClaim.PartOfInvoice] || invoiceId || offerId),
       subjectReference: `urn:tenant:${tenantId}`,
       issuerReference: hostDid,
       recipientReference: `urn:tenant:${tenantId}`,
       issuedAt: String(paymentCommunication.claims['org.schema.Order.invoiceIssuedAt'] || new Date().toISOString()),
-      amount: String(matchedOfferClaims[SchemaOrgOfferClaim.Price] || ''),
+      quantity: quantity || undefined,
+      itemName: 'Employee licences',
+      amount: String(matchedOfferClaims[SchemaOrgOfferClaim.Price] ?? ''),
       currency: String(matchedOfferClaims[SchemaOrgOfferClaim.PriceCurrency] || ''),
       paymentMethod: verification.paymentMethod,
       paymentUrl: verification.paymentUrl,
@@ -323,9 +329,13 @@ export class HostingOfferOrderService {
         attributes: buildOfferOrderIndexedAttributes(paymentCommunication.claims),
         hmac: { id: 'urn:unsupported', type: 'Sha256HmacKey2019' },
       },
-      content: { claims: paymentCommunication.claims, invoiceBundle },
+      content: {
+        claims: paymentCommunication.claims,
+        invoiceBundle,
+        ...(checkoutSessionId ? { paymentReceipt: { paymentMethod: verification.paymentMethod, checkoutSessionId } } : {}),
+      },
     };
-    if (verification.sandboxCheckoutSessionId) {
+    if (checkoutSessionId) {
       const receipt = await persistStripeLicenseFulfillment({
         repository: this.vaultRepository,
         offerId,

@@ -1,6 +1,7 @@
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { Buffer } from 'buffer';
-import { hashUblInvoiceXml } from './ubl-invoice';
+import { breakTextIntoLines, PDFDocument, StandardFonts } from 'pdf-lib';
+import { v5 as uuidv5 } from 'uuid';
 
 type InvoiceBundleInput = Readonly<{
   invoiceId: string;
@@ -9,6 +10,8 @@ type InvoiceBundleInput = Readonly<{
   issuerDisplay?: string;
   recipientReference?: string;
   issuedAt: string;
+  quantity?: number;
+  itemName?: string;
   amount?: string;
   currency?: string;
   paymentMethod?: string;
@@ -20,27 +23,69 @@ function normalizeText(value: unknown): string | undefined {
   return normalized || undefined;
 }
 
+function toInvoiceResourceId(value: string): string {
+  return /^[A-Za-z0-9.-]{1,64}$/.test(value) ? value : uuidv5(`urn:sos:licence-invoice:${value}`, uuidv5.URL);
+}
+
 function encodeBase64(value: string): string {
   return Buffer.from(value, 'utf8').toString('base64');
 }
 
-function buildInvoicePdfBase64(input: InvoiceBundleInput): string {
-  const pdfText = [
-    '%PDF-1.4',
+async function buildInvoicePdfBase64(input: InvoiceBundleInput): Promise<string> {
+  const document = await PDFDocument.create({ updateMetadata: false });
+  document.setTitle(`Invoice ${input.invoiceId}`);
+  const issueDate = new Date(input.issuedAt);
+  if (Number.isFinite(issueDate.getTime())) {
+    document.setCreationDate(issueDate);
+    document.setModificationDate(issueDate);
+  }
+
+  const font = await document.embedFont(StandardFonts.Helvetica);
+  const supportedCharacters = new Set(font.getCharacterSet());
+  const issuer = input.issuerReference || input.issuerDisplay;
+  const amount = [input.amount, input.currency].filter(Boolean).join(' ');
+  const fields = [
     `Invoice ${input.invoiceId}`,
     `Issued ${input.issuedAt}`,
-    `Amount ${input.amount || ''} ${input.currency || ''}`.trim(),
-    `Payment ${input.paymentMethod || ''}`.trim(),
-    input.paymentUrl || '',
-    '%%EOF',
-  ].filter(Boolean).join('\n');
-  return encodeBase64(pdfText);
+    ...(issuer ? [`Issuer ${issuer}`] : []),
+    `Recipient ${input.recipientReference || input.subjectReference}`,
+    ...(input.itemName ? [input.itemName] : []),
+    ...(input.quantity ? [`Quantity ${input.quantity}`] : []),
+    ...(amount ? [`Amount ${amount}`] : []),
+    ...(input.paymentMethod ? [`Payment ${input.paymentMethod}`] : []),
+    ...(input.paymentUrl ? [input.paymentUrl] : []),
+  ];
+
+  const fontSize = 12;
+  const margin = 48;
+  const pageSize: [number, number] = [595, 842];
+  let page = document.addPage(pageSize);
+  let y = page.getHeight() - margin;
+  for (const field of fields) {
+    // Identifiers stay reversible even when the standard font lacks a character.
+    const printable = Array.from(field, character => {
+      const codePoint = character.codePointAt(0)!;
+      return supportedCharacters.has(codePoint) ? character : `\\u{${codePoint.toString(16)}}`;
+    }).join('');
+    const lines = breakTextIntoLines(printable, [''], page.getWidth() - 2 * margin, line => font.widthOfTextAtSize(line, fontSize));
+    for (const line of lines) {
+      if (y < margin) {
+        page = document.addPage(pageSize);
+        y = page.getHeight() - margin;
+      }
+      page.drawText(line, { x: margin, y, size: fontSize, font });
+      y -= 18;
+    }
+  }
+  return document.saveAsBase64();
 }
 
 function buildInvoiceJson(input: InvoiceBundleInput): string {
   return JSON.stringify({
     invoiceId: input.invoiceId,
     issuedAt: input.issuedAt,
+    quantity: input.quantity,
+    itemName: input.itemName,
     amount: input.amount,
     currency: input.currency,
     paymentMethod: input.paymentMethod,
@@ -52,16 +97,47 @@ function buildInvoiceJson(input: InvoiceBundleInput): string {
   });
 }
 
-function buildInvoiceXml(input: InvoiceBundleInput): string {
+function escapeXmlText(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function buildInvoiceXml(input: InvoiceBundleInput): string | undefined {
+  const amount = normalizeText(input.amount);
+  const currency = normalizeText(input.currency);
+  const issueDate = input.issuedAt.slice(0, 10);
+  if (!amount || !/^\d+(?:\.\d+)?$/.test(amount) || !currency || !/^[A-Z]{3}$/.test(currency)
+    || !/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) return undefined;
+
+  const buyer = input.recipientReference || input.subjectReference;
+  const quantity = input.quantity;
   return [
-    '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">',
-    `  <ID>${input.invoiceId}</ID>`,
-    `  <IssueDate>${input.issuedAt.slice(0, 10)}</IssueDate>`,
-    `  <DocumentCurrencyCode>${input.currency || ''}</DocumentCurrencyCode>`,
-    `  <Note>${input.paymentMethod || ''}</Note>`,
-    `  <AccountingCustomerParty><Party><EndpointID>${input.recipientReference || input.subjectReference}</EndpointID></Party></AccountingCustomerParty>`,
-    `  <AccountingSupplierParty><Party><EndpointID>${input.issuerReference || ''}</EndpointID></Party></AccountingSupplierParty>`,
-    `  <LegalMonetaryTotal><PayableAmount currencyID="${input.currency || ''}">${input.amount || ''}</PayableAmount></LegalMonetaryTotal>`,
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"',
+    '  xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"',
+    '  xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">',
+    '  <cbc:UBLVersionID>2.4</cbc:UBLVersionID>',
+    `  <cbc:ID>${escapeXmlText(input.invoiceId)}</cbc:ID>`,
+    `  <cbc:IssueDate>${issueDate}</cbc:IssueDate>`,
+    ...(input.paymentMethod ? [`  <cbc:Note>${escapeXmlText(input.paymentMethod)}</cbc:Note>`] : []),
+    `  <cbc:DocumentCurrencyCode>${currency}</cbc:DocumentCurrencyCode>`,
+    '  <cac:AccountingSupplierParty>',
+    '    <cac:Party>',
+    ...(input.issuerReference ? [`      <cbc:EndpointID>${escapeXmlText(input.issuerReference)}</cbc:EndpointID>`] : []),
+    ...(input.issuerDisplay ? [`      <cac:PartyName><cbc:Name>${escapeXmlText(input.issuerDisplay)}</cbc:Name></cac:PartyName>`] : []),
+    '    </cac:Party>',
+    '  </cac:AccountingSupplierParty>',
+    `  <cac:AccountingCustomerParty><cac:Party><cbc:EndpointID>${escapeXmlText(buyer)}</cbc:EndpointID></cac:Party></cac:AccountingCustomerParty>`,
+    '  <cac:LegalMonetaryTotal>',
+    `    <cbc:LineExtensionAmount currencyID="${currency}">${amount}</cbc:LineExtensionAmount>`,
+    `    <cbc:PayableAmount currencyID="${currency}">${amount}</cbc:PayableAmount>`,
+    '  </cac:LegalMonetaryTotal>',
+    '  <cac:InvoiceLine>',
+    '    <cbc:ID>1</cbc:ID>',
+    ...(quantity && Number.isSafeInteger(quantity) && quantity > 0
+      ? [`    <cbc:InvoicedQuantity unitCode="C62">${quantity}</cbc:InvoicedQuantity>`] : []),
+    `    <cbc:LineExtensionAmount currencyID="${currency}">${amount}</cbc:LineExtensionAmount>`,
+    `    <cac:Item><cbc:Name>${escapeXmlText(input.itemName || 'Licence')}</cbc:Name></cac:Item>`,
+    '  </cac:InvoiceLine>',
     '</Invoice>',
   ].join('\n');
 }
@@ -76,12 +152,11 @@ function buildInvoiceXml(input: InvoiceBundleInput): string {
  * - one `DocumentReference` carrying the PDF representation
  * - one `DocumentReference` carrying the structured JSON and UBL/XML payload
  */
-export function buildGatewayInvoiceBundle(
+export async function buildGatewayInvoiceBundle(
   input: InvoiceBundleInput,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const structuredJson = buildInvoiceJson(input);
   const structuredXml = buildInvoiceXml(input);
-  const xmlHash = hashUblInvoiceXml(structuredXml).hashHex;
   return {
     resourceType: ResourceTypesFhirR4.Bundle,
     type: 'collection',
@@ -89,7 +164,7 @@ export function buildGatewayInvoiceBundle(
       {
         resource: {
           resourceType: ResourceTypesFhirR4.Invoice,
-          id: input.invoiceId,
+          id: toInvoiceResourceId(input.invoiceId),
           status: 'issued',
           identifier: [{ value: input.invoiceId }],
           subject: { reference: input.subjectReference },
@@ -111,7 +186,7 @@ export function buildGatewayInvoiceBundle(
       {
         resource: {
           resourceType: ResourceTypesFhirR4.DocumentReference,
-          id: `${input.invoiceId}-pdf`,
+          id: toInvoiceResourceId(`${input.invoiceId}-pdf`),
           status: 'current',
           identifier: [{ value: `${input.invoiceId}-pdf` }],
           subject: { reference: input.subjectReference },
@@ -120,7 +195,7 @@ export function buildGatewayInvoiceBundle(
           content: [{
             attachment: {
               contentType: 'application/pdf',
-              data: buildInvoicePdfBase64(input),
+              data: await buildInvoicePdfBase64(input),
               title: `${input.invoiceId}.pdf`,
               language: 'en',
               creation: input.issuedAt,
@@ -131,7 +206,7 @@ export function buildGatewayInvoiceBundle(
       {
         resource: {
           resourceType: ResourceTypesFhirR4.DocumentReference,
-          id: `${input.invoiceId}-json`,
+          id: toInvoiceResourceId(`${input.invoiceId}-json`),
           status: 'current',
           identifier: [{ value: `${input.invoiceId}-json` }],
           subject: { reference: input.subjectReference },
@@ -147,16 +222,15 @@ export function buildGatewayInvoiceBundle(
                 creation: input.issuedAt,
               },
             },
-            {
+            ...(structuredXml ? [{
               attachment: {
                 contentType: 'application/xml',
                 data: encodeBase64(structuredXml),
                 title: `${input.invoiceId}.xml`,
                 language: 'en',
                 creation: input.issuedAt,
-                hash: xmlHash,
               },
-            },
+            }] : []),
           ],
         },
       },
