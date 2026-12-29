@@ -227,7 +227,8 @@ The Gateway's licence order confirmation projects the invoice as a FHIR R4
 compatibility Bundle with a readable PDF and structured JSON. For an order
 with a usable monetary total and currency, it also supplies UBL 2.4 Invoice
 XML. The XML uses the issued invoice identifier, issuer, buyer and licence
-quantity from the order flow. The native FHIR attachment leaves its optional
+quantity from the order flow. Payment references stay unchanged in business
+identifiers. Resource IDs are stable FHIR IDs. The FHIR attachment leaves its optional
 SHA-1 hash unset. Detached invoice verification uses the signed evidence for
 the exact original bytes. Zero is a valid total. A legacy
 confirmation with incomplete pricing still returns its PDF and JSON.

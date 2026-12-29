@@ -1,6 +1,7 @@
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { Buffer } from 'buffer';
 import { breakTextIntoLines, PDFDocument, StandardFonts } from 'pdf-lib';
+import { v5 as uuidv5 } from 'uuid';
 
 type InvoiceBundleInput = Readonly<{
   invoiceId: string;
@@ -20,6 +21,10 @@ type InvoiceBundleInput = Readonly<{
 function normalizeText(value: unknown): string | undefined {
   const normalized = String(value ?? '').trim();
   return normalized || undefined;
+}
+
+function toInvoiceResourceId(value: string): string {
+  return /^[A-Za-z0-9.-]{1,64}$/.test(value) ? value : uuidv5(`urn:sos:licence-invoice:${value}`, uuidv5.URL);
 }
 
 function encodeBase64(value: string): string {
@@ -159,7 +164,7 @@ export async function buildGatewayInvoiceBundle(
       {
         resource: {
           resourceType: ResourceTypesFhirR4.Invoice,
-          id: input.invoiceId,
+          id: toInvoiceResourceId(input.invoiceId),
           status: 'issued',
           identifier: [{ value: input.invoiceId }],
           subject: { reference: input.subjectReference },
@@ -181,7 +186,7 @@ export async function buildGatewayInvoiceBundle(
       {
         resource: {
           resourceType: ResourceTypesFhirR4.DocumentReference,
-          id: `${input.invoiceId}-pdf`,
+          id: toInvoiceResourceId(`${input.invoiceId}-pdf`),
           status: 'current',
           identifier: [{ value: `${input.invoiceId}-pdf` }],
           subject: { reference: input.subjectReference },
@@ -201,7 +206,7 @@ export async function buildGatewayInvoiceBundle(
       {
         resource: {
           resourceType: ResourceTypesFhirR4.DocumentReference,
-          id: `${input.invoiceId}-json`,
+          id: toInvoiceResourceId(`${input.invoiceId}-json`),
           status: 'current',
           identifier: [{ value: `${input.invoiceId}-json` }],
           subject: { reference: input.subjectReference },
