@@ -233,6 +233,14 @@ SHA-1 hash unset. Detached invoice verification uses the signed evidence for
 the exact original bytes. Zero is a valid total. A legacy
 confirmation with incomplete pricing still returns its PDF and JSON.
 
+A confirmation is the commercial Order response. Delivery to another index
+uses the governed Communication flow. In SOS Gateway, the operational
+Communication carries a Bundle with the invoice references. In Antifraud,
+the JSON:API primary document carries the document and version references,
+and DIDComm attachments carry the exact PDF and UBL or approved retrieval
+references. Payment, issuance and delivery retain separate receipts and
+references. The FHIR export is a view for authorized health applications.
+
 The XML projection was verified against the OASIS Invoice XSD for synthetic
 zero-total member and priced employee licences. Jurisdiction-specific
 invoicing profiles, signed invoice credentials and the optional R5 export
