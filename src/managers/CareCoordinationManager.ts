@@ -32,7 +32,9 @@ import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '..
 import { createOperationOutcome } from '../utils/outcome';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
-import { publicNoticeVersionAddress, type PublicNoticeVersionDocument } from '../services/PublicNoticeVersion';
+import {
+  publicNoticeRevisionAddress, publicNoticeVersionAddress, retainPublicNoticeRevision, type PublicNoticeVersionDocument,
+} from '../services/PublicNoticeVersion';
 
 export type CareCoordinationResourceType = 'Encounter' | 'ServiceRequest' | 'Task' | 'CommunicationRequest' | 'DocumentReference' | 'HealthcareService';
 
@@ -203,8 +205,13 @@ export class CareCoordinationManager implements IJobProcessor {
         if (previousDataset && currentClaims[CommunicationRequestClaim.Status]?.[0] === 'revoked') {
           throw new ManagerError('A withdrawn public notice cannot be changed.', IssueType.Conflict);
         }
-        if (previousDataset && previousDataset !== publicDataset) {
-          throw new ManagerError('The dataset of a public notice cannot be changed.', IssueType.Invalid);
+        if (previousDataset !== publicDataset) {
+          throw new ManagerError('The public audience and dataset of a notice cannot be changed.', IssueType.Invalid);
+        }
+        if (previousDataset && [CommunicationRequestClaim.Identifier, CommunicationRequestClaim.AuthoredOn].some(
+          (claim) => !flatClaimsEqual({ [claim]: currentClaims[claim] }, { [claim]: contentClaims[claim] }),
+        )) {
+          throw new ManagerError('A public notice keeps its original identifier and publication time.', IssueType.Invalid);
         }
         if (withdrawal) {
           const { [versionClaim]: _previousVersion, ...previousClaims } = currentClaims;
@@ -216,6 +223,10 @@ export class CareCoordinationManager implements IJobProcessor {
         }
       }
     }
+    if (publicDataset && currentClaims?.[versionClaim]?.[0] === versionId) {
+      return successEntry(this.deps.resourceType, normalized.id, currentClaims, HttpStatusCodes.Ok, false, versionId);
+    }
+    const writtenAt = Date.now();
     const indexableClaims = 'indexed' in resourceConfig ? resourceConfig.indexed : resourceConfig.claims;
     const attributes = flatClaimsToIndexedAttributes(versionedClaims, indexableClaims, resourceConfig.identifier);
     const protectedAttributes = await this.deps.kms.protectAttributesNameAndValue(attributes as any, storage.vaultId);
@@ -225,33 +236,43 @@ export class CareCoordinationManager implements IJobProcessor {
       sequence: Number(current?.sequence ?? -1) + 1,
       content: claimsOnlyContent(versionedClaims),
       indexed: { attributes: protectedAttributes },
-      audit: { updated: new Date().toISOString() } as any,
+      audit: { updated: new Date(writtenAt).toISOString() } as any,
     };
     const encrypted = await this.deps.kms.protectConfidentialData(document, storage.vaultId);
     if (isCommunicationRequest) {
       const address = { sectionId: resourceConfig.section, documentId: normalized.id };
-      const newPublicVersion = Boolean(publicDataset && !withdrawal && currentClaims?.[versionClaim]?.[0] !== versionId);
+      const newPublicVersion = Boolean(publicDataset && !withdrawal);
       const counter = publicNoticeVersionAddress;
-      const publicationTime = Math.floor(Date.now() / 1000);
+      const publicationTime = Math.floor(writtenAt / 1000);
+      const revision = publicDataset ? publicNoticeRevisionAddress(normalized.id, document.sequence) : undefined;
+      const previousRevision = publicDataset && current
+        ? publicNoticeRevisionAddress(normalized.id, current.sequence) : undefined;
+      const addresses = [address, ...(newPublicVersion ? [counter] : []),
+        ...(revision ? [revision] : []), ...(previousRevision ? [previousRevision] : [])];
       const persisted = await this.deps.repository.transactVaultDocuments<PublicNoticeVersionDocument, boolean>(
-        storage.collectionName, newPublicVersion ? [address, counter] : [address], async transaction => {
+        storage.collectionName, addresses, async transaction => {
           const latest = transaction.read(address);
-          if (latest?.sequence !== current?.sequence) return false;
-          if (!newPublicVersion) {
-            transaction.write(address, latest?.publicationSecond === undefined
-              ? encrypted : {...encrypted, publicationSecond: latest.publicationSecond});
-            return true;
+          if (latest?.sequence !== current?.sequence || (revision && transaction.read(revision))) return false;
+
+          let publicationSecond = latest?.publicationSecond;
+          if (newPublicVersion) {
+            const previous = transaction.read(counter);
+            publicationSecond = Math.max(publicationTime, (previous?.publicationSecond ?? 0) + 1);
+            if (publicationSecond > publicationTime + 2) {
+              throw new ManagerError('No public version second is available. Retry publication shortly.', IssueType.Conflict);
+            }
+            transaction.write(counter, {
+              id: counter.documentId, status: EntityLifecycleStatus.Active,
+              sequence: (previous?.sequence ?? -1) + 1, publicationSecond,
+            });
           }
-          const previous = transaction.read(counter);
-          const publicationSecond = Math.max(publicationTime, (previous?.publicationSecond ?? 0) + 1);
-          if (publicationSecond > publicationTime + 2) {
-            throw new ManagerError('No public version second is available. Retry publication shortly.', IssueType.Conflict);
+          const head = publicationSecond === undefined ? encrypted : { ...encrypted, publicationSecond };
+          transaction.write(address, head);
+          // Preserve a pre-history head at its next change without inferring older versions.
+          if (previousRevision && latest && !transaction.read(previousRevision)) {
+            transaction.write(previousRevision, retainPublicNoticeRevision(latest, previousRevision.documentId));
           }
-          transaction.write(address, {...encrypted, publicationSecond});
-          transaction.write(counter, {
-            id: counter.documentId, status: EntityLifecycleStatus.Active,
-            sequence: (previous?.sequence ?? -1) + 1, publicationSecond,
-          });
+          if (revision) transaction.write(revision, retainPublicNoticeRevision(head, revision.documentId));
           return true;
         },
       );
@@ -291,10 +312,12 @@ export class CareCoordinationManager implements IJobProcessor {
   private async search(job: JobRequest, storage: Readonly<{ vaultId: string; collectionName: string }>) {
     const searchEntry = entries(job)[0];
     const normalized = this.normalize(searchEntry?.resource, false);
-    if (this.deps.resourceType === 'CommunicationRequest'
-      && normalized.claims[PublicAlertOperationalClaim.DatasetName]?.length) {
+    const publicDataset = this.deps.resourceType === 'CommunicationRequest'
+      ? normalized.claims[PublicAlertOperationalClaim.DatasetName]?.[0] : undefined;
+    let publicPublisher: string | undefined;
+    if (publicDataset) {
       requirePublicDatasetInScope(job, normalized.claims);
-      await this.requirePublicPublisher(job, normalized.claims);
+      publicPublisher = await this.requirePublicPublisher(job, normalized.claims);
     }
     const resourceConfig = config[this.deps.resourceType];
     const requested = flatClaimsToIndexedAttributes(normalized.claims, resourceConfig.claims);
@@ -306,6 +329,11 @@ export class CareCoordinationManager implements IJobProcessor {
     for (const record of matching) {
       const claims = readClaimsOnlyContent(await this.deps.kms.unprotectConfidentialData<unknown>(record, storage.vaultId));
       if (!claims) throw new ManagerError(`Historical ${this.deps.resourceType} requires an explicit recoverable migration.`, IssueType.Invalid);
+      const recordDataset = claims[PublicAlertOperationalClaim.DatasetName]?.[0];
+      if (recordDataset) {
+        if (!publicPublisher || publicDataset !== recordDataset) continue;
+        this.assertPublicRequester(claims, publicPublisher);
+      }
       data.push(successEntry(this.deps.resourceType, record.id, claims, HttpStatusCodes.Ok, true));
     }
     return response(job, 'searchset', data);

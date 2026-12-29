@@ -314,7 +314,8 @@ it('requires the current Gateway publishing grant and rejects requester substitu
    resourceType: 'CommunicationRequest', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
    authorizePublicPublisher: job => requirePublicNotificationPublisher({job, vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants}),
  });
- const publish = async (entryClaims: Record<string, string | undefined> = claims, request = {method: 'POST', url: `CommunicationRequest/${notificationId}`}) => {
+ const publish = async (entryClaims: Record<string, string | undefined> = claims,
+   request: {method: string; url: string; ifMatch?: string} = {method: 'POST', url: `CommunicationRequest/${notificationId}`}) => {
    const body = {data: [{request, resource: {resourceType: 'CommunicationRequest', id: notificationId, meta: {claims: entryClaims}}}]};
    const reply = await manager.process({
      ...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.r5', resourceType: 'CommunicationRequest', action: '_batch',
@@ -324,10 +325,20 @@ it('requires the current Gateway publishing grant and rejects requester substitu
  };
  expect((await publish()).status).toBe('403');
  expect(await f.repository.get(f.vaultId, notificationId, 'care-communication-requests')).toBeUndefined();
+ const history = () => f.repository.listContainersInSection<any>(f.vaultId, 'public-notice-revisions');
+ expect(await history()).toEqual([]);
  expect(((await f.assign(publisherPlan)).body as any).data[0].response.status).toBe('201');
  expect((await publish({...claims, [CommunicationRequestClaim.Requester]: `PractitionerRole/${SAFE.wearableUuid}`})).status).toBe('403');
  const created = await publish();
  expect(created.status).toBe('201');
+ expect((await publish({...claims, [CommunicationRequestClaim.Status]: 'revoked'}, {
+   method: 'PUT', url: `CommunicationRequest/${notificationId}`, ifMatch: created.etag,
+ })).status).toBe('200');
+ const archived = (await history()).sort((first, second) => first.sequence - second.sequence);
+ expect(archived.map(record => record.id)).toEqual([`${notificationId}.0`, `${notificationId}.1`]);
+ const contents = await Promise.all(archived.map(record => f.kms.unprotectConfidentialData<{claims: Record<string, string[]>}>(record, f.vaultId)));
+ expect(contents.map(entry => entry.claims[CommunicationRequestClaim.Status])).toEqual([['active'], ['revoked']]);
+ expect(contents.map(entry => entry.claims[CommunicationRequestClaim.Requester])).toEqual([[f.memberReference], [f.memberReference]]);
 
  const consent = publisherPlan.authorization;
  const inactive = {
