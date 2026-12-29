@@ -171,6 +171,19 @@ A scanned code identifies a subject. It grants neither service membership nor
 clinical or emergency access. A receiving organization creates its own linked
 Encounter instead of silently reusing the responder's Encounter.
 
+### Appointment adapter convergence
+
+CH Professional's scheduling BFF already delegates registered organization
+appointments to `RegisteredAppointmentReservationClient` in SOS SDK Node.
+CH Personal's care BFF still owns transport for the individual managed
+appointment operations and retains a separate path that writes
+`AppointmentResponse`, `Slot` and `Appointment` independently. Move the
+individual transport and business operations into the shared SDK layers before
+retiring the older adapter. Exercise proposal, response, rescheduling,
+cancellation and attendance from both portals, including authoritative readback
+of capacity and appointment state. The current Gateway reservation and response
+operations are the governed transaction boundary.
+
 ## Communications, attachments and calls
 
 Concrete handlers are children of `/api/notifications` when implemented.
@@ -253,3 +266,14 @@ This common map is not proof that every portal implements every capability.
 Conversely, a product-specific handler does not become shared merely because
 it calls the Gateway. Shared behavior belongs in neutral data and SDK layers;
 sector-specific screens and policies remain adapter configuration.
+
+### Consumer migrations and Gateway compatibility
+
+Review each migration at the layer that owns the old contract:
+
+| Family | Consumer boundary to verify before retirement |
+| --- | --- |
+| Devices and vital signs | Personal capture and Professional reads move to the registered device publisher and shared patient-device SDK. A read grant binds the same patient and device, and revocation must stop disclosure during the live view. |
+| Scheduling and encounters | Personal appointment actions and Professional encounter handover use shared SDK operations. Preserve the current revision checks, slot capacity, original recipients and authoritative readback. Gateway operations still used by the SDK remain available. |
+| Clinical summary and Communications | BFFs use the registered SDK facade for the selected patient and actor. The protected Communication transport survives the migration. The retired individual Composition operations already return HTTP 410. |
+| Registered identity | Migrate SDK clients to the host identity actions before withdrawing tenant compatibility aliases. Prove that a job started through an old alias can still be recovered with its original thread and enrolled identity. |

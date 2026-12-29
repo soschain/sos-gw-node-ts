@@ -69,6 +69,16 @@ Composition batch accepts researcher working selections. Canonical twins are
 consent-governed projections; a protected summary can return a document
 Bundle beginning with Composition.
 
+The incident wearable capture and latest-reading operations are deprecated.
+Existing callers use them during migration. New Vitals work uses the shared
+patient-device contracts. Review both portal BFFs together with SDK Core and SDK
+Node before adding an endpoint. Personal still uses the incident client for
+capture and sharing. Professional still reaches the incident read through the
+registered employee client in SDK Node. The Zepp demo relay uses the same
+capture operation and is part of this migration. Verify upload, authorized
+readback and withdrawal through the shared SDK before retiring the incident
+operations. See [patient device integration](PATIENT_DEVICE_INTEGRATION.md).
+
 Review changes to an external method, path, envelope, payload or authorization
 scope before implementing them. The review records the SDK owner, existing
 callers, generated OpenAPI difference, migration and retirement criteria, and

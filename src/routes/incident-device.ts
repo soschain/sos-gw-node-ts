@@ -142,8 +142,9 @@ export function createIncidentDeviceRouter(runtime: IncidentDeviceHttpRuntime): 
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-capture:
    *   post:
+   *     deprecated: true
    *     summary: Submit a linked-device heart-rate sample
-   *     description: The authenticated Personal client must hold a current publication grant for the exact subject and device.
+   *     description: Compatibility for existing clients pending retirement. Use the shared patient-device SDK for new integrations. The authenticated Personal client must hold a current publication grant for the exact subject and device.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
@@ -176,8 +177,9 @@ export function createIncidentDeviceRouter(runtime: IncidentDeviceHttpRuntime): 
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-capture:
    *   put:
+   *     deprecated: true
    *     summary: Register a private wearable link for this card
-   *     description: Registers one UUID-scoped Bluetooth wearable for the authenticated Personal controller's subject. Incident sharing requires its own grant.
+   *     description: Compatibility for existing clients pending retirement. Use the shared patient-device SDK for new integrations. Registers one UUID-scoped Bluetooth wearable for the authenticated Personal controller's subject. Incident sharing requires its own grant.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
@@ -210,8 +212,9 @@ export function createIncidentDeviceRouter(runtime: IncidentDeviceHttpRuntime): 
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-capture:
    *   patch:
+   *     deprecated: true
    *     summary: Start wearable sharing for an assigned incident
-   *     description: Opens bounded sharing for the authenticated Personal controller, the linked device and the active triage assignment of the same patient.
+   *     description: Compatibility for existing clients pending retirement. Use the shared patient-device SDK for new integrations. Opens bounded sharing for the authenticated Personal controller, the linked device and the active triage assignment of the same patient.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
@@ -246,8 +249,9 @@ export function createIncidentDeviceRouter(runtime: IncidentDeviceHttpRuntime): 
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-capture:
    *   delete:
+   *     deprecated: true
    *     summary: Withdraw incident wearable sharing
-   *     description: Withdraws the sharing revisions associated with this authenticated publisher, subject and device. This operation is idempotent.
+   *     description: Compatibility for existing clients pending retirement. Use the shared patient-device SDK for new integrations. Withdraws the sharing revisions associated with this authenticated publisher, subject and device. This operation is idempotent.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
@@ -279,8 +283,9 @@ export function createIncidentDeviceRouter(runtime: IncidentDeviceHttpRuntime): 
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_incident-latest:
    *   post:
+   *     deprecated: true
    *     summary: Read the latest authorized incident heart rate
-   *     description: Resolves the incident grant from the verified responder, selected subject, and incident. A current grant revision and audit precede disclosure.
+   *     description: Compatibility for existing clients pending retirement. Use the shared patient-device SDK for new integrations. Resolves the incident grant from the verified responder, selected subject, and incident. A current grant revision and audit precede disclosure.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
