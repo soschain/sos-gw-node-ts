@@ -3368,7 +3368,12 @@ export function createApiRouter(
    *   post:
    *     tags: [8.7 Care Continuity and SOS Work]
    *     summary: Search care-continuity work by governed FHIR R5 claims
-   *     description: A CommunicationRequest search by public dataset requires one dataset and the caller's authorized PractitionerRole as requester.
+   *     description: >
+   *       A CommunicationRequest search by public dataset requires one dataset and the caller's authorized
+   *       PractitionerRole as requester. Include body.publicNoticeHistory with an optional non-negative
+   *       integer beforeSequence and put the exact notice ID in data[0].resource.id to read a history page.
+   *       Responses use entry meta.publicNoticeRevision and body.publicNoticeHistory for the next cursor
+   *       and whether an older revision predates the archive.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'

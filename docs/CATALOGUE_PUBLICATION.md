@@ -133,6 +133,18 @@ The original identifier, publication time and public dataset stay fixed.
 An addressed request keeps its own identity and cannot be repurposed as a
 public notice. The archive is outside public discovery and general care searches.
 
+For the publisher's exact history, send the registered CommunicationRequest
+`_search` request with the notice ID in `data[0].resource.id` and the exact
+public dataset and PractitionerRole in the flat claims. Add
+`publicNoticeHistory: {}` to the Bundle envelope. Entries are returned newest
+first in pages of up to 20. For older entries, send
+`publicNoticeHistory: {beforeSequence: nextBeforeSequence}` using the cursor
+in the response. Each `meta.publicNoticeRevision` contains the recorded
+sequence and the stored timestamp and public version second when available.
+The page indicates when older revisions predate the archive. Reading the
+history requires the current publishing grant and the original publisher's
+PractitionerRole.
+
 The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
 for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
 `content` set to `id-only`. For public notices, the topic allows the

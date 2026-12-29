@@ -340,6 +340,19 @@ it('requires the current Gateway publishing grant and rejects requester substitu
  expect(contents.map(entry => entry.claims[CommunicationRequestClaim.Status])).toEqual([['active'], ['revoked']]);
  expect(contents.map(entry => entry.claims[CommunicationRequestClaim.Requester])).toEqual([[f.memberReference], [f.memberReference]]);
 
+ const readHistory = () => manager.process({
+   ...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.r5', resourceType: 'CommunicationRequest', action: '_search',
+   content: {...f.admittedJob.content!, body: {
+     publicNoticeHistory: {},
+     data: [{resource: {resourceType: 'CommunicationRequest', id: notificationId, meta: {claims: {
+       [PublicAlertOperationalClaim.DatasetName]: datasetName, [CommunicationRequestClaim.Requester]: f.memberReference,
+     }}}}],
+   }},
+ });
+ const page = (await readHistory()).body as any;
+ expect(page.data.map((row: any) => row.resource.meta.claims[CommunicationRequestClaim.Status])).toEqual([['revoked'], ['active']]);
+ expect(page.data.map((row: any) => row.meta.publicNoticeRevision.sequence)).toEqual([1, 0]);
+
  const consent = publisherPlan.authorization;
  const inactive = {
    ...consent, request: {method: 'PUT', url: `Consent/${consent.resource.id}`},

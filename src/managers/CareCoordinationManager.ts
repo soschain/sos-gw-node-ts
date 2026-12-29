@@ -319,6 +319,15 @@ export class CareCoordinationManager implements IJobProcessor {
       requirePublicDatasetInScope(job, normalized.claims);
       publicPublisher = await this.requirePublicPublisher(job, normalized.claims);
     }
+    const history = (job.content?.body as { publicNoticeHistory?: unknown })?.publicNoticeHistory;
+    if (history !== undefined) {
+      if (!publicDataset || !publicPublisher || entries(job).length !== 1
+        || Object.keys(normalized.claims).some((claim) =>
+          claim !== PublicAlertOperationalClaim.DatasetName && claim !== CommunicationRequestClaim.Requester)) {
+        throw new ManagerError('Publication history requires the exact notice, public dataset and requester.', IssueType.Invalid);
+      }
+      return this.readPublicNoticeHistory(job, storage, normalized.id, publicDataset, publicPublisher, history);
+    }
     const resourceConfig = config[this.deps.resourceType];
     const requested = flatClaimsToIndexedAttributes(normalized.claims, resourceConfig.claims);
     const protectedFilters = await this.deps.kms.protectAttributesNameAndValue(requested as any, storage.vaultId);
@@ -337,6 +346,78 @@ export class CareCoordinationManager implements IJobProcessor {
       data.push(successEntry(this.deps.resourceType, record.id, claims, HttpStatusCodes.Ok, true));
     }
     return response(job, 'searchset', data);
+  }
+
+  private async readPublicNoticeHistory(
+    job: JobRequest,
+    { vaultId, collectionName }: Readonly<{ vaultId: string; collectionName: string }>,
+    noticeId: string,
+    dataset: string,
+    requester: string,
+    selector: unknown,
+  ) {
+    if (!selector || typeof selector !== 'object' || Array.isArray(selector)
+      || Object.keys(selector).some((field) => field !== 'beforeSequence')) {
+      throw new ManagerError('Invalid public notice history cursor.', IssueType.Invalid);
+    }
+    const { beforeSequence } = selector as { beforeSequence?: unknown };
+    if (beforeSequence !== undefined && (typeof beforeSequence !== 'number' || !Number.isSafeInteger(beforeSequence) || beforeSequence < 0)) {
+      throw new ManagerError('Invalid public notice history cursor.', IssueType.Invalid);
+    }
+    const head = await this.deps.repository.get<PublicNoticeVersionDocument>(
+      collectionName, noticeId, config.CommunicationRequest.section,
+    );
+    const matchScope = (claims: FlatClaims | undefined) =>
+      claims?.[PublicAlertOperationalClaim.DatasetName]?.length === 1
+      && claims[PublicAlertOperationalClaim.DatasetName][0] === dataset
+      && claims[CommunicationRequestClaim.Requester]?.length === 1
+      && claims[CommunicationRequestClaim.Requester][0] === requester
+      && claims[CommunicationRequestClaim.InformationProvider]?.length === 1
+      && claims[CommunicationRequestClaim.InformationProvider][0] === `Organization/${job.tenantId}`;
+    const headClaims = head && readClaimsOnlyContent(await this.deps.kms.unprotectConfidentialData<unknown>(head, vaultId));
+    if (!head || head.status !== EntityLifecycleStatus.Active || !Number.isSafeInteger(head.sequence) || head.sequence < 0 || !matchScope(headClaims)) {
+      throw new ManagerError('Public notice not found.', IssueType.NotFound);
+    }
+
+    const pageSize = 20;
+    let sequence = Math.min(beforeSequence ?? head.sequence + 1, head.sequence + 1) - 1;
+    const data = [];
+    let hasUnarchivedHistory = false;
+    for (; sequence >= 0 && data.length < pageSize; sequence--) {
+      const address = publicNoticeRevisionAddress(noticeId, sequence);
+      const archive = await this.deps.repository.get<PublicNoticeVersionDocument>(collectionName, address.documentId, address.sectionId);
+      const revision = archive ?? (sequence === head.sequence ? head : undefined);
+      if (!revision) {
+        hasUnarchivedHistory = true;
+        break;
+      }
+      const claims = revision === head
+        ? headClaims : readClaimsOnlyContent(await this.deps.kms.unprotectConfidentialData<unknown>(revision, vaultId));
+      if (!claims || !matchScope(claims) || revision.sequence !== sequence || revision.status !== EntityLifecycleStatus.Active
+        || claims[CommunicationRequestClaim.Identifier]?.[0] !== headClaims?.[CommunicationRequestClaim.Identifier]?.[0]) {
+        throw new ManagerError('Public notice revision not found.', IssueType.NotFound);
+      }
+      const recordedAt = revision.audit?.updated;
+      data.push({
+        ...successEntry('CommunicationRequest', noticeId, claims, HttpStatusCodes.Ok, true),
+        meta: { publicNoticeRevision: {
+          sequence,
+          ...(typeof recordedAt === 'string' ? { recordedAt } : {}),
+          ...(revision.publicationSecond === undefined ? {} : { publicationSecond: revision.publicationSecond }),
+        } },
+      });
+    }
+    const reply = response(job, 'searchset', data);
+    return {
+      ...reply,
+      body: {
+        ...reply.body as object,
+        publicNoticeHistory: {
+          hasUnarchivedHistory,
+          ...(sequence >= 0 && !hasUnarchivedHistory ? { nextBeforeSequence: sequence + 1 } : {}),
+        },
+      },
+    };
   }
 
   private normalize(resource: unknown, requireRequiredClaims = true): { id: string; claims: FlatClaims } {
