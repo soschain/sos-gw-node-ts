@@ -5809,6 +5809,61 @@
                       "publishers"
                     ],
                     "description": "List active publishers for donation topics"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "jurisdiction",
+                      "sector"
+                    ],
+                    "properties": {
+                      "jurisdiction": {
+                        "type": "string",
+                        "example": "CA-BC"
+                      },
+                      "sector": {
+                        "type": "string",
+                        "example": "animal-care"
+                      },
+                      "organization": {
+                        "type": "string",
+                        "example": "urn:org:bn:clinic-example"
+                      }
+                    }
+                  },
+                  "version": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "publicationSecond"
+                    ],
+                    "description": "Exact public revision. Requires one dataset and the legal organization in scope.",
+                    "properties": {
+                      "notificationId": {
+                        "type": "string",
+                        "example": "notice-1"
+                      },
+                      "publicationSecond": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "example": 1798500000
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "datasetNames": [
+                    "ca-bc_animal-care_public_blood-donation_dog_alert"
+                  ],
+                  "scope": {
+                    "jurisdiction": "CA-BC",
+                    "sector": "animal-care",
+                    "organization": "urn:org:bn:clinic-example"
+                  },
+                  "version": {
+                    "notificationId": "notice-1",
+                    "publicationSecond": 1798500000
                   }
                 }
               }
@@ -5835,7 +5890,21 @@
                             "properties": {
                               "publicationSecond": {
                                 "type": "integer",
-                                "description": "Allocated UTC epoch second of the current public version, when available."
+                                "description": "Allocated UTC epoch second for this public version, when available."
+                              },
+                              "publicationVersion": {
+                                "type": "string",
+                                "description": "Stored revision identifier for exact readback"
+                              },
+                              "organization": {
+                                "type": "string",
+                                "description": "Legal organization when scope is supplied"
+                              },
+                              "jurisdiction": {
+                                "type": "string"
+                              },
+                              "sector": {
+                                "type": "string"
                               }
                             }
                           }
@@ -5869,6 +5938,16 @@
                                 "items": {
                                   "type": "string"
                                 }
+                              },
+                              "organization": {
+                                "type": "string",
+                                "description": "Legal organization when scope is supplied"
+                              },
+                              "jurisdiction": {
+                                "type": "string"
+                              },
+                              "sector": {
+                                "type": "string"
                               }
                             }
                           }
@@ -5881,7 +5960,12 @@
             }
           },
           "400": {
-            "description": "Invalid view or public topics"
+            "description": "Invalid view",
+            "public topics": null,
+            "scope or version": null
+          },
+          "404": {
+            "description": "Exact public revision unavailable in this scope"
           },
           "503": {
             "description": "Host publication is unavailable"

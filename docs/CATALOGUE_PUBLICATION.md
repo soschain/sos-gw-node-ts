@@ -226,3 +226,18 @@ To show centres before they publish an appeal, send the public donation
 centre's DID, name and requested topics supported by its active published
 services under `publishers`. The consuming portal keeps card identities and
 subscriptions private.
+
+### Read a scoped exact public version
+
+Send an optional `scope` with `jurisdiction` and `sector` to
+`POST /api/public-notifications/search`. Add the publisher's canonical
+`organization` legal identifier to restrict the result to that publisher.
+Scoped notice and publisher results include these fields.
+
+For exact readback, send that legal publisher scope, one dataset, and the
+`version` with its UTC `publicationSecond`. Include the stable
+`notificationId` when the caller already knows it. The Gateway returns one notice with its stored
+`publicationVersion`, or HTTP 404 when the selected version is unavailable.
+An exact link remains public while the selected revision, the current head
+and the publisher's eligible offering remain public and valid. Withdrawal
+removes the exact links while preserving staff history.
