@@ -266,6 +266,12 @@ stored result. Professional sandbox confirmations can recover the stored
 receipt during a Stripe outage when the current offer and protected receipt
 bind the same tenant and Checkout Session. New verified confirmations also
 carry a separate inline JSON payment verification document in the Bundle.
+The sandbox UBL also carries the existing host DID as the supplier lookup
+identifier, the professional licence category as the seller item identifier,
+and a unit price reconciled with the confirmed amount and seat quantity.
+An approved ERP installation must map these identifiers to its own supplier
+and item records. The host DID is an opaque accounting lookup identifier
+for this profile.
 Its identifier ends in `-payment-receipt` and its `DocumentReference` links
 it to the exact invoice PDF. The document records the invoice and receipt
 references, verification time, currency, amount in minor units and sandbox

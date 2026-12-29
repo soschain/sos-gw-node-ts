@@ -18,7 +18,7 @@ type InvoiceBundleInput = Readonly<{
   currency?: string;
   paymentMethod?: string;
   paymentUrl?: string;
-  sandboxPaymentReceipt?: SandboxPaymentReceipt;
+  sandboxPaymentReceipt?: SandboxPaymentReceipt & Readonly<{ itemIdentifier: string }>;
 }>;
 
 function normalizeText(value: unknown): string | undefined {
@@ -146,6 +146,18 @@ function buildInvoiceXml(input: InvoiceBundleInput): string | undefined {
 
   const buyer = input.recipientReference || input.subjectReference;
   const quantity = input.quantity;
+  const receipt = input.sandboxPaymentReceipt;
+  const supplierIdentifier = receipt && normalizeText(input.issuerReference);
+  let unitPrice: string | undefined;
+  if (receipt) {
+    if (!supplierIdentifier || !quantity || !Number.isSafeInteger(quantity) || quantity < 1
+        || !Number.isSafeInteger(receipt.amountTotalMinor) || receipt.amountTotalMinor < 0
+        || receipt.amountTotalMinor % quantity !== 0 || receipt.currency !== currency
+        || (receipt.amountTotalMinor / 100).toFixed(2) !== amount) {
+      throw new TypeError('The professional licence invoice does not reconcile with its confirmed payment.');
+    }
+    unitPrice = (receipt.amountTotalMinor / quantity / 100).toFixed(2);
+  }
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"',
@@ -159,6 +171,7 @@ function buildInvoiceXml(input: InvoiceBundleInput): string | undefined {
     '  <cac:AccountingSupplierParty>',
     '    <cac:Party>',
     ...(input.issuerReference ? [`      <cbc:EndpointID>${escapeXmlText(input.issuerReference)}</cbc:EndpointID>`] : []),
+    ...(supplierIdentifier ? [`      <cac:PartyIdentification><cbc:ID>${escapeXmlText(supplierIdentifier)}</cbc:ID></cac:PartyIdentification>`] : []),
     ...(input.issuerDisplay ? [`      <cac:PartyName><cbc:Name>${escapeXmlText(input.issuerDisplay)}</cbc:Name></cac:PartyName>`] : []),
     '    </cac:Party>',
     '  </cac:AccountingSupplierParty>',
@@ -172,7 +185,10 @@ function buildInvoiceXml(input: InvoiceBundleInput): string | undefined {
     ...(quantity && Number.isSafeInteger(quantity) && quantity > 0
       ? [`    <cbc:InvoicedQuantity unitCode="C62">${quantity}</cbc:InvoicedQuantity>`] : []),
     `    <cbc:LineExtensionAmount currencyID="${currency}">${amount}</cbc:LineExtensionAmount>`,
-    `    <cac:Item><cbc:Name>${escapeXmlText(input.itemName || 'Licence')}</cbc:Name></cac:Item>`,
+    receipt
+      ? `    <cac:Item><cbc:Name>${escapeXmlText(input.itemName || 'Licence')}</cbc:Name><cac:SellersItemIdentification><cbc:ID>${escapeXmlText(receipt.itemIdentifier)}</cbc:ID></cac:SellersItemIdentification></cac:Item>`
+      : `    <cac:Item><cbc:Name>${escapeXmlText(input.itemName || 'Licence')}</cbc:Name></cac:Item>`,
+    ...(unitPrice === undefined ? [] : [`    <cac:Price><cbc:PriceAmount currencyID="${currency}">${unitPrice}</cbc:PriceAmount></cac:Price>`]),
     '  </cac:InvoiceLine>',
     '</Invoice>',
   ].join('\n');
