@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record hosted Personal and Professional Demo acceptance for a licensed plasma notice, private donor subscription and withdrawal.
+
 - Initialize Stripe Checkout and invoice creation with the installed SDK's ESM constructor so sandbox licence Offers can open a real Checkout session.
 - Recognize the Stripe-hosted `/g/pay/` sandbox Checkout path while binding Order confirmation to the exact test session.
 
