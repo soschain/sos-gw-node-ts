@@ -1,0 +1,113 @@
+{
+  "result": "DONATION_SIGNED_ICA_FABRIC_DCR_OK",
+  "network": "local-network",
+  "verificationProvider": "synthetic HTTPS registry and certificate report",
+  "gatewayEntry": "SDK to Gateway Organization transaction and Order routes",
+  "gatewayTransportProvenance": "verified OIDC fixture and signed encrypted DIDComm",
+  "offerVault": "memory",
+  "unsignedAnonymousHttpStatus": 401,
+  "ledger": {
+    "channel": "identity-local",
+    "mspId": "Host1MSP"
+  },
+  "finalCredentialAssembly": "Gateway-generated with local KMS adapter",
+  "pdfReads": 4,
+  "decisions": 4,
+  "proof": [
+    {
+      "organizationType": "donor-association",
+      "quantity": 3,
+      "charge": "complimentary",
+      "sponsored": true,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true,
+      "order": {
+        "confirmation": 201,
+        "replay": 200,
+        "seats": [
+          "available",
+          "issued",
+          "issued"
+        ],
+        "committedTransactions": {
+          "organization": "9bf091ad4984a17a2143d1af463c4aa5d135c80e2a2823d388e868d41bdc87e8",
+          "roleLicense": "46a954fbf22660f3649f702989c5021509d3459a476ac82e8a7e4e3667a30640",
+          "hostingBinding": "38fe179768c71469f487c1ea51098a96d0b2eced275ed2508ab01dfcc1f8042d"
+        },
+        "ledgerHistory": {
+          "organization": 1,
+          "roleLicense": 1,
+          "hostingBinding": 1
+        },
+        "dcr": {
+          "registeredAndReadBack": true,
+          "loopbackPortalCallback": true,
+          "secureGatewayTransport": true,
+          "inventorySizeAfterRegistration": 3,
+          "keyCount": 5
+        }
+      }
+    },
+    {
+      "organizationType": "donation-centre",
+      "quantity": 3,
+      "charge": "complimentary",
+      "sponsored": true,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true,
+      "order": {
+        "confirmation": 201,
+        "replay": 200,
+        "seats": [
+          "available",
+          "issued",
+          "issued"
+        ],
+        "committedTransactions": {
+          "organization": "59bbfd5f74385b5c723f3faaa8ae8a9b4e5adcc42f9e32d6e6485e625e4eec39",
+          "roleLicense": "7a56a9d7c81cbdda550575882a12d25bb71a7eeebe06de12959cb84b718038ec",
+          "hostingBinding": "70e404ec9013ac602f67b2b3fe6f3568bc60b831ca6e5e4ea0dac84728f524e4"
+        },
+        "ledgerHistory": {
+          "organization": 1,
+          "roleLicense": 1,
+          "hostingBinding": 1
+        },
+        "dcr": {
+          "registeredAndReadBack": true,
+          "loopbackPortalCallback": true,
+          "secureGatewayTransport": true,
+          "inventorySizeAfterRegistration": 3,
+          "keyCount": 5
+        }
+      }
+    },
+    {
+      "organizationType": "ordinary-small",
+      "quantity": 2,
+      "charge": "complimentary",
+      "sponsored": false,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true
+    },
+    {
+      "organizationType": "ordinary-priced",
+      "quantity": 6,
+      "charge": "standard",
+      "sponsored": false,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true
+    }
+  ],
+  "gatewayCommit": "31ff72df8f7d0588a48de9ac1598589a3b51f6ac",
+  "icaCommit": "7b511970607937ce1c0c629ab9d7e506a988667d",
+  "nodeVersion": "26.15.1",
+  "sdkCandidate": "sos-sdk-node-ts@0.11.2",
+  "sdkCandidateSha256": "43bca2cfca4916669fca60d162c7e9671240564d7a57841ea1edf0738cc21eac",
+  "replayProtection": "Redis",
+  "activation": "signed Token exchange and DCR with Gateway vault readback"
+}
