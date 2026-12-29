@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Retain the protected Markdown with each committed public notice revision. Require a matching public audience and publisher on the source DocumentReference and serve version links from the retained copy. Keep legacy entries with no retained payload in the feed without advertising an exact version link.
+
 - Add scoped public notice discovery and exact version readback by legal publisher, jurisdiction, sector and dataset. Suppress exact links when the current notice is withdrawn, expired or unavailable.
 
 - Bind ICA-governed rest-hook outbox entries to the committed public notice revision. Keep the authoritative version, publication second and lifecycle timestamp from the transaction receipt. Suppress events for failed writes, unchanged replays and mismatched receipts.

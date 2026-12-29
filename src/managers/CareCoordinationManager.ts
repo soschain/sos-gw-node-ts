@@ -34,7 +34,8 @@ import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
 import { isOrganizationPublicationEnvelope, type OrganizationPublicationOperations } from '../services/OrganizationPublicationOperations';
 import {
-  publicNoticeRevisionAddress, publicNoticeVersionAddress, retainPublicNoticeRevision, type PublicNoticeCommit, type PublicNoticeVersionDocument,
+  publicNoticePayloadRevisionAddress, publicNoticeRevisionAddress, publicNoticeVersionAddress,
+  retainPublicNoticeRevision, type PublicNoticeCommit, type PublicNoticeVersionDocument,
 } from '../services/PublicNoticeVersion';
 
 export type CareCoordinationResourceType = 'Encounter' | 'ServiceRequest' | 'Task' | 'CommunicationRequest' | 'DocumentReference' | 'HealthcareService';
@@ -256,12 +257,33 @@ export class CareCoordinationManager implements IJobProcessor {
       const revision = publicDataset ? publicNoticeRevisionAddress(normalized.id, document.sequence) : undefined;
       const previousRevision = publicDataset && current
         ? publicNoticeRevisionAddress(normalized.id, current.sequence) : undefined;
+      const payload = newPublicVersion ? {
+        sectionId: config.DocumentReference.section,
+        documentId: boundedId(contentClaims[CommunicationRequestClaim.PayloadReference]?.[0]?.slice('DocumentReference/'.length), 'Public Markdown'),
+      } : undefined;
+      const retainedPayload = payload ? publicNoticePayloadRevisionAddress(normalized.id, document.sequence) : undefined;
       const addresses = [address, ...(newPublicVersion ? [counter] : []),
-        ...(revision ? [revision] : []), ...(previousRevision ? [previousRevision] : [])];
+        ...(revision ? [revision] : []), ...(previousRevision ? [previousRevision] : []),
+        ...(payload && retainedPayload ? [payload, retainedPayload] : [])];
       const persisted = await this.deps.repository.transactVaultDocuments<PublicNoticeVersionDocument, false | {publicationSecond?: number}>(
         storage.collectionName, addresses, async transaction => {
           const latest = transaction.read(address);
-          if (latest?.sequence !== current?.sequence || (revision && transaction.read(revision))) return false;
+          if (latest?.sequence !== current?.sequence || (revision && transaction.read(revision))
+            || (retainedPayload && transaction.read(retainedPayload))) return false;
+          if (payload && retainedPayload) {
+            const source = transaction.read(payload);
+            if (!source || source.status !== EntityLifecycleStatus.Active || source.id !== payload.documentId) {
+              throw new ManagerError('Public Markdown DocumentReference was not found.', IssueType.NotFound);
+            }
+            const sourceClaims = readClaimsOnlyContent(await this.deps.kms.unprotectConfidentialData<unknown>(source, storage.vaultId));
+            if (!sourceClaims || sourceClaims[DocumentReferenceClaim.ContentType]?.[0] !== 'text/markdown'
+              || !flatClaimsEqual(
+                {subject:sourceClaims[DocumentReferenceClaim.Subject], author:sourceClaims[DocumentReferenceClaim.Author]},
+                {subject:contentClaims[CommunicationRequestClaim.Subject], author:contentClaims[CommunicationRequestClaim.Requester]},
+              )) throw new ManagerError('Public Markdown must match the notice audience and publisher.', IssueType.Invalid);
+            validateDocumentReferenceContent(sourceClaims);
+            transaction.write(retainedPayload, retainPublicNoticeRevision(source, retainedPayload.documentId));
+          }
 
           let publicationSecond = latest?.publicationSecond;
           if (newPublicVersion) {
@@ -275,7 +297,10 @@ export class CareCoordinationManager implements IJobProcessor {
               sequence: (previous?.sequence ?? -1) + 1, publicationSecond,
             });
           }
-          const head = publicationSecond === undefined ? encrypted : { ...encrypted, publicationSecond };
+          const head: PublicNoticeVersionDocument = { ...encrypted,
+            ...(publicationSecond === undefined ? {} : {publicationSecond}),
+            ...(retainedPayload ? {payloadRetained:true} : {}),
+          };
           transaction.write(address, head);
           // Preserve a pre-history head at its next change without inferring older versions.
           if (previousRevision && latest && !transaction.read(previousRevision)) {

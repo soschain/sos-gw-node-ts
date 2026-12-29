@@ -1420,7 +1420,7 @@ describe('DSP Discovery API', () => {
     expect(await publishers()).toEqual({publishers: []});
   });
 
-  it('returns the current public version second without attachment bytes or subscriber data', async () => {
+  it('keeps a legacy public notice in the feed without an unbound version link or attachment bytes', async () => {
     mockTenantsCacheManager.getDidDocument.mockResolvedValue({ id: EXAMPLE_HOSTING_OPERATOR_DID } as any);
     mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([{
       didDocument: { id: 'did:web:clinic.example' },
@@ -1473,10 +1473,10 @@ describe('DSP Discovery API', () => {
 
     expect(response.status).toBe(200);
     expect(parsed.notifications).toEqual([expect.objectContaining({
-      notificationId: 'notice-1', subject: 'Dog blood needed', publicationSecond: 1798500000,
+      notificationId: 'notice-1', subject: 'Dog blood needed',
       issuerDid: 'did:web:clinic.example', status: 'active',
     })]);
-    expect(JSON.stringify(parsed)).not.toMatch(/contentData|subscriber|recipient/i);
+    expect(JSON.stringify(parsed)).not.toMatch(/publicationSecond|contentData|subscriber|recipient/i);
   });
 
   it('resolves a scoped exact public revision and closes its link on withdrawal', async () => {
@@ -1501,16 +1501,17 @@ describe('DSP Discovery API', () => {
       [PublicAlertOperationalClaim.DatasetName]: [dataset],
       'CommunicationRequest.meta.versionId': ['stored-first-version'],
     };
-    const prior = {id:'notice-1.0',sequence:0,publicationSecond:1798500000,content:{claims:activeClaims}};
-    let head = {id:'notice-1',sequence:1,publicationSecond:1798500001,content:{claims:{
+    const prior = {id:'notice-1.0',sequence:0,publicationSecond:1798500000,payloadRetained:true,content:{claims:activeClaims}};
+    let head = {id:'notice-1',sequence:1,publicationSecond:1798500001,payloadRetained:true,content:{claims:{
       ...activeClaims,[CommunicationRequestClaim.Note]:['Updated notice'],'CommunicationRequest.meta.versionId':['updated-version'],
     }}};
     mockVaultRepository.get.mockImplementation(async (_collection, id, section) => (
       section === 'care-communication-requests' && id === 'notice-1' ? head
         : section === 'public-notice-revisions' && id === prior.id ? prior
-        : section === 'organization-document-references' && id === 'content-1' ? {id,content:{claims:{
+        : section === 'public-notice-payload-revisions' || section === 'organization-document-references' ? {id,content:{claims:{
           [DocumentReferenceClaim.ContentType]:['text/markdown'],
-          [DocumentReferenceClaim.ContentData]:[Buffer.from('Call first.').toString('base64')],
+          [DocumentReferenceClaim.ContentData]:[Buffer.from(id === 'notice-1.0' ? 'Call first.'
+            : id === 'notice-1.1' ? 'Call the new number.' : 'Later unrelated edit.').toString('base64')],
         }}} : undefined
     ) as any);
     mockVaultRepository.listContainersInSection.mockImplementation(async (_collection, section) => (
@@ -1534,7 +1535,9 @@ describe('DSP Discovery API', () => {
     expect(routedVersion.status).toBe(200);
     expect(JSON.parse(routedVersion.text)).toEqual(JSON.parse(original.text));
     const latest = await read({version:{...version, publicationSecond:1798500001}});
-    expect(JSON.parse(latest.text).notifications[0].subject).toBe('Updated notice');
+    expect(JSON.parse(latest.text).notifications[0]).toMatchObject({subject:'Updated notice',bodyMarkdown:'Call the new number.'});
+    head = {...head, payloadRetained:false};
+    expect((await read({version:{...version, publicationSecond:1798500001}})).status).toBe(404);
     expect((await read({scope:{...scope, organization:organization.replace('clinic-example','another')}})).status).toBe(404);
     expect((await read({scope:{...scope, jurisdiction:'CA-ON'}})).status).toBe(404);
     expect((await read({version:{...version, publicationSecond:1798500099}})).status).toBe(404);

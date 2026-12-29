@@ -2,7 +2,7 @@ import type { IVaultRepository } from '../database/repositories/vault/vault.repo
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 
 // Public routing metadata. Clinical claims and authoredOn stay inside the original notice.
-export type PublicNoticeVersionDocument = ConfidentialStorageDoc & Readonly<{ publicationSecond?: number }>;
+export type PublicNoticeVersionDocument = ConfidentialStorageDoc & Readonly<{ publicationSecond?: number; payloadRetained?: true }>;
 
 /** Internal bundle-entry receipt for a new committed public revision. */
 export type PublicNoticeCommit = Readonly<{
@@ -19,6 +19,10 @@ export const publicNoticeVersionAddress = Object.freeze({
 /** History uses exact tenant-local addresses and is never indexed as a public notice. */
 export function publicNoticeRevisionAddress(publicationId: string, sequence: number) {
   return { sectionId: 'public-notice-revisions', documentId: `${publicationId}.${sequence}` };
+}
+
+export function publicNoticePayloadRevisionAddress(publicationId: string, sequence: number) {
+  return { sectionId: 'public-notice-payload-revisions', documentId: `${publicationId}.${sequence}` };
 }
 
 export function retainPublicNoticeRevision(document: PublicNoticeVersionDocument, revisionId: string): PublicNoticeVersionDocument {

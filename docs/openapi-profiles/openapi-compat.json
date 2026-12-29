@@ -4804,7 +4804,7 @@
                             "properties": {
                               "publicationSecond": {
                                 "type": "integer",
-                                "description": "Allocated UTC epoch second for this public version, when available."
+                                "description": "Allocated UTC epoch second when exact version content is retained."
                               },
                               "publicationVersion": {
                                 "type": "string",
