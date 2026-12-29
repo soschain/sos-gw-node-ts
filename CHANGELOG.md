@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Use Node.js 26.15.1 LTS for the Gateway builder and runtime images.
+
 - Record the OVH Test Network Gateway identity, committed Fabric write and readback, and hosted Professional fixture preflight for the donation pilot.
 
 - Record the paired browser repeat using registry-pinned SOS Data Utils 0.8.17 and SOS Node SDK 0.11.2 and the verified Personal and Professional main merges.
