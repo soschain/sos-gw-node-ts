@@ -1,6 +1,10 @@
-// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. An exact payment receipt is separately attached and linked to the issued invoice without exposing the Checkout Session identifier. The issued UBL carries the trusted supplier and item identifiers and an exact unit price.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// The pilot checkout preserves the three existing professional seats and allocates one extra seat only after payment, including on replay.
+// A matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. An exact payment receipt is separately attached and linked to the issued invoice without exposing the Checkout Session identifier. The issued UBL carries the trusted supplier and item identifiers and an exact unit price.
+import { randomUUID } from 'node:crypto';
 import { expect, it, jest } from '@jest/globals';
 import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import type { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, EXAMPLE_SECTOR, EXAMPLE_TENANT_IDENTIFIER } from 'sos-data-utils-ts/gateway-flow-examples';
 import { LICENSE_CATEGORY_PROFESSIONAL } from '../../../constants/domain';
@@ -22,10 +26,11 @@ const { HostingOfferOrderService } = await import('../../../managers/hosting/Hos
 type ServiceDependencies = ConstructorParameters<typeof HostingOfferOrderService>;
 
 it.each([
-  { unitAmount: '0', amount: '0.00', currency: 'EUR', amountMinor: 0, paymentStatus: 'no_payment_required' },
-  { unitAmount: '125', amount: '2.50', currency: 'CAD', amountMinor: 250, paymentStatus: 'paid' },
-])('persists one professional invoice and allocation for a repeated $currency Checkout at $amount', async ({
-  unitAmount, amount, currency, amountMinor, paymentStatus,
+  { unitAmount: '0', amount: '0.00', currency: 'EUR', amountMinor: 0, quantity: 2, initialSeats: 0, paymentStatus: 'no_payment_required' },
+  { unitAmount: '125', amount: '2.50', currency: 'CAD', amountMinor: 250, quantity: 2, initialSeats: 0, paymentStatus: 'paid' },
+  { unitAmount: '125', amount: '1.25', currency: 'CAD', amountMinor: 125, quantity: 1, initialSeats: 3, paymentStatus: 'paid' },
+])('persists one professional invoice for a $currency $amount Checkout with $initialSeats existing seats', async ({
+  unitAmount, amount, currency, amountMinor, quantity, initialSeats, paymentStatus,
 }) => {
   const env = jest.replaceProperty(process, 'env', {
     ...process.env,
@@ -47,7 +52,20 @@ it.each([
       apiBaseUrl: 'https://gw.example.test', hostExternalDomain: 'gw.example.test',
       host: { jurisdiction: 'CA-BC' }, allowedPaymentMethods: [EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE],
     } as ServiceDependencies[3], { hostCollectionName: hostVault } as ServiceDependencies[4]);
-    const quantity = 2;
+    const tenantVault = getTenantVaultId(EXAMPLE_SECTOR, EXAMPLE_TENANT_IDENTIFIER);
+    const licenseSection = getEnvSectionId('device-licenses');
+    const sponsoredOrder = randomUUID();
+    const initialLicenses = Array.from({ length: initialSeats }, (_, position): ConfidentialStorageDoc => {
+      const seat: DeviceLicense = {
+        id: randomUUID(), tenantId: EXAMPLE_TENANT_IDENTIFIER, orderId: sponsoredOrder,
+        userClass: 'employee', userCategory: 'default', type: 'mobile',
+        status: position === 2 ? 'available' : 'issued', plan: 'default',
+        renewalCycle: '12m', reactivationEnabled: false, exp: Math.floor(Date.now() / 1000) + 86400,
+      };
+      return { id: seat.id, status: seat.status, sequence: 0, content: seat };
+    });
+    if (initialLicenses.length) await repository.put(tenantVault, initialLicenses, licenseSection);
+    const seats = () => repository.getContainersInSection<ConfidentialStorageDoc>(tenantVault, licenseSection);
     const offer = await service.processEmployeeLicenseOfferCreateEntry({ tenantId: EXAMPLE_TENANT_IDENTIFIER, sector: EXAMPLE_SECTOR }, {
       type: 'License:Purchase', resource: { resourceType: 'Offer', meta: { claims: {
         '@context': 'org.schema',
@@ -65,15 +83,18 @@ it.each([
       [SchemaOrgOrderClaim.PaymentMethod]: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE,
       [SchemaOrgOrderClaim.PartOfInvoice]: sessionId,
     }, offerId);
-    const seats = () => repository.getContainersListInSection(getTenantVaultId(EXAMPLE_SECTOR, EXAMPLE_TENANT_IDENTIFIER), getEnvSectionId('device-licenses'));
+    expect(await seats()).toHaveLength(initialSeats);
+    retrieveSession.mockResolvedValueOnce({ ...session, status: 'open', payment_status: 'unpaid' });
+    await expect(confirm()).rejects.toThrow(/did not match/);
+    expect(await seats()).toHaveLength(initialSeats);
 
     retrieveSession.mockResolvedValueOnce({ ...session, client_reference_id: `${EXAMPLE_TENANT_IDENTIFIER}-other` });
     await expect(confirm()).rejects.toThrow(/did not match/);
-    expect(await seats()).toHaveLength(0);
+    expect(await seats()).toHaveLength(initialSeats);
 
     retrieveSession.mockResolvedValueOnce({ ...session, amount_total: amountMinor + 1 });
     await expect(confirm()).rejects.toThrow(/did not match/);
-    expect(await seats()).toHaveLength(0);
+    expect(await seats()).toHaveLength(initialSeats);
 
     retrieveSession.mockResolvedValue(session);
     const [first, concurrent] = await Promise.all([confirm(), confirm()]);
@@ -88,7 +109,11 @@ it.each([
     expect(first.response?.status).toBe('201');
     expect(concurrent.resource).toEqual(first.resource);
     expect(repeated.resource).toEqual(first.resource);
-    expect(await seats()).toHaveLength(quantity);
+    const finalInventory = await seats();
+    expect(finalInventory).toHaveLength(initialSeats + quantity);
+    const sponsoredSeats = finalInventory.filter(seat => (seat.content as DeviceLicense).orderId === sponsoredOrder);
+    expect(sponsoredSeats).toHaveLength(initialSeats);
+    expect(sponsoredSeats).toEqual(expect.arrayContaining(initialLicenses));
     const communications = getEnvSectionId('communications');
     const records = await repository.listContainersInSection<ConfidentialStorageDoc>(hostVault, communications);
     expect(records).toHaveLength(2);
@@ -139,7 +164,7 @@ it.each([
     });
     await repository.put(hostVault, [{ ...receiptRecord!, content: { claims: historicalClaims, invoiceBundle: historicalBundle } }], communications);
     expect((await confirm()).resource).toEqual({ ...historicalBundle, meta: { claims: historicalClaims } });
-    expect(await seats()).toHaveLength(quantity);
+    expect(await seats()).toHaveLength(initialSeats + quantity);
   } finally {
     env.restore();
   }
