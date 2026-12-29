@@ -77,7 +77,14 @@ it.each([
 
     retrieveSession.mockResolvedValue(session);
     const [first, concurrent] = await Promise.all([confirm(), confirm()]);
+    retrieveSession.mockClear().mockRejectedValue(new Error('Stripe is unavailable'));
     const repeated = await confirm();
+    expect(retrieveSession).not.toHaveBeenCalled();
+    await expect(service.processLicenseOrderEntry({
+      [SchemaOrgOrderClaim.PaymentMethod]: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE,
+      [SchemaOrgOrderClaim.PartOfInvoice]: 'cs_test_other_offer',
+    }, offerId)).rejects.toThrow(/did not match/);
+    expect(retrieveSession).not.toHaveBeenCalled();
     expect(first.response?.status).toBe('201');
     expect(concurrent.resource).toEqual(first.resource);
     expect(repeated.resource).toEqual(first.resource);
@@ -107,6 +114,7 @@ it.each([
     expect(resources.map(resource => resource.id)).toEqual(resources.map(() => expect.stringMatching(/^[A-Za-z0-9.-]{1,64}$/)));
 
     if (amountMinor > 0) return;
+    retrieveSession.mockResolvedValue(session);
     const historicalClaims = { ...first.resource?.meta?.claims, [SchemaOrgOrderClaim.PartOfInvoice]: sessionId };
     const historicalBundle = await buildGatewayInvoiceBundle({
       invoiceId: sessionId, subjectReference: `urn:tenant:${EXAMPLE_TENANT_IDENTIFIER}`,

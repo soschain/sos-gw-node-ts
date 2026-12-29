@@ -26,13 +26,32 @@ import { composeHostDidWebId } from '../../utils/did-backend';
 import { getTenantVaultId } from '../../utils/tenant';
 import { buildPaymentCommunication, prepareStripeSandboxLicenseOffer, readOfferPaymentContext } from '../../utils/order-communication';
 import { buildGatewayInvoiceBundle } from '../../utils/invoice-bundle';
-import { isTestNetworkVirtualPaymentEnabled, PAYMENT_METHOD_TEST_NETWORK_VIRTUAL, verifyOrderPaymentConfirmation } from '../../utils/payment-confirmation';
-import { persistStripeLicenseFulfillment } from '../../utils/stripe-license-fulfillment';
+import {
+  isTestNetworkVirtualPaymentEnabled, PAYMENT_METHOD_TEST_NETWORK_VIRTUAL, verifyOrderPaymentConfirmation,
+  isStripeSandboxPaymentRuntime, stripeSandboxCheckoutId, PAYMENT_METHOD_STRIPE,
+  resolvePaymentOrchestrationMode, resolvePaymentVerificationMode, PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF,
+  PAYMENT_VERIFICATION_MODE_LIVE,
+} from '../../utils/payment-confirmation';
+import { persistStripeLicenseFulfillment, stripeLicenseFulfillmentId } from '../../utils/stripe-license-fulfillment';
 import { generateLicenseOffer } from '../../utils/offer';
 import { getClaimValue, normalizeContextualizedClaims } from '../../utils/claims';
 import { LICENSE_CATEGORY_PROFESSIONAL } from '../../constants/domain';
 import { buildSearchResponseEntries } from '../../utils/didcomm-response';
 import { GatewayResponseEntryTypes } from '../../shared/gateway-response-types';
+
+type StoredProfessionalOrder = {
+  claims: ClaimsRecord;
+  invoiceBundle: Record<string, unknown>;
+  paymentReceipt?: { paymentMethod: string; checkoutSessionId: string };
+};
+
+function confirmedOrderResponse(stored: StoredProfessionalOrder): BundleEntry {
+  return {
+    type: GatewayResponseEntryTypes.OrganizationOrder,
+    resource: { ...stored.invoiceBundle, meta: { claims: stored.claims } },
+    response: { status: String(HttpStatusCodes.Created) },
+  };
+}
 
 export class HostingOfferOrderService {
   constructor(
@@ -252,17 +271,39 @@ export class HostingOfferOrderService {
     }
 
     const tenantId = String(matchedOfferClaims[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
-    const verification = await verifyOrderPaymentConfirmation({ orderClaims, offerClaims: matchedOfferClaims, tenantId });
-    if (!verification.verified) {
-      throw new ManagerError(`Payment confirmation failed for offerId '${offerId}'.`, IssueType.Conflict);
-    }
-
     const sector = String(matchedOfferClaims[SchemaOrgOfferClaim.Category] || matchedOfferClaims[SchemaOrgServiceClaim.Category] || '').trim();
     if (!tenantId || !sector) {
       throw new ManagerError('Commercial license offer is missing tenant alternateName or sector.', IssueType.Required);
     }
 
     const tenantVaultId = getTenantVaultId(sector as GatewaySector, tenantId);
+    const checkoutUrl = matchedOfferClaims[SchemaOrgOfferClaim.CheckoutPageUrlTemplate];
+    const approvedSession = typeof checkoutUrl === 'string' ? stripeSandboxCheckoutId(checkoutUrl) : undefined;
+    if (approvedSession && orderClaims[SchemaOrgOrderClaim.PartOfInvoice] === approvedSession
+      && orderClaims[SchemaOrgOrderClaim.PaymentMethod] === PAYMENT_METHOD_STRIPE
+      && matchedOfferClaims[SchemaOrgOfferClaim.AcceptedPaymentMethod] === PAYMENT_METHOD_STRIPE
+      && isStripeSandboxPaymentRuntime(process.env.STRIPE_SECRET_KEY ?? '')
+      && resolvePaymentOrchestrationMode() === PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF
+      && resolvePaymentVerificationMode() === PAYMENT_VERIFICATION_MODE_LIVE) {
+      const receipt = await this.vaultRepository.get<ConfidentialStorageDoc>(
+        hostCollectionName, stripeLicenseFulfillmentId(tenantVaultId, offerId), getEnvSectionId('communications'),
+      );
+      if (receipt) {
+        const stored = await this.kmsService.unprotectConfidentialData<StoredProfessionalOrder>(receipt, 'host');
+        if (stored.paymentReceipt?.checkoutSessionId === approvedSession
+          && stored.paymentReceipt.paymentMethod === PAYMENT_METHOD_STRIPE
+          && stored.claims[SchemaOrgOrderClaim.AcceptedOfferIdentifier] === offerId
+          && stored.claims[SchemaOrgOrganizationClaim.AlternateName] === tenantId) {
+          return confirmedOrderResponse(stored);
+        }
+      }
+    }
+
+    const verification = await verifyOrderPaymentConfirmation({ orderClaims, offerClaims: matchedOfferClaims, tenantId });
+    if (!verification.verified) {
+      throw new ManagerError(`Payment confirmation failed for offerId '${offerId}'.`, IssueType.Conflict);
+    }
+
     const hostDid = composeHostDidWebId(this.config.apiBaseUrl, this.config.hostExternalDomain);
     const checkoutSessionId = verification.sandboxCheckoutSessionId;
     const invoiceId = checkoutSessionId
@@ -345,15 +386,8 @@ export class HostingOfferOrderService {
         receiptSection: getEnvSectionId('communications'),
         licenseDocs,
       }, id => this.kmsService.protectConfidentialData({ ...communicationDoc, id }, 'host'));
-      const stored = await this.kmsService.unprotectConfidentialData<{
-        claims: ClaimsRecord;
-        invoiceBundle: Record<string, unknown>;
-      }>(receipt, 'host');
-      return {
-        type: GatewayResponseEntryTypes.OrganizationOrder,
-        resource: { ...stored.invoiceBundle, meta: { claims: stored.claims } },
-        response: { status: String(HttpStatusCodes.Created) },
-      };
+      const stored = await this.kmsService.unprotectConfidentialData<StoredProfessionalOrder>(receipt, 'host');
+      return confirmedOrderResponse(stored);
     }
 
     const secureCommunicationDoc = await this.kmsService.protectConfidentialData(communicationDoc, 'host');

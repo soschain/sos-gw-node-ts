@@ -14,12 +14,16 @@ type StripeLicenseFulfillment = {
   licenseDocs: readonly RecordBase[];
 };
 
+export function stripeLicenseFulfillmentId(licenseVault: string, offerId: string): string {
+  return uuidv5(JSON.stringify(['stripe-licence-fulfillment', licenseVault, offerId]), uuidv5.URL);
+}
+
 export async function persistStripeLicenseFulfillment<T extends RecordBase>(
   input: StripeLicenseFulfillment,
   createReceipt: (id: string) => Promise<T>,
 ): Promise<T> {
   const { repository, offerId, licenseVault, licenseSection, receiptVault, receiptSection } = input;
-  const fulfillmentId = uuidv5(JSON.stringify(['stripe-licence-fulfillment', licenseVault, offerId]), uuidv5.URL);
+  const fulfillmentId = stripeLicenseFulfillmentId(licenseVault, offerId);
   const marker = { sectionId: getEnvSectionId('license-fulfillments'), documentId: fulfillmentId };
   const receipts = { sectionId: receiptSection, documentId: fulfillmentId };
   const seats = input.licenseDocs.map(document => ({ sectionId: licenseSection, documentId: document.id }));

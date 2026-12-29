@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Recover a confirmed professional sandbox Checkout and its exact invoice originals without a new Stripe request. Require the same stored offer, tenant and Checkout Session.
+
 - Link the portal use cases, wearable integration and OWASP verification from the README. Describe both registered sources for signed personal-device readings.
 
 - Map public Data Space links to Gateway discovery and authenticated Personal BFF subscriptions in the portal contract, with separate virtual BFF and browser evidence.
