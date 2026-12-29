@@ -172,6 +172,8 @@ revision and the current one. Withdrawal, expiry or loss of membership ends
 recipient readback. The separate private storage section keeps these notices
 outside public discovery, generic care search and subscription fan-out.
 
+[Local Network proof through Professional](evidence/donation-organization-publication-bff-local-network-2026-12-29.json)
+
 The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
 for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
 `content` set to `id-only`. For public notices, the topic allows the

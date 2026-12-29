@@ -1,0 +1,51 @@
+{
+  "case": "Private institutional notices through the authenticated Professional BFF",
+  "date": "2026-12-29",
+  "environment": {
+    "network": "local-network",
+    "node": "26.15.1",
+    "security": "strict",
+    "admission": "Antifraud ICA with synthetic evidence and local Fabric",
+    "transport": "registered signed and encrypted DIDComm over HTTPS",
+    "professionalAuthentication": "Firebase Auth emulator",
+    "replayProtection": "Redis"
+  },
+  "revisions": {
+    "gatewayCommit": "518452f7cdd4e62c7106e9ffe750238c783b50be",
+    "professionalCommit": "c2482c55d2bdee7536368a972a038f68e380f674",
+    "professionalTree": "c287cc87f72d0f51eb7dd16bdbe1a4093ff841ab",
+    "professionalBuildIdSha256": "32a8daf282d7481f6ccf5eee82bab8b8e8d5b69bc27d6cee57eb16533e2da5c8",
+    "sosNodeSdkCommit": "ab10ec6c452d3ba60de943d75060c4ca10474463",
+    "sosNodeSdkPackSha256": "30ef82dd9bc73f7d05168a6e61b3d7be7dea498176b983125e0b17283aa7656d",
+    "harnessSha256": "0df3d7932e46cb7bbc45789669d2c89557ce3110f496cf8a8a7959c4b3247fa3"
+  },
+  "terminalResult": {
+    "result": "DONATION_FABRIC_PAIRED_PUBLICATION_SUBSCRIPTION_OK",
+    "network": "local-network",
+    "thirdSeatEnrolled": true,
+    "professionalInventory": 3,
+    "deniedBeforeAndAfterGrant": true,
+    "distinctDonationTopics": true,
+    "anonymousVersionReadback": true,
+    "publisherWithdrawal": true,
+    "authorizedPublicationHistory": true,
+    "revokedHistoryDenied": true,
+    "privateNoticeBff": true,
+    "privateUnauthorizedDenied": true,
+    "privateWithdrawalDeniedReadback": true
+  },
+  "checks": {
+    "privateWrite": 201,
+    "exactRead": 200,
+    "cacheControl": "no-store",
+    "wrongProfile": 403,
+    "unknownVersion": 404,
+    "withdrawal": 200,
+    "withdrawnVersionRead": 404
+  },
+  "limits": [
+    "Private requests used the compiled Professional BFF over HTTP. Personal exercised the public flow in Chromium.",
+    "The SDK and Antifraud contracts were local package candidates.",
+    "Staged Test Network, paid checkout and private recipient types other than the employee group remain separate acceptance cases."
+  ]
+}
