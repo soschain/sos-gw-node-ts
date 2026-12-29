@@ -276,6 +276,8 @@ returns the request binding, `decision: "approved"`, a stable decision
 organization's eligibility for its own pilot. The Gateway requires matching
 ICA evidence for the scope, legal identifier and active official registration.
 The approval comes from the configured decision service over HTTPS.
+In Local Network, the authenticated applicant must match the controller of
+the signed request before the Gateway can queue the review or call ICA.
 
 The Gateway stores the decision reference in the protected pending record and
 issues an Offer for exactly three professional seats at zero cost. The BFF
@@ -366,6 +368,14 @@ publishing Group and Consent through the signed controller transport and
 read back both records. The run used synthetic evidence and the packed SDK
 candidate. Actual publication, public version readback and subscriber
 withdrawal in the combined browser flow remain separate acceptance checks.
+
+The [Firebase Auth and Fabric run](evidence/donation-pilot-local-network-firebase-2026-12-29.json)
+repeated the signed Local Network journey with controller and employee
+sessions from the Firebase Auth emulator, checked by the Gateway's Firebase
+verifier. A different authenticated account was denied before ICA or Offer
+creation. Both eligible organization types completed employee device
+registration and read back the original seat inventory, the Fabric
+assignment and the publishing Group and Consent.
 
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
