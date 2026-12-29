@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-29T05:49:55.016Z",
+    "x-profile-generated-at": "2026-12-29T06:25:42.781Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -1116,7 +1116,7 @@
                 },
                 "request": {
                   "method": "POST",
-                  "url": "/acme/cds-ES/v1/health-care/identity/openid/License/_issue"
+                  "url": "/host/cds-ES/v1/health-care/acme/identity/auth/_issue"
                 }
               }
             ]
@@ -1155,7 +1155,7 @@
                 },
                 "request": {
                   "method": "POST",
-                  "url": "/acme/cds-ES/v1/health-care/identity/openid/License/_issue"
+                  "url": "/host/cds-ES/v1/health-care/acme/identity/auth/_issue"
                 }
               }
             ]
@@ -2326,6 +2326,20 @@
                 "valueString": "https://example.invalid/hospital-a/patient-id"
               }
             ]
+          }
+        }
+      },
+      "RegisteredDeviceRevocation": {
+        "value": {
+          "iss": "did:web:example.invalid:example-tenant:controller",
+          "aud": "did:web:example.invalid:example-tenant:provider",
+          "type": "application/didcomm-plain+json",
+          "thid": "device-revoke-00000000-0000-4000-8000-000000000001",
+          "jti": "00000000-0000-4000-8000-000000000001",
+          "client_id": "00000000-0000-4000-8000-000000000001",
+          "body": {
+            "license_id": "00000000-0000-4000-8000-000000000001",
+            "client_id": "00000000-0000-4000-8000-000000000014"
           }
         }
       },
@@ -7772,13 +7786,13 @@
         "x-profile": "core"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange": {
       "post": {
         "tags": [
           "2.1.2 Initial Access Token Exchange"
         ],
         "summary": "Exchange an activation authorization for initial_access_token (async)",
-        "description": "Canonical route for new integrations is:\n`/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange`.\nThis `identity/openid` route is maintained as a temporary compatibility alias.\n\nSubmits an async job that exchanges:\n- Authorization Bearer token: Firebase `id_token` (JWT format), and\n- either request body `subject_token`: activation code (opaque string, not JWT), or\n- server-side professional body `employee_authorization_urn`: the neutral\n  organization/member/role URN for an already licensed employee.\nfor an `initial_access_token`.\n\nThe sector is always the explicit route segment; it is deliberately\nabsent from the neutral employee URN. The second form resolves an\nexisting active licence by exact organization official identifier,\nemployee UUID, role and verified email. It consumes device allowance,\nnot another employee seat, and never authorizes patient data.\n\nSubmit-time errors are returned immediately if the request cannot be accepted/enqueued.\nProcessing/business errors are returned when polling.\n",
+        "description": "Submits an async job that exchanges:\n- Authorization Bearer token: Firebase `id_token` (JWT format), and\n- either request body `subject_token`: activation code (opaque string, not JWT), or\n- server-side professional body `employee_authorization_urn`: the neutral\n  organization/member/role URN for an already licensed employee.\nfor an `initial_access_token`.\n\nThe sector is always the explicit route segment; it is deliberately\nabsent from the neutral employee URN. The second form resolves an\nexisting active licence by exact organization official identifier,\nemployee UUID, role and verified email. It consumes device allowance,\nnot another employee seat, and never authorizes patient data.\n\nSubmit-time errors are returned immediately if the request cannot be accepted/enqueued.\nProcessing/business errors are returned when polling.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -7847,13 +7861,13 @@
         "x-profile": "core"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/License/_issue": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue": {
       "post": {
         "tags": [
           "2.1.4 License Issuance (Invite)"
         ],
         "summary": "Issue (reserve) an activation code from the tenant license pool (async)",
-        "description": "Canonical route for new integrations is:\n`/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue`.\nThis `identity/openid` route is maintained as a temporary compatibility alias.\n\nTenant-admin / IT operation that reserves one `device-licenses` seat for a target email+role.\nProfessional invitations must carry `meta.subjectId`, the id returned by Employee creation,\nand return that binding with the activation credential for subsequent `Token/_exchange`.\nThe same credential can activate distinct installations up to `maxDevices`\n(five by default); it does not consume another employee seat.\n",
+        "description": "Tenant-admin / IT operation that reserves one `device-licenses` seat for a target email+role.\nProfessional invitations must carry `meta.subjectId`, the id returned by Employee creation,\nand return that binding with the activation credential for subsequent `Token/_exchange`.\nThe same credential can activate distinct installations up to `maxDevices`\n(five by default); it does not consume another employee seat.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -7917,10 +7931,63 @@
             "description": "Accepted. Poll the Location URL for the result."
           }
         },
-        "x-profile": "compat"
+        "x-profile": "core"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange-response": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue-response": {
+      "post": {
+        "tags": [
+          "2.1.4 License Issuance (Invite)"
+        ],
+        "summary": "Poll the licensed employee invitation result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified completion for the original submitted thread.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Pending. Retry the same thread later."
+          },
+          "404": {
+            "description": "Thread not found."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange-response": {
       "post": {
         "tags": [
           "2.1.2 Initial Access Token Exchange"
@@ -7963,12 +8030,7 @@
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/AsyncPollRequest"
-              },
-              "examples": {
-                "message": {
-                  "$ref": "#/components/examples/TokenExchangePollRequest"
-                }
+                "$ref": "#/components/schemas/SecureRequest"
               }
             }
           }
@@ -7985,6 +8047,11 @@
                   "message": {
                     "$ref": "#/components/examples/InitialAccessTokenExchangeResponse"
                   }
+                }
+              },
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
                 }
               }
             }
@@ -12517,12 +12584,7 @@
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/AsyncPollRequest"
-              },
-              "examples": {
-                "message": {
-                  "$ref": "#/components/examples/DeviceRegistrationPollRequest"
-                }
+                "$ref": "#/components/schemas/SecureRequest"
               }
             }
           }
@@ -12559,18 +12621,42 @@
         "x-profile": "core"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_revoke": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke": {
       "post": {
         "tags": [
           "2.1.3 Dynamic Client Registration"
         ],
         "summary": "Revoke one employee device while preserving its seat",
-        "description": "Canonical route: `/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke`.\nA controller supplies `body.license_id` and `body.client_id`. GW revokes\nthat device profile, its employee DID verification methods and ledger\nkey bindings. Other devices and the employee licence remain active.\n",
+        "description": "A controller supplies `body.license_id` and `body.client_id`. GW revokes\nthat device profile, its employee DID verification methods and ledger\nkey bindings. Other devices and the employee licence remain active.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
         "security": [
           {
             "BearerAuth": []
           }
         ],
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/RegisteredDeviceRevocation"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "description": "Accepted. Poll the paired `_revoke-response` route."
@@ -12579,16 +12665,69 @@
             "description": "Licence or active device binding not found."
           }
         },
-        "x-profile": "compat"
+        "x-profile": "core"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke-response": {
+      "post": {
+        "tags": [
+          "2.1.3 Dynamic Client Registration"
+        ],
+        "summary": "Poll the exact device revocation result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified completion for the original submitted thread.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Pending. Retry the same thread later."
+          },
+          "404": {
+            "description": "Thread not found."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr": {
       "post": {
         "tags": [
           "2.1.3 Device Registration (DCR)"
         ],
         "summary": "Register device keys (OpenID DCR)",
-        "description": "Canonical route for new integrations is:\n`/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr`.\nThis `identity/openid` route is maintained as a temporary compatibility alias.\n\nRegisters a device/client using OpenID Dynamic Client Registration. Requires an initial_access_token from Token/_exchange.\nA server-side professional continuation may omit `body.code`; the\ngateway then uses the activation binding already verified inside that\ninitial access token. If both are supplied they must match.\nRequest is usually a secure (form-encoded JWE) DIDComm message; demo plaintext is also accepted.\n",
+        "description": "Registers a device/client using OpenID Dynamic Client Registration. Requires an initial_access_token from Token/_exchange.\nA server-side professional continuation may omit `body.code`; the\ngateway then uses the activation binding already verified inside that\ninitial access token. If both are supplied they must match.\nRequest is usually a secure (form-encoded JWE) DIDComm message; demo plaintext is also accepted.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -12645,7 +12784,7 @@
         "x-profile": "core"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr-response": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr-response": {
       "post": {
         "tags": [
           "2.1.3 Device Registration (DCR)"
@@ -12710,6 +12849,11 @@
                   "message": {
                     "$ref": "#/components/examples/DeviceRegistrationResponse"
                   }
+                }
+              },
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
                 }
               }
             }
@@ -13647,6 +13791,552 @@
           }
         },
         "x-profile": "extension"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange": {
+      "post": {
+        "tags": [
+          "2.1.2 Initial Access Token Exchange"
+        ],
+        "summary": "Exchange an activation authorization for initial_access_token (async)",
+        "description": "Submits an async job that exchanges:\n- Authorization Bearer token: Firebase `id_token` (JWT format), and\n- either request body `subject_token`: activation code (opaque string, not JWT), or\n- server-side professional body `employee_authorization_urn`: the neutral\n  organization/member/role URN for an already licensed employee.\nfor an `initial_access_token`.\n\nThe sector is always the explicit route segment; it is deliberately\nabsent from the neutral employee URN. The second form resolves an\nexisting active licence by exact organization official identifier,\nemployee UUID, role and verified email. It consumes device allowance,\nnot another employee seat, and never authorizes patient data.\n\nSubmit-time errors are returned immediately if the request cannot be accepted/enqueued.\nProcessing/business errors are returned when polling.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AppId"
+          },
+          {
+            "$ref": "#/components/parameters/AppVersion"
+          },
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "description": "Production: only `application/x-www-form-urlencoded` is accepted (secure JWE envelope with `request=`).\nDemo/Test-Network: `application/didcomm-plain+json` is canonical, and `application/json` is also accepted for simplicity.\n",
+          "required": true,
+          "content": {
+            "application/didcomm-plain+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              },
+              "examples": {
+                "message": {
+                  "$ref": "#/components/examples/InitialAccessTokenExchangePlaintextMessage"
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the Location URL for the result."
+          },
+          "400": {
+            "description": "Bad Request."
+          },
+          "401": {
+            "description": "Missing/invalid Firebase id_token."
+          },
+          "404": {
+            "description": "Activation code not found."
+          },
+          "409": {
+            "description": "Activation code already used."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange",
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange-response": {
+      "post": {
+        "tags": [
+          "2.1.2 Initial Access Token Exchange"
+        ],
+        "summary": "Poll the initial_access_token exchange result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AppId"
+          },
+          {
+            "$ref": "#/components/parameters/AppVersion"
+          },
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              },
+              "examples": {
+                "message": {
+                  "$ref": "#/components/examples/TokenExchangePollRequest"
+                }
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DidcommPlaintextMessage"
+                },
+                "examples": {
+                  "message": {
+                    "$ref": "#/components/examples/InitialAccessTokenExchangeResponse"
+                  }
+                }
+              },
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Pending. Retry later."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange-response",
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr": {
+      "post": {
+        "tags": [
+          "2.1.3 Device Registration (DCR)"
+        ],
+        "summary": "Register device keys (OpenID DCR)",
+        "description": "Registers a device/client using OpenID Dynamic Client Registration. Requires an initial_access_token from Token/_exchange.\nA server-side professional continuation may omit `body.code`; the\ngateway then uses the activation binding already verified inside that\ninitial access token. If both are supplied they must match.\nRequest is usually a secure (form-encoded JWE) DIDComm message; demo plaintext is also accepted.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AppId"
+          },
+          {
+            "$ref": "#/components/parameters/AppVersion"
+          },
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "requestBody": {
+          "description": "Production: only `application/x-www-form-urlencoded` is accepted (secure JWE envelope with `request=`).\nDemo/Test-Network: `application/didcomm-plain+json` is canonical, and `application/json` is also accepted for simplicity.\n",
+          "required": true,
+          "content": {
+            "application/didcomm-plain+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              },
+              "examples": {
+                "message": {
+                  "$ref": "#/components/examples/DeviceRegistrationPlaintextMessage"
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the Location URL for the result."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr",
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr-response": {
+      "post": {
+        "tags": [
+          "2.1.3 Device Registration (DCR)"
+        ],
+        "summary": "Poll the device registration (DCR) result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AppId"
+          },
+          {
+            "$ref": "#/components/parameters/AppVersion"
+          },
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              },
+              "examples": {
+                "message": {
+                  "$ref": "#/components/examples/DeviceRegistrationPollRequest"
+                }
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AsyncPollRequest"
+              },
+              "examples": {
+                "message": {
+                  "$ref": "#/components/examples/DeviceRegistrationPollRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DidcommPlaintextMessage"
+                },
+                "examples": {
+                  "message": {
+                    "$ref": "#/components/examples/DeviceRegistrationResponse"
+                  }
+                }
+              },
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Pending. Retry later."
+          },
+          "400": {
+            "description": "Missing or invalid thid."
+          },
+          "404": {
+            "description": "thid not found."
+          },
+          "500": {
+            "description": "Job failed or response decode failed."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr-response",
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/License/_issue": {
+      "post": {
+        "tags": [
+          "2.1.4 License Issuance (Invite)"
+        ],
+        "summary": "Issue (reserve) an activation code from the tenant license pool (async)",
+        "description": "Tenant-admin / IT operation that reserves one `device-licenses` seat for a target email+role.\nProfessional invitations must carry `meta.subjectId`, the id returned by Employee creation,\nand return that binding with the activation credential for subsequent `Token/_exchange`.\nThe same credential can activate distinct installations up to `maxDevices`\n(five by default); it does not consume another employee seat.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AppId"
+          },
+          {
+            "$ref": "#/components/parameters/AppVersion"
+          },
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/didcomm-plain+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              },
+              "examples": {
+                "newEmployee": {
+                  "$ref": "#/components/examples/LicenseIssuePlaintextMessage"
+                },
+                "existingEmployee": {
+                  "$ref": "#/components/examples/LicenseIssueExistingEmployeePlaintextMessage"
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DidcommPlaintextMessage"
+              },
+              "examples": {
+                "newEmployeeJson": {
+                  "$ref": "#/components/examples/LicenseIssuePlaintextMessage"
+                },
+                "existingEmployeeJson": {
+                  "$ref": "#/components/examples/LicenseIssueExistingEmployeePlaintextMessage"
+                }
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the Location URL for the result."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue",
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/License/_issue-response": {
+      "post": {
+        "tags": [
+          "2.1.4 License Issuance (Invite)"
+        ],
+        "summary": "Poll the licensed employee invitation result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified completion for the original submitted thread.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Pending. Retry the same thread later."
+          },
+          "404": {
+            "description": "Thread not found."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue-response",
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_revoke": {
+      "post": {
+        "tags": [
+          "2.1.3 Dynamic Client Registration"
+        ],
+        "summary": "Revoke one employee device while preserving its seat",
+        "description": "A controller supplies `body.license_id` and `body.client_id`. GW revokes\nthat device profile, its employee DID verification methods and ledger\nkey bindings. Other devices and the employee licence remain active.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-signed-body-example": {
+          "$ref": "#/components/examples/RegisteredDeviceRevocation"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the paired `_revoke-response` route."
+          },
+          "404": {
+            "description": "Licence or active device binding not found."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke",
+        "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_revoke-response": {
+      "post": {
+        "tags": [
+          "2.1.3 Dynamic Client Registration"
+        ],
+        "summary": "Poll the exact device revocation result",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "$ref": "#/components/parameters/Jurisdiction"
+          },
+          {
+            "$ref": "#/components/parameters/Sector"
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified completion for the original submitted thread.",
+            "content": {
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Pending. Retry the same thread later."
+          },
+          "404": {
+            "description": "Thread not found."
+          }
+        },
+        "deprecated": true,
+        "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke-response",
+        "x-profile": "compat"
       }
     }
   }

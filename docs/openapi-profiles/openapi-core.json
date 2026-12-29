@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-26T21:36:03.487Z",
+    "x-profile-generated-at": "2026-12-29T06:25:42.751Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -927,7 +927,7 @@
                 },
                 "request": {
                   "method": "POST",
-                  "url": "/acme/cds-ES/v1/health-care/identity/openid/License/_issue"
+                  "url": "/host/cds-ES/v1/health-care/acme/identity/auth/_issue"
                 }
               }
             ]
@@ -966,7 +966,7 @@
                 },
                 "request": {
                   "method": "POST",
-                  "url": "/acme/cds-ES/v1/health-care/identity/openid/License/_issue"
+                  "url": "/host/cds-ES/v1/health-care/acme/identity/auth/_issue"
                 }
               }
             ]
@@ -2097,6 +2097,20 @@
                 "valueString": "https://example.invalid/hospital-a/patient-id"
               }
             ]
+          }
+        }
+      },
+      "RegisteredDeviceRevocation": {
+        "value": {
+          "iss": "did:web:example.invalid:example-tenant:controller",
+          "aud": "did:web:example.invalid:example-tenant:provider",
+          "type": "application/didcomm-plain+json",
+          "thid": "device-revoke-00000000-0000-4000-8000-000000000001",
+          "jti": "00000000-0000-4000-8000-000000000001",
+          "client_id": "00000000-0000-4000-8000-000000000001",
+          "body": {
+            "license_id": "00000000-0000-4000-8000-000000000001",
+            "client_id": "00000000-0000-4000-8000-000000000014"
           }
         }
       },
@@ -3517,13 +3531,13 @@
         "x-flow-step": "2.2"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange": {
       "post": {
         "tags": [
           "Core Flow (SDK E2E Use Cases)"
         ],
         "summary": "[Step 3.1] Exchange an activation authorization for initial_access_token (async)",
-        "description": "After host/tenant Order, use activation code `org.schema.IndividualProduct.serialNumber` plus email-proof `id_token` to obtain the `initial_access_token` required by Dynamic Client Registration (DCR).\n\n[Step 3.1]\n\nCanonical route for new integrations is:\n`/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange`.\nThis `identity/openid` route is maintained as a temporary compatibility alias.\n\nSubmits an async job that exchanges:\n- Authorization Bearer token: Firebase `id_token` (JWT format), and\n- either request body `subject_token`: activation code (opaque string, not JWT), or\n- server-side professional body `employee_authorization_urn`: the neutral\n  organization/member/role URN for an already licensed employee.\nfor an `initial_access_token`.\n\nThe sector is always the explicit route segment; it is deliberately\nabsent from the neutral employee URN. The second form resolves an\nexisting active licence by exact organization official identifier,\nemployee UUID, role and verified email. It consumes device allowance,\nnot another employee seat, and never authorizes patient data.\n\nSubmit-time errors are returned immediately if the request cannot be accepted/enqueued.\nProcessing/business errors are returned when polling.",
+        "description": "After host/tenant Order, use activation code `org.schema.IndividualProduct.serialNumber` plus the verified account `id_token` to obtain the `initial_access_token` required by Dynamic Client Registration (DCR).\n\n[Step 3.1]\n\nSubmits an async job that exchanges:\n- Authorization Bearer token: Firebase `id_token` (JWT format), and\n- either request body `subject_token`: activation code (opaque string, not JWT), or\n- server-side professional body `employee_authorization_urn`: the neutral\n  organization/member/role URN for an already licensed employee.\nfor an `initial_access_token`.\n\nThe sector is always the explicit route segment; it is deliberately\nabsent from the neutral employee URN. The second form resolves an\nexisting active licence by exact organization official identifier,\nemployee UUID, role and verified email. It consumes device allowance,\nnot another employee seat, and never authorizes patient data.\n\nSubmit-time errors are returned immediately if the request cannot be accepted/enqueued.\nProcessing/business errors are returned when polling.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -3593,7 +3607,7 @@
         "x-flow-step": "3.1"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange-response": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange-response": {
       "post": {
         "tags": [
           "Core Flow (SDK E2E Use Cases)"
@@ -3636,12 +3650,7 @@
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/AsyncPollRequest"
-              },
-              "examples": {
-                "message": {
-                  "$ref": "#/components/examples/TokenExchangePollRequest"
-                }
+                "$ref": "#/components/schemas/SecureRequest"
               }
             }
           }
@@ -3659,6 +3668,11 @@
                     "$ref": "#/components/examples/InitialAccessTokenExchangeResponse"
                   }
                 }
+              },
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
+                }
               }
             }
           },
@@ -3671,13 +3685,13 @@
         "description": "[Step 3.2]"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr": {
       "post": {
         "tags": [
           "Core Flow (SDK E2E Use Cases)"
         ],
         "summary": "[Step 3.3] Register device keys (OpenID DCR)",
-        "description": "Use the `initial_access_token` from Token/_exchange to register device/wallet public key(s) and bind them to the license serial number and controller/professional email before additional employee operations.\n\n[Step 3.3]\n\nCanonical route for new integrations is:\n`/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr`.\nThis `identity/openid` route is maintained as a temporary compatibility alias.\n\nRegisters a device/client using OpenID Dynamic Client Registration. Requires an initial_access_token from Token/_exchange.\nA server-side professional continuation may omit `body.code`; the\ngateway then uses the activation binding already verified inside that\ninitial access token. If both are supplied they must match.\nRequest is usually a secure (form-encoded JWE) DIDComm message; demo plaintext is also accepted.",
+        "description": "Use the `initial_access_token` from the canonical `identity/auth/_exchange` action to register device/wallet public key(s) and bind them to the license serial number and controller/professional email before additional employee operations.\n\n[Step 3.3]\n\nRegisters a device/client using OpenID Dynamic Client Registration. Requires an initial_access_token from Token/_exchange.\nA server-side professional continuation may omit `body.code`; the\ngateway then uses the activation binding already verified inside that\ninitial access token. If both are supplied they must match.\nRequest is usually a secure (form-encoded JWE) DIDComm message; demo plaintext is also accepted.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -3735,7 +3749,7 @@
         "x-flow-step": "3.3"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr-response": {
+    "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr-response": {
       "post": {
         "tags": [
           "Core Flow (SDK E2E Use Cases)"
@@ -3800,6 +3814,11 @@
                   "message": {
                     "$ref": "#/components/examples/DeviceRegistrationResponse"
                   }
+                }
+              },
+              "application/x-www-form-urlencoded": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsyncPollSecureResponse"
                 }
               }
             }
@@ -4062,12 +4081,7 @@
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/AsyncPollRequest"
-              },
-              "examples": {
-                "message": {
-                  "$ref": "#/components/examples/DeviceRegistrationPollRequest"
-                }
+                "$ref": "#/components/schemas/SecureRequest"
               }
             }
           }

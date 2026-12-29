@@ -1171,7 +1171,7 @@ export function createApiRouter(
   // Canonical polling pattern: the Location URL is always the original request URL + `-response`.
   // Examples:
   // - `.../Organization/_batch` -> `.../Organization/_batch-response`
-  // - `.../identity/openid/Device/_dcr` -> `.../identity/openid/Device/_dcr-response`
+  // - `.../identity/auth/_dcr` -> `.../identity/auth/_dcr-response`
   // - `.../identity/openid/smart/token` -> `.../identity/openid/smart/token-response`
   const pollingRoute = `${cdsRoutePrefix}/:actionResponse`;
   const pollingGate = (req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -2173,16 +2173,12 @@ export function createApiRouter(
    *             examples:
    *               message: { $ref: '#/components/examples/InitialAccessTokenExchangeResponse' }
    *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange:
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange:
    *   post:
    *     tags:
    *       - 2.1.2 Initial Access Token Exchange
    *     summary: Exchange an activation authorization for initial_access_token (async)
    *     description: |
-   *       Canonical route for new integrations is:
-   *       `/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange`.
-   *       This `identity/openid` route is maintained as a temporary compatibility alias.
-   *
    *       Submits an async job that exchanges:
    *       - Authorization Bearer token: Firebase `id_token` (JWT format), and
    *       - either request body `subject_token`: activation code (opaque string, not JWT), or
@@ -2227,16 +2223,12 @@ export function createApiRouter(
    *       '404': { description: Activation code not found. }
    *       '409': { description: Activation code already used. }
    *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/License/_issue:
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue:
    *   post:
    *     tags:
    *       - 2.1.4 License Issuance (Invite)
    *     summary: Issue (reserve) an activation code from the tenant license pool (async)
    *     description: |
-   *       Canonical route for new integrations is:
-   *       `/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue`.
-   *       This `identity/openid` route is maintained as a temporary compatibility alias.
-   *
    *       Tenant-admin / IT operation that reserves one `device-licenses` seat for a target email+role.
    *       Professional invitations must carry `meta.subjectId`, the id returned by Employee creation,
    *       and return that binding with the activation credential for subsequent `Token/_exchange`.
@@ -2268,8 +2260,31 @@ export function createApiRouter(
    *     responses:
    *       '202': { description: Accepted. Poll the Location URL for the result. }
    *
- * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange-response:
- *   post:
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_issue-response:
+   *   post:
+   *     tags: [2.1.4 License Issuance (Invite)]
+   *     summary: Poll the licensed employee invitation result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     security: [{ BearerAuth: [] }]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Pending. Retry the same thread later. }
+   *       '200':
+   *         description: Verified completion for the original submitted thread.
+   *         content:
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
+   *       '404': { description: Thread not found. }
+   *
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange-response:
+   *   post:
    *     tags:
    *       - 2.1.2 Initial Access Token Exchange
    *     summary: Poll the initial_access_token exchange result
@@ -2289,9 +2304,7 @@ export function createApiRouter(
    *           examples:
    *             message: { $ref: '#/components/examples/TokenExchangePollRequest' }
    *         application/x-www-form-urlencoded:
-   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
-   *           examples:
-   *             message: { $ref: '#/components/examples/TokenExchangePollRequest' }
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
    *     responses:
    *       '202': { description: Pending. Retry later. }
    *       '200':
@@ -2301,6 +2314,8 @@ export function createApiRouter(
    *             schema: { $ref: '#/components/schemas/DidcommPlaintextMessage' }
    *             examples:
    *               message: { $ref: '#/components/examples/InitialAccessTokenExchangeResponse' }
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
    *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Person/_batch:
    *   post:
@@ -4641,9 +4656,7 @@ export function createApiRouter(
    *           examples:
    *             message: { $ref: '#/components/examples/DeviceRegistrationPollRequest' }
    *         application/x-www-form-urlencoded:
-   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
-   *           examples:
-   *             message: { $ref: '#/components/examples/DeviceRegistrationPollRequest' }
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
    *     responses:
    *       '202': { description: Pending. Retry later. }
    *       '200':
@@ -4657,30 +4670,58 @@ export function createApiRouter(
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
    *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_revoke:
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke:
    *   post:
    *     tags: [2.1.3 Dynamic Client Registration]
    *     summary: Revoke one employee device while preserving its seat
    *     description: |
-   *       Canonical route: `/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke`.
    *       A controller supplies `body.license_id` and `body.client_id`. GW revokes
    *       that device profile, its employee DID verification methods and ledger
    *       key bindings. Other devices and the employee licence remain active.
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
    *     security: [{ BearerAuth: [] }]
+   *     x-signed-body-example: { $ref: '#/components/examples/RegisteredDeviceRevocation' }
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
    *     responses:
    *       '202': { description: Accepted. Poll the paired `_revoke-response` route. }
    *       '404': { description: Licence or active device binding not found. }
    *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr:
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke-response:
+   *   post:
+   *     tags: [2.1.3 Dynamic Client Registration]
+   *     summary: Poll the exact device revocation result
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     security: [{ BearerAuth: [] }]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Pending. Retry the same thread later. }
+   *       '200':
+   *         description: Verified completion for the original submitted thread.
+   *         content:
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
+   *       '404': { description: Thread not found. }
+   *
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr:
    *   post:
    *     tags:
    *       - 2.1.3 Device Registration (DCR)
    *     summary: Register device keys (OpenID DCR)
    *     description: |
-   *       Canonical route for new integrations is:
-   *       `/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr`.
-   *       This `identity/openid` route is maintained as a temporary compatibility alias.
-   *
    *       Registers a device/client using OpenID Dynamic Client Registration. Requires an initial_access_token from Token/_exchange.
    *       A server-side professional continuation may omit `body.code`; the
    *       gateway then uses the activation binding already verified inside that
@@ -4715,8 +4756,8 @@ export function createApiRouter(
    *     responses:
    *       '202': { description: Accepted. Poll the Location URL for the result. }
    *
- * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr-response:
- *   post:
+   * /host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr-response:
+   *   post:
    *     tags:
    *       - 2.1.3 Device Registration (DCR)
    *     summary: Poll the device registration (DCR) result
@@ -4748,6 +4789,8 @@ export function createApiRouter(
    *             schema: { $ref: '#/components/schemas/DidcommPlaintextMessage' }
    *             examples:
    *               message: { $ref: '#/components/examples/DeviceRegistrationResponse' }
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
    *       '400': { description: Missing or invalid thid. }
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }

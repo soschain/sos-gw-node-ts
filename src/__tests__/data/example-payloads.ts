@@ -813,7 +813,7 @@ export const LICENSE_ISSUE_REQUEST = {
             'org.schema.IndividualProduct.additionalType': 'mobile',
           } },
         },
-        request: { method: 'POST', url: '/acme/cds-ES/v1/health-care/identity/openid/License/_issue' },
+        request: { method: 'POST', url: '/host/cds-ES/v1/health-care/acme/identity/auth/_issue' },
       },
     ],
   },

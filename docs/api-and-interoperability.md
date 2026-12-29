@@ -36,6 +36,17 @@ assembly, DIDComm packaging, polling and result decoding belong in the
 shared SDK. Reuse the existing operation and canonical example before
 proposing a new public path.
 
+SDK Node sends activation exchange, licence issuance, device registration and
+revocation to the host route scoped to the selected tenant:
+`/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/{action}`.
+These actions and their corresponding `-response` operations retain the
+tenant's existing registered signer, provider audience and licence checks.
+A sealed enrollment checkpoint keeps its original thread. A client migrating
+from the old tenant identity path resumes by polling the corresponding host
+path and never submits a replacement activation or registration. The
+generated compatibility profile identifies each old path as deprecated. The
+current SMART token and wallet routes are governed by their own contracts.
+
 For a resource batch, use an outer POST and place the method and explicit
 target in each entry's `request`. Reuse `BundleEditor`, `BundleReader` or
 their shared Communication extensions. SOS operational Bundles use `data[]`.

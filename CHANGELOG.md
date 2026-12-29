@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Advertise canonical host identity exchange, licence issuance, registration and revocation actions with their protected polling routes. Mark equivalent tenant routes as deprecated during SDK migration and exercise a previously queued enrollment thread through canonical polling.
+
 - Verify registered, signed uploads of human pulse and oxygen saturation, and patient-device readback under current clinical and emergency authority.
 
 - Mark all five operations on the incident wearable Gateway routes as deprecated in OpenAPI. Migrate Personal and Professional through the shared patient-device SDK before removing the compatibility operations.

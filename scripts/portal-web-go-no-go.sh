@@ -211,13 +211,13 @@ assert_route_available "Employee _batch poll" "$CODE"
 # 10) Token exchange submit
 TOKEN_EXCHANGE_REQ="$(render_example_payload INITIAL_ACCESS_TOKEN_EXCHANGE_REQUEST "$(jq -n --arg thid "$THID_EXCHANGE" '{ "/thid": $thid }')")"
 CODE="$(call_api POST \
-  "$BASE_URL/$TENANT_ID/cds-$JURISDICTION/v1/$SECTOR/identity/openid/Token/_exchange" \
+  "$BASE_URL/host/cds-$JURISDICTION/v1/$SECTOR/$TENANT_ID/identity/auth/_exchange" \
   "$TOKEN_EXCHANGE_REQ")"
 assert_route_available "Token _exchange submit" "$CODE"
 
 # 11) Token exchange poll
 CODE="$(call_api POST \
-  "$BASE_URL/$TENANT_ID/cds-$JURISDICTION/v1/$SECTOR/identity/openid/Token/_exchange-response" \
+  "$BASE_URL/host/cds-$JURISDICTION/v1/$SECTOR/$TENANT_ID/identity/auth/_exchange-response" \
   "{\"thid\":\"$THID_EXCHANGE\"}")"
 assert_route_available "Token _exchange poll" "$CODE"
 
@@ -227,7 +227,7 @@ DEVICE_DCR_REQ="$(render_example_payload DEVICE_REGISTRATION_REQUEST "$(jq -n --
   "/body/client_name": "web-portal-smoke"
 }')")"
 CODE="$(call_api POST \
-  "$BASE_URL/$TENANT_ID/cds-$JURISDICTION/v1/$SECTOR/identity/openid/Device/_dcr" \
+  "$BASE_URL/host/cds-$JURISDICTION/v1/$SECTOR/$TENANT_ID/identity/auth/_dcr" \
   "$DEVICE_DCR_REQ")"
 assert_route_available "Device _dcr submit" "$CODE"
 
