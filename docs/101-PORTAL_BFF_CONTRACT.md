@@ -386,6 +386,42 @@ URL after reloading. Publisher withdrawal removed the version and feed entry.
 Personal then read back the donor's explicit unsubscribe. Test Network staging
 and the paid Stripe sandbox checkout have their own acceptance gates.
 
+#### Test Network cutover
+
+Read the traffic-serving App Hosting revisions before changing the pilot
+configuration. Use the Gateway that the Professional revision actually
+uses for registration and workforce. Confirm its identity through the
+configured provider route. A Gateway with a similar service name or the
+same image digest can have a separate tenant registry, Fabric identity
+and Stripe configuration.
+
+The 2026-12-29 preflight found that SOSChain Professional beta routes to the
+UHC Test Network Gateway and selects the virtual payment provider. The
+traffic-serving Personal revision has no
+`SOSCHAIN_PUBLIC_NOTICE_SOURCES_JSON` binding. Configure this binding from
+the admitted centre's verified publisher DID, organization identifier,
+jurisdiction and donation topic names after its Test Network approval.
+That binding serves the anonymous Data Space. The authenticated donation
+feed reads from the selected card's Gateway and requires an owned human
+card in a health-care profile. The beta's default human index is configured
+for One Health research. Provision the pilot donor through an approved
+health-care index whose Gateway serves the pilot publisher. Record the
+actual card route and publisher DID when checking the feed.
+
+Before promoting the pilot, pin the verified registry packages in the
+participants' manifests and lockfiles and repeat the local gates with
+those pins. After promotion, record the two serving revisions and the
+Gateway identity. Exercise an admitted centre's staff publishing grant,
+the anonymous version reload and a signed-in Personal donor's opt-in
+and withdrawal using the configured publisher. Confirm the sponsor
+Order and its three seat assignments against the authoritative inventory.
+
+On the same Gateway, enable the sandbox checkout and select Stripe in
+Professional at build and runtime. Follow the paid acceptance above after
+reading back the three sponsored seats. Live payments and the Facebook
+links require production acceptance.
+[Stripe sandbox environment settings](environment-variables.md#stripe-sandbox-licence-offers)
+
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
 traceability and integrations have their own commercial terms, permissions

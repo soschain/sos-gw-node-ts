@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Document the donation pilot Test Network cutover against the active portal revisions, approved publisher configuration and authoritative fourth-seat Stripe sandbox readback.
+
 - Record the paired Local Network donation proof with reviewed ICA admission, three seats, delegated publishing, anonymous version readback, notice withdrawal and subscriber opt-out.
 
 - Bind the verified Local Network applicant account to the signed organization controller before queueing reviewed admission or contacting ICA.
