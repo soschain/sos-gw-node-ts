@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record local Gateway and ICA image candidates, dependency audit outcomes and the dedicated ICA Test Network prerequisite for the OVH pilot.
+
 - Use Node.js 26.15.1 LTS for the Gateway builder and runtime images.
 
 - Record the OVH Test Network Gateway identity, committed Fabric write and readback, and hosted Professional fixture preflight for the donation pilot.
