@@ -7,6 +7,7 @@
 // URL delivery: persist a signed manufacturer's collection link as a patient-scoped DocumentReference. Keep it as a locator and require the manufacturer to authorize any later read.
 // Collection conflict: reject a signed batch containing a new reading followed by a conflicting replacement and leave the patient's indexed readings unchanged.
 // Device capability: reject a collection from the registered sender if a measurement is outside the device's declared observation codes.
+// Personal Vitals: exercise pulse and oxygen saturation on the same route and under the same authority checks as the existing device measurements.
 // Active source discovery: discover an assigned device with declared observation codes before capture, under the patient and equipment owner's routine reading scope.
 // Capability link: return the registered public FHIR description only for an active assignment in the caller's reading scope.
 // Monitoring notices: the patient controller can read the two clinic monitoring events after assignment and closure. Retries keep one Communication per transition. Routine professionals and other patients cannot read these notices.
@@ -59,6 +60,10 @@ import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { initializeTenantServicesConfig } from '../../utils/services';
 import { APPOINTMENT_ATTENDANCE_EXAMPLE, APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_OFFER_EXAMPLE } from '../../shared/appointment-reservation-contract';
 import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
+// Synthetic measured values are asserted at the gateway boundary to detect metric confusion.
+const temperature = { kind: 'temperature', code: VitalSignCode.temperature, value: 38, conflictingValue: 39 } as const;
+const pulse = { kind: 'heart-rate', code: VitalSignCode.heartRate, value: 82, conflictingValue: 83 } as const;
+const oxygen = { kind: 'oxygen-saturation', code: VitalSignCode.oxygenSaturation, value: 97, conflictingValue: 98 } as const;
 const original=process.env;
 const vaultId=getTenantVaultId(DataspaceSectors.HealthCare,e.tenantId);
 const route=`/${e.tenantId}/cds-es/v1/health-care/digitaltwin/org.hl7.fhir.api/Composition/_search`;
@@ -92,9 +97,14 @@ beforeEach(async()=>{
 });
 
 it.each([
-  { sector: DataspaceSectors.HealthCare, jurisdiction: 'es', kind: 'person' },
-  { sector: DataspaceSectors.AnimalCare, jurisdiction: 'ca-bc', kind: AnimalIndividualRegistration.SubjectKind },
-] as const)('reads signed $sector device measurements through routine and emergency access', async ({ sector, jurisdiction, kind }) => {
+  { sector: DataspaceSectors.HealthCare, jurisdiction: 'es', kind: 'person', measurement: temperature, unsupported: pulse },
+  { sector: DataspaceSectors.HealthCare, jurisdiction: 'es', kind: 'person', measurement: pulse, unsupported: temperature },
+  { sector: DataspaceSectors.HealthCare, jurisdiction: 'es', kind: 'person', measurement: oxygen, unsupported: temperature },
+  { sector: DataspaceSectors.AnimalCare, jurisdiction: 'ca-bc', kind: AnimalIndividualRegistration.SubjectKind,
+    measurement: temperature, unsupported: pulse },
+] as const)('reads signed $sector $measurement.kind device measurements through routine and emergency access', async ({
+  sector, jurisdiction, kind, measurement, unsupported,
+}) => {
   process.env.LEDGER_DATA_CHANNEL_DEFAULT = 'device-emergency-test';
   const format = 'org.hl7.fhir.api';
   const section = 'individual';
@@ -160,9 +170,10 @@ it.each([
   const associationGrant = await issueGrant(associationScope);
   const withdrawalGrant = await issueGrant(`${associationScope} ${observationScope.replace('Observation.r?', 'Observation.u?')}`);
 
+  const observationCodes = measurement === temperature ? [temperature.code] : [pulse.code, oxygen.code];
   const catalog = configurePatientDeviceAssociationCatalog(JSON.stringify([{
     issuer: providerDid, reference, patientKinds: [kind], observationSenderDid: e.didWeb,
-    observationCodes: [VitalSignCode.temperature],
+    observationCodes,
   }]))!;
   const capabilityUrl = 'https://manufacturer.example/monitoring/version-2.json';
   const runtime = createPatientDeviceAssociationRuntime({
@@ -174,7 +185,7 @@ it.each([
       return patient?.target.kind === input.kind ? patient.patientReference : undefined;
     },
     listDevices: async () => registeredEquipment ? [{
-      reference, observationCodes: [VitalSignCode.temperature], observationDefinitionUrl: capabilityUrl,
+      reference, observationCodes, observationDefinitionUrl: capabilityUrl,
       ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }),
     }] : [],
     isObservationSender: catalog.isObservationSender,
@@ -231,8 +242,8 @@ it.each([
   const listSources = (grant: string, patient = subjectDid) =>
     request(server).get(observationEndpoint).set('Authorization', `Bearer ${grant}`).query({ subjectDid: patient, sources: 'true' });
   const observation = projectVitalSignObservationR4(buildVitalSignObservation({
-    entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
-    subjectReference: patientReference, deviceReference, value: 38,
+    entryId: e.resourceUuid, kind: measurement.kind, measuredAt: time.toISOString(), status: 'final',
+    subjectReference: patientReference, deviceReference, value: measurement.value,
   }));
   const collection = { resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.collection, entry: [{ resource: observation }] };
   const communicationBody = (attachment: typeof collection | URL) => ({ resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, data: [{ resource: {
@@ -300,8 +311,8 @@ it.each([
       observations: [], observationDefinitionUrl: capabilityUrl,
     });
     const unsupportedObservation = projectVitalSignObservationR4(buildVitalSignObservation({
-      entryId: e.wearableUuid, kind: 'heart-rate', measuredAt: time.toISOString(), status: 'final',
-      subjectReference: patientReference, deviceReference, value: 82,
+      entryId: e.wearableUuid, kind: unsupported.kind, measuredAt: time.toISOString(), status: 'final',
+      subjectReference: patientReference, deviceReference, value: unsupported.value,
     }));
     await deliver({ ...collection, entry: [...collection.entry, { resource: unsupportedObservation }] }, '403');
     const deniedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
@@ -310,8 +321,8 @@ it.each([
     await deliver(collection, '200');
     await deliver(collection, '200');
     const conflictingObservation = projectVitalSignObservationR4(buildVitalSignObservation({
-      entryId: e.resourceUuid, kind: 'temperature', measuredAt: time.toISOString(), status: 'final',
-      subjectReference: patientReference, deviceReference, value: 39,
+      entryId: e.resourceUuid, kind: measurement.kind, measuredAt: time.toISOString(), status: 'final',
+      subjectReference: patientReference, deviceReference, value: measurement.conflictingValue,
     }));
     await deliver({ ...collection, entry: [
       { resource: { ...observation, id: e.wearableUuid } },
@@ -340,7 +351,7 @@ it.each([
     expect(page.observations).toHaveLength(1);
     expect(page.observations[0].meta.claims).toMatchObject({
       [ObservationClaim.Subject]: patientReference, [ObservationClaim.Device]: deviceReference,
-      [ObservationClaim.Status]: 'final', [ObservationClaim.ValueQuantityNumber]: '38',
+      [ObservationClaim.Status]: 'final', [ObservationClaim.Code]: measurement.code, [ObservationClaim.ValueQuantityNumber]: String(measurement.value),
     });
     const sourceAttachments = await vault.listContainersInSection(vaultId, privateSection);
     expect(sourceAttachments).toEqual([expect.objectContaining({ jwe: expect.anything() })]);
@@ -405,7 +416,7 @@ it.each([
     const clinicReading = clinicPage.body.entry;
     expect(clinicReading).toMatchObject([{ resource: { meta: { claims: {
       [ObservationClaim.Identifier]: e.organizationScopedResources.scheduleUuid, [ObservationClaim.Device]: deviceReference,
-      [ObservationClaim.Subject]: patientReference, [ObservationClaim.ValueQuantityNumber]: '38',
+      [ObservationClaim.Subject]: patientReference, [ObservationClaim.Code]: measurement.code, [ObservationClaim.ValueQuantityNumber]: String(measurement.value),
     } } } }]);
     const foreignHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${foreignClinicGrant}`)
       .query(observationQuery).expect(200);
@@ -484,7 +495,7 @@ it.each([
       .query(observationQuery).expect(200);
     expect(emergencyRead.body.entry).toMatchObject([{ resource: { meta: { claims: {
       [ObservationClaim.Identifier]: e.organizationScopedResources.scheduleUuid, [ObservationClaim.Device]: deviceReference,
-      [ObservationClaim.Subject]: patientReference, [ObservationClaim.ValueQuantityNumber]: '38',
+      [ObservationClaim.Subject]: patientReference, [ObservationClaim.Code]: measurement.code, [ObservationClaim.ValueQuantityNumber]: String(measurement.value),
     } } } }]);
     await request(server).get(observationEndpoint).set('Authorization', `Bearer ${emergencyGrant}`)
       .query({ ...observationQuery, subjectDid: `${subjectDid}-unrelated` }).expect(403);
