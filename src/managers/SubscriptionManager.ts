@@ -4,6 +4,7 @@ import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
 import { assertPublicNotificationDatasetName, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
+import { isOrganizationPublicationEnvelope } from '../services/OrganizationPublicationOperations';
 import { randomUUID } from 'crypto';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
@@ -128,6 +129,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
   /** Captures successful resource writes, matches active topics and delivers durable notifications. */
   public async captureEvents(job: JobRequest, result?: IDecodedDidcommPayload): Promise<void> {
     if (!job.tenantId || !job.sector) return;
+    if (isOrganizationPublicationEnvelope(job.content?.body)) return;
     if (String(job.resourceType) === 'Subscription' || String(job.resourceType) === 'SubscriptionTopic') return;
     const responses = (result?.body as any)?.data || [];
     const entries = this.readEntries(job).map((entry, index) => ({

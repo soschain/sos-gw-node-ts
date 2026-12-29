@@ -104,16 +104,17 @@ export async function admitIndividualRegistration(input: {
   return { sector, professionalCreator };
 }
 
-/** Rechecks the same enrolled professional and live organization workflow grant for each action. */
-export async function requireProfessionalOrganizationWorkflow(input: {
+type ProfessionalOrganizationContext = {
   job: JobRequest;
   vaultRepository: IVaultRepository;
   kmsService: IKmsService;
   tenantManager: ITenantsManager;
-  capabilityFor: (organizationReference: string) => string | readonly string[];
   emergencyResponse?: true;
   deny: () => never;
-}): Promise<NonNullable<IndividualRegistrationAdmission['professionalCreator']>> {
+};
+
+/** Binds the signed job to a current enrolled professional in the routed organization. */
+export async function requireRegisteredOrganizationProfessional(input: ProfessionalOrganizationContext) {
   const { job, vaultRepository: repository, kmsService: kms, deny } = input;
   const sector = String(job.sector || '').trim();
   const tenantId = String(job.tenantId || '').trim();
@@ -188,7 +189,19 @@ export async function requireProfessionalOrganizationWorkflow(input: {
   }
   const practitioner = authorIdentifier && canonicalPractitionerRoleFromAuthor(authorIdentifier);
   if (!practitioner) return deny();
-  const organization = `Organization/${tenantId}`;
+  return {
+    practitioner, tenantVaultId, collectionName, organization: `Organization/${tenantId}`,
+    creator: {actorDid, clientId, authorIdentifier: authorIdentifier!, ownerIdentifier: expectedOrganizationOwner, role},
+  };
+}
+
+/** Rechecks the same enrolled professional and live organization workflow grant for each action. */
+export async function requireProfessionalOrganizationWorkflow(input: ProfessionalOrganizationContext & {
+  capabilityFor: (organizationReference: string) => string | readonly string[];
+}): Promise<NonNullable<IndividualRegistrationAdmission['professionalCreator']>> {
+  const { vaultRepository: repository, kmsService: kms, deny } = input;
+  const { practitioner, tenantVaultId, collectionName, organization, creator } =
+    await requireRegisteredOrganizationProfessional(input);
   const capabilities = input.emergencyResponse ? [OrganizationWorkflowCapabilities.EmergencyPanelRead]
     : [input.capabilityFor(organization)].flat();
   const consentDocuments = await repository.listContainersInSection<any>(collectionName, ORGANIZATION_WORKFLOW_CONSENT_SECTION);
@@ -201,7 +214,7 @@ export async function requireProfessionalOrganizationWorkflow(input: {
       || one(ClaimConsent.subject) !== organization || one(ClaimConsent.grantor) !== organization
       || one(ClaimConsent.manager) !== organization || one(ClaimConsent.controller) !== organization
       || one(ClaimConsent.actorIdentifier) !== practitioner || one(ClaimConsent.grantee) !== practitioner
-      || normalizeCodeSystemAndValue(one(ClaimConsent.actorRole)) !== normalizeCodeSystemAndValue(identity.role)
+      || normalizeCodeSystemAndValue(one(ClaimConsent.actorRole)) !== creator.role
       || !capabilities.includes(one(ClaimConsent.action) ?? '')) continue;
     const start = one(ClaimConsent.periodStart);
     const end = one(ClaimConsent.periodEnd);
@@ -217,11 +230,7 @@ export async function requireProfessionalOrganizationWorkflow(input: {
       || group['Group.managing-entity']?.[0] !== organization) continue;
     const memberDocument: any = await repository.get<any>(collectionName, buildGroupMemberProjectionId(groupId, practitioner), buildGroupMemberSectionId(groupId));
     const member: FlatClaims | undefined = memberDocument ? await readClaims(memberDocument) : undefined;
-    if (member?.['Group.member']?.[0] === practitioner) return {
-      actorDid, clientId, authorIdentifier: authorIdentifier!,
-      ownerIdentifier: expectedOrganizationOwner,
-      role: normalizeCodeSystemAndValue(identity.role),
-    };
+    if (member?.['Group.member']?.[0] === practitioner) return creator;
   }
   return deny();
 }

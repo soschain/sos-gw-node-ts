@@ -1,4 +1,4 @@
-// Flow contract: a tenant registers an exact R5 topic/subscription, successful writes enter a durable outbox, and the BFF rest-hook receives notifications without widening scope.
+// Flow contract: a tenant registers an exact R5 topic/subscription, authorized public writes enter a durable outbox, and the BFF rest-hook receives notifications without widening scope or carrying a private publication.
 import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
 import { PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { SubscriptionManager } from '../../managers/SubscriptionManager';
@@ -241,6 +241,12 @@ describe('public institutional notice rest-hook', () => {
       {id: 'expired', meta: {claims: {...claims, [CommunicationRequestClaim.OccurrencePeriodEnd]: [new Date(now - 1000).toISOString()]}}},
       {id: 'accepted-publication', meta: {claims}},
     ].map(resource => ({resourceType: 'CommunicationRequest', ...resource}));
+    const privateEnvelope = {
+      ...base, section:'organization', resourceType:'CommunicationRequest',
+      content:{body:{organizationPublication:{document:{data:[]}}, data:[{resource:resources.at(-1)}]}},
+    };
+    await manager.captureEvents(privateEnvelope as any);
+    expect(sent).toHaveLength(1);
     await manager.captureEvents({ ...base, section: 'organization', resourceType: 'CommunicationRequest',
       content: { body: { data: resources.map(resource => ({resource})) } },
     } as any);

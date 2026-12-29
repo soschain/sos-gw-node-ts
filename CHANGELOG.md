@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Store organization-only institutional publication revisions as encrypted JSON:API claims. Require the registered publishing grant on writes and the active employee's direct or group audience on exact reads.
+
 - Record the strict Local Network proof of authorized notice history, exact topic denial and access revocation through the Professional BFF.
 
 - Add authorized, bounded revision pages to the exact public CommunicationRequest search. Revoking publication authority denies history access.

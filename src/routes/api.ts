@@ -3319,6 +3319,11 @@ export function createApiRouter(
    *       using its current weak ETag and change only status to revoked.
    *       A withdrawn notice cannot be reopened. Concurrent writes cannot
    *       replace a withdrawn publication using an earlier ETag.
+   *       An organization-only CommunicationRequest publication uses the sole
+   *       body field organizationPublication with a document containing the
+   *       Antifraud institutional JSON:API claims. The existing registered
+   *       publishing grant binds the actor. The private vault commits the
+   *       current record and exact version together.
    *       DocumentReference stores
    *       the organization-authored payload or attachment without indexing bytes.
    *     parameters:
@@ -3374,6 +3379,10 @@ export function createApiRouter(
    *       integer beforeSequence and put the exact notice ID in data[0].resource.id to read a history page.
    *       Responses use entry meta.publicNoticeRevision and body.publicNoticeHistory for the next cursor
    *       and whether an older revision predates the archive.
+   *       Organization-only notice reads use the sole body field organizationPublication
+   *       with id and an optional version. Current registered employment and exact
+   *       direct or group audience are checked before readback. An inaccessible notice
+   *       returns the same result as a missing notice.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'

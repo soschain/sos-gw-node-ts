@@ -147,6 +147,26 @@ PractitionerRole.
 
 [Local Network proof for the Professional BFF and Personal browser](evidence/donation-notice-history-local-network-2026-12-29.json)
 
+### Organization-only publications
+
+Send the Antifraud institutional publication document using
+`body.organizationPublication.document` on the same registered
+`CommunicationRequest/_batch` route. The asynchronous result reports
+`organizationPublication.status` as `created`, `updated` or `unchanged`.
+The publishing grant binds the registered employee and the verified
+organization. The Gateway writes the encrypted flat claims for the current
+publication and exact version atomically, together with its server audit time.
+The publication envelope carries only this private operation.
+
+For a currently valid recipient read, send
+`body.organizationPublication: {id, version?}` on `CommunicationRequest/_search`.
+The Gateway checks the registered employee's current licence and exact
+organization membership. The direct PractitionerRole or a current,
+organization-managed Group must match the audience of the selected
+revision and the current one. Withdrawal, expiry or loss of membership ends
+recipient readback. The separate private storage section keeps these notices
+outside public discovery, generic care search and subscription fan-out.
+
 The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
 for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
 `content` set to `id-only`. For public notices, the topic allows the

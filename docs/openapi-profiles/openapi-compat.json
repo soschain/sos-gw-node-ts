@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-29T16:31:15.953Z",
+    "x-profile-generated-at": "2026-12-29T17:03:31.073Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -8186,7 +8186,7 @@
           "8.7 Care Continuity and SOS Work"
         ],
         "summary": "Create or replace a care-continuity work resource",
-        "description": "Accepts only `{resourceType,id,meta.claims}` for Encounter,\nServiceRequest, Task or CommunicationRequest. Claims are normalized\nagainst the resource-specific FHIR R5 SearchParameter catalogue,\nencrypted as `{claims}`, and indexed with protected names and values.\nNative FHIR fields and unknown claims fail before persistence.\nRepeating an identical POST is idempotent; the same id with different\nclaims requires PUT plus the weak ETag returned by the preceding\nread. GW owns `<ResourceType>.meta.versionId`; clients may echo it\nbut cannot choose it. A stale `ifMatch` returns 412 without writing.\nServiceRequest records demand; Task records the\nseparate operational triage assignment. CommunicationRequest records\ngoverned intent and never proves delivery. Public publication\nrequires the tenant's current Group and Consent publishing grant\nand binds the requester to the registered employee's assignment.\nThis also applies when replacing a previously public request.\nTo withdraw an active public notice, send its full claims in a PUT\nusing its current weak ETag and change only status to revoked.\nA withdrawn notice cannot be reopened. Concurrent writes cannot\nreplace a withdrawn publication using an earlier ETag.\nDocumentReference stores\nthe organization-authored payload or attachment without indexing bytes.\n",
+        "description": "Accepts only `{resourceType,id,meta.claims}` for Encounter,\nServiceRequest, Task or CommunicationRequest. Claims are normalized\nagainst the resource-specific FHIR R5 SearchParameter catalogue,\nencrypted as `{claims}`, and indexed with protected names and values.\nNative FHIR fields and unknown claims fail before persistence.\nRepeating an identical POST is idempotent; the same id with different\nclaims requires PUT plus the weak ETag returned by the preceding\nread. GW owns `<ResourceType>.meta.versionId`; clients may echo it\nbut cannot choose it. A stale `ifMatch` returns 412 without writing.\nServiceRequest records demand; Task records the\nseparate operational triage assignment. CommunicationRequest records\ngoverned intent and never proves delivery. Public publication\nrequires the tenant's current Group and Consent publishing grant\nand binds the requester to the registered employee's assignment.\nThis also applies when replacing a previously public request.\nTo withdraw an active public notice, send its full claims in a PUT\nusing its current weak ETag and change only status to revoked.\nA withdrawn notice cannot be reopened. Concurrent writes cannot\nreplace a withdrawn publication using an earlier ETag.\nAn organization-only CommunicationRequest publication uses the sole\nbody field organizationPublication with a document containing the\nAntifraud institutional JSON:API claims. The existing registered\npublishing grant binds the actor. The private vault commits the\ncurrent record and exact version together.\nDocumentReference stores\nthe organization-authored payload or attachment without indexing bytes.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
@@ -8323,7 +8323,7 @@
           "8.7 Care Continuity and SOS Work"
         ],
         "summary": "Search care-continuity work by governed FHIR R5 claims",
-        "description": "A CommunicationRequest search by public dataset requires one dataset and the caller's authorized PractitionerRole as requester. Include body.publicNoticeHistory with an optional non-negative integer beforeSequence and put the exact notice ID in data[0].resource.id to read a history page. Responses use entry meta.publicNoticeRevision and body.publicNoticeHistory for the next cursor and whether an older revision predates the archive.\n",
+        "description": "A CommunicationRequest search by public dataset requires one dataset and the caller's authorized PractitionerRole as requester. Include body.publicNoticeHistory with an optional non-negative integer beforeSequence and put the exact notice ID in data[0].resource.id to read a history page. Responses use entry meta.publicNoticeRevision and body.publicNoticeHistory for the next cursor and whether an older revision predates the archive. Organization-only notice reads use the sole body field organizationPublication with id and an optional version. Current registered employment and exact direct or group audience are checked before readback. An inaccessible notice returns the same result as a missing notice.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"
