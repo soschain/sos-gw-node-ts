@@ -264,7 +264,12 @@ displays the stored Offer quantity and price with the existing registration
 flow. Order confirmation reserves one seat for the legal representative and
 one for the technical controller. If one person holds both roles, those
 assignments still occupy two seats. The third seat is available for the first
-employee. Additional seats use the existing licensed-organization checkout.
+employee. The Gateway saves all three seats together under the original Offer.
+It makes the tenant active in the same host vault transaction that saves the
+Order receipt. If either step fails, retry the same Offer. A retry preserves
+the original identifiers and representative activation code if the seats were
+already written. Additional seats use the existing licensed-organization
+checkout.
 [Sandbox licence offers](environment-variables.md#stripe-sandbox-licence-offers)
 
 The deployment operator enables the pilot for explicitly reviewed

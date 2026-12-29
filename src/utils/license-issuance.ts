@@ -123,25 +123,28 @@ export async function reserveTechnicalControllerSeat(
       ));
   if (existing) return existing;
 
-  const now = params.nowEpochSeconds ?? Math.floor(Date.now() / 1000);
   const document = employeeSeats.find((doc) =>
     doc.id !== params.representativeLicenseId
       && (doc.content as DeviceLicense | undefined)?.status === LICENSE_STATUS_AVAILABLE);
   if (!document) {
     throw new Error('No available initial seat remains for the technical controller reservation.');
   }
+  markTechnicalControllerSeat(document, params.nowEpochSeconds ?? Math.floor(Date.now() / 1000), params.ownerOrganizationId);
+  await params.vaultRepository.put(params.tenantVaultId, [document], sectionId);
+  return document;
+}
+
+function markTechnicalControllerSeat(document: ConfidentialStorageDoc, issuedAt: number, ownerOrganizationId?: string): void {
   const license = document.content as DeviceLicense & Record<string, unknown>;
   license.status = LICENSE_STATUS_ISSUED;
   license.issuedToRole = 'RESPRSN';
-  if (params.ownerOrganizationId) license.ownerOrganizationId = params.ownerOrganizationId;
-  license.issuedAt = now;
+  if (ownerOrganizationId) license.ownerOrganizationId = ownerOrganizationId;
+  license.issuedAt = issuedAt;
   delete license.issuedToEmail;
   delete license.issuedToPhone;
   delete license.activationCode;
   document.status = LICENSE_STATUS_ISSUED;
   document.sequence = Number(document.sequence || 0) + 1;
-  await params.vaultRepository.put(params.tenantVaultId, [document], sectionId);
-  return document;
 }
 
 /**
@@ -440,6 +443,17 @@ export async function issueActivationCodeFromPool(params: IssueActivationCodePar
     throw new Error(`No reusable or available license found for userClass='${userClass}'.`);
   }
 
+  const { document, activationCode } = await prepareIssuedActivationSeat(match, params, now);
+  await vaultRepository.put(tenantVaultId, [document], getEnvSectionId('device-licenses'));
+  return { activationCode, licenseId: document.id, maxDevices: resolveIssuedSeatDeviceAllowance((match.content as DeviceLicense).maxDevices) };
+}
+
+async function prepareIssuedActivationSeat(
+  match: ConfidentialStorageDoc,
+  params: Omit<IssueActivationCodeParams, 'vaultRepository' | 'userClass' | 'type'>,
+  now: number,
+): Promise<{ document: ConfidentialStorageDoc; activationCode: string }> {
+  const { tenantVaultId, kmsService, email, phone, role, orderId, ownerOrganizationId, relatedPersonId, invitationId, subjectId, subjectDid } = params;
   const activationCode = params.activationCode || `lic-${randomBytes(9).toString('base64url')}`;
 
   const license = match.content as DeviceLicense & Record<string, any>;
@@ -475,9 +489,37 @@ export async function issueActivationCodeFromPool(params: IssueActivationCodePar
 
   await params.beforePersist?.(license);
 
-  const updated=await prepareDeviceLicenseDocumentForWrite({document:match,license,vaultId:tenantVaultId,kmsService});
-  await vaultRepository.put(tenantVaultId,[updated],getEnvSectionId('device-licenses'));
+  const updated = await prepareDeviceLicenseDocumentForWrite({document:match,license,vaultId:tenantVaultId,kmsService});
+  return { document: updated, activationCode };
+}
 
-  const maxDevices = resolveIssuedSeatDeviceAllowance(license.maxDevices);
-  return { activationCode, licenseId: match.id, maxDevices };
+/** A sponsored initial Order owns exactly three seats, committed together. */
+export async function allocateSponsoredProfessionalSeats(
+  params: Omit<IssueActivationCodeParams, 'userClass' | 'type'> & { seats: [ConfidentialStorageDoc, ConfidentialStorageDoc, ConfidentialStorageDoc] },
+): Promise<string> {
+  const { seats: [representative, controller, available], tenantVaultId, kmsService, vaultRepository } = params;
+  const now = Math.floor(Date.now() / 1000);
+  const issued = await prepareIssuedActivationSeat(representative, params, now);
+  markTechnicalControllerSeat(controller, now, params.ownerOrganizationId);
+  const documents = [issued.document, controller, available];
+  const address = { sectionId: getEnvSectionId('device-licenses'), documentId: representative.id };
+  const addresses = documents.map(document => ({ ...address, documentId: document.id }));
+  const storedRepresentative = await vaultRepository.transactVaultDocuments<ConfidentialStorageDoc, ConfidentialStorageDoc>(
+    tenantVaultId, addresses, async transaction => {
+      const existing = transaction.read(address);
+      if (existing && addresses.every(seat => transaction.read(seat))) return existing;
+      if (addresses.some(seat => transaction.read(seat))) {
+        throw new ManagerError('Sponsored professional seat allocation is incomplete.', IssueType.Conflict);
+      }
+      for (const [index, seat] of addresses.entries()) transaction.write(seat, documents[index]);
+      return issued.document;
+    },
+  );
+  const { license } = await openDeviceLicenseDocument(storedRepresentative, tenantVaultId, kmsService);
+  if (license.orderId !== params.orderId || license.ownerOrganizationId !== params.ownerOrganizationId
+    || license.issuedToEmail !== params.email || license.issuedToPhone !== params.phone
+    || license.issuedToRole !== params.role || !license.activationCode) {
+    throw new ManagerError('Sponsored professional seat does not match the reviewed application.', IssueType.Conflict);
+  }
+  return license.activationCode;
 }

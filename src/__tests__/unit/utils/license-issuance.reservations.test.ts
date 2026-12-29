@@ -1,7 +1,13 @@
-// Flow contract: independent SOS record and job contracts preserve payload, route and lifecycle boundaries.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Concurrent confirmations of one sponsored Offer preserve the same activation code and exactly three seats.
 import { describe, expect, it, jest } from '@jest/globals';
+import type { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
+import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
+import { getEnvSectionId } from '../../../utils/section-env';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import {
+  allocateSponsoredProfessionalSeats,
   issueActivationCodeFromPool,
   reserveTechnicalControllerSeat,
 } from '../../../utils/license-issuance';
@@ -78,6 +84,34 @@ describe('initial professional seat reservations', () => {
       issuedToEmail: 'controller@example.test',
       issuedToRole: 'RESPRSN',
     });
+  });
+
+  it('returns the committed representative code for concurrent confirmations of the same sponsored Offer', async () => {
+    const vaultRepository = new VaultMemRepository();
+    const tenantVaultId = REPOSITORY_SAFE_EXAMPLES.tenantId;
+    const orderId = REPOSITORY_SAFE_EXAMPLES.resourceUuid;
+    const createSeat = (id: string): ConfidentialStorageDoc => {
+      const license: DeviceLicense = {
+        id, orderId, tenantId: tenantVaultId, status: 'available', userClass: 'employee',
+        userCategory: 'default', type: 'mobile', plan: 'default', renewalCycle: '12m',
+        reactivationEnabled: false, exp: Math.floor(Date.now() / 1000) + 3600,
+      };
+      return { id, status: license.status, sequence: 0, content: license };
+    };
+    const confirm = () => allocateSponsoredProfessionalSeats({
+      vaultRepository, tenantVaultId, orderId, ownerOrganizationId: REPOSITORY_SAFE_EXAMPLES.organizationBusinessNumber,
+      email: REPOSITORY_SAFE_EXAMPLES.individualEmail, role: 'RESPRSN',
+      seats: [createSeat('representative-seat'), createSeat('technical-controller-seat'), createSeat('employee-seat')],
+    });
+    const [first, concurrent] = await Promise.all([confirm(), confirm()]);
+    expect(first).toBeTruthy();
+    expect(concurrent).toBe(first);
+    const seats = await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(tenantVaultId, getEnvSectionId('device-licenses'));
+    expect(seats).toHaveLength(3);
+    expect(seats.filter(seat => seat.status === 'issued')).toHaveLength(2);
+    expect(seats.find(seat => seat.id === 'representative-seat')?.content).toMatchObject({ activationCode: first });
+    expect(seats.find(seat => seat.id === 'technical-controller-seat')?.content).toMatchObject({ issuedToRole: 'RESPRSN' });
+    expect(seats.find(seat => seat.id === 'employee-seat')?.status).toBe('available');
   });
 
   it('does not take or replace a historical professional second seat', async () => {
