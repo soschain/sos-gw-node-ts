@@ -21,6 +21,31 @@ const verified = {
 };
 
 describe('new Offer admission authorization', () => {
+  it.each(['donor-association', 'donation-centre'])('returns a commercial grant only for a registry-verified %s explicitly approved by the host', async (eligibility) => {
+    const scope = { hostDid: verified.hostDid, network: verified.network, sector: 'health-care' };
+    const evidence = {
+      ...scope, jurisdiction: 'ES-MD',
+      admissionBinding: { hostDid: scope.hostDid, applicationId: 'donation-pilot-application' },
+      proof: { reference: 'urn:example:donation-pilot-verification' },
+      checks: ['legal-identifier-match', 'official-registry-active'],
+    };
+    const input = { ...verified, ...scope, evidence, evidenceSource: 'ica' as const };
+    const transport = jest.fn<typeof fetch>(async (_url, init) => {
+      const { binding } = JSON.parse(String(init?.body));
+      return Response.json({
+        binding, decision: 'approved', reference: 'urn:example:admission-decision',
+        donationPilotEligibility: eligibility,
+      });
+    });
+    const authorize = createNewOfferAdmissionAuthorizer(config, transport)!;
+    await expect(authorize(input)).resolves.toEqual({
+      donationPilotEligibility: eligibility, reference: 'urn:example:admission-decision',
+    });
+    await expect(authorize({ ...input, evidenceSource: 'host' })).rejects.toThrow('Donation pilot approval requires verified organization eligibility');
+    await expect(authorize({ ...input, sector: 'animal-care', evidence: { ...evidence, sector: 'animal-care' } }))
+      .rejects.toThrow('Donation pilot approval requires verified organization eligibility');
+  });
+
   it('accepts a matching approved decision over the configured transport without sharing claims or proofs', async () => {
     const transport = jest.fn<typeof fetch>(async (_url, init) => {
       const { binding } = JSON.parse(String(init?.body));

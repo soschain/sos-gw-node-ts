@@ -34,8 +34,8 @@ function fixture() {
   } satisfies Partial<JobRequest> & { organizationAdmissionTransport: { actorDid: string; controllerKeyThumbprint: string } };
   const evidence = { network: 'local-network', admissionBinding: { hostDid, applicationId: applicationProof.applicationId, controllerKeyThumbprint: keyThumbprint } };
   const verifyIcaAdmission = jest.fn<(_input: unknown) => Promise<unknown>>(async () => evidence);
-  const authorizeNewOffer = jest.fn<(_input: unknown) => Promise<void>>(async () => undefined);
-  const createPendingTenantRegistrationFromClaims = jest.fn(async () => ({ ...claims, [SchemaOrgOfferClaim.Identifier]: offerId }));
+  const authorizeNewOffer = jest.fn<(_input: unknown) => Promise<unknown>>(async () => undefined);
+  const createPendingTenantRegistrationFromClaims = jest.fn(async (_input: unknown) => ({ ...claims, [SchemaOrgOfferClaim.Identifier]: offerId }));
   const forwardOrganizationVerificationTransactionToIca = jest.fn(async () => ({}));
   const deps = {
     job: job as unknown as JobRequest, issuerDid: hostDid,
@@ -51,6 +51,14 @@ function fixture() {
 }
 
 describe('Local Network organization admission', () => {
+  it('passes only the host-authorized donation grant to new offer creation', async () => {
+    const { deps, authorizeNewOffer, createPendingTenantRegistrationFromClaims } = fixture();
+    const grant = { donationPilotEligibility: 'donor-association', reference: 'urn:example:admission-decision' };
+    authorizeNewOffer.mockResolvedValueOnce(grant);
+    await processOrganizationVerificationTransaction(deps);
+    expect(createPendingTenantRegistrationFromClaims).toHaveBeenCalledWith(expect.objectContaining({ donationPilotApproval: grant }));
+  });
+
   it('binds ICA and the host decision to the verified controller before storing the Offer', async () => {
     const { deps, evidence, verifyIcaAdmission, authorizeNewOffer, createPendingTenantRegistrationFromClaims, forwardOrganizationVerificationTransactionToIca } = fixture();
     authorizeNewOffer.mockImplementation(async () => {

@@ -112,7 +112,7 @@ import {
   extractCredentialResourcesFromIcaPayload as extractCredentialResourcesFromIcaPayloadExternal,
   forwardOrganizationVerificationTransactionToIca as forwardOrganizationVerificationTransactionToIcaExternal,
 } from './hosting/ica-verification';
-import { createNewOfferAdmissionAuthorizer, GOVERNED_ORGANIZATION_ADMISSION_REQUIRED } from './hosting/new-offer-admission';
+import { createNewOfferAdmissionAuthorizer, GOVERNED_ORGANIZATION_ADMISSION_REQUIRED, type DonationPilotApproval } from './hosting/new-offer-admission';
 import { createIcaAdmissionClient } from './hosting/ica-admission-client';
 import {
   ActivationMaterial as ExternalActivationMaterial,
@@ -1504,6 +1504,7 @@ export class HostingManager {
     primaryDid?: string;
     registrationControllerDid?: string;
     postalActivationCodeBinding?: PostalActivationCodeBinding;
+    donationPilotApproval?: DonationPilotApproval;
   }): Promise<ClaimsRecord> {
     return createPendingTenantRegistration({
       claims: input.claims,
@@ -1513,6 +1514,7 @@ export class HostingManager {
       primaryDid: input.primaryDid,
       registrationControllerDid: input.registrationControllerDid,
       postalActivationCodeBinding: input.postalActivationCodeBinding,
+      donationPilotApproval: input.donationPilotApproval,
       config: this.config,
       vaultRepository: this.vaultRepository,
       kmsService: this.kmsService,
@@ -1773,6 +1775,7 @@ export class HostingManager {
   private withHostedOrganizationOfferClaims(
     claims: ClaimsRecord,
     requestedSector: GatewaySector,
+    donationPilotApproval?: DonationPilotApproval,
   ): ClaimsRecord {
     const hostDid = composeHostDidWebId(this.config.apiBaseUrl, this.config.hostExternalDomain);
     const requestedEmployeeCount = Number(
@@ -1782,7 +1785,7 @@ export class HostingManager {
       ? Math.max(2, requestedEmployeeCount)
       : 2;
     const offerClaims = generateLicenseOffer(
-      employeeCount,
+      donationPilotApproval ? 3 : employeeCount,
       hostDid,
       this.config.host.jurisdiction || '',
       requestedSector,
@@ -1791,6 +1794,7 @@ export class HostingManager {
     return {
       ...claims,
       ...offerClaims,
+      ...(donationPilotApproval ? { [SchemaOrgOfferClaim.Price]: '0.00' } : {}),
     };
   }
 

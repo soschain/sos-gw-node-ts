@@ -16,6 +16,7 @@ import { createOrganizationUrn } from '../../utils/urn';
 import type { PublicJwk } from 'antifraud-data-utils-ts/cryptography';
 import type { PostalActivationCodeBinding } from 'sos-data-utils-ts/postal-activation-binding';
 import { isDeepStrictEqual } from 'node:util';
+import type { DonationPilotApproval } from './new-offer-admission';
 import {
   HOST_TRANSACTION_REQUIRED_INPUT_CLAIMS,
   HOST_TRANSACTION_REQUIRED_OUTPUT_CLAIMS,
@@ -29,6 +30,7 @@ type CreatePendingTenantRegistrationDeps = Readonly<{
   primaryDid?: string;
   registrationControllerDid?: string;
   postalActivationCodeBinding?: PostalActivationCodeBinding;
+  donationPilotApproval?: DonationPilotApproval;
   config: IServerConfig;
   vaultRepository: IVaultRepository;
   kmsService: IKmsService;
@@ -39,6 +41,7 @@ type CreatePendingTenantRegistrationDeps = Readonly<{
   withHostedOrganizationOfferClaims: (
     claims: ClaimsRecord,
     requestedSector: GatewaySector,
+    donationPilotApproval?: DonationPilotApproval,
   ) => ClaimsRecord;
   extractRegistrationKeys: (
     meta?: DidCommDecodedMetadata,
@@ -180,6 +183,7 @@ export async function createPendingTenantRegistration(
   processedClaims = deps.withHostedOrganizationOfferClaims(
     processedClaims,
     requestedSector,
+    deps.donationPilotApproval,
   );
   if (!String(processedClaims[HOST_TRANSACTION_REQUIRED_OUTPUT_CLAIMS[0]] || '').trim()) {
     throw new ManagerError(
@@ -205,6 +209,7 @@ export async function createPendingTenantRegistration(
       contained: [person, processedService].filter(Boolean),
       ...(deps.primaryDid ? { primaryDid: deps.primaryDid } : {}),
       ...(deps.postalActivationCodeBinding ? { postalActivationCodeBinding: deps.postalActivationCodeBinding } : {}),
+      ...(deps.donationPilotApproval ? { donationPilotApproval: deps.donationPilotApproval } : {}),
       ...(registrationKeys.signerJwk || registrationKeys.encrypterJwk ? { registrationKeys } : {}),
       ...(registrationControllerDid && (registrationKeys.signerJwk || registrationKeys.encrypterJwk)
         ? { registrationControllerDid }

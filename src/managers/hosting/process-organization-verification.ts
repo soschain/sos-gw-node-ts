@@ -26,7 +26,7 @@ import {
 } from './hosting-claim-contracts';
 import type { VerifiableCredentialV2 } from 'antifraud-data-utils-ts/credential-contracts';
 import type { TestNetworkAdmissionVerificationResult } from './organization-test-network-credential';
-import type { NewOfferAdmission } from './new-offer-admission';
+import type { DonationPilotApproval, NewOfferAdmission } from './new-offer-admission';
 import type { IcaAdmissionRequest } from './ica-admission-client';
 import type { PostalActivationCodeBinding } from 'sos-data-utils-ts/postal-activation-binding';
 import { buildStableActorIdentifier } from 'antifraud-data-utils-ts/organization-identity';
@@ -97,6 +97,7 @@ type VerificationDeps = Readonly<{
     primaryDid?: string;
     registrationControllerDid?: string;
     postalActivationCodeBinding?: PostalActivationCodeBinding;
+    donationPilotApproval?: DonationPilotApproval;
   }) => Promise<ClaimsRecord>;
   createOrganizationIssueClaimsFromClaims: (input: {
     claims: ClaimsRecord;
@@ -118,7 +119,7 @@ type VerificationDeps = Readonly<{
     claims: ClaimsRecord;
     resource: LegalOrganizationVerificationTransactionResource;
   }) => Promise<TestNetworkAdmissionVerificationResult>;
-  authorizeNewOffer?: (input: NewOfferAdmission) => Promise<void>;
+  authorizeNewOffer?: (input: NewOfferAdmission) => Promise<DonationPilotApproval | void>;
   verifyIcaAdmission?: (input: IcaAdmissionRequest) => Promise<unknown | undefined>;
   reregisterExistingLegacyRepresentativeController?: (input: {
     claims: ClaimsRecord;
@@ -255,6 +256,7 @@ export async function processOrganizationVerificationTransaction(
     environment,
     jobMeta: deps.job.content?.meta,
   });
+  let donationPilotApproval: DonationPilotApproval | void = undefined;
   if (!reRegisteredClaims && deps.authorizeNewOffer) {
     const applicationProof = localAdmission?.applicationProof ?? (testNetworkAdmissionCredential
       ? (verificationResponse as TestNetworkAdmissionVerificationResult).applicationProof
@@ -267,7 +269,7 @@ export async function processOrganizationVerificationTransaction(
       claims,
       applicationProof,
     }));
-    await deps.authorizeNewOffer({
+    donationPilotApproval = await deps.authorizeNewOffer({
       hostDid: deps.issuerDid,
       network: environment,
       sector: requestedSector,
@@ -288,6 +290,7 @@ export async function processOrganizationVerificationTransaction(
     fallbackAlternateName: deps.job.tenantId,
     primaryDid: requestedPrimaryDid || undefined,
     registrationControllerDid,
+    ...(donationPilotApproval ? { donationPilotApproval } : {}),
   });
 
   return {

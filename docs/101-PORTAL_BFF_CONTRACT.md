@@ -247,6 +247,37 @@ personal user never inherit controller authority from the screen they opened.
 The reusable standalone administration template and compatibility mapping are
 defined in [Host and tenant administration](HOST_AND_TENANT_ADMINISTRATION.md).
 
+### Donation pilot enrolment
+
+The host's configured admission decision service can approve a verified
+healthcare organization for the donation pilot. Its successful response
+returns the request binding, `decision: "approved"`, a stable decision
+`reference`, and `donationPilotEligibility` set to `donor-association` or
+`donation-centre`. The operator sets this field only after reviewing the
+organization's eligibility for its own pilot. The Gateway requires matching
+ICA evidence for the scope, legal identifier and active official registration.
+The approval comes from the configured decision service over HTTPS.
+
+The Gateway stores the decision reference in the protected pending record and
+issues an Offer for exactly three professional seats at zero cost. The BFF
+displays the stored Offer quantity and price with the existing registration
+flow. Order confirmation reserves one seat for the legal representative and
+one for the technical controller. If one person holds both roles, those
+assignments still occupy two seats. The third seat is available for the first
+employee. Additional seats use the existing licensed-organization checkout.
+[Sandbox licence offers](environment-variables.md#stripe-sandbox-licence-offers)
+
+The deployment operator enables the pilot for explicitly reviewed
+organizations in the decision service for each environment. Validate role
+reservations, the available seat, replay and a separate paid sandbox order
+before promoting the pilot.
+
+The initial pilot covers publication of donation needs, public discovery and
+subscriber opt-in. The health index, verified donation certificates, product
+traceability and integrations have their own commercial terms, permissions
+and acceptance. Admission to the publication pilot leaves those capabilities
+subject to their separate grants.
+
 ## Licence order invoices
 
 The Gateway's licence order confirmation projects the invoice as a FHIR R4

@@ -1,9 +1,14 @@
-// Flow contract: independent identity and commerce claim catalogs preserve exact stored keys and authorization boundaries.
-import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals';
+// Flow contract: host registration persists the approved Offer, confirms its Order, and preserves the three pilot seats on replay.
+import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import type { StoryHarness } from './helpers/story-flow';
 import { installIcaVerifyFetchMock, pollJsonBody, startStoryServer, stopStoryServer } from './helpers/story-flow';
 import { invokeExpress } from './helpers/invokeExpress';
-import { SchemaOrgOfferClaim, SchemaOrgOrderClaim, SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { SchemaOrgOfferClaim, SchemaOrgOrderClaim, SchemaOrgOrganizationClaim, SchemaOrgPersonClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import type { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
+import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
+import { getEnvSectionId } from '../../utils/section-env';
+import { getTenantVaultId, resolveOrganizationRouteJurisdiction } from '../../utils/tenant';
 import {
   HOST_ORDER_REQUIRED_INPUT_DISPLAY_CLAIMS,
   HOST_TRANSACTION_REQUIRED_INPUT_CLAIMS,
@@ -12,6 +17,110 @@ import {
   ORGANIZATION_ORDER_REQUEST,
   ORGANIZATION_VERIFICATION_TRANSACTION_REQUEST,
 } from '../data/example-payloads';
+
+describe('approved blood donation pilot Offer and Order', () => {
+  it('persists three sponsored seats with distinct representative and controller reservations across Order replay', async () => {
+    const transaction = structuredClone(ORGANIZATION_VERIFICATION_TRANSACTION_REQUEST) as any;
+    transaction.thid = 'donation-pilot-transaction';
+    transaction.jti = 'donation-pilot-application';
+    const entry = transaction.body.data[0];
+    const applicant = REPOSITORY_SAFE_EXAMPLES.individualEmail;
+    const claims = {
+      ...entry.resource.meta.claims,
+      [SchemaOrgOrganizationClaim.NumberOfEmployees]: 51,
+      [SchemaOrgPersonClaim.Email]: applicant,
+      'org.schema.Person.hasOccupation.identifier.value': 'RESPRSN',
+    };
+    entry.resource.meta.claims = claims;
+    delete entry.meta;
+
+    const configured = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      HOST_ADMISSION_DECISION_URL: 'https://decision.example.test/check',
+      HOST_ADMISSION_DECISION_TOKEN: 'test-authorizer-bearer',
+    });
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn<typeof fetch>(async (url, init) => {
+      if (String(url) === 'https://decision.example.test/check') {
+        const { binding, evidence } = JSON.parse(String(init?.body));
+        expect(evidence.applicationId).toBe(transaction.jti);
+        return Response.json({
+          binding, decision: 'approved', reference: 'urn:example:donation-admission',
+          donationPilotEligibility: 'donation-centre',
+        });
+      }
+      if (new URL(String(url)).origin === 'https://ica.example.com') {
+        return Response.json({
+          network: 'test', jurisdiction: resolveOrganizationRouteJurisdiction(claims),
+          sector: claims[SchemaOrgServiceClaim.Category],
+          admissionBinding: { hostDid: 'did:web:host.example.com', applicationId: transaction.jti },
+          checks: ['legal-identifier-match', 'official-registry-active'],
+          proof: { reference: 'urn:example:donation-ica-evidence' },
+        });
+      }
+      throw new Error('Unexpected external request during donation admission');
+    });
+
+    let pilot: StoryHarness | undefined;
+    try {
+      pilot = await startStoryServer();
+      const { app, queueAdapter, vaultRepository } = pilot;
+      const base = '/host/cds-es/v1/test/registry/org.schema';
+      const submit = async (path: string, body: any) => {
+        const posted = await invokeExpress(app, {
+          method: 'POST', url: base + path, headers: { 'content-type': 'application/json' }, body,
+        });
+        expect(posted.status).toBe(202);
+        await queueAdapter.waitForEmptyQueue();
+        const result = await pollJsonBody(app, posted.headers.location, body.thid);
+        expect(result.status).toBe(200);
+        return result.body.data[0];
+      };
+      const offer = await submit('/Organization/_transaction', transaction);
+      expect(offer.response).toMatchObject({ status: '200' });
+      expect(offer.resource.meta.claims).toMatchObject({
+        [SchemaOrgOrganizationClaim.NumberOfEmployees]: 51,
+        [SchemaOrgOfferClaim.EligibleQuantityValue]: 3,
+        [SchemaOrgOfferClaim.Price]: '0.00',
+      });
+      const offerId = offer.resource.meta.claims[SchemaOrgOfferClaim.Identifier];
+      const order = structuredClone(ORGANIZATION_ORDER_REQUEST) as any;
+      order.thid = 'donation-pilot-order';
+      order.jti = 'donation-pilot-order';
+      order.body.data[0].resource = { meta: { claims: {
+        '@context': 'org.schema', [SchemaOrgOrderClaim.AcceptedOfferIdentifier]: offerId,
+      } } };
+      expect((await submit('/Order/_batch', order)).response.status).toBe('201');
+
+      const tenantVaultId = getTenantVaultId(
+        offer.resource.meta.claims[SchemaOrgServiceClaim.Category],
+        offer.resource.meta.claims[SchemaOrgOrganizationClaim.AlternateName],
+      );
+      const readSeats = async () => (await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(
+        tenantVaultId, getEnvSectionId('device-licenses'),
+      )).map(document => document.content as DeviceLicense);
+      const seats = await readSeats();
+      expect(seats).toHaveLength(3);
+      expect(seats.every(seat => seat.orderId === offerId && seat.userClass === 'employee')).toBe(true);
+      expect(seats.filter(seat => seat.status === 'available')).toHaveLength(1);
+      const issued = seats.filter(seat => seat.status === 'issued');
+      expect(issued).toHaveLength(2);
+      expect(issued.find(seat => seat.issuedToEmail === applicant)?.activationCode).toBeTruthy();
+      const reserved = issued.find(seat => seat.issuedToRole === 'RESPRSN' && !seat.issuedToEmail);
+      expect(reserved).toBeDefined();
+      expect(reserved?.issuedToPhone).toBeUndefined();
+      expect(new Set(seats.map(seat => seat.id)).size).toBe(3);
+
+      const replay = { ...order, thid: 'donation-pilot-order-replay', jti: 'donation-pilot-order-replay' };
+      expect((await submit('/Order/_batch', replay)).response.status).toBe('200');
+      expect(await readSeats()).toEqual(seats);
+    } finally {
+      await stopStoryServer(pilot);
+      global.fetch = originalFetch;
+      configured.restore();
+    }
+  });
+});
 
 describe('Host transaction Offer/Order route story', () => {
   let harness: StoryHarness;
