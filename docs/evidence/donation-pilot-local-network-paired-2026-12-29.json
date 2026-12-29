@@ -1,0 +1,55 @@
+{
+  "case": "SOSChain donation pilot combined Professional BFF and Personal browser",
+  "date": "2026-12-29",
+  "environment": {
+    "network": "local-network",
+    "security": "strict",
+    "transport": "signed encrypted DIDComm over HTTPS",
+    "node": "26.15.1",
+    "fabric": true,
+    "redisReplayProtection": true,
+    "userAuthentication": "isolated Firebase Auth emulator",
+    "admission": "Antifraud ICA HTTPS runtime with synthetic registry and PDF providers"
+  },
+  "revisions": {
+    "gateway": "3a5b00b0",
+    "professional": "3498f024",
+    "personal": "c8991c4",
+    "sosNodeSdkPackedCandidate": "dbe2d3d"
+  },
+  "organization": {
+    "fixture": "verified donation centre",
+    "unrelatedReviewerDenied": true,
+    "exactPdfReadByIca": true,
+    "complimentaryInitialSeats": 3,
+    "legalRepresentativeReservations": 1,
+    "technicalControllerReservations": 1,
+    "employeeSeatsAvailableAfterOrder": 1,
+    "contractedAfterEmployeeEnrollment": 3,
+    "occupiedAfterEmployeeEnrollment": 3
+  },
+  "publication": {
+    "channel": "Professional BFF",
+    "registeredControllerPublishedLocationDepartmentAndCollectionServices": true,
+    "employeeDeniedBeforeGrant": true,
+    "publishedTopics": [
+      "plasma",
+      "whole blood O+"
+    ],
+    "employeeDeniedAfterRevocation": true
+  },
+  "personalBrowser": {
+    "phoneAuthenticated": true,
+    "individualCardSelected": true,
+    "explicitPlasmaOptInBeforePublication": true,
+    "onlyFollowedTopicReturned": true,
+    "anonymousPublicationTabAndExactEpochVersionReload": true,
+    "publisherWithdrawalRemovedVersionAndFeedEntry": true,
+    "subscriberOptOutReadBack": true
+  },
+  "limits": [
+    "The Personal portal logged an unavailable provider for an account-wide subject-list query. The selected card, notice feed and subscription readbacks succeeded.",
+    "The SDK and admission contract candidates were temporary local packages.",
+    "The run did not use deployed Test Network, production data or Stripe."
+  ]
+}

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record the paired Local Network donation proof with reviewed ICA admission, three seats, delegated publishing, anonymous version readback, notice withdrawal and subscriber opt-out.
+
 - Bind the verified Local Network applicant account to the signed organization controller before queueing reviewed admission or contacting ICA.
 
 - Record Local Network assignment and enrollment of the third donation pilot employee seat for both organization types. Verify the fourth-seat offer requirement, Fabric employee assignment and publishing Group and Consent readback.

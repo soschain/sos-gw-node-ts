@@ -354,8 +354,7 @@ exchange and DCR. The registered controller device was read back from the
 Gateway vault with its expected HTTP loopback portal callback and public keys.
 The SDK used HTTPS and signed encrypted requests with the verified local OIDC
 fixture. Device enrollment preserved the original three seat identifiers for
-each organization. The browser reviewer and publishing workflows still need
-their combined Local Network acceptance.
+each organization.
 
 The [Local Network workforce run](evidence/donation-pilot-local-network-workforce-2026-12-29.json)
 used the registered controllers of both sponsored organization types to
@@ -366,8 +365,7 @@ registration. The run read each device back from the Gateway vault and each
 professional assignment from `employee-sc` on Fabric. It then assigned the
 publishing Group and Consent through the signed controller transport and
 read back both records. The run used synthetic evidence and the packed SDK
-candidate. Actual publication, public version readback and subscriber
-withdrawal in the combined browser flow remain separate acceptance checks.
+candidate.
 
 The [Firebase Auth and Fabric run](evidence/donation-pilot-local-network-firebase-2026-12-29.json)
 repeated the signed Local Network journey with controller and employee
@@ -376,6 +374,17 @@ verifier. A different authenticated account was denied before ICA or Offer
 creation. Both eligible organization types completed employee device
 registration and read back the original seat inventory, the Fabric
 assignment and the publishing Group and Consent.
+
+The [paired Local Network run](evidence/donation-pilot-local-network-paired-2026-12-29.json)
+used the normal Professional BFF to review and admit a synthetic donation
+centre, publish its location and collection services, and enroll the third
+seat. The employee was denied before the publishing grant and after its
+revocation. In a separate Chromium session, Personal followed plasma before
+publication and returned only that topic after the centre published plasma
+and whole-blood O+ notices. An anonymous visitor reopened the exact version
+URL after reloading. Publisher withdrawal removed the version and feed entry.
+Personal then read back the donor's explicit unsubscribe. Test Network staging
+and the paid Stripe sandbox checkout have their own acceptance gates.
 
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
