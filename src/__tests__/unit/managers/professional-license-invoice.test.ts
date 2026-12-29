@@ -1,4 +1,4 @@
-// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. An exact payment receipt is separately attached and linked to the issued invoice without exposing the Checkout Session identifier.
+// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. An exact payment receipt is separately attached and linked to the issued invoice without exposing the Checkout Session identifier. The issued UBL carries the trusted supplier and item identifiers and an exact unit price.
 import { expect, it, jest } from '@jest/globals';
 import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -107,6 +107,10 @@ it.each([
     expect(Buffer.from(xml?.data ?? '', 'base64').toString('utf8')).toContain(`<cbc:ID>${invoiceReference}</cbc:ID>`);
     expect(Buffer.from(xml?.data ?? '', 'base64').toString('utf8'))
       .toContain(`<cbc:PayableAmount currencyID="${currency}">${amount}</cbc:PayableAmount>`);
+    const ubl = Buffer.from(xml?.data ?? '', 'base64').toString('utf8');
+    expect(ubl).toContain('<cac:PartyIdentification><cbc:ID>did:web:gw.example.test</cbc:ID></cac:PartyIdentification>');
+    expect(ubl).toContain(`<cac:SellersItemIdentification><cbc:ID>${LICENSE_CATEGORY_PROFESSIONAL}</cbc:ID></cac:SellersItemIdentification>`);
+    expect(ubl).toContain(`<cac:Price><cbc:PriceAmount currencyID="${currency}">${(Number(unitAmount) / 100).toFixed(2)}</cbc:PriceAmount></cac:Price>`);
     expect(receipt).toMatchObject({
       claims: {[SchemaOrgOrderClaim.PartOfInvoice]: invoiceReference},
       paymentReceipt: {paymentMethod: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, checkoutSessionId: sessionId, amountTotalMinor: amountMinor, currency},
