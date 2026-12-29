@@ -1,5 +1,5 @@
 // Flow contract: an opt-in Test Network licence Offer can open the exact zero-EUR Stripe sandbox Checkout.
-// The Offer issuer chooses which portal can receive its Stripe checkout return.
+// The Offer issuer chooses the portal return and may set an exact professional sandbox seat price.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchemaOrgOfferClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 
@@ -61,6 +61,20 @@ describe('Stripe sandbox licence Offer', () => {
       [SchemaOrgOfferClaim.EligibleQuantityValue]: 2,
       [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: checkoutUrl,
     });
+  });
+
+  it('charges the configured sandbox cents per professional seat and stores the total in the Offer', async () => {
+    process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_UNIT_AMOUNT_MINOR = '125';
+    process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY = 'CAD';
+    const offer = await prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      adaptive_pricing: { enabled: false },
+      line_items: [expect.objectContaining({
+        quantity: 2, price_data: expect.objectContaining({ unit_amount: 125, currency: 'cad' }),
+      })],
+    }), expect.any(Object));
+    expect(offer[SchemaOrgOfferClaim.Price]).toBe('2.50');
+    expect(offer[SchemaOrgOfferClaim.PriceCurrency]).toBe('CAD');
   });
 
   it('preserves ordinary pricing while the sandbox feature is disabled', async () => {

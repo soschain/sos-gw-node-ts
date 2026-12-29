@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Allow a server-configured paid sandbox Checkout for professional seats. Confirm the exact Stripe session, currency and order total before allocating seats. Keep verified payment amounts in the protected receipt and issue PDF and UBL for the same total.
+
 - Persist the verified professional licence Checkout Session separately from the issued invoice reference. Repeated confirmations return the original stored receipt.
 
 - Render the exact licence quantity and known order total in the PDF and UBL 2.4 invoice attachments. Omit the XML attachment when the order has no usable invoice amount or currency. Keep valid FHIR resource IDs even when the payment reference contains underscores, and leave the optional attachment hash unset for UBL.
