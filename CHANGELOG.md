@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Pin published Antifraud Data Utils 0.9.0 and SOS Data Utils 0.8.17 for the organization publication and admission contracts.
+
 - Store organization-only institutional publication revisions as encrypted JSON:API claims. Require the registered publishing grant on writes and the active employee's direct or group audience on exact reads.
 
 - Record the strict Local Network proof of authorized notice history, exact topic denial and access revocation through the Professional BFF.

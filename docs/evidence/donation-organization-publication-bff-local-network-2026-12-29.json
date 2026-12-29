@@ -47,5 +47,18 @@
     "Private requests used the compiled Professional BFF over HTTP. Personal exercised the public flow in Chromium.",
     "The SDK and Antifraud contracts were local package candidates.",
     "Staged Test Network, paid checkout and private recipient types other than the employee group remain separate acceptance cases."
-  ]
+  ],
+  "registryRevalidation": {
+    "versions": {
+      "antifraud-data-utils-ts": "0.9.0",
+      "sos-data-utils-ts": "0.8.17"
+    },
+    "gatewayPackageChecks": {
+      "suites": 8,
+      "passed": 62,
+      "build": "passed",
+      "projectBoundaries": "passed"
+    },
+    "antifraudJavaScriptModulesIdenticalToLocalCandidate": 76
+  }
 }
