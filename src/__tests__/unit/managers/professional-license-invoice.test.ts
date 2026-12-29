@@ -1,4 +1,4 @@
-// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. The verified Checkout Session remains separate from the issued invoice identifier.
+// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. An exact payment receipt is separately attached and linked to the issued invoice without exposing the Checkout Session identifier.
 import { expect, it, jest } from '@jest/globals';
 import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -111,6 +111,19 @@ it.each([
       claims: {[SchemaOrgOrderClaim.PartOfInvoice]: invoiceReference},
       paymentReceipt: {paymentMethod: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, checkoutSessionId: sessionId, amountTotalMinor: amountMinor, currency},
     });
+    const receiptDocument = resources.find(resource => resource.identifier?.[0]?.value?.endsWith('-payment-receipt'));
+    const receiptAttachment = receiptDocument?.content?.[0]?.attachment;
+    expect(receiptAttachment?.contentType).toBe('application/json');
+    const receiptJson = Buffer.from(receiptAttachment?.data ?? '', 'base64').toString('utf8');
+    expect(JSON.parse(receiptJson)).toMatchObject({
+      receiptReference: receiptDocument?.identifier?.[0]?.value,
+      invoiceReference,
+      amountTotalMinor: amountMinor,
+      currency,
+      environment: 'sandbox',
+      paymentStatus: amountMinor ? 'paid' : 'no-payment-required',
+    });
+    expect(receiptJson).not.toContain(sessionId);
     expect(resources.map(resource => resource.id)).toEqual(resources.map(() => expect.stringMatching(/^[A-Za-z0-9.-]{1,64}$/)));
 
     if (amountMinor > 0) return;

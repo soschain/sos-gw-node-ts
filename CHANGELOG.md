@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Attach a separate, exact sandbox payment verification document to new professional licence confirmations. Keep its own identifier and link it to the invoice PDF without exposing the Checkout Session identifier.
+
 - Recover a confirmed professional sandbox Checkout and its exact invoice originals without a new Stripe request. Require the same stored offer, tenant and Checkout Session.
 
 - Link the portal use cases, wearable integration and OWASP verification from the README. Describe both registered sources for signed personal-device readings.

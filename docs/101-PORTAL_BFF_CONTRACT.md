@@ -264,7 +264,14 @@ orders keep the verified Checkout Session in the protected payment receipt and
 assign a distinct, stable invoice reference. Repeated confirmations read the
 stored result. Professional sandbox confirmations can recover the stored
 receipt during a Stripe outage when the current offer and protected receipt
-bind the same tenant and Checkout Session. Delivery to another index
+bind the same tenant and Checkout Session. New verified confirmations also
+carry a separate inline JSON payment verification document in the Bundle.
+Its identifier ends in `-payment-receipt` and its `DocumentReference` links
+it to the exact invoice PDF. The document records the invoice and receipt
+references, verification time, currency, amount in minor units and sandbox
+payment status. The Stripe Checkout Session identifier stays in protected
+Gateway storage. Orders issued before this change retain their original
+stored document collections. Delivery to another index
 uses the governed Communication flow. In SOS Gateway, the operational
 Communication carries a Bundle with the invoice references. In Antifraud,
 the JSON:API primary document carries the document and version references,
