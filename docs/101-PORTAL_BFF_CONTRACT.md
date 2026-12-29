@@ -403,15 +403,18 @@ registry integrity, tested revisions and pushed portal merges.
 #### Test Network cutover
 
 Read the traffic-serving App Hosting revisions before changing the pilot
-configuration. Use the Gateway that the Professional revision actually
-uses for registration and workforce. Confirm its identity through the
-configured provider route. A Gateway with a similar service name or the
-same image digest can have a separate tenant registry, Fabric identity
-and Stripe configuration.
+configuration. The Professional beta routes registration and workforce to
+`https://uhc-gw.unid.online`, served by `gw-uhc-unid-staging/uhc-unid-gw`
+in OVH k3s. Match the ingress, public DID and exact image digest before
+promotion. Kubernetes and Fabric operations for this pilot use OVH. The
+portal App Hosting runtime and image registry have their own access.
 
-The 2026-12-29 preflight found that SOSChain Professional beta routes to the
-UHC Test Network Gateway and selects the virtual payment provider. The
-traffic-serving Personal revision has no
+The [OVH Fabric preflight](evidence/donation-pilot-ovh-fabric-2026-12-29.json)
+verified the staging channel genesis, committed and read a synthetic
+subject pointer with the deployed Gateway identity, and committed its
+removal. The Gateway was serving the December 27 release with Stripe sandbox
+disabled. The Professional phone fixture authenticated but returned no
+profiles. The traffic-serving Personal revision has no
 `SOSCHAIN_PUBLIC_NOTICE_SOURCES_JSON` binding. Configure this binding from
 the admitted centre's verified publisher DID, organization identifier,
 jurisdiction and donation topic names after its Test Network approval.

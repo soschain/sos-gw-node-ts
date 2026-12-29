@@ -1,0 +1,46 @@
+{
+  "observedAt": "2026-12-29T19:48:03.386Z",
+  "networkKind": "test-network",
+  "gateway": {
+    "hosting": "OVH k3s",
+    "origin": "https://uhc-gw.unid.online",
+    "did": "did:web:uhc-gw.unid.online",
+    "namespace": "gw-uhc-unid-staging",
+    "ingress": "uhc-gw-ovh",
+    "deployment": "uhc-unid-gw",
+    "readyReplicas": 1,
+    "version": "2.4.1",
+    "imageRevision": "d2238898dfcb0b62defb3edecaed72f568f41bb4",
+    "imageDigest": "sha256:fea73d0d4225971bdaacf4654f2cbfd75ac5f1fa72aa257540a7c9883f30f1fe",
+    "dockerRegistry": "europe-southwest1-docker.pkg.dev",
+    "stripeSandboxEnabled": false,
+    "runtimeGenesisBindingsConfigured": false
+  },
+  "fabric": {
+    "identity": "The running Gateway container's configured client certificate and signer",
+    "mspId": "UNIDSTAGINGMSP",
+    "certificateSha256": "3e41f1b9573cb9d8b0c478449219eb436b734644f1eef4a79757dad2d62abb14",
+    "channel": "identity-global",
+    "chaincode": "subjectidentifier-sc",
+    "genesisSha256": "907e8f2602efa3d1debb5451c63b307bc2ceafe030f012a0070e677db7d3640d",
+    "initialReadVerified": true,
+    "upsertTransactionId": "22e467b8a834beee89f5daed40f45363a121a6b69b4158f6080a1495618d79d5",
+    "readbackVerified": true,
+    "deleteTransactionId": "fa9c3f936e3ef310187275c554abb3422af014fef20458216d8a59b9ebb7f7da",
+    "deletionReadbackVerified": true,
+    "fixture": "Fresh synthetic subject pointer with a reserved example.test provider"
+  },
+  "professionalPreflight": {
+    "landingHttpStatus": 200,
+    "anonymousPersonasHttpStatus": 401,
+    "onlineFirebasePhoneVerified": true,
+    "authenticatedPersonasHttpStatus": 200,
+    "authenticatedProfileCount": 0
+  },
+  "remainingAcceptance": [
+    "Deploy the qualified pilot revisions to the existing OVH Gateway and staging portals.",
+    "Repeat the Fabric probe with the promoted Gateway image and verify the admitted tenant through ICA.",
+    "Use the admitted health-care centre's controller, employee and donor fixtures to verify staged publication and subscription.",
+    "Enable the designated Stripe sandbox and verify the paid checkout with a fresh three-seat organization."
+  ]
+}
