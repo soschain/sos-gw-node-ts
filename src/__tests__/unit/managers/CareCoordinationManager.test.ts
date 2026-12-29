@@ -234,14 +234,14 @@ describe('CareCoordinationManager', () => {
       expect(replay.response.status).toBe('200');
       expect(replay.meta?.publicNoticeCommit).toBeUndefined();
       expect(one.meta?.publicNoticeCommit).toEqual({
-        action: 'publish', publicationSecond: initial.publicationSecond, changedAt: '2026-12-28T23:20:00.123Z',
+        action: 'publish', sequence: 0, publicationSecond: initial.publicationSecond, changedAt: '2026-12-28T23:20:00.123Z',
       });
       expect((await read('first')).publicationSecond).toBe(initial.publicationSecond);
       const revised = await submit('first', 'Updated', one.response.etag);
       expect(revised.response.status).toBe('200');
       expect(revised.resource.id).toBe('first');
       expect(revised.meta?.publicNoticeCommit).toEqual({
-        action: 'update', publicationSecond: 1798500002, changedAt: '2026-12-28T23:20:00.123Z',
+        action: 'update', sequence: 1, publicationSecond: 1798500002, changedAt: '2026-12-28T23:20:00.123Z',
       });
       expect((await read('first')).publicationSecond).toBe(1798500002);
       expect(revised.resource.meta.claims[CommunicationRequestClaim.AuthoredOn]).toEqual(
@@ -297,7 +297,7 @@ describe('CareCoordinationManager', () => {
       const attempts = await Promise.all([submit(withdrawn, revised.response.etag), submit(withdrawn, revised.response.etag)]);
       expect(attempts.map(result => result.response.status).sort()).toEqual(['200', '412']);
       expect(attempts.find(result => result.response.status === '200')?.meta?.publicNoticeCommit)
-        .toEqual({action: 'withdraw', publicationSecond: 1792609260, changedAt: '2026-10-21T19:02:00.000Z'});
+        .toEqual({action: 'withdraw', sequence: 2, publicationSecond: 1792609260, changedAt: '2026-10-21T19:02:00.000Z'});
       expect(attempts.find(result => result.response.status === '412')?.meta?.publicNoticeCommit).toBeUndefined();
       const stored = await revisions();
       expect(stored.map(row => row.id)).toEqual(['request-one.0', 'request-one.1', 'request-one.2']);

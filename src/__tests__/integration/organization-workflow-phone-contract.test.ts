@@ -1,6 +1,9 @@
-// Flow contract: real Employee, licence and DCR writers feed Group and workflow Consent managers. Current grants govern appointments, notices and emergency access. The committed public revision controls the governed notification outbox. The test injects verified transport and KMS ports.
+// Flow contract: real Employee, licence and DCR writers feed Group and workflow Consent managers. Current grants govern appointments, notices and emergency access. An ICA-bound source signs the committed revisions and the configured recipient verifies both publication and withdrawal. The test injects verified transport and KMS ports.
 import {DirectoryManager} from '../../managers/DirectoryManager';
 import {SubscriptionManager} from '../../managers/SubscriptionManager';
+import {createIcaPublicationSourceSigner} from '../../services/IcaPublicationReceiver';
+import {createPublicNoticeEventReader} from '../../services/PublicNoticeEventSource';
+import {verifyInstitutionalPublicationEvent} from 'antifraud-data-utils-ts/institutional-publication';
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
 import {LicenseManager} from '../../managers/LicenseManager';
@@ -20,7 +23,7 @@ import {resolveLedgerOrganizationId} from '../../utils/ledger-organization-regis
 import {createOrganizationUrn} from '../../utils/urn';
 import {getEnvSectionId} from '../../utils/section-env';
 import {getClinicalCreatorBindingsSectionId} from '../../utils/clinical-creator-binding';
-import {generateKeyPairSync} from 'node:crypto';
+import {generateKeyPairSync,sign} from 'node:crypto';
 
 import {GroupManager,buildGroupMemberProjectionId,buildGroupMemberSectionId} from '../../managers/GroupManager';
 import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from '../../managers/ResearchStudyConsentManager';
@@ -319,12 +322,32 @@ it('requires the current Gateway publishing grant and rejects requester substitu
  });
  const endpoint = 'https://receiver.example.invalid/publication-events';
  const serviceDid = 'did:web:receiver.example.invalid:bff';
- const deliveries: unknown[] = [];
+ const source = {serviceDid:'did:web:gateway.example.invalid',endpoint:'https://gateway.example.invalid/api/public-notifications/search'};
+ const signingKeys = generateKeyPairSync('ec',{namedCurve:'P-256'});
+ const publicJwk = {...signingKeys.publicKey.export({format:'jwk'}),kid:'verified-host',alg:'ES256',use:'sig'};
+ const signer = createIcaPublicationSourceSigner({
+   PUBLICATION_ICA_SERVICE_LOOKUP_URL:'https://ica.example.invalid/publication-services/resolve',
+   PUBLICATION_ICA_SERVICE_LOOKUP_TOKEN:'synthetic-ica-token',
+ }, 'local-network', source, {
+   getPublicVerificationKey:async () => publicJwk as any,
+   createDetachedJwsForBytes:async bytes => {
+     const header = Buffer.from(JSON.stringify({alg:'ES256',kid:publicJwk.kid,b64:false,crit:['b64']})).toString('base64url');
+     const proof = sign('sha256',Buffer.concat([Buffer.from(header + '.'),bytes]),
+       {key:signingKeys.privateKey,dsaEncoding:'ieee-p1363'});
+     return header + '..' + proof.toString('base64url');
+   },
+ }, async (_url, init) => Response.json({
+   ...JSON.parse(String(init?.body)),origin:'https://gateway.example.invalid',endpoint:source.endpoint,
+   credentialReference:'urn:example:source-admission',verifiedUntil:'2099-01-01T00:00:00.000Z',
+   signingKeys:[{id:source.serviceDid + '#verified-host',thumbprint:computeRfc7638JwkThumbprint(publicJwk),publicJwk}],
+ }))!;
+ const deliveries: RequestInit[] = [];
  const subscriptionManager = new SubscriptionManager({
    vaultRepository:f.repository, kmsService:f.kms, tenantsCacheManager:f.tenants,
    authorizePublicationReceiver:async receiver => receiver.endpoint === endpoint && receiver.serviceDid === serviceDid,
+   publicationSigning:{signer,readPublication:createPublicNoticeEventReader(f.repository,f.kms,f.tenants)},
    fetchFn:async (_url, init) => {
-     deliveries.push(JSON.parse(String(init?.body)));
+     deliveries.push(init!);
      return {ok:true,status:202};
    },
  });
@@ -343,7 +366,7 @@ it('requires the current Gateway publishing grant and rejects requester substitu
    canFilterBy:[{resource:'CommunicationRequest',filterParameter,comparator:['eq']}],
  });
  await subscribe({
-   resourceType:'Subscription',id:'donation-receiver',topic,status:'requested',endpoint,content:'id-only',
+   resourceType:'Subscription',id:'donation-receiver',topic,status:'requested',endpoint,content:'id-only',contentType:'application/vnd.api+json',
    filterBy:[{resourceType:'CommunicationRequest',filterParameter,comparator:'eq',value:datasetName}],
    channelType:{code:'rest-hook'},
    extension:[{url:'urn:antifraud:subscription:receiver-service:v1',valueReference:{reference:serviceDid}}],
@@ -392,6 +415,17 @@ it('requires the current Gateway publishing grant and rejects requester substitu
    method: 'PUT', url: `CommunicationRequest/${notificationId}`, ifMatch: created.etag,
  })).status).toBe('200');
  expect(deliveries).toHaveLength(3);
+ const trust = {
+   issuer:source.serviceDid, audience:serviceDid, subscription:'donation-receiver', network:'local-network' as const,
+   jurisdiction, sector:String(f.admittedJob.sector), topic:datasetName,
+   publisher:(await f.tenants.getTenantDid(f.vaultId))!, organization:(await f.tenants.getOrganizationIdentifierUrn(f.vaultId))!,
+   key:publicJwk as any, now:Date.now(), maxAgeMs:5000,
+ };
+ const verified = await Promise.all(deliveries.slice(1).map(input => verifyInstitutionalPublicationEvent(
+   Buffer.from(String(input.body)),new Headers(input.headers).get('x-publication-signature')!,trust)));
+ expect(verified.map(item => [item.action,item.publicationId])).toEqual([['publish',notificationId],['withdraw',notificationId]]);
+ expect(verified[0].version).toMatch(/^\d+$/u);
+ expect(verified[1].version).not.toBe(verified[0].version);
  const outbox = await f.repository.listContainersInSection<any>(f.vaultId, getEnvSectionId('fhir-r5-subscription-notifications'));
  const signals = await Promise.all(outbox.map(row => f.kms.unprotectConfidentialData<any>(row, f.vaultId)));
  expect(signals.map(signal => signal.publicationCommit.action).sort()).toEqual(['publish','withdraw']);

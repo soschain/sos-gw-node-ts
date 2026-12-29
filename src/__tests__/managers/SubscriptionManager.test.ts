@@ -198,8 +198,12 @@ describe('public institutional notice rest-hook', () => {
     const resolve = jest.fn(async (_query: {serviceDid: string; endpoint: string; sector: string; jurisdiction: string}) => true);
     resolve.mockImplementation(async query => query.serviceDid === serviceDid && query.endpoint === endpoint
       && query.sector === base.sector && query.jurisdiction === base.jurisdiction);
-    const fetchFn = jest.fn(async () => ({ok:true, status:202}));
-    const manager = new SubscriptionManager({vaultRepository, kmsService:mockKmsService, fetchFn, authorizePublicationReceiver:resolve});
+    const fetchFn = jest.fn(async (_url: string | URL, _options?: RequestInit) => ({ok:true, status:202}));
+    const signature = {body:'{"jsonapi":{"version":"1.1"},"data":[]}',proof:'header..signature',keyThumbprint:'key'};
+    const signer = {sign:jest.fn(async () => signature),isAuthorized:jest.fn(async () => true)};
+    const readPublication = jest.fn(async () => ({data:[{id:'appeal'}]}));
+    const manager = new SubscriptionManager({vaultRepository, kmsService:mockKmsService, fetchFn, authorizePublicationReceiver:resolve,
+      ...({publicationSigning:{signer, readPublication}} as any)});
     const dataset = 'ca-bc_health-care_public_blood-donation_whole-blood_o-rh-negative';
     const filterParameter = PublicAlertOperationalClaim.DatasetName;
     const topic = 'https://publisher.example.invalid/SubscriptionTopic/approved-receiver';
@@ -213,7 +217,7 @@ describe('public institutional notice rest-hook', () => {
     })).toBe('201');
     const subscription = (url: string, withIdentity = true) => ({
       resourceType:'Subscription', id:'receiver', status:'requested', topic, endpoint:url,
-      channelType:{code:'rest-hook'}, content:'id-only',
+      channelType:{code:'rest-hook'}, content:'id-only', contentType:'application/vnd.api+json',
       filterBy:[{resourceType:'CommunicationRequest', filterParameter, comparator:'eq', value:dataset}],
       ...(withIdentity ? {extension:[{url:'urn:antifraud:subscription:receiver-service:v1',valueReference:{reference:serviceDid}}]} : {}),
     });
@@ -234,7 +238,7 @@ describe('public institutional notice rest-hook', () => {
     } as any;
     const changedAt = new Date().toISOString();
     const accepted = {...resource, meta:{claims:{...resource.meta.claims, 'CommunicationRequest.meta.versionId':['version-1']}}};
-    const commit = {action:'publish',publicationSecond:Math.floor(Date.parse(changedAt) / 1000),changedAt};
+    const commit = {action:'publish',sequence:0,publicationSecond:Math.floor(Date.parse(changedAt) / 1000),changedAt};
     const receipt = {response:{status:'201',etag:'W/"version-1"'},resource:accepted,meta:{publicNoticeCommit:commit}};
     const notify = (result = receipt) => manager.captureEvents(request, {body:{data:[result]}} as any);
     await manager.captureEvents(request);
@@ -247,6 +251,10 @@ describe('public institutional notice rest-hook', () => {
     const outboxContents = await Promise.all(outboxRows.map(row => mockKmsService.unprotectConfidentialData(row, tenantVaultId)));
     expect(outboxContents).toEqual([expect.objectContaining({publicationCommit:{...commit,versionId:'version-1'}})]);
     expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(fetchFn).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({
+      body:signature.body, headers:{'content-type':'application/vnd.api+json','x-publication-signature':signature.proof},
+    }));
+    expect(readPublication).toHaveBeenCalledTimes(1);
     resolve.mockResolvedValue(false);
     await notify();
     expect(fetchFn).toHaveBeenCalledTimes(2);
@@ -257,10 +265,16 @@ describe('public institutional notice rest-hook', () => {
       fetchFn.mockResolvedValueOnce({ok:false, status:503});
       await notify();
       expect(fetchFn).toHaveBeenCalledTimes(3);
-      resolve.mockResolvedValue(false);
+      const firstAttempt = fetchFn.mock.calls[2]![1];
       await jest.advanceTimersByTimeAsync(2100);
-      expect(fetchFn).toHaveBeenCalledTimes(3);
-      expect(resolve).toHaveBeenCalledTimes(6);
+      expect(fetchFn).toHaveBeenCalledTimes(4);
+      expect(fetchFn.mock.calls[3]?.[1]?.body).toBe(firstAttempt?.body);
+      expect(fetchFn.mock.calls[3]?.[1]?.headers).toEqual(firstAttempt?.headers);
+      expect(signer.sign).toHaveBeenCalledTimes(2);
+      expect(signer.isAuthorized).toHaveBeenCalledTimes(3);
+      signer.isAuthorized.mockResolvedValue(false);
+      await notify();
+      expect(fetchFn).toHaveBeenCalledTimes(4);
     } finally {
       jest.useRealTimers();
     }

@@ -318,6 +318,7 @@ export class CareCoordinationManager implements IJobProcessor {
         publicNoticeCommit = {
           action: withdrawal ? 'withdraw' : method === 'POST' ? 'publish' : 'update',
           changedAt: new Date(writtenAt).toISOString(),
+          sequence: document.sequence,
           ...(persisted.publicationSecond === undefined ? {} : {publicationSecond: persisted.publicationSecond}),
         };
       }
