@@ -1,5 +1,8 @@
 import { HealthcareServiceClaim } from 'fhir-data-utils-ts/claims';
 import { BloodDonationServiceType } from 'fhir-data-utils-ts/terminology-models';
+import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
+import { isIso3166SubdivisionForCountry } from 'sos-data-utils-ts/iso-jurisdictions';
+import { humanDonationNotificationTopics } from 'sos-data-utils-ts/public-notifications';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import {
   ClaimsDirectoryServiceSchemaorg as ServiceClaim,
@@ -14,6 +17,51 @@ export function donationServiceTypeForDataset(dataset: string): string | undefin
   if (dataset.includes('_health-care_public_blood-donation_whole-blood_')) return BloodDonationServiceType.WholeBlood;
   if (dataset.endsWith('_health-care_public_blood-donation_plasmapheresis')) return BloodDonationServiceType.Plasma;
   return undefined;
+}
+
+/** Advertises the same collection modalities used by the public notice feed. */
+export function projectDonationNoticeDcat(
+  { catalogueUrl, endpointUrl, issuerDid, jurisdiction }: Readonly<{
+    catalogueUrl: string; endpointUrl: string; issuerDid: string; jurisdiction: string;
+  }>,
+  serviceTypes: ReadonlySet<string>,
+) {
+  if (!serviceTypes.size || !isIso3166SubdivisionForCountry(jurisdiction, jurisdiction.slice(0, 2))) {
+    return { datasets: [], services: [] };
+  }
+  const topics = humanDonationNotificationTopics(jurisdiction)
+    .filter(({ datasetName }) => {
+      const type = donationServiceTypeForDataset(datasetName);
+      return type !== undefined && serviceTypes.has(type);
+    });
+  if (!topics.length) return { datasets: [], services: [] };
+
+  const serviceId = `${catalogueUrl}#public-donation-notices`;
+  const scope = {
+    'dcterms:publisher': { '@id': issuerDid },
+    'dcat:theme': DataspaceSectors.HealthCare,
+    'dcterms:spatial': jurisdiction,
+  };
+  const datasets = topics.map(({ datasetName, label }) => ({
+    ...scope,
+    '@id': `${catalogueUrl}#${datasetName}`,
+    '@type': 'dcat:Dataset',
+    'dcterms:identifier': datasetName,
+    'dcterms:title': `Donation notices for ${label}`,
+    'dcat:distribution': [{
+      '@type': 'dcat:Distribution',
+      'dcat:accessURL': { '@id': endpointUrl },
+      'dcat:accessService': { '@id': serviceId },
+    }],
+  }));
+  return { datasets, services: [{
+    ...scope,
+    '@id': serviceId,
+    '@type': 'dcat:DataService',
+    'dcterms:title': 'Public donation notice search',
+    'dcat:endpointURL': endpointUrl,
+    'dcat:servesDataset': datasets.map((dataset) => ({ '@id': dataset['@id'] })),
+  }] };
 }
 
 /** A verified publishing tenant must still have a current offering for the collection modality. */

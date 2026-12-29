@@ -42,9 +42,10 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import type { ICryptography } from 'antifraud-data-utils-ts/cryptography';
 import { TenantStatusService } from '../services/TenantStatusService';
 import { CommunicationRequestClaim, DocumentReferenceClaim } from 'fhir-data-utils-ts/claims';
+import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import { assertPublicNotificationDatasetName, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { readClaimsOnlyContent, type FlatClaims } from '../utils/fhir-flat-claims';
-import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '../services/PublishedDonationServiceAuthority';
+import { donationServiceTypeForDataset, projectDonationNoticeDcat, publishedDonationServiceTypes } from '../services/PublishedDonationServiceAuthority';
 const STATUS_LIST_BITS = 16384;
 const STATUS_LIST_PURPOSE = 'revocation' as const;
 const STATUS_LIST_INDEX = 0;
@@ -88,6 +89,7 @@ export function createDiscoveryRouter(
 ): express.Router {
   const router = express.Router();
   const tenantStatusService = new TenantStatusService(tenantsCacheManager, vaultRepository, kmsService);
+  const publicNotificationSearchPath = '/api/public-notifications/search';
   const toDatasetId = (publisherDid: string): string => encodeURIComponent(publisherDid);
 
   const sendDcatArtifact = (req: express.Request, res: express.Response, catalog: object) => {
@@ -350,7 +352,8 @@ export function createDiscoveryRouter(
 
   const buildCatalog = (catalogBaseUrl: string, publicOrigin: string, datasets: ProviderDataset[],
     additionalServices: readonly ReturnType<typeof toServiceOfferingNode>[] = [],
-    research?: Awaited<ReturnType<typeof readPublishedHealthDcat>>) => ({
+    research?: Awaited<ReturnType<typeof readPublishedHealthDcat>>,
+    donations?: ReturnType<typeof projectDonationNoticeDcat>) => ({
     '@context': {
       dcat: 'http://www.w3.org/ns/dcat#',
       dcterms: 'http://purl.org/dc/terms/',
@@ -359,7 +362,7 @@ export function createDiscoveryRouter(
     },
     '@id': `${catalogBaseUrl}`,
     '@type': 'dcat:Catalog',
-    'dcat:service': [...datasets.flatMap((dataset) => buildServiceOfferings(dataset, publicOrigin).map(toServiceOfferingNode)), ...additionalServices, ...(research?.services ?? [])],
+    'dcat:service': [...datasets.flatMap((dataset) => buildServiceOfferings(dataset, publicOrigin).map(toServiceOfferingNode)), ...additionalServices, ...(research?.services ?? []), ...(donations?.services ?? [])],
     'dcat:dataset': [...datasets.map((dataset) => ({
       '@id': `${catalogBaseUrl}/datasets/${dataset.datasetId}`,
       '@type': 'dcat:Dataset',
@@ -378,7 +381,7 @@ export function createDiscoveryRouter(
       'odrl:hasPolicy': {
         '@type': 'odrl:Set',
       },
-    })), ...(research?.datasets ?? [])],
+    })), ...(research?.datasets ?? []), ...(donations?.datasets ?? [])],
   });
 
   const tenantPublishedResearch = async (req: express.Request, vaultId: string, catalogUrl: string, dataset: ProviderDataset) => {
@@ -386,6 +389,27 @@ export function createDiscoveryRouter(
     const collection = await tenantsCacheManager.getCollectionName(vaultId);
     if (!collection) return undefined;
     return readPublishedHealthDcat(vaultRepository, kmsService, collection, vaultId, catalogUrl, dataset.publisherDid);
+  };
+
+  const tenantDonationNoticeCatalogue = async (
+    req: express.Request, vaultId: string, dataset: ProviderDataset, publicOrigin: string,
+  ) => {
+    if (vaultId === 'host' || dataset.sector !== DataspaceSectors.HealthCare
+      || !dataset.alternateName || !hasProviderServiceCapabilityClaim(dataset.serviceTypeClaim)) return undefined;
+    const jurisdiction = (await tenantsCacheManager.getTenantJurisdiction(vaultId))?.toUpperCase();
+    if (!jurisdiction || jurisdiction !== req.params.jurisdiction.toUpperCase()) return undefined;
+    const collectionName = await tenantsCacheManager.getCollectionName(vaultId);
+    if (!collectionName) return undefined;
+    const issuerDid = dataset.publisherDid;
+    const serviceTypes = await publishedDonationServiceTypes(vaultRepository, kmsService, {
+      collectionName, vaultId, issuerDid, jurisdiction,
+    });
+    const catalogueUrl = buildAbsoluteUrl(publicOrigin, buildGatewayDataspaceCatalogArtifactPath({
+      tenantId: dataset.alternateName, jurisdiction: jurisdiction.toLowerCase(),
+      version: req.params.version, sector: dataset.sector,
+    }));
+    const endpointUrl = buildAbsoluteUrl(publicOrigin, publicNotificationSearchPath);
+    return projectDonationNoticeDcat({ catalogueUrl, endpointUrl, issuerDid, jurisdiction }, serviceTypes);
   };
 
   const buildHostCatalog = (catalogUrl: string, publicOrigin: string, providers: ProviderDataset[],
@@ -422,7 +446,8 @@ export function createDiscoveryRouter(
     const jurisdictionFilter = typeof filters.jurisdiction === 'string' ? filters.jurisdiction.toUpperCase() : '';
     return datasets.filter((dataset) => {
       if (sectorFilter && (dataset.sector || '').toLowerCase() !== sectorFilter) return false;
-      if (jurisdictionFilter && (dataset.jurisdiction || '').toUpperCase() !== jurisdictionFilter) return false;
+      if (jurisdictionFilter && dataset.jurisdiction?.toUpperCase() !== jurisdictionFilter
+        && dataset.routeJurisdiction?.toUpperCase() !== jurisdictionFilter) return false;
       return true;
     });
   };
@@ -1733,7 +1758,7 @@ export function createDiscoveryRouter(
    *       '400': { description: Invalid view or public topics }
    *       '503': { description: Host publication is unavailable }
    */
-  router.post('/api/public-notifications/search', async (req, res) => {
+  router.post(publicNotificationSearchPath, async (req, res) => {
     if (!(await isDiscoveryPublicationOperational('host'))) {
       return res.status(503).type('text').send('Service Unavailable');
     }
@@ -1949,7 +1974,9 @@ export function createDiscoveryRouter(
     }));
     const services = filtered.length ? await tenantCommercialCatalogueService(req, res.locals.vaultId, dataset) : [];
     const research = filtered.length ? await tenantPublishedResearch(req, res.locals.vaultId, catalogBaseUrl, dataset) : undefined;
-    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, filtered, services, research));
+    const donations = filtered.length
+      ? await tenantDonationNoticeCatalogue(req, res.locals.vaultId, dataset, publicOrigin) : undefined;
+    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, filtered, services, research, donations));
   });
 
   router.get(buildGatewayDataspaceCatalogArtifactPath({
@@ -1972,12 +1999,13 @@ export function createDiscoveryRouter(
       version: req.params.version,
       sector: req.params.sector,
     }));
-    const [services, research] = await Promise.all([
+    const [services, research, donations] = await Promise.all([
       tenantCommercialCatalogueService(req, res.locals.vaultId, dataset),
       tenantPublishedResearch(req, res.locals.vaultId, catalogBaseUrl, dataset),
+      tenantDonationNoticeCatalogue(req, res.locals.vaultId, dataset, publicOrigin),
     ]);
     res.set('Cache-Control', 'no-store');
-    sendDcatArtifact(req, res, buildCatalog(catalogBaseUrl, publicOrigin, [dataset], services, research));
+    sendDcatArtifact(req, res, buildCatalog(catalogBaseUrl, publicOrigin, [dataset], services, research, donations));
   });
 
   const offeringsPath = buildGatewayDataspaceOfferingCatalogPath({

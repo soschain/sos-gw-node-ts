@@ -145,6 +145,15 @@ its notice from public discovery. The portal uses that discovery response
 when it verifies the publisher after a rest-hook signal. Replaying a successful,
 unchanged POST does not create another institutional signal.
 
+The approved centre's tenant DCAT catalogue advertises a dataset for
+each eligible regional donation topic. A linked data service points to the
+public notice search endpoint. Use the dataset identifier as a topic and check
+the result against the dataset's publisher DID. A centre can advertise a topic
+before it has an open notice. Ending a notice leaves the catalogue topic
+available while the corresponding collection service remains active. Removing
+the published collection service removes its topic from that centre's
+catalogue and the public feed.
+
 To show centres before they publish an appeal, send the public donation
 `datasetNames` and `view: "publishers"` to
 `POST /api/public-notifications/search`. The response lists each verified

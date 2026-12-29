@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: tenant discovery serves only authorized metadata, and public donation catalogues and feeds use the same regional collection-service evidence.
 // src/__tests__/integration/wellKnownApi.test.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // Always create JSDoc, do not use strings inline in keys nor values, use types instead, and reuse the data test examples.
@@ -38,7 +38,7 @@ import {
   EXAMPLE_SECONDARY_TENANT_SERVICE_DID,
   EXAMPLE_SIGNED_TERMS_PDF_URL,
 } from 'sos-data-utils-ts/gateway-flow-examples';
-import { buildGatewayDataspaceBasePath, buildGatewayDataspaceCatalogArtifactPath, buildGatewayDataspaceVersionPath } from 'sos-data-utils-ts/gateway-dataspace-routing';
+import { buildGatewayDataspaceBasePath, buildGatewayDataspaceCatalogArtifactPath, buildGatewayDataspaceCatalogRequestPath, buildGatewayDataspaceVersionPath } from 'sos-data-utils-ts/gateway-dataspace-routing';
 import { NativeFhirFormats } from '../../constants/fhir-discovery';
 import { SUBJECT_SECTION_DIGITAL_TWIN } from '../../constants/domain';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
@@ -1287,13 +1287,20 @@ describe('DSP Discovery API', () => {
     const plasmaCode = 'http://snomed.info/sct|20720000';
     mockTenantsCacheManager.getDidDocument.mockResolvedValue({ id: EXAMPLE_HOSTING_OPERATOR_DID } as any);
     mockTenantsCacheManager.getTenantJurisdiction.mockResolvedValue(jurisdiction);
-    mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([{
+    const tenant = {
       didDocument: { id: issuerDid }, collectionName: 'collection-provider', claims: {
         [SchemaOrgOrganizationClaim.AlternateName]: 'donation-centre',
         [SchemaOrgOrganizationClaim.Name]: 'Example verified donation centre',
+        [SchemaOrgOrganizationClaim.AddressCountry]: 'CA',
+        [SchemaOrgOrganizationClaim.AddressRegion]: jurisdiction,
         [SchemaOrgServiceClaim.Category]: 'health-care',
+        [SchemaOrgServiceClaim.ServiceType]: serializeServiceCapabilityTokens([ServiceCapability.IndexProvider]),
       },
-    }] as any);
+    };
+    mockTenantsCacheManager.getTenant.mockResolvedValue(tenant as any);
+    mockTenantsCacheManager.getCollectionName.mockResolvedValue(tenant.collectionName);
+    mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([tenant] as any);
+    mockKmsService.protectAttributesNameAndValue.mockResolvedValue([]);
     const record = (id: string, claims: Record<string, string[]>) => ({id, status: 'active', content: {claims}});
     const reference = 'donation-facility';
     const published = {
@@ -1352,8 +1359,49 @@ describe('DSP Discovery API', () => {
       expect(response.status).toBe(200);
       return JSON.parse(response.text);
     };
+    const readCatalogue = async (region = jurisdiction) => {
+      const response = await invokeExpress(app, {
+        method: 'GET',
+        url: buildGatewayDataspaceCatalogArtifactPath({
+          tenantId: tenant.claims[SchemaOrgOrganizationClaim.AlternateName], jurisdiction: region,
+          version: 'v1', sector: tenant.claims[SchemaOrgServiceClaim.Category],
+        }),
+        headers: {host: EXAMPLE_HOST_PUBLIC_HOSTNAME, accept: 'application/ld+json'},
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(response.text);
+    };
+    const advertised = (catalogue: any) => catalogue['dcat:dataset'].filter((entry: any) =>
+      entry['dcterms:identifier'] === plasma || entry['dcterms:identifier'] === blood);
+    const firstCatalogue = await readCatalogue();
+    expect(advertised(firstCatalogue)).toEqual([expect.objectContaining({
+      '@type': 'dcat:Dataset', 'dcterms:identifier': plasma, 'dcterms:publisher': {'@id': issuerDid},
+      'dcat:theme': tenant.claims[SchemaOrgServiceClaim.Category], 'dcterms:spatial': jurisdiction,
+    })]);
+    const [plasmaDataset] = advertised(firstCatalogue);
+    expect(firstCatalogue['dcat:service']).toContainEqual(expect.objectContaining({
+      '@type': 'dcat:DataService', 'dcat:endpointURL': expect.stringMatching(/\/api\/public-notifications\/search$/u),
+      'dcat:servesDataset': [{'@id': plasmaDataset['@id']}],
+    }));
+    expect(advertised(await readCatalogue('CA-ON'))).toEqual([]);
+    const requestCatalogue = async (requestedJurisdiction: string) => {
+      const response = await invokeExpress(app, {
+        method: 'POST',
+        url: buildGatewayDataspaceCatalogRequestPath({
+          tenantId: tenant.claims[SchemaOrgOrganizationClaim.AlternateName], jurisdiction,
+          version: 'v1', sector: tenant.claims[SchemaOrgServiceClaim.Category],
+        }),
+        headers: {host: EXAMPLE_HOST_PUBLIC_HOSTNAME, 'content-type': 'application/json'},
+        body: {filters: {jurisdiction: requestedJurisdiction, sector: tenant.claims[SchemaOrgServiceClaim.Category]}},
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(response.text);
+    };
+    expect(advertised(await requestCatalogue(jurisdiction))).toEqual([plasmaDataset]);
+    expect(advertised(await requestCatalogue('CA-ON'))).toEqual([]);
     plasmaStatus = 'revoked';
     expect(await search()).toEqual([]);
+    expect(advertised(await readCatalogue())).toHaveLength(1);
     expect(await publishers()).toMatchObject({publishers: [{issuerDid, datasetNames: [plasma]}]});
     plasmaStatus = 'active';
     hasAppeals = false;
@@ -1364,6 +1412,7 @@ describe('DSP Discovery API', () => {
     catalogued = false;
     expect(await search()).toEqual([]);
     expect(await publishers()).toEqual({publishers: []});
+    expect(advertised(await readCatalogue())).toEqual([]);
     catalogued = true;
     active = false;
     expect(await search()).toEqual([]);
