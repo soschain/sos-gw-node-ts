@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Update Express and the production transitive dependency lockfile. Remove the unused MongoDB initializer and driver from the Gateway package.
+
 - Record local Gateway and ICA image candidates, dependency audit outcomes and the dedicated ICA Test Network prerequisite for the OVH pilot.
 
 - Use Node.js 26.15.1 LTS for the Gateway builder and runtime images.
