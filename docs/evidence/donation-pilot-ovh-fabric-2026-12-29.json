@@ -37,7 +37,45 @@
     "authenticatedPersonasHttpStatus": 200,
     "authenticatedProfileCount": 0
   },
+  "icaPreflight": {
+    "namespace": "antifraud-beta",
+    "deployment": "antifraud-ica",
+    "imageDigest": "sha256:a7f418804480942f4a3c9eeb26e2d8871c4e15d0875e023699b477d547af2ff3",
+    "configuredService": "Demo",
+    "testNetworkEvidenceProviderConfigured": false
+  },
+  "localImageCandidates": {
+    "node": "26.15.1",
+    "platform": "linux/amd64",
+    "registryPublished": false,
+    "deployed": false,
+    "gateway": {
+      "sourceRevision": "b1f79391b3c8efcb6fa8d0b8334063cf32cb5de9",
+      "imageId": "sha256:006de9e94a15d8f9e5333550304c2087baca846df185065dd9d12df7fd9e52b7",
+      "focusedTestsPassed": 55,
+      "projectBoundaries": "passed",
+      "typecheck": "passed",
+      "compiledPublicationModulesAndOpenApi": "verified",
+      "localFabricImageGate": "pending",
+      "npmProductionAudit": {
+        "moderate": 11,
+        "high": 2,
+        "critical": 2,
+        "highOrCriticalPackages": ["cross-spawn", "mongodb", "node-forge", "websocket-driver"]
+      }
+    },
+    "ica": {
+      "sourceRevision": "b015b6d1efdd26a1ec867270c1f7894e9e19c806",
+      "imageId": "sha256:ba75c037ae0b13c7568983753c0cf208145548a9fed84d17eb7014888c712958",
+      "testsPassed": 58,
+      "npmProductionAuditFindings": 0,
+      "nonRootRuntime": "verified",
+      "isolatedTestNetworkStartup": "passed",
+      "anonymousPublicationLookupHttpStatus": 401
+    }
+  },
   "remainingAcceptance": [
+    "Configure a dedicated ICA Test Network service with its authorized HTTPS evidence provider and current published service approvals.",
     "Deploy the qualified pilot revisions to the existing OVH Gateway and staging portals.",
     "Repeat the Fabric probe with the promoted Gateway image and verify the admitted tenant through ICA.",
     "Use the admitted health-care centre's controller, employee and donor fixtures to verify staged publication and subscription.",
