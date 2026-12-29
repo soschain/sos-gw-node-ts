@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Render the exact licence quantity and known order total in the PDF and UBL 2.4 invoice attachments. Omit the XML attachment when the order has no usable invoice amount or currency.
+- Render the exact licence quantity and known order total in the PDF and UBL 2.4 invoice attachments. Omit the XML attachment when the order has no usable invoice amount or currency. Leave the optional FHIR attachment hash unset for UBL.
 
 - Return a readable PDF attachment from organization and individual Offer/Order invoice confirmations.
 - Allow professional wallet SD-JWT issuance to use a tenant- and environment-bound OpenBao Transit key with pinned ML-DSA-65 verification. Keep issuer authorization in Gateway and fail closed when configured signing is unavailable.

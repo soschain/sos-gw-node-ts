@@ -1,6 +1,5 @@
-// Flow contract: a zero-total member licence order yields an invoice projection with a readable PDF and the original zero amount. The structured invoice preserves the issued identifier, seller, buyer, quantity and amount, and its digest covers the delivered XML bytes.
+// Flow contract: a zero-total member licence order yields an invoice projection with a readable PDF and the original zero amount. The structured invoice preserves the issued identifier, seller, buyer, quantity and amount. The native FHIR Attachment.hash field does not carry a custom digest.
 import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from '@jest/globals';
 import { PDFDocument } from 'pdf-lib';
 import { EXAMPLE_LICENSE_INVOICE_ID } from 'sos-data-utils-ts/gateway-flow-examples';
@@ -57,6 +56,6 @@ describe('licence invoice artifacts', () => {
     expect(document).toContain('<cbc:InvoicedQuantity unitCode="C62">3</cbc:InvoicedQuantity>');
     expect(document).toContain('<cbc:Name>Professional licences &amp; support</cbc:Name>');
     expect(document).toContain('<cbc:PayableAmount currencyID="EUR">45.00</cbc:PayableAmount>');
-    expect(xml!.hash).toBe(createHash('sha256').update(bytes).digest('hex'));
+    expect(xml!.hash).toBeUndefined();
   });
 });

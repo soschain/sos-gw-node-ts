@@ -1,7 +1,6 @@
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { Buffer } from 'buffer';
 import { breakTextIntoLines, PDFDocument, StandardFonts } from 'pdf-lib';
-import { hashUblInvoiceXml } from './ubl-invoice';
 
 type InvoiceBundleInput = Readonly<{
   invoiceId: string;
@@ -225,7 +224,6 @@ export async function buildGatewayInvoiceBundle(
                 title: `${input.invoiceId}.xml`,
                 language: 'en',
                 creation: input.issuedAt,
-                hash: hashUblInvoiceXml(structuredXml).hashHex,
               },
             }] : []),
           ],
