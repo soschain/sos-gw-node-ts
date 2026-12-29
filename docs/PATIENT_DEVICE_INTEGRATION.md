@@ -164,6 +164,28 @@ When the manufacturer receives the signed verification result, it checks that th
 
 The optional local federation suite exercises this delivery boundary on the manufacturer fixture's HTTP origin. It verifies clinician, caregiver and emergency reads, plus denial for a different patient or device, an expired grant, revoked workforce authority and withdrawn consent. The caregiver uses a signed wallet presentation and client assertion backed by a test device registration and licence encrypted in the patient index vault. The index issues the access token and rechecks the registration, licence and consent during verification. Disabling the registered device or withdrawing the caregiver's permission stops delivery and prevents a new grant. The production API and the controller's Google account-linking flow still require acceptance with the manufacturer. [Manufacturer delivery fixture](../src/__tests__/integration/identity/federated-smart-token-verification.api.test.ts)
 
+## Signed capture and readback for personal wearables
+
+The provider configures a stable device UUID with its supported patient kinds,
+declared observation codes and registered observation sender DID. Personal
+associates the available device to the card through the patient-device SDK. A
+publisher uses its registered signing profile to submit an individual
+`Communication/_batch` with the medical-devices topic and one inline FHIR R4
+collection of `Observation` resources for that assigned device and patient.
+The worker checks the signed sender, provider catalogue, assignment at the
+measurement time and declared measurements before persisting the collection.
+
+The patient-device SDK reads the indexed measurements through
+`Observation/_patient-device`. The patient controller, a consented reader
+and an emergency responder each need their applicable current authority.
+Break Glass authorizes a scoped read through the current incident Consent.
+Personal device catalogue registration and publisher enrollment are provider
+setup today. Associating a device in Personal uses that existing registration.
+The local Gateway integration covers signed pulse and oxygen saturation
+delivery, authorized readback and denial after emergency Consent expiry. It
+uses fixture observations and registered test identities. Physical watch
+delivery through Personal and Professional still requires end-to-end acceptance.
+
 ## Monitoring notices and access to readings
 
 When a clinic or hospital starts or stops monitoring with external equipment, the Gateway commits a protected Communication with the assignment update in the patient index. The event identifies the equipment owner, the device, the assignment and the event time. A retry preserves one notice per transition. The notice carries no readings, alarms or inferred outcomes. The registered Personal inbox reads these events through `Communication/_patient-device-monitoring` with the exact patient’s medical-device read grant. The Personal Demo inbox projects the same two notices from its protected assignment history. Hosted acceptance remains open.

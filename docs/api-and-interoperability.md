@@ -36,6 +36,17 @@ assembly, DIDComm packaging, polling and result decoding belong in the
 shared SDK. Reuse the existing operation and canonical example before
 proposing a new public path.
 
+SDK Node sends activation exchange, licence issuance, device registration and
+revocation to the host route scoped to the selected tenant:
+`/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/{action}`.
+These actions and their corresponding `-response` operations retain the
+tenant's existing registered signer, provider audience and licence checks.
+A sealed enrollment checkpoint keeps its original thread. A client migrating
+from the old tenant identity path resumes by polling the corresponding host
+path and never submits a replacement activation or registration. The
+generated compatibility profile identifies each old path as deprecated. The
+current SMART token and wallet routes are governed by their own contracts.
+
 For a resource batch, use an outer POST and place the method and explicit
 target in each entry's `request`. Reuse `BundleEditor`, `BundleReader` or
 their shared Communication extensions. SOS operational Bundles use `data[]`.
@@ -68,6 +79,16 @@ operations after authorization. Retired individual `Composition/_batch` and
 Composition batch accepts researcher working selections. Canonical twins are
 consent-governed projections; a protected summary can return a document
 Bundle beginning with Composition.
+
+The incident wearable capture and latest-reading operations are deprecated.
+Existing callers use them during migration. New Vitals work uses the shared
+patient-device contracts. Review both portal BFFs together with SDK Core and SDK
+Node before adding an endpoint. Personal still uses the incident client for
+capture and sharing. Professional still reaches the incident read through the
+registered employee client in SDK Node. The Zepp demo relay uses the same
+capture operation and is part of this migration. Verify upload, authorized
+readback and withdrawal through the shared SDK before retiring the incident
+operations. See [patient device integration](PATIENT_DEVICE_INTEGRATION.md).
 
 Review changes to an external method, path, envelope, payload or authorization
 scope before implementing them. The review records the SDK owner, existing

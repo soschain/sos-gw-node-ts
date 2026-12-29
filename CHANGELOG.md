@@ -5,6 +5,13 @@
 - Render the exact licence quantity and known order total in the PDF and UBL 2.4 invoice attachments. Omit the XML attachment when the order has no usable invoice amount or currency. Keep valid FHIR resource IDs even when the payment reference contains underscores, and leave the optional attachment hash unset for UBL.
 
 - Return a readable PDF attachment from organization and individual Offer/Order invoice confirmations.
+
+- Advertise canonical host identity exchange, licence issuance, registration and revocation actions with their protected polling routes. Mark equivalent tenant routes as deprecated during SDK migration and exercise a previously queued enrollment thread through canonical polling.
+
+- Verify registered, signed uploads of human pulse and oxygen saturation, and patient-device readback under current clinical and emergency authority.
+
+- Mark all five operations on the incident wearable Gateway routes as deprecated in OpenAPI. Migrate Personal and Professional through the shared patient-device SDK before removing the compatibility operations.
+
 - Allow professional wallet SD-JWT issuance to use a tenant- and environment-bound OpenBao Transit key with pinned ML-DSA-65 verification. Keep issuer authorization in Gateway and fail closed when configured signing is unavailable.
 
 ## 2.4.1 - 2026-12-27
