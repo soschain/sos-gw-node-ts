@@ -84,6 +84,20 @@ describe('ICA admission client', () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
+  it('uses explicit synthetic ICA evidence only in the local Demo runtime over loopback HTTPS', async () => {
+    const local = { ...config, NODE_ENV: 'development', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test',
+      SECURITY_MODE: 'demo', HOST_ADMISSION_ICA_URL: 'https://127.0.0.1:3210/organization-verifications' };
+    const request = { ...scope, network: 'test' };
+    const localEvidence = { ...evidence, network: 'test' };
+    const transport = jest.fn<typeof fetch>(async () => Response.json(localEvidence));
+    await expect(createIcaAdmissionClient(local, transport)!(request)).resolves.toEqual(localEvidence);
+    await expect(createIcaAdmissionClient({ ...local, NODE_ENV: 'production' }, transport)!(request)).resolves.toBeUndefined();
+    await expect(createIcaAdmissionClient({ ...local, SECURITY_MODE: 'strict' }, transport)!(request)).resolves.toBeUndefined();
+    await expect(createIcaAdmissionClient({ ...local, HOST_ADMISSION_ICA_URL: config.HOST_ADMISSION_ICA_URL }, transport)!(request)).resolves.toBeUndefined();
+    await expect(createIcaAdmissionClient(local, transport)!(scope)).resolves.toBeUndefined();
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it('withholds checks from a response for another signer or submitted proof', async () => {
     const transport = jest.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ ...evidence, actorReference: 'did:web:example.test:other-controller' }))

@@ -43,6 +43,7 @@ export type StoryHarness = {
   app: express.Express;
   server?: Server;
   queueAdapter: QueueAdapterMem;
+  vaultRepository: Awaited<ReturnType<typeof startServer>>['vaultRepository'];
 };
 
 export async function startStoryServer(): Promise<StoryHarness> {
@@ -52,6 +53,7 @@ export async function startStoryServer(): Promise<StoryHarness> {
     app: serverInstance.app,
     server: serverInstance.server,
     queueAdapter: serverInstance.queueAdapter as QueueAdapterMem,
+    vaultRepository: serverInstance.vaultRepository,
   };
 }
 

@@ -3,10 +3,16 @@ import canonicalize from 'canonicalize';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import type { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { resolveOrganizationRouteJurisdiction } from '../../utils/tenant';
 import type { IcaAdmissionRequest } from './ica-admission-client';
 
 export const GOVERNED_ORGANIZATION_ADMISSION_REQUIRED = 'New tenant admission requires Organization/_transaction on this host';
+
+export type DonationPilotApproval = Readonly<{
+  donationPilotEligibility: 'donor-association' | 'donation-centre';
+  reference: string;
+}>;
 
 export type NewOfferAdmission = Readonly<{
   hostDid: string;
@@ -39,7 +45,7 @@ function projectAdmissionEvidence(input: NewOfferAdmission, jurisdiction: string
 export function createNewOfferAdmissionAuthorizer(
   environment: Readonly<Record<string, string | undefined>>,
   transport: typeof fetch = fetch,
-): ((input: NewOfferAdmission) => Promise<void>) | undefined {
+): ((input: NewOfferAdmission) => Promise<DonationPilotApproval | void>) | undefined {
   const required = environment.HOST_ADMISSION_DECISION_REQUIRED?.trim().toLowerCase() || 'false';
   if (required !== 'true' && required !== 'false') {
     throw new Error('HOST_ADMISSION_DECISION_REQUIRED must be true or false');
@@ -81,7 +87,7 @@ export function createNewOfferAdmissionAuthorizer(
       throw new ManagerError('Verified admission evidence is required', IssueType.Security);
     }
     const binding = createHash('sha256').update(payload).digest('hex');
-    let result: { binding?: unknown; decision?: unknown; reference?: unknown } | undefined;
+    let result: { binding?: unknown; decision?: unknown; reference?: unknown; donationPilotEligibility?: unknown } | undefined;
     try {
       const response = await transport(url, {
         method: 'POST',
@@ -103,5 +109,12 @@ export function createNewOfferAdmissionAuthorizer(
       || typeof result.reference !== 'string' || !result.reference.trim()) {
       throw new ManagerError('Host admission approval is required', IssueType.Forbidden);
     }
+    const { donationPilotEligibility } = result;
+    if (donationPilotEligibility === undefined) return;
+    if (sector !== GatewaySector.HEALTH_CARE || !stableProof
+      || (donationPilotEligibility !== 'donor-association' && donationPilotEligibility !== 'donation-centre')) {
+      throw new ManagerError('Donation pilot approval requires verified organization eligibility', IssueType.Forbidden);
+    }
+    return { donationPilotEligibility, reference: result.reference.trim() };
   };
 }

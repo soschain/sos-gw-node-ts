@@ -134,9 +134,15 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
 
   if (decryptedContent?.status !== EntityLifecycleStatus.Pending) {
     const projectedClaims = readProjectedOfferOrderClaims(secureDoc);
+    const storedOfferId = String(
+      decryptedContent?.registrationOfferId
+      || decryptedContent?.claims?.[SchemaOrgOfferClaim.Identifier]
+      || projectedClaims[SchemaOrgOfferClaim.Identifier]
+      || '',
+    ).trim();
     if (
       decryptedContent?.status === EntityLifecycleStatus.Active
-      && String(projectedClaims[SchemaOrgOfferClaim.Identifier] || '').trim() === offerId
+      && storedOfferId === offerId
     ) {
       const replayClaims: Record<string, unknown> = {
         ...projectedClaims,
@@ -157,7 +163,7 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
     throw new ManagerError(`Found registration for offerId '${offerId}', but it is not in 'pending' state.`, IssueType.Conflict);
   }
 
-  const { claims: processedClaims, contained } = decryptedContent as any;
+  const { claims: processedClaims, contained, donationPilotApproval } = decryptedContent as any;
   const postalActivationCodeBinding = (decryptedContent as any).postalActivationCodeBinding;
   const postalActivationCode = postalActivationCodeBinding
     ? verifyBoundPostalActivationCode(claims, postalActivationCodeBinding, process.env.HOST_POSTAL_ACTIVATION_PEPPER)
@@ -234,7 +240,11 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
     status: finalTenantConfig.status,
     sequence: 1,
     indexed: { attributes, hmac: { id: 'urn:unsupported', type: 'Sha256HmacKey2019' } },
-    content: finalTenantConfig,
+    content: {
+      ...finalTenantConfig,
+      registrationOfferId: offerId,
+      ...(donationPilotApproval ? { donationPilotApproval } : {}),
+    },
   };
 
   const secureFinalDoc = await deps.kmsService.protectConfidentialData(finalTenantRegistrationDoc, 'host');

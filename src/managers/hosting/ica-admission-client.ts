@@ -1,6 +1,7 @@
 import { SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
 import { parseNetworkMode } from '../../config/server-config';
+import { isLocalDemoSecurityMode } from '../../security/runtime-security-policy';
 import { resolveOrganizationRouteJurisdiction } from '../../utils/tenant';
 
 export type IcaAdmissionRequest = Readonly<{
@@ -26,7 +27,10 @@ export function createIcaAdmissionClient(
   }
 
   const configuredNetwork = parseNetworkMode(environment.NETWORK_MODE, environment.NODE_ENV ?? 'development');
-  const supportsAdmission = configuredNetwork === 'local-network' || configuredNetwork === 'test-network';
+  const localSyntheticAdmission = configuredNetwork === 'test'
+    && endpoint.hostname === '127.0.0.1'
+    && isLocalDemoSecurityMode(environment);
+  const supportsAdmission = configuredNetwork === 'local-network' || configuredNetwork === 'test-network' || localSyntheticAdmission;
 
   return async ({ hostDid, network, sector, controllerDid, controllerKeyThumbprint, claims, applicationProof }) => {
     const localNetwork = configuredNetwork === 'local-network';
