@@ -1,5 +1,5 @@
 import {
-  findPublicNoticeIdBySecond, isPublicNoticeResourceId, parsePublicNoticeSelection, publicNoticeRevisionAddress,
+  findPublicNoticeIdBySecond, parsePublicNoticeSelection, publicNoticePayloadRevisionAddress, publicNoticeRevisionAddress,
   readActivePublicNoticeRevision, type PublicNoticeVersionDocument,
 } from '../services/PublicNoticeVersion';
 import { resolveLedgerOrganizationId } from '../utils/ledger-organization-registration-helpers';
@@ -1766,7 +1766,7 @@ export function createDiscoveryRouter(
    *                         properties:
    *                           publicationSecond:
    *                             type: integer
-   *                             description: Allocated UTC epoch second for this public version, when available.
+   *                             description: Allocated UTC epoch second when exact version content is retained.
    *                           publicationVersion: { type: string, description: Stored revision identifier for exact readback }
    *                           organization: { type: string, description: Legal organization when scope is supplied }
    *                           jurisdiction: { type: string }
@@ -1896,7 +1896,7 @@ export function createDiscoveryRouter(
         records = await vaultRepository.listContainersInSection<PublicNoticeVersionDocument>(collectionName, 'care-communication-requests');
       }
       if (!records.length) continue;
-      const documentRecords = exactVersion ? []
+      const documentRecords = exactVersion || records.every(record => record.payloadRetained) ? []
         : await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'organization-document-references');
       const documents = new Map<string, FlatClaims>();
       for (const record of documentRecords) {
@@ -1912,15 +1912,16 @@ export function createDiscoveryRouter(
           if (!claims || !available(claims)) continue;
           const get = (name: string) => one(claims, name);
           const publicationVersion = get('CommunicationRequest.meta.versionId');
-          if (exactVersion && !publicationVersion) continue;
+          if (exactVersion && (!publicationVersion || !record.payloadRetained)) continue;
           const datasetName = get(PublicAlertOperationalClaim.DatasetName).toLowerCase();
           const publishedAt = get(CommunicationRequestClaim.AuthoredOn);
           const validUntil = get(CommunicationRequestClaim.OccurrencePeriodEnd);
           const payloadId = get(CommunicationRequestClaim.PayloadReference).replace(/^DocumentReference\//u, '');
           let payloadClaims = documents.get(payloadId);
-          if (exactVersion && isPublicNoticeResourceId(payloadId)) {
-            const stored = await vaultRepository.get<ConfidentialStorageDoc>(collectionName, payloadId, 'organization-document-references');
-            if (stored) payloadClaims = await readClaims(stored) ?? undefined;
+          if (record.payloadRetained) {
+            const address = publicNoticePayloadRevisionAddress(record.id, record.sequence);
+            const stored = await vaultRepository.get<ConfidentialStorageDoc>(collectionName, address.documentId, address.sectionId);
+            payloadClaims = stored ? await readClaims(stored) ?? undefined : undefined;
           }
           const rawPayloadContentType = payloadClaims?.[DocumentReferenceClaim.ContentType];
           const payloadContentType = String(Array.isArray(rawPayloadContentType) ? rawPayloadContentType[0] || '' : rawPayloadContentType || '').trim();
@@ -1937,7 +1938,7 @@ export function createDiscoveryRouter(
             notificationId: record.id, datasetName,
             ...(scope ? {organization, jurisdiction:tenantJurisdiction, sector} : {}),
             ...(exactVersion ? {publicationVersion} : {}),
-            ...(Number.isSafeInteger(record.publicationSecond) && record.publicationSecond! > 0
+            ...(record.payloadRetained && Number.isSafeInteger(record.publicationSecond) && record.publicationSecond! > 0
               ? {publicationSecond: record.publicationSecond} : {}),
             issuerReference, issuerDid, status: 'active',
             issuerName,

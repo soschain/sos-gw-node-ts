@@ -1,4 +1,4 @@
-// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version receipt and protected history readable only by the scoped public publisher, attachment bytes are never indexed, and native FHIR fields fail before persistence.
+// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version receipt, protected Markdown and protected history readable only by the scoped public publisher, attachment bytes are never indexed, and native FHIR fields fail before persistence.
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { describe, expect, it, jest } from '@jest/globals';
 import {
@@ -182,6 +182,7 @@ describe('CareCoordinationManager', () => {
       if (ifMatch) Object.assign(request.content.body.data[0].request, {method: 'PUT', ifMatch});
       return ((await manager.process(request)).body as any).data[0];
     };
+    await seedPublicMarkdown(repository, kms);
     const created = await submit(original);
     expect(created.response.status).toBe('201');
     const withdrawn = {...original, [CommunicationRequestClaim.Status]: 'revoked'};
@@ -223,6 +224,7 @@ describe('CareCoordinationManager', () => {
         if (ifMatch) Object.assign(request.content.body.data[0].request, {method: 'PUT', ifMatch});
         return ((await manager.process(request)).body as any).data[0];
       };
+      await seedPublicMarkdown(repository, kms);
       const [one, another] = await Promise.all([submit('first', 'First'), submit('second', 'Second')]);
       const read = (id: string) => repository.get<any>('tenant-collection', id, 'care-communication-requests');
       expect([one.response.status, another.response.status]).toEqual(['201', '201']);
@@ -276,6 +278,7 @@ describe('CareCoordinationManager', () => {
       const vault = 'tenant-collection';
       const revisions = async () => (await repository.listContainersInSection<any>(vault, 'public-notice-revisions'))
         .sort((a, b) => a.sequence - b.sequence);
+      await seedPublicMarkdown(repository, kms);
       const created = await submit(original);
       expect(created.response.status).toBe('201');
       expect((await submit(original)).response.status).toBe('200');
@@ -335,6 +338,7 @@ describe('CareCoordinationManager', () => {
       if (ifMatch) Object.assign(request.content.body.data[0].request, {method: 'PUT', ifMatch});
       return ((await manager.process(request)).body as any).data[0];
     };
+    await seedPublicMarkdown(repository, kms);
     const created = await submit(original);
     const withdrawn = await submit({...original, [CommunicationRequestClaim.Status]: 'revoked'}, created.response.etag);
     expect(withdrawn.response.status).toBe('200');
@@ -433,34 +437,46 @@ describe('CareCoordinationManager', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it('persists a public dataset CommunicationRequest without indexing its DocumentReference bytes', async () => {
-    const stored: any[] = [];
-    const repository = {
-      get: jest.fn(async () => undefined),
-      put: jest.fn(async (_collection: string, records: any[]) => { stored.push(records[0]); return true; }),
-      transactVaultDocuments: (_collection: string, _addresses: unknown[], apply: (transaction: any) => Promise<unknown>) =>
-        apply({read: () => undefined, write: (_address: unknown, document: unknown) => { stored.push(document); }}),
-      listContainersInSection: jest.fn(async () => []),
-    } as any;
+  it('binds a published version to protected Markdown and denies a missing or unrelated document', async () => {
+    const repository = new VaultMemRepository();
     const kms = {
-      protectAttributesNameAndValue: jest.fn(async (attributes: any[]) => attributes),
-      protectConfidentialData: jest.fn(async (document: any) => document),
-      unprotectConfidentialData: jest.fn(async (document: any) => document.content),
+      protectAttributesNameAndValue: async (attributes: unknown[]) => attributes,
+      protectConfidentialData: async ({content, ...document}: any) => ({...document, jwe:{ciphertext:JSON.stringify(content)}}),
+      unprotectConfidentialData: async (document: any) => JSON.parse(document.jwe.ciphertext),
     } as any;
-    const documentManager = new CareCoordinationManager({ resourceType: 'DocumentReference', repository, kms, tenantManager: tenantManager() });
+    const documentManager = new CareCoordinationManager({resourceType:'DocumentReference', repository, kms, tenantManager:tenantManager()});
     const requestManager = new CareCoordinationManager({
-      resourceType: 'CommunicationRequest', repository, kms, tenantManager: tenantManager(),
-      authorizePublicPublisher: async () => 'PractitionerRole/publisher-one',
+      resourceType:'CommunicationRequest', repository, kms, tenantManager:tenantManager(),
+      authorizePublicPublisher:async () => 'PractitionerRole/publisher-one',
     });
+    const submit = async (claims = publicCommunicationRequestClaims(), ifMatch?: string) => {
+      const request = job('CommunicationRequest', '_batch', resource('CommunicationRequest', 'request-one', claims));
+      if (ifMatch) Object.assign(request.content.body.data[0].request, {method:'PUT', ifMatch});
+      return ((await requestManager.process(request)).body as any).data[0];
+    };
+    const writePayload = async (claims = documentReferenceClaims()) => ((await documentManager.process(
+      job('DocumentReference', '_batch', resource('DocumentReference', 'content-one', claims)),
+    )).body as any).data[0];
+    const vault = 'tenant-collection';
+    const readNotice = () => repository.get<any>(vault, 'request-one', 'care-communication-requests');
+    expect((await submit()).response.status).toBe('404');
+    expect(await readNotice()).toBeUndefined();
+    expect((await writePayload({...documentReferenceClaims(), [DocumentReferenceClaim.Subject]:'Group/another-audience'})).response.status).toBe('201');
+    expect((await submit()).response.status).toBe('400');
+    await repository.delete(vault, 'content-one', 'organization-document-references');
+    expect((await writePayload()).response.status).toBe('201');
+    const published = await submit();
+    expect(published.response.status).toBe('201');
+    expect((await readNotice()).payloadRetained).toBe(true);
+    expect(await repository.delete(vault, 'content-one', 'organization-document-references')).toBe(true);
+    const snapshot = await repository.get<any>(vault, 'request-one.0', 'public-notice-payload-revisions');
+    expect(snapshot?.content).toBeUndefined();
+    expect(snapshot?.indexed).toBeUndefined();
+    expect((await kms.unprotectConfidentialData(snapshot)).claims[DocumentReferenceClaim.ContentData]).toEqual(['SGVsbG8=']);
+    const withdrawn = await submit({...publicCommunicationRequestClaims(), [CommunicationRequestClaim.Status]:'revoked'}, published.response.etag);
+    expect(withdrawn.response.status).toBe('200');
+    expect(await repository.get(vault, 'request-one.0', 'public-notice-payload-revisions')).toEqual(snapshot);
 
-    const documentResult = await documentManager.process(job('DocumentReference', '_batch', resource('DocumentReference', 'content-one', documentReferenceClaims())));
-    const requestResult = await requestManager.process(job('CommunicationRequest', '_batch', resource('CommunicationRequest', 'request-one', publicCommunicationRequestClaims())));
-
-    expect((documentResult.body as any).data[0].response.status).toBe('201');
-    expect((requestResult.body as any).data[0].response.status).toBe('201');
-    expect(stored[0].indexed.attributes.map((entry: any) => entry.name)).not.toContain(DocumentReferenceClaim.ContentData);
-    const notice = stored.find(record => record.id === 'request-one');
-    expect(notice.content.claims[PublicAlertOperationalClaim.DatasetName]).toEqual(['ca-bc_animal-care_public_blood-donation_dog_alert']);
   });
 });
 
@@ -531,6 +547,12 @@ function documentReferenceClaims() {
     [DocumentReferenceClaim.ContentData]: 'SGVsbG8=',
     [DocumentReferenceClaim.ContentHash]: '185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969',
   };
+}
+
+async function seedPublicMarkdown(repository: VaultMemRepository, kms: any) {
+  const manager = new CareCoordinationManager({resourceType:'DocumentReference', repository, kms, tenantManager:tenantManager()});
+  const response = await manager.process(job('DocumentReference', '_batch', resource('DocumentReference', 'content-one', documentReferenceClaims())));
+  expect((response.body as any).data[0].response.status).toBe('201');
 }
 
 function publicCommunicationRequestClaims() {

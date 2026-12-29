@@ -35,7 +35,7 @@ import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-ut
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import { ClaimsDirectoryServiceSchemaorg as CatalogService, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
-import { HealthcareServiceClaim, CommunicationRequestClaim, TaskClaim } from 'fhir-data-utils-ts/claims';
+import { HealthcareServiceClaim, CommunicationRequestClaim, DocumentReferenceClaim, TaskClaim } from 'fhir-data-utils-ts/claims';
 import { buildServiceRequestTriageTaskFlatEntry } from 'fhir-data-utils-ts/care-emergency-alert';
 import { EmergencyProfessionalRoles } from 'sos-data-utils-ts/emergency-professional-roles';
 import { openEmergencyPanelEditorAuthority, openEmergencyPanelResponderAuthority } from '../../utils/emergency-panel-responder-authority';
@@ -363,6 +363,22 @@ it('requires the current Gateway publishing grant and rejects requester substitu
  };
  expect((await publish()).status).toBe('403');
  expect(await f.repository.get(f.vaultId, notificationId, 'care-communication-requests')).toBeUndefined();
+ const markdownManager = new CareCoordinationManager({
+   resourceType:'DocumentReference', repository:f.repository, kms:f.kms, tenantManager:f.tenants,
+ });
+ const document = {resourceType:'DocumentReference',id:SAFE.wearableUuid,meta:{claims:{
+   [DocumentReferenceClaim.Identifier]:`urn:uuid:${SAFE.wearableUuid}`,
+   [DocumentReferenceClaim.Subject]:claims[CommunicationRequestClaim.Subject],
+   [DocumentReferenceClaim.Author]:f.memberReference,
+   [DocumentReferenceClaim.ContentType]:'text/markdown',
+   [DocumentReferenceClaim.ContentData]:'SGVsbG8=',
+   [DocumentReferenceClaim.ContentHash]:'185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969',
+ }}};
+ const payloadReceipt = await markdownManager.process({
+   ...f.admittedJob, section:'organization', format:'org.hl7.fhir.r5', resourceType:'DocumentReference', action:'_batch',
+   content:{...f.admittedJob.content!,body:{data:[{request:{method:'POST'},resource:document}]}},
+ });
+ expect((payloadReceipt.body as any).data[0].response.status).toBe('201');
  const history = () => f.repository.listContainersInSection<any>(f.vaultId, 'public-notice-revisions');
  expect(await history()).toEqual([]);
  expect(((await f.assign(publisherPlan)).body as any).data[0].response.status).toBe('201');

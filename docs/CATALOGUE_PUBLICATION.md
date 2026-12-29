@@ -238,6 +238,13 @@ For exact readback, send that legal publisher scope, one dataset, and the
 `version` with its UTC `publicationSecond`. Include the stable
 `notificationId` when the caller already knows it. The Gateway returns one notice with its stored
 `publicationVersion`, or HTTP 404 when the selected version is unavailable.
+Each new revision retains the protected Markdown of its source
+DocumentReference in the same vault transaction. The source must match
+the notice's publisher and audience. Later changes to the source document
+leave the published revision intact. Legacy entries without retained
+Markdown can appear in the current feed without an exact version link.
+
 An exact link remains public while the selected revision, the current head
 and the publisher's eligible offering remain public and valid. Withdrawal
-removes the exact links while preserving staff history.
+removes the exact links while preserving staff history and the previously
+retained Markdown.
