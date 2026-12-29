@@ -28,7 +28,7 @@ import type { IJobProcessor } from './registry';
 const GROUP_RESOURCE_TYPE = 'Group';
 const GROUP_ENTRY_TYPE = 'Group-v5.0.0';
 const GROUP_SEARCH_ENTRY_TYPE = 'Group-search-response-v5.0.0';
-const GROUP_SECTION = 'research-groups';
+export const GROUP_SECTION = 'research-groups';
 const GROUP_MEMBER_SECTION_PREFIX = 'research-group-members';
 const GROUP_ROUTE_SECTION = 'organization';
 const FHIR_R5_FORMAT = 'org.hl7.fhir.r5';

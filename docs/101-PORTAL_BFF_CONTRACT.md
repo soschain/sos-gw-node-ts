@@ -148,6 +148,12 @@ at their respective boundaries.
 See the [CH Personal public publication use case](https://github.com/Fundacion-UNID/connect-health-personal-next/blob/main/USE_CASES.md#browse-public-data-space-publications) for examples
 and current acceptance status.
 
+An authenticated BFF submits private institutional notices through the
+[organization publication contract](CATALOGUE_PUBLICATION.md#organization-only-publications).
+It binds the registered profile server-side and uses the active membership
+on each exact read. Public links and subscriber preferences remain driven by
+the public catalogue.
+
 #### Portal trust and catalogue discovery
 
 In this pilot, Personal uses explicitly configured publisher sources.

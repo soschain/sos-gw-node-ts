@@ -61,6 +61,7 @@ import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { openEmergencyPanelEditorAuthority, openEmergencyPanelResponderAuthority, type EmergencyPanelPatientResolver } from '../utils/emergency-panel-responder-authority';
 import { requirePublicNotificationPublisher } from '../utils/public-notification-authority';
+import { OrganizationPublicationOperations } from '../services/OrganizationPublicationOperations';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
 import { PublicOfferingCatalogManager } from '../managers/PublicOfferingCatalogManager';
@@ -443,6 +444,7 @@ export function buildManagers(options: {
   const communicationRequestManager = new CareCoordinationManager({
     resourceType: 'CommunicationRequest', repository: vaultRepository, kms: kmsService, tenantManager,
     authorizePublicPublisher: job => requirePublicNotificationPublisher({ job, vaultRepository, kmsService, tenantManager }),
+    organizationPublications: new OrganizationPublicationOperations({ vaultRepository, kmsService, tenantManager }),
   });
   const organizationDocumentReferenceManager = new CareCoordinationManager({ resourceType: 'DocumentReference', repository: vaultRepository, kms: kmsService, tenantManager });
   const healthcareServiceManager = new CareCoordinationManager({ resourceType: 'HealthcareService', repository: vaultRepository, kms: kmsService, tenantManager });

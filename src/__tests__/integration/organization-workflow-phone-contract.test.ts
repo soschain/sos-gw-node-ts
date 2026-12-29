@@ -1,4 +1,4 @@
-// Flow contract: real Employee, licence and DCR writers feed Group and workflow Consent managers. Current grants govern appointment access, notice publication and the assigned responder's emergency panel. The test injects verified transport and KMS ports.
+// Flow contract: real Employee, licence and DCR writers feed Group and workflow Consent managers. Current grants govern appointment access, public and private notices, and the assigned responder's emergency panel. The test injects verified transport and KMS ports.
 import {DirectoryManager} from '../../managers/DirectoryManager';
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
@@ -46,6 +46,8 @@ import { encodeEmergencySupportAnswers } from 'sos-data-utils-ts/emergency-quest
 import { BloodDonationServiceType } from 'fhir-data-utils-ts/terminology-models';
 import { humanDonationNotificationTopics, publicAlertFormDataToCommunicationRequestFlatClaims, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { CareCoordinationManager } from '../../managers/CareCoordinationManager';
+import { OrganizationPublicationOperations } from '../../services/OrganizationPublicationOperations';
+import { buildInstitutionalPublication } from 'antifraud-data-utils-ts/institutional-publication';
 import { requirePublicNotificationPublisher } from '../../utils/public-notification-authority';
 import {admitIndividualRegistration} from '../../utils/individual-registration-admission';
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints';
@@ -610,4 +612,59 @@ it('holds a published slot from a current scheduling job and the registry’s ca
  expect((await f.kms.unprotectConfidentialData(retainedSlot as any,f.vaultId)) as any).toMatchObject({claims:{'Slot.status':['busy']}});
 
 
+});
+
+it('publishes a private organization notice and excludes unregistered callers, broad searches and removed group members', async () => {
+ const f = await ready(HealthcareActorRoles.Dentist, 'health-care');
+ const publisherPlan = buildOrganizationControllerWorkflowAssignment({
+   networkKind:'test-network',
+   controller:{authorityKind:'organization-controller', organizationReference:f.organizationReference, accountId:SAFE.resourceUuid},
+   member:{accountId:SAFE.resourceUuid, practitionerRoleReference:f.memberReference, role:f.role},
+   groupKind:OrganizationWorkflowGroupKinds.PublicCommunicationRequestPublishing,
+   groupReference:`Group/${SAFE.demoOrganizationUuids.healthCare}`,
+   capabilities:[OrganizationWorkflowCapabilities.CommunicationRequestCreate],
+   assignedAt:new Date().toISOString(),
+ });
+ const operations = new OrganizationPublicationOperations({
+   vaultRepository:f.repository, kmsService:f.kms, tenantManager:f.tenants,
+ });
+ const manager = new CareCoordinationManager({
+   resourceType:'CommunicationRequest', repository:f.repository, kms:f.kms, tenantManager:f.tenants,
+   organizationPublications:operations,
+ });
+ const run = (action:string, body:unknown,
+   source:JobRequest & Partial<Pick<typeof f.admittedJob, 'authenticatedTransport'>> = f.admittedJob) => manager.process({
+   ...source, section:'organization', format:'org.hl7.fhir.r5', resourceType:'CommunicationRequest', action,
+   content:{...source.content!, body},
+ });
+ const groupId = publisherPlan.group.resource.id;
+ const publishedAt = new Date().toISOString();
+ const draft = {
+   id:SAFE.resourceUuid, version:'notice-one', action:'publish' as const,
+   publisher:f.admittedJob.content!.aud!, organization:(await f.tenants.getOrganizationIdentifierUrn(f.vaultId))!,
+   jurisdiction:'ES-MD', sector:'health-care', topic:'collection-staff-briefing',
+   actor:f.memberReference, title:'Collection staff briefing', text:'Please review the rota.',
+   publishedAt, changedAt:publishedAt, expiresAt:new Date(Date.now()+3_600_000).toISOString(),
+   audience:{type:'organization' as const, recipients:[`Group/${groupId}`]},
+ };
+ const write = () => run('_batch', {organizationPublication:{document:buildInstitutionalPublication(draft)}});
+ const request = {organizationPublication:{id:draft.id}};
+ const scopeRequest = {organizationPublication:{scope:true}};
+ expect((await run('_search', scopeRequest)).body).toEqual({organizationPublication:{
+   scope:{publisher:draft.publisher, organization:draft.organization, jurisdiction:draft.jurisdiction, sector:draft.sector},
+ }});
+ await expect(write()).rejects.toMatchObject({status:'403'});
+ expect(((await f.assign(publisherPlan)).body as any).data[0].response.status).toBe('201');
+ expect((await write()).body).toEqual({organizationPublication:{id:draft.id, version:draft.version, status:'created'}});
+ expect((await run('_search', request)).body).toEqual({
+   organizationPublication:{document:buildInstitutionalPublication(draft)},
+ });
+ const withoutRegistration = {...f.admittedJob, authenticatedTransport:undefined};
+ await expect(run('_search', scopeRequest, withoutRegistration)).rejects.toMatchObject({status:'403'});
+ await expect(run('_search', request, withoutRegistration)).rejects.toMatchObject({status:'403'});
+ const broad = await run('_search', {data:[{resource:{resourceType:'CommunicationRequest',id:'search',meta:{claims:{}}}}]});
+ expect((broad.body as any).data).toEqual([]);
+ await expect(run('_search', {...request,data:[]})).rejects.toMatchObject({status:'400'});
+ await f.repository.delete(f.vaultId, buildGroupMemberProjectionId(groupId, f.memberReference), buildGroupMemberSectionId(groupId));
+ await expect(run('_search', request)).rejects.toMatchObject({status:'404'});
 });

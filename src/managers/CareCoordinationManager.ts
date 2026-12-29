@@ -32,6 +32,7 @@ import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '..
 import { createOperationOutcome } from '../utils/outcome';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
+import { isOrganizationPublicationEnvelope, type OrganizationPublicationOperations } from '../services/OrganizationPublicationOperations';
 import {
   publicNoticeRevisionAddress, publicNoticeVersionAddress, retainPublicNoticeRevision, type PublicNoticeVersionDocument,
 } from '../services/PublicNoticeVersion';
@@ -51,6 +52,7 @@ export type CareCoordinationManagerDependencies = Readonly<{
   kms: IKmsService;
   tenantManager: TenantRegistry;
   authorizePublicPublisher?: (job: JobRequest) => Promise<string>;
+  organizationPublications?: OrganizationPublicationOperations;
 }>;
 
 const format = 'org.hl7.fhir.r5';
@@ -107,6 +109,12 @@ export class CareCoordinationManager implements IJobProcessor {
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
     const storage = await this.storage(job);
+    if (isOrganizationPublicationEnvelope(job.content?.body)) {
+      if (this.deps.resourceType !== 'CommunicationRequest' || !this.deps.organizationPublications) {
+        throw new ManagerError('Organization publication is unavailable on this route.', IssueType.NotSupported);
+      }
+      return this.deps.organizationPublications.process(job, storage);
+    }
     if (job.action === '_search') return this.search(job, storage);
     if (job.action !== '_batch') {
       throw new ManagerError(`Unsupported ${this.deps.resourceType} action.`, IssueType.NotSupported);
