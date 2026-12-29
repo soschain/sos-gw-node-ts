@@ -425,12 +425,14 @@ for One Health research. Provision the pilot donor through an approved
 health-care index whose Gateway serves the pilot publisher. Record the
 actual card route and publisher DID when checking the feed.
 
-The same record identifies the locally built Gateway and ICA candidates,
-their audits and the checks run inside the containers. The ICA in
+The same record identifies the locally built Gateway and ICA candidates and
+their audits. The Gateway candidate passed the exact-image Local Network
+Fabric gate for ConsentAccess, SMART IPS and role licences. It also passed
+the signed publication and withdrawal journey with ICA and Personal over
+loopback HTTPS using the compiled Gateway from that image. The ICA in
 `antifraud-beta` serves Demo. Configure a dedicated Test Network ICA with
 the authorized evidence provider and scoped credentials before using it
-for host and BFF publication approval. Complete the Gateway Local Network
-Fabric image gate for the exact promoted image.
+for host and BFF publication approval.
 
 Before promoting the pilot, pin the verified registry packages in the
 participants' manifests and lockfiles and repeat the local gates with

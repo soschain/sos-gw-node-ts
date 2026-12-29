@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record the exact hardened Gateway image's strict Local Network Fabric gate and the paired signed publication and withdrawal repeat with ICA and Personal.
+
 - Update Express and the production transitive dependency lockfile. Remove the unused MongoDB initializer and driver from the Gateway package.
 
 - Record local Gateway and ICA image candidates, dependency audit outcomes and the dedicated ICA Test Network prerequisite for the OVH pilot.
