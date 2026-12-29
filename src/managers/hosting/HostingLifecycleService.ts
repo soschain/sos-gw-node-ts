@@ -36,7 +36,7 @@ import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { GatewayResponseEntryTypes } from 'sos-data-utils-ts/gateway-response-contract';
 import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import { shouldUseFabricLedger } from '../../adapters/credential-ledger-resolver';
-import { resolveOrganizationIdentityChannel } from '../../utils/ledger';
+import { hasGovernedOrganizationIdentityRoutes, resolveOrganizationIdentityChannel } from '../../utils/ledger';
 import { upsertOrganizationSectorHostingBindingOnLedger } from '../../utils/ledger-organization-registration';
 import { resolveLedgerOrganizationId } from '../../utils/ledger-organization-registration-helpers';
 
@@ -284,13 +284,12 @@ export class HostingLifecycleService {
     const claims = (tenantConfig.claims || {}) as Record<string, unknown>;
     const jurisdiction = String(
       claims[SchemaOrgOrganizationClaim.AddressCountry]
-        || this.config.host.jurisdiction
+        || (!hasGovernedOrganizationIdentityRoutes() ? this.config.host.jurisdiction : undefined)
         || '',
     );
     await upsertOrganizationSectorHostingBindingOnLedger({
       mspId,
-      channelName: this.config.ledger?.channelName
-        || resolveOrganizationIdentityChannel(jurisdiction),
+      channelName: resolveOrganizationIdentityChannel(jurisdiction, this.config.ledger?.channelName),
       organizationId: resolveLedgerOrganizationId(claims, tenantConfig.id),
       organizationClaims: claims,
       tenantDid: tenantConfig.didDocument?.id,

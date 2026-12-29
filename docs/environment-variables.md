@@ -63,6 +63,7 @@ specific features being tested.
 | `LEDGER_ENABLED`, `LEDGER_MSP_ID`, `HLF_CONNECTION_PEER` | Select ledger use and identify the Fabric client membership and peer connection. |
 | `LEDGER_GENESIS_VERIFICATION`, `LEDGER_CHANNEL_GENESIS_SHA256` | Configure Fabric channel binding and its expected genesis fingerprints. |
 | `LEDGER_GLOBAL_CHANNEL`, `LEDGER_DATA_CHANNEL_DEFAULT`, `LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT` | Configure the ledger channels used for global, data and organization identity operations. |
+| `LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON` | Optional server-owned country-to-zone map from the approved regional identity profile. With the map enabled, tenant organization operations require the verified jurisdiction and use its configured zone. |
 | `SUBJECT_IDENTIFIER_LEDGER_ENABLED`, `LEDGER_SUBJECT_IDENTIFIER_CHAINCODE` | Switch and chaincode for the ledger-backed subject identifier capability. |
 | `AUTH_TOKEN_VERIFIER`, `OIDC_TRUSTED_PROVIDERS_JSON` | Select the token verifier and its allowed issuer and audience configuration. |
 | `SUBJECT_INDEX_PROVIDER_DID`, `SUBJECT_INDEX_MATCH_PROFILES_JSON`, `SUBJECT_INDEX_ICA_LOOKUP_URL` | Configure the registered provider identity and chart-match authorization policy, including the trusted organization evidence endpoint. |
@@ -292,6 +293,26 @@ Test-runner and deployment-script-only knobs are covered by the relevant
 
 `VETCHAIN_BILLING_MERCHANT_ID`, `VETCHAIN_LOCAL_TEST_LICENSE_UNIT_PRICE`, `VET_INDEX_PROVIDER_DID`
 
+
+### Regional organization identity
+
+Set `LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON` on a multi-jurisdiction
+candidate after approving its jurisdiction and Fabric channel bindings.
+Use uppercase ISO country keys and zone values `na`, `eu`, `latam`,
+`africa`, `apac`, `cn` or `wsa`. A subdivision inherits its verified
+country's route. For example, `{"CA":"na","ES":"eu"}` selects the
+North American and European organization identity channels. Mainland China
+can use only `cn`, and that zone accepts only `CN`.
+
+A malformed map, missing tenant jurisdiction or country absent from an
+enabled map denies the organization operation. In that mode the country's
+route takes precedence over the historical host channel. The Fabric channel
+policy still enforces the deployment's provisioned genesis bindings.
+Host organization registration uses its approved legal country even when
+its service area has worldwide coverage. Registered professional key checks
+use the tenant's recorded jurisdiction. Signed issuer credentials use the
+status channel in the trusted issuer
+configuration. Natural-person identity keeps its separate channel policy.
 
 ### Stripe sandbox licence offers
 

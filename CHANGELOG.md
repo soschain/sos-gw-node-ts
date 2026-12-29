@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Resolve organization activation, recipient verification and lifecycle persistence by verified tenant jurisdiction when the governed regional identity profile is enabled. Use registered tenant jurisdiction for professional key checks and enrolled issuer authority for credential status. Preserve the natural-person route.
+
 - Let the host's bound admission decision approve three initial complimentary professional seats for an ICA-verified healthcare donor association or donation centre. Persist the approved offer through Order confirmation and keep additional purchases on the existing licence checkout.
 
 - Permit synthetic ICA admission on an explicitly configured loopback HTTPS authority in isolated Demo, with the normal application-proof and organization binding checks.

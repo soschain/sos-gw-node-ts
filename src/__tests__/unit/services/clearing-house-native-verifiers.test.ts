@@ -1,4 +1,4 @@
-// Flow contract: verify real credential and presentation signatures, re-read current key/status/permission evidence, reject the same token after revocation, and keep first-controller ICA authority separate from enrolled Fabric evidence. Synthetic data comes from the governed repository examples.
+// Flow contract: verify real credential and presentation signatures, re-read current key/status/permission evidence in the enrolled issuer channel, reject the same token after revocation, and keep first-controller ICA authority separate from enrolled Fabric evidence. Synthetic data comes from the governed repository examples.
 import { jest } from '@jest/globals';
 import { createServer, type Server } from 'node:http';
 import canonicalize from 'canonicalize';
@@ -61,6 +61,17 @@ describe('native current-state presentation verifier', () => {
   it('checks real signatures and reports memory evidence without claiming Fabric', async () => {
     const f = await ledgerFixture();
     await expect(f.verifier.verifyVpToken(f.request)).resolves.toMatchObject({ ledgerVerified: true, trustChecks: { onChainChecked: false, revocationChecked: true } });
+  });
+  it('reads credential status from the enrolled issuer channel instead of the host default', async () => {
+    const f = await ledgerFixture();
+    const read = jest.spyOn(f.ledger, 'getCredentialStatus');
+    const resolveCredentialStatusChannel = jest.fn((issuer: string) => {
+      expect(issuer).toBe(issuerDid);
+      return 'identity-na';
+    });
+    const verifier = new LedgerPresentationVerifier({ ...f.options, channelName: 'identity-eu', resolveCredentialStatusChannel });
+    await expect(verifier.verifyVpToken(f.request)).resolves.toMatchObject({ acr });
+    expect(read).toHaveBeenCalledWith(e.resourceUuid, 'test', { channelName: 'identity-na' });
   });
   it('rejects a previously accepted credential after revocation', async () => {
     const f = await ledgerFixture(); await f.verifier.verifyVpToken(f.request);

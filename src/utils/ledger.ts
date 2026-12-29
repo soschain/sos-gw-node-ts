@@ -7,6 +7,34 @@ import {
 } from '../blockchain/fabric/v3/ledger-channel-name';
 import { getJurisdictionGroup } from './jurisdiction';
 
+const organizationIdentityZones = new Set(['na', 'eu', 'latam', 'africa', 'apac', 'cn', 'wsa']);
+
+export function hasGovernedOrganizationIdentityRoutes(): boolean {
+  return process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON !== undefined;
+}
+
+function resolveGovernedOrganizationIdentityChannel(jurisdiction: string | undefined): string {
+  let routes: unknown;
+  try {
+    routes = JSON.parse(process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON ?? '');
+  } catch {
+    throw new Error('Invalid governed organization identity routes.');
+  }
+  const entries = routes && typeof routes === 'object' && !Array.isArray(routes) ? Object.entries(routes) : [];
+  if (!entries.length || entries.some(([country, zone]) => !/^[A-Z]{2}$/u.test(country)
+    || typeof zone !== 'string' || !organizationIdentityZones.has(zone)
+    || (country === 'CN') !== (zone === 'cn'))) {
+    throw new Error('Invalid governed organization identity routes.');
+  }
+  const normalized = jurisdiction?.trim().toUpperCase() || '';
+  if (!/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/u.test(normalized)) {
+    throw new Error('Organization identity requires a verified jurisdiction.');
+  }
+  const zone = entries.find(([country]) => country === normalized.slice(0, 2))?.[1];
+  if (!zone) throw new Error('Organization identity jurisdiction has no governed channel.');
+  return `identity-${zone}`;
+}
+
 /** Canonical manager-owned contract for one-transaction clinical evidence batches. */
 export const ClinicalEvidenceChaincode = 'artifact-sc';
 /** Canonical manager-owned contract for independently governed consent rules. */
@@ -61,7 +89,9 @@ export function resolveIdentityChannel(jurisdiction?: string): string {
  * evidence and identity events share the organization's regional channel.
  * Natural-person identities remain on `identity-global`.
  */
-export function resolveOrganizationIdentityChannel(jurisdiction?: string): string {
+export function resolveOrganizationIdentityChannel(jurisdiction?: string, legacyHostChannel?: string): string {
+  if (hasGovernedOrganizationIdentityRoutes()) return resolveGovernedOrganizationIdentityChannel(jurisdiction);
+  if (legacyHostChannel) return legacyHostChannel;
   const explicitDefault = String(
     process.env.LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT || '',
   ).trim();
