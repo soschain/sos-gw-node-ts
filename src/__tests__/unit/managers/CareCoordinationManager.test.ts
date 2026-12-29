@@ -1,4 +1,4 @@
-// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version second and protected history for effective revisions, attachment bytes are never indexed, and native FHIR fields fail before persistence.
+// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version second and protected history readable only by the scoped public publisher, attachment bytes are never indexed, and native FHIR fields fail before persistence.
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { describe, expect, it, jest } from '@jest/globals';
 import {
@@ -303,6 +303,75 @@ describe('CareCoordinationManager', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('pages an exact notice history behind the current publisher grant even after withdrawal', async () => {
+    const repository = new VaultMemRepository();
+    const kms = {
+      protectAttributesNameAndValue: async (attributes: unknown[]) => attributes,
+      protectConfidentialData: async (document: unknown) => document,
+      unprotectConfidentialData: async (document: any) => document.content,
+    } as any;
+    let member: string | undefined = 'PractitionerRole/publisher-one';
+    const manager = new CareCoordinationManager({
+      resourceType: 'CommunicationRequest', repository, kms, tenantManager: tenantManager(),
+      authorizePublicPublisher: async () => member as string,
+    });
+    const original = publicCommunicationRequestClaims();
+    const id = 'request-one';
+    const submit = async (claims: Record<string, unknown>, ifMatch?: string) => {
+      const request = job('CommunicationRequest', '_batch', resource('CommunicationRequest', id, claims));
+      if (ifMatch) Object.assign(request.content.body.data[0].request, {method: 'PUT', ifMatch});
+      return ((await manager.process(request)).body as any).data[0];
+    };
+    const created = await submit(original);
+    const withdrawn = await submit({...original, [CommunicationRequestClaim.Status]: 'revoked'}, created.response.etag);
+    expect(withdrawn.response.status).toBe('200');
+    const search = (publicationId: string, topic: unknown, beforeSequence?: unknown) => {
+      const request = job('CommunicationRequest', '_search', resource('CommunicationRequest', publicationId, {
+        [CommunicationRequestClaim.Requester]: member || original[CommunicationRequestClaim.Requester],
+        ...(topic === undefined ? {} : {[PublicAlertOperationalClaim.DatasetName]: topic}),
+      }));
+      request.content.body.publicNoticeHistory = beforeSequence === undefined ? {} : {beforeSequence};
+      return manager.process(request);
+    };
+    const dataset = original[PublicAlertOperationalClaim.DatasetName];
+    const page = (await search(id, dataset)).body as any;
+    expect(page.data.map((row: any) => ({
+      id: row.resource.id, status: row.resource.meta.claims[CommunicationRequestClaim.Status], sequence: row.meta.publicNoticeRevision.sequence,
+    }))).toEqual([
+      {id, status: ['revoked'], sequence: 1},
+      {id, status: ['active'], sequence: 0},
+    ]);
+    expect(page.data[0].meta.publicNoticeRevision.recordedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    expect(page.publicNoticeHistory).toEqual({hasUnarchivedHistory: false});
+    const previous = (await search(id, dataset, 1)).body as any;
+    expect(previous.data.map((row: any) => row.meta.publicNoticeRevision.sequence)).toEqual([0]);
+    const empty = (await search(id, dataset, 0)).body as any;
+    expect(empty.data).toEqual([]);
+    // Seed a longer retained history to exercise the exclusive page boundary.
+    const current = await repository.get<any>('tenant-collection', id, 'care-communication-requests');
+    await repository.put('tenant-collection', [{...current, sequence: 21}], 'care-communication-requests');
+    await repository.put('tenant-collection', Array.from({length: 20}, (_, index) => {
+      const sequence = index + 2;
+      return {...current, id: `${id}.${sequence}`, sequence};
+    }), 'public-notice-revisions');
+    const firstPage = (await search(id, dataset)).body as any;
+    expect(firstPage.data).toHaveLength(20);
+    expect(firstPage.publicNoticeHistory).toEqual({hasUnarchivedHistory: false, nextBeforeSequence: 2});
+    const secondPage = (await search(id, dataset, firstPage.publicNoticeHistory.nextBeforeSequence)).body as any;
+    expect(secondPage.data.map((row: any) => row.meta.publicNoticeRevision.sequence)).toEqual([1, 0]);
+    expect(await repository.delete('tenant-collection', `${id}.0`, 'public-notice-revisions')).toBe(true);
+    const oldHistory = (await search(id, dataset, 1)).body as any;
+    expect(oldHistory.data).toEqual([]);
+    expect(oldHistory.publicNoticeHistory).toEqual({hasUnarchivedHistory: true});
+    await expect(search(id, undefined)).rejects.toThrow(/public dataset/u);
+    await expect(search(id, dataset, '1')).rejects.toThrow(/history cursor/u);
+    await expect(search(id, 'ca-bc_animal-care_public_blood-donation_cat_alert')).rejects.toThrow(/not found/u);
+    member = 'PractitionerRole/another-publisher';
+    await expect(search(id, dataset)).rejects.toThrow(/not found/u);
+    member = undefined;
+    await expect(search(id, dataset)).rejects.toThrow(/publishing authority/u);
   });
 
   it('keeps an addressed request separate from public notice history', async () => {

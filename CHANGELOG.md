@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add authorized, bounded revision pages to the exact public CommunicationRequest search. Revoking publication authority denies history access.
+
 - Archive effective public notice revisions atomically with their current record. Preserve publication identity and audience, and require the scoped public publisher search to read public notices.
 
 - Advertise verified centres’ eligible regional donation topics in tenant DCAT catalogues and link them to the public notice search service.
