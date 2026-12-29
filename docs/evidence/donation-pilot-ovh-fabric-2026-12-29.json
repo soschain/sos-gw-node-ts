@@ -50,18 +50,75 @@
     "registryPublished": false,
     "deployed": false,
     "gateway": {
-      "sourceRevision": "b1f79391b3c8efcb6fa8d0b8334063cf32cb5de9",
-      "imageId": "sha256:006de9e94a15d8f9e5333550304c2087baca846df185065dd9d12df7fd9e52b7",
-      "focusedTestsPassed": 55,
+      "sourceRevision": "99544434ef73cb69422ddf0d7024dbe1011b2fc4",
+      "imageId": "sha256:1fe4d8e649a8605f07e971d1c3f5d0f2f6e504195053d162d24770222cefad80",
+      "focusedTestsPassed": 66,
       "projectBoundaries": "passed",
       "typecheck": "passed",
-      "compiledPublicationModulesAndOpenApi": "verified",
-      "localFabricImageGate": "pending",
       "npmProductionAudit": {
-        "moderate": 11,
-        "high": 2,
-        "critical": 2,
-        "highOrCriticalPackages": ["cross-spawn", "mongodb", "node-forge", "websocket-driver"]
+        "moderate": 7,
+        "high": 0,
+        "critical": 0
+      },
+      "localFabricImageGate": {
+        "completed": true,
+        "effectiveImageId": "sha256:1fe4d8e649a8605f07e971d1c3f5d0f2f6e504195053d162d24770222cefad80",
+        "driverSha256": "fb5b87559e95905866e1e0bb4e9703a89ecdff9c6fabb638186a3d298fccb1e2",
+        "contracts": [
+          {
+            "channel": "identity-local",
+            "chaincode": "rolelicense-sc"
+          },
+          {
+            "channel": "identity-local",
+            "chaincode": "employee-sc"
+          },
+          {
+            "channel": "identity-local",
+            "chaincode": "cryptographickey-sc"
+          },
+          {
+            "channel": "health-care-local",
+            "chaincode": "consentaccess-sc"
+          }
+        ],
+        "consentAccessReadback": true,
+        "smartIpsAllowed": true,
+        "smartIpsDenied": true,
+        "roleLicenseReadback": true,
+        "deviceCoexistence": true
+      },
+      "localSignedPublicationRepeat": {
+        "result": "DONATION_SIGNED_PUBLICATION_HTTPS_LOCAL_OK",
+        "network": "local-network",
+        "publisherGrantDenied": true,
+        "signedPublicationAndWithdrawal": true,
+        "signatureAlgorithm": "ML-DSA-44",
+        "authorityReadbacks": 16,
+        "personalAcknowledgements": [
+          204,
+          204,
+          401,
+          204,
+          401
+        ],
+        "sourceReadbacks": [
+          200,
+          200,
+          200,
+          404
+        ],
+        "revocationNoDelivery": true,
+        "subscriptionOptOutNoDelivery": true,
+        "versionRemoved": true,
+        "withdrawnHistoryRetained": true,
+        "privateFieldsExcluded": true,
+        "revisions": {
+          "gateway": "99544434ef73cb69422ddf0d7024dbe1011b2fc4",
+          "ica": "b015b6d1efdd26a1ec867270c1f7894e9e19c806",
+          "personal": "422a51b917e99d79b76fdfb0231b25be9b4253e2"
+        },
+        "node": "v26.15.1"
       }
     },
     "ica": {
