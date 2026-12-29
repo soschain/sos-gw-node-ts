@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Clarify the active OVH Test Network Gateway origin and the status of the reserved production hostname in the portal BFF contract.
+
 - Record the exact hardened Gateway image's strict Local Network Fabric gate and the paired signed publication and withdrawal repeat with ICA and Personal.
 
 - Update Express and the production transitive dependency lockfile. Remove the unused MongoDB initializer and driver from the Gateway package.
