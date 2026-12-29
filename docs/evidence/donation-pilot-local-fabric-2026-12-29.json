@@ -1,0 +1,44 @@
+{
+  "result": "SOS_DONATION_FABRIC_ROUNDTRIP_OK",
+  "channel": "identity-local",
+  "mspId": "Host1MSP",
+  "environment": "isolated local-network",
+  "vault": "memory",
+  "admission": "synthetic reviewed fixture",
+  "proof": [
+    {
+      "eligibility": "donor-association",
+      "firstOrder": 201,
+      "replay": 200,
+      "seats": [
+        "available",
+        "issued",
+        "issued"
+      ],
+      "ledgerHistory": {
+        "organization": 1,
+        "roleLicense": 1,
+        "hostingBinding": 1
+      }
+    },
+    {
+      "eligibility": "donation-centre",
+      "firstOrder": 201,
+      "replay": 200,
+      "seats": [
+        "available",
+        "issued",
+        "issued"
+      ],
+      "ledgerHistory": {
+        "organization": 1,
+        "roleLicense": 1,
+        "hostingBinding": 1
+      }
+    }
+  ],
+  "gatewayCommit": "577f45286b4a1e37a976b90a5598f80867079fc8",
+  "node": "26.15.1",
+  "entryPoint": "processHostOrderEntry",
+  "credentialAssembly": "synthetic fixture"
+}

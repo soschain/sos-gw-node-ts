@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record the isolated Local Network sponsored Order and Fabric readback for both pilot organization types, including the three-seat inventory and replay.
+
 - Keep a sponsored donation registration pending until all three professional seats and the Order receipt are durable. Retry the same Offer after a failed write without duplicating seats or changing the representative activation code.
 
 - Verify the three-seat donation pilot Offer and Order for a donor association using one shared telephone and a donation centre using one shared email. Confirm that a verified organization without an explicit pilot grant keeps its ordinary priced Offer.
