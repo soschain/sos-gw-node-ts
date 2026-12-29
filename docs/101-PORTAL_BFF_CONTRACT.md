@@ -233,7 +233,10 @@ SHA-1 hash unset. Detached invoice verification uses the signed evidence for
 the exact original bytes. Zero is a valid total. A legacy
 confirmation with incomplete pricing still returns its PDF and JSON.
 
-A confirmation is the commercial Order response. Delivery to another index
+A confirmation is the commercial Order response. New professional sandbox
+orders keep the verified Checkout Session in the protected payment receipt and
+assign a distinct, stable invoice reference. Repeated confirmations read the
+stored result. Delivery to another index
 uses the governed Communication flow. In SOS Gateway, the operational
 Communication carries a Bundle with the invoice references. In Antifraud,
 the JSON:API primary document carries the document and version references,

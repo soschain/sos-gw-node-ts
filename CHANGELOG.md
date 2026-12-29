@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Persist the verified professional licence Checkout Session separately from the issued invoice reference. Repeated confirmations return the original stored receipt.
+
 - Render the exact licence quantity and known order total in the PDF and UBL 2.4 invoice attachments. Omit the XML attachment when the order has no usable invoice amount or currency. Keep valid FHIR resource IDs even when the payment reference contains underscores, and leave the optional attachment hash unset for UBL.
 
 - Return a readable PDF attachment from organization and individual Offer/Order invoice confirmations.

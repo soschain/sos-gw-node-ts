@@ -1,4 +1,4 @@
-// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection.
+// Flow contract: a matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. The verified Checkout Session remains separate from the issued invoice identifier.
 import { expect, it, jest } from '@jest/globals';
 import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
@@ -6,6 +6,7 @@ import { EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, EXAMPLE_SECTOR, EXAMPLE_TENANT_I
 import { LICENSE_CATEGORY_PROFESSIONAL } from '../../../constants/domain';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { getEnvSectionId } from '../../../utils/section-env';
+import { buildGatewayInvoiceBundle } from '../../../utils/invoice-bundle';
 import { getTenantVaultId } from '../../../utils/tenant';
 
 const sessionId = 'cs_test_professional_invoice';
@@ -70,7 +71,11 @@ it('persists exactly one professional invoice and allocation despite repeated co
     expect(concurrent.resource).toEqual(first.resource);
     expect(repeated.resource).toEqual(first.resource);
     expect(await seats()).toHaveLength(quantity);
-    expect(await repository.getContainersListInSection(hostVault, getEnvSectionId('communications'))).toHaveLength(2);
+    const communications = getEnvSectionId('communications');
+    const records = await repository.listContainersInSection<ConfidentialStorageDoc>(hostVault, communications);
+    expect(records).toHaveLength(2);
+    const receiptRecord = records.find(record => record.content?.paymentReceipt);
+    const receipt = receiptRecord?.content;
 
     const bundle = first.resource as { entry: { resource: { id: string; identifier?: { value: string }[]; content?: { attachment: { contentType: string; data: string } }[] } }[] };
     const resources = bundle.entry.map(entry => entry.resource);
@@ -78,9 +83,24 @@ it('persists exactly one professional invoice and allocation despite repeated co
     const pdf = attachments.find(attachment => attachment.contentType === 'application/pdf');
     const xml = attachments.find(attachment => attachment.contentType === 'application/xml');
     expect(Buffer.from(pdf?.data ?? '', 'base64').toString('ascii', 0, 5)).toBe('%PDF-');
-    expect(Buffer.from(xml?.data ?? '', 'base64').toString('utf8')).toContain(`<cbc:ID>${sessionId}</cbc:ID>`);
-    expect(resources[0].identifier).toEqual([{ value: sessionId }]);
+    const invoiceReference = resources[0].identifier?.[0]?.value;
+    expect(invoiceReference).toEqual(expect.any(String));
+    expect(invoiceReference).not.toBe(sessionId);
+    expect(Buffer.from(xml?.data ?? '', 'base64').toString('utf8')).toContain(`<cbc:ID>${invoiceReference}</cbc:ID>`);
+    expect(receipt).toMatchObject({
+      claims: {[SchemaOrgOrderClaim.PartOfInvoice]: invoiceReference},
+      paymentReceipt: {paymentMethod: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, checkoutSessionId: sessionId},
+    });
     expect(resources.map(resource => resource.id)).toEqual(resources.map(() => expect.stringMatching(/^[A-Za-z0-9.-]{1,64}$/)));
+
+    const historicalClaims = { ...first.resource?.meta?.claims, [SchemaOrgOrderClaim.PartOfInvoice]: sessionId };
+    const historicalBundle = await buildGatewayInvoiceBundle({
+      invoiceId: sessionId, subjectReference: `urn:tenant:${EXAMPLE_TENANT_IDENTIFIER}`,
+      issuedAt: '2026-01-21T00:00:00Z', amount: '0.00', currency: 'EUR', quantity,
+    });
+    await repository.put(hostVault, [{ ...receiptRecord!, content: { claims: historicalClaims, invoiceBundle: historicalBundle } }], communications);
+    expect((await confirm()).resource).toEqual({ ...historicalBundle, meta: { claims: historicalClaims } });
+    expect(await seats()).toHaveLength(quantity);
   } finally {
     env.restore();
   }
