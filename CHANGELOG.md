@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record the strict Local Network proof of authorized notice history, exact topic denial and access revocation through the Professional BFF.
+
 - Add authorized, bounded revision pages to the exact public CommunicationRequest search. Revoking publication authority denies history access.
 
 - Archive effective public notice revisions atomically with their current record. Preserve publication identity and audience, and require the scoped public publisher search to read public notices.

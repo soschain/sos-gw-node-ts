@@ -145,6 +145,8 @@ The page indicates when older revisions predate the archive. Reading the
 history requires the current publishing grant and the original publisher's
 PractitionerRole.
 
+[Local Network proof for the Professional BFF and Personal browser](evidence/donation-notice-history-local-network-2026-12-29.json)
+
 The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
 for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
 `content` set to `id-only`. For public notices, the topic allows the
