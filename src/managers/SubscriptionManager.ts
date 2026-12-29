@@ -5,6 +5,7 @@ import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
 import { assertPublicNotificationDatasetName, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { isOrganizationPublicationEnvelope } from '../services/OrganizationPublicationOperations';
+import { publicationReceiverExtension, type AuthorizePublicationReceiver, type PublicationReceiver } from '../services/IcaPublicationReceiver';
 import { randomUUID } from 'crypto';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
@@ -50,8 +51,10 @@ export interface SubscriptionManagerDeps {
   kmsService: IKmsService;
   tenantsCacheManager?: ITenantsManager;
   fetchFn?: FetchLike;
+  authorizePublicationReceiver?: AuthorizePublicationReceiver;
 }
 
+type BoundPublicationReceiver = PublicationReceiver & Readonly<{dataset: string; topic: string}>;
 const TOPICS_SECTION = 'fhir-r5-subscription-topics';
 const SUBSCRIPTIONS_SECTION = 'fhir-r5-subscriptions';
 const OUTBOX_SECTION = 'fhir-r5-subscription-notifications';
@@ -90,10 +93,16 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           await this.store(vaultId, TOPICS_SECTION, resource.id, resource.status, { resource });
         } else {
           this.validateSubscription(resource, String(job.section));
-          if (hasPublicDatasetFilter(resource)) publicDatasetFilter(resource, job.section, job);
+          const publicDataset = hasPublicDatasetFilter(resource) ? publicDatasetFilter(resource, job.section, job) : undefined;
           const topic = await this.findTopic(vaultId, resource.topic);
           if (!topic || topic.status !== 'active') throw new Error(`Active SubscriptionTopic not found: ${resource.topic}`);
           this.validateFilters(resource, topic);
+          if (publicDataset && resource.status !== 'off') {
+            const receiver = this.publicationReceiver(resource, job, publicDataset);
+            if (receiver && !await this.deps.authorizePublicationReceiver?.(receiverQuery(receiver))) {
+              throw new Error('The publication receiver has no current ICA approval for this endpoint.');
+            }
+          }
           const activated = resource.status !== 'off' && await this.sendHandshake(resource, topic);
           resource.status = resource.status === 'off' ? 'off' : activated ? 'active' : 'requested';
           await this.store(vaultId, SUBSCRIPTIONS_SECTION, resource.id, resource.status, {
@@ -166,6 +175,11 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           ? publicDatasetEventSelection(withdrawn ? committedResource : resource, subscription, stored.scope, job, withdrawn)
           : resource;
         if (!matchingTopic || !eventSelection || !matchesSubscriptionEventR5(subscription, matchingTopic, eventSelection)) continue;
+        let publicationReceiver: BoundPublicationReceiver | undefined;
+        if (publicDatasetSubscription) {
+          try { publicationReceiver = this.publicationReceiver(subscription, job, publicDatasetFilter(subscription, stored.scope, job)); }
+          catch { continue; }
+        }
         const eventNumber = Number(stored.eventCount || 0) + 1;
         const notification = this.buildNotification(subscription, topic, resource, eventNumber);
         stored.eventCount = eventNumber;
@@ -174,6 +188,8 @@ export class SubscriptionManager implements ISubscriptionProcessor {
         const outbox = {
           id: outboxId, subscriptionId: subscription.id, endpoint: subscription.endpoint,
           parameters: subscription.parameter || [], notification, serializedNotification: JSON.stringify(notification), status: 'pending', attempts: 0,
+          publicPublication: publicDatasetSubscription,
+          ...(publicationReceiver ? {publicationReceiver} : {}),
           createdAt: new Date().toISOString(), nextAttemptAt: Date.now(),
         };
         await this.store(vaultId, OUTBOX_SECTION, outboxId, 'pending', outbox);
@@ -312,15 +328,45 @@ export class SubscriptionManager implements ISubscriptionProcessor {
   private async post(endpoint: string, parameters: any[], body: any, serializedBody?: string): Promise<Pick<Response, 'ok' | 'status'>> {
     const headers: Record<string, string> = { 'content-type': 'application/fhir+json' };
     for (const parameter of parameters) headers[String(parameter.name).toLowerCase()] = String(parameter.value);
-    return this.fetchFn(endpoint, { method: HttpRequestMethods.Post, headers, body: serializedBody ?? JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+    return this.fetchFn(endpoint, { method: HttpRequestMethods.Post, redirect: 'error', headers, body: serializedBody ?? JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+  }
+
+  private publicationReceiver(subscription: any, job: JobRequest, dataset: string): BoundPublicationReceiver | undefined {
+    const identity = receiverIdentity(subscription);
+    if (identity === undefined && !this.deps.authorizePublicationReceiver) return undefined;
+    if (!identity || !this.deps.authorizePublicationReceiver) throw new Error('An ICA-verified publication receiver DID is required.');
+    return {serviceDid:identity, endpoint:subscription.endpoint, jurisdiction:String(job.jurisdiction), sector:String(job.sector),
+      topic:subscription.topic, dataset};
+  }
+
+  private async canDeliver(vaultId: string, outbox: any): Promise<boolean> {
+    const receiver: BoundPublicationReceiver | undefined = outbox.publicationReceiver;
+    if (!this.deps.authorizePublicationReceiver) return !receiver;
+    const document = await this.deps.vaultRepository.get<ConfidentialStorageDoc>(
+      vaultId, outbox.subscriptionId, getEnvSectionId(SUBSCRIPTIONS_SECTION),
+    );
+    if (!document || document.status !== 'active') return false;
+    const {resource:subscription, scope} = await this.deps.kmsService.unprotectConfidentialData<any>(document, vaultId);
+    if (!subscription || subscription.status !== 'active' || subscription.endpoint !== outbox.endpoint) return false;
+    if (!receiver) return !outbox.publicPublication && !hasPublicDatasetFilter(subscription);
+    let dataset: string;
+    try { dataset = publicDatasetFilter(subscription, scope, receiver); }
+    catch { return false; }
+    return receiver.topic === subscription.topic && receiver.dataset === dataset && receiver.serviceDid === receiverIdentity(subscription)
+      && await this.deps.authorizePublicationReceiver(receiverQuery(receiver));
   }
 
   private async deliver(vaultId: string, outbox: any): Promise<void> {
     try {
-      const response = await this.post(outbox.endpoint, outbox.parameters, outbox.notification, outbox.serializedNotification);
-      outbox.attempts += 1;
-      outbox.status = response.ok ? 'delivered' : outbox.attempts >= 5 ? 'failed' : 'retryable';
-      outbox.lastStatus = response.status;
+      if (!await this.canDeliver(vaultId, outbox)) {
+        outbox.status = 'failed';
+        outbox.lastError = 'delivery-authorization-inactive';
+      } else {
+        const response = await this.post(outbox.endpoint, outbox.parameters, outbox.notification, outbox.serializedNotification);
+        outbox.attempts += 1;
+        outbox.status = response.ok ? 'delivered' : outbox.attempts >= 5 ? 'failed' : 'retryable';
+        outbox.lastStatus = response.status;
+      }
     } catch (error: any) {
       outbox.attempts += 1;
       outbox.status = outbox.attempts >= 5 ? 'failed' : 'retryable';
@@ -354,6 +400,20 @@ export class SubscriptionManager implements ISubscriptionProcessor {
   }
 }
 
+function receiverIdentity(subscription: any): string | undefined {
+  const candidates = Array.isArray(subscription.extension)
+    ? subscription.extension.filter((extension: any) => extension?.url === publicationReceiverExtension) : [];
+  if (candidates.length === 0) return undefined;
+  const value = candidates[0]?.valueReference?.reference;
+  if (candidates.length !== 1 || typeof value !== 'string' || !/^did:web:[a-z0-9.-]+(?:%3A[0-9]{1,5})?(?::[A-Za-z0-9._-]+)*$/u.test(value)
+    || value.length > 256) throw new Error('The publication receiver DID is invalid.');
+  return value;
+}
+
+function receiverQuery({serviceDid, endpoint, jurisdiction, sector}: BoundPublicationReceiver): PublicationReceiver {
+  return {serviceDid, endpoint, jurisdiction, sector};
+}
+
 
 function hasPublicDatasetFilter(subscription: any): boolean {
   return Array.isArray(subscription?.filterBy) && subscription.filterBy.some(
@@ -362,7 +422,7 @@ function hasPublicDatasetFilter(subscription: any): boolean {
 }
 
 /** A public dataset filter is an exact, tenant-scoped id-only signal. */
-function publicDatasetFilter(subscription: any, scope: unknown, job: JobRequest): string {
+function publicDatasetFilter(subscription: any, scope: unknown, job: Pick<JobRequest, 'jurisdiction' | 'sector'>): string {
   const [filter] = subscription.filterBy;
   if (scope !== 'entity' || subscription.content !== 'id-only' || subscription.filterBy.length !== 1
     || !['CommunicationRequest', 'http://hl7.org/fhir/StructureDefinition/CommunicationRequest'].includes(filter.resourceType)

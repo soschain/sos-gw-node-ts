@@ -185,6 +185,19 @@ configured subscription, rereads the source and verifies the current
 recipient's opt-in and audience. No subscriber data enters the Gateway for
 this profile.
 
+### Verified publication receivers
+
+For the network profile, include a Subscription extension at
+`urn:antifraud:subscription:receiver-service:v1` with the receiver's service DID
+in `valueReference.reference`. ICA must approve the exact scope, DID and
+endpoint for the publication-event receiver capability. The Gateway checks
+the current approval before handshaking and again before each delivery or
+retry. It also rereads the active subscription. A receiver whose approval
+expires or is revoked stops receiving signals. The sender uses HTTPS without
+following redirects. Configure the ICA lookup before enabling network
+publication subscriptions. A receiver still needs its trusted event
+verification and authoritative public source readback.
+
 
 Whole-blood and plasma discovery joins the publishing tenant’s active coded
 HealthcareService to its published Service and its current Place in the

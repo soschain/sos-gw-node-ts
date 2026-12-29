@@ -61,6 +61,7 @@ import { readRegisteredAppointmentNotices, requireAppointmentAttendanceAuthority
 import { CareCoordinationManager } from '../managers/CareCoordinationManager';
 import { openEmergencyPanelEditorAuthority, openEmergencyPanelResponderAuthority, type EmergencyPanelPatientResolver } from '../utils/emergency-panel-responder-authority';
 import { requirePublicNotificationPublisher } from '../utils/public-notification-authority';
+import { createIcaPublicationReceiver } from '../services/IcaPublicationReceiver';
 import { OrganizationPublicationOperations } from '../services/OrganizationPublicationOperations';
 import { DirectoryManager } from '../managers/DirectoryManager';
 import { HealthDcatManager } from '../managers/HealthDcatManager';
@@ -367,6 +368,7 @@ export function buildManagers(options: {
     vaultRepository,
     kmsService,
     tenantsCacheManager: tenantManager,
+    authorizePublicationReceiver: createIcaPublicationReceiver(process.env, config.networkMode),
   });
   const deviceRegistrationManager = new DeviceRegistrationManager(
     config.apiBaseUrl,

@@ -169,6 +169,16 @@ Test-runner and deployment-script-only knobs are covered by the relevant
 `FIREBASE_ADDITIONAL_AUTH_PROJECT_IDS`, `FIREBASE_API_KEY`, `FIREBASE_CLIENT_EMAIL`,
 `FIREBASE_PRIVATE_KEY`, `FIREBASE_PROJECT_ID`, `FIRESTORE_DATABASE_ID`, `FIRESTORE_PROJECT_ID`
 
+### ICA publication receiver
+
+Set `PUBLICATION_ICA_SERVICE_LOOKUP_URL` to the approved HTTPS ICA
+`/publication-services/resolve` endpoint and
+`PUBLICATION_ICA_SERVICE_LOOKUP_TOKEN` to its dedicated server bearer
+credential. Enable the exact network and sector at ICA. The existing
+`FHIR_SUBSCRIPTION_ENDPOINT_HOSTS` network allowlist continues to govern
+outbound FHIR destinations. Network public publication subscriptions require
+the verified receiver lookup.
+
 ### G
 
 `GCLOUD_PROJECT`, `GCP_KMS_KEY_NAME`, `GCP_KMS_RUNTIME_KEK_CIPHERTEXT`, `GCP_KMS_RUNTIME_KEK_ID`,
