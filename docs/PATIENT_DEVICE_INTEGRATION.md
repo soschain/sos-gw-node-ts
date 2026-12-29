@@ -168,9 +168,10 @@ The optional local federation suite exercises this delivery boundary on the manu
 
 ## Signed capture and readback for personal wearables
 
-The provider configures a stable device UUID with its supported patient kinds,
-declared observation codes and registered observation sender DID. Personal
-associates the available device to the card through the patient-device SDK. A
+The provider configures the stable device UUID, its patient kinds and declared
+measurements. A device registration can authorize a fixed sender DID or enable
+the card controller to upload readings for their associated personal device.
+Personal associates the available device through the patient-device SDK. The
 publisher uses its registered signing profile to submit an individual
 `Communication/_batch` with the medical-devices topic and one inline FHIR R4
 collection of `Observation` resources for that assigned device and patient.
@@ -187,6 +188,10 @@ The local Gateway integration covers signed pulse and oxygen saturation
 delivery, authorized readback and denial after emergency Consent expiry. It
 uses fixture observations and registered test identities. Physical watch
 delivery through Personal and Professional still requires end-to-end acceptance.
+For the user steps, see [Personal use cases](https://github.com/Fundacion-UNID/connect-health-personal-next/blob/main/USE_CASES.md)
+and [Professional use cases](https://github.com/Fundacion-UNID/connect-health-professional-next/blob/main/USE_CASES.md).
+For rollout and evidence, see [the portal API inventory](PORTAL_API_TO_GW_CORE.md#consumer-migrations-and-gateway-compatibility)
+and [the OWASP verification evidence](security-and-deployment.md#owasp-verification-for-portal-and-vitals-migrations).
 
 ## Monitoring notices and access to readings
 

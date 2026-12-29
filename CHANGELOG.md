@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Link the portal use cases, wearable integration and OWASP verification from the README. Describe both registered sources for signed personal-device readings.
+
 - Map public Data Space links to Gateway discovery and authenticated Personal BFF subscriptions in the portal contract, with separate virtual BFF and browser evidence.
 
 - Record the OWASP checks and local evidence for registered portal and device flows, with the checks to repeat in the deployed environment.
