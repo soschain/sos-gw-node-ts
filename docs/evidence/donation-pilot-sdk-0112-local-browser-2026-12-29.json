@@ -40,6 +40,43 @@
       "Read back the donor's opt-out and the original three seats."
     ]
   },
+  "registryPinnedRepeat": {
+    "networkKind": "test",
+    "node": "26.15.1",
+    "npm": "11.21.3",
+    "consumerPins": {
+      "sos-data-utils-ts": "0.8.17",
+      "sos-sdk-node-ts": "0.11.2"
+    },
+    "sdkRegistryIntegrity": "sha512-6KL6zGJkffmL80NNs4FJBGtM1RD0BL9zXQqHlKLTV14LLpzXiQImPLKAaftO1CjDvwhkahgDAjXCHJyYL8UiBg==",
+    "artifactVerification": "The registry tarball matched the release tarball byte for byte. Both portal lockfiles used its canonical registry URL and integrity.",
+    "gatewayRevision": "490041e1",
+    "personal": {
+      "testedRevision": "1762eec42e44d6dc32522fb216e2b60e9718e8a0",
+      "pushedMainMerge": "422a51b917e99d79b76fdfb0231b25be9b4253e2",
+      "buildIdSha256": "c754da09aa2858565550c95f077b70e35a26022b99625d70599780c95cd90414",
+      "typecheck": "passed",
+      "targetedTestsPassed": 20
+    },
+    "professional": {
+      "testedRevision": "8da8e10434a32c2223bcbe0a23880523ea3c5915",
+      "pushedMainMerge": "c6a544be250924e7c8a3b285f524abf5deda6863",
+      "buildIdSha256": "730f038faa3abc65a2b80cf4391503fadde265812948dcecce120fb49930ff7b",
+      "typecheck": "passed",
+      "targetedNodeTestsPassed": 37,
+      "targetedVitestTestsPassed": 38
+    },
+    "chromium": {
+      "passed": 1,
+      "skipped": 0,
+      "journey": "follows a verified centre before it publishes a donation appeal"
+    },
+    "projectBoundaries": {
+      "gateway": "3 checks passed",
+      "personal": "74 existing findings matched the preceding main; 0 added",
+      "professional": "191 existing findings matched the preceding main; 0 added"
+    }
+  },
   "separateGates": [
     "Paired Local Network Fabric evidence is recorded in donation-pilot-local-network-paired-2026-12-29.json.",
     "Deployed Test Network Fabric and Stripe sandbox checkout require their own acceptance."
