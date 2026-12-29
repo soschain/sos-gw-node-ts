@@ -327,6 +327,15 @@ seats after retry. This run used synthetic organization documents and registry
 evidence. The browser-to-BFF and deployed Test Network acceptances are separate
 gates.
 
+The [controller enrollment run](evidence/donation-pilot-local-network-controller-enrollment-2026-12-29.json)
+continued the signed association and centre Orders through activation-token
+exchange and DCR. The registered controller device was read back from the
+Gateway vault with its expected HTTP loopback portal callback and public keys.
+The SDK used HTTPS and signed encrypted requests with the verified local OIDC
+fixture. Device enrollment preserved the original three seat identifiers for
+each organization. The browser reviewer and publishing workflows still need
+their combined Local Network acceptance.
+
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
 traceability and integrations have their own commercial terms, permissions
