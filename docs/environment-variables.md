@@ -314,6 +314,30 @@ use the tenant's recorded jurisdiction. Signed issuer credentials use the
 status channel in the trusted issuer
 configuration. Natural-person identity keeps its separate channel policy.
 
+On 2026-12-29, an isolated Fabric devnet ran the Gateway's organization
+channel resolver and Fabric adapter from SOS Gateway revision `180cf33e`
+under Node.js 26.15.1. With `Host1MSP` and `organization-sc` version 1.0,
+sequence 1, each synthetic organization was created, read back with the
+same credential payload, and found once in authoritative ledger history.
+An identical retry preserved the original record and its transaction
+reference. Each organization's record was absent on the other four channels.
+
+| Synthetic legal jurisdiction | Channel | Committed creation transaction |
+| --- | --- | --- |
+| CA-BC | `identity-na` | `bd65c68be71446bae16236a6f990e958dbfe75731fa3cddfed9af6b980e125f2` |
+| ES | `identity-eu` | `6e8116de2f6a5671399fbcf5469092ca600492cbed4338cf475774ae20ad4e28` |
+| JP | `identity-apac` | `158d1b009ec67d4b9014daa1285b0419ea8b34bb6d5fc5630dadf6cb5f66e86d` |
+| CN | `identity-cn` | `7acf8acc6afbceb23a450bc14f83b92ffeb319a4516bbd7927917f39932bcfb0` |
+| IN | `identity-wsa` | `c2c705c2e23aea7799dcad70bee9d955541c0dea98515f89a4e0cf3fd26e608e` |
+
+The local check also confirmed that an unmapped country failed without
+using the host's fallback and that the configured natural-person resolver
+selected `identity-global` for every example. The test used synthetic
+credential payloads and one development MSP across the channels. Credential
+admission and HTTP onboarding were outside the scope of this run.
+Test Network also requires independent MSP membership and committed writes
+and readback through each deployed Gateway identity.
+
 ### Stripe sandbox licence offers
 
 `STRIPE_TEST_LICENSE_CHECKOUT_ENABLED=true` enables zero-EUR Checkout
