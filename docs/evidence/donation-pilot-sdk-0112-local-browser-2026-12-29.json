@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-29",
+  "networkKind": "test",
+  "environment": "Local Demo, built Personal and Professional portals, Chromium, Firebase Auth emulator, in-memory Gateway and loopback HTTPS ICA with synthetic admission",
+  "revisions": {
+    "gateway": "c093c309e808b94bd9a3ec52c8820734cf0f0087",
+    "ica": "05bfc7989b752ee7fb544c42c71b3efaa023211a",
+    "personal": "1366fdfedb247f1b1a5eea429567dc7509023239",
+    "professional": "aaef23a303c5a55e7f33ada3b0489400ca045c41",
+    "sdkCode": "79e7cd1a00ed6096a60f229d2cfd5c881e04e7e2",
+    "sdkRelease": "185ac0ffc41a7c1ff52f383a6ed8144982f64187"
+  },
+  "sdk": {
+    "version": "0.11.2",
+    "localTarballSha256": "5104931a98b31325ab39315a94d21a479eca65f22221f3e23b3f582bb68c6003",
+    "releaseTarballPayloadComparison": "All 203 tarball file paths matched. CHANGELOG.md was the only file with different bytes.",
+    "passed": 667,
+    "skipped": 0
+  },
+  "professional": {
+    "typecheck": "passed",
+    "targetedNodeTestsPassed": 37,
+    "targetedVitestTestsPassed": 38
+  },
+  "gateway": {
+    "targetedTestsPassed": 7,
+    "scope": "Local paid seat Order and invoice handling and organization Offer replay after process restart"
+  },
+  "chromium": {
+    "passed": 1,
+    "journey": "follows a verified centre before it publishes a donation appeal",
+    "professionalBuildIdSha256": "875f8226fbe394551047bad201f5b08ee73577648a9b53c5b3c6ec7df0f7afeb",
+    "personalBuildIdSha256": "6e4b3b68177f6b44d1af05b887a6223326f99401aa72dc3b81addcc65df68ad2",
+    "verified": [
+      "Read three initial seats, including the two reserved seats, and assigned the third to an employee.",
+      "Denied the employee before a publishing grant and after its revocation.",
+      "Followed the centre's plasma topic from Personal and returned only plasma after publication of plasma and whole-blood O+ notices.",
+      "Reloaded the anonymous exact version link for the centre's legal identifier.",
+      "Removed the feed entry and closed the exact public link upon withdrawal.",
+      "Read back the donor's opt-out and the original three seats."
+    ]
+  },
+  "separateGates": [
+    "Paired Local Network Fabric evidence is recorded in donation-pilot-local-network-paired-2026-12-29.json.",
+    "Deployed Test Network Fabric and Stripe sandbox checkout require their own acceptance."
+  ]
+}

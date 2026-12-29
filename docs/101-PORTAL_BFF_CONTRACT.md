@@ -392,6 +392,12 @@ URL after reloading. Publisher withdrawal removed the version and feed entry.
 Personal then read back the donor's explicit unsubscribe. Test Network staging
 and the paid Stripe sandbox checkout have their own acceptance gates.
 
+The [paired Local Demo SDK release run](evidence/donation-pilot-sdk-0112-local-browser-2026-12-29.json)
+repeated this browser journey with the SOS SDK 0.11.2 candidate, built portals
+and the Firebase Auth emulator. It verified the exact anonymous link using the
+centre's legal identifier and confirmed that the three original seats were
+preserved. The record identifies the tested revisions and package artifact.
+
 #### Test Network cutover
 
 Read the traffic-serving App Hosting revisions before changing the pilot

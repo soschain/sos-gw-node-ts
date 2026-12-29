@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record the local paired Chromium acceptance with SOS SDK 0.11.2 for three seats, delegated publishing, exact anonymous version readback, withdrawal and subscriber opt-out.
+
 - Record a reproducible loopback HTTPS journey with the Gateway, ICA and Personal for signed blood-donation publication, exact readback, withdrawal, receiver revocation and subscription opt-out.
 
 - Send signed JSON:API lifecycle events to ICA-admitted receivers that request the JSON:API subscription profile. Open the committed notice revision and its retained Markdown, verify the host's current signing key with ICA, and preserve the exact signed bytes for authorized retries.
