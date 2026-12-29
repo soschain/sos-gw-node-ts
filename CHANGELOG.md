@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record Local Network assignment and enrollment of the third donation pilot employee seat for both organization types. Verify the fourth-seat offer requirement, Fabric employee assignment and publishing Group and Consent readback.
+
 - Document the donation pilot's configured portal sources and the acceptance required for ICA discovery of approved BFFs.
 
 - Record strict Local Network controller token exchange and DCR for both sponsored donation organization types, including device readback and the unchanged three-seat inventory.

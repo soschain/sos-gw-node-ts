@@ -355,6 +355,18 @@ fixture. Device enrollment preserved the original three seat identifiers for
 each organization. The browser reviewer and publishing workflows still need
 their combined Local Network acceptance.
 
+The [Local Network workforce run](evidence/donation-pilot-local-network-workforce-2026-12-29.json)
+used the registered controllers of both sponsored organization types to
+assign the third seat to independently authenticated employees. Both
+organizations kept the original three seat identifiers, and a fourth
+employee required a separate licence offer. The employees completed device
+registration. The run read each device back from the Gateway vault and each
+professional assignment from `employee-sc` on Fabric. It then assigned the
+publishing Group and Consent through the signed controller transport and
+read back both records. The run used synthetic evidence and the packed SDK
+candidate. Actual publication, public version readback and subscriber
+withdrawal in the combined browser flow remain separate acceptance checks.
+
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
 traceability and integrations have their own commercial terms, permissions
