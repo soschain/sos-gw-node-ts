@@ -198,9 +198,24 @@ following redirects. Configure the ICA lookup before enabling network
 publication subscriptions. The sender takes the notice version and lifecycle
 action from the successful write receipt and retains them in the protected
 outbox. The receipt includes the public routing second when available.
-Rejected writes and unchanged replays produce no governed event. The FHIR
-rest-hook still carries the notice reference. Receiver verification of the
-signed JSON:API event and exact source readback is a separate integration gate.
+Rejected writes and unchanged replays produce no governed event.
+
+Set `Subscription.contentType` to `application/vnd.api+json` to request
+the signed publication event profile. Supply the exact public dataset,
+receiver DID and approved HTTPS endpoint. The profile uses the usual
+FHIR handshake. Event requests carry the claims-first JSON:API document
+and the detached JWS in `X-Publication-Signature`. They carry no configured
+subscription header parameters.
+
+ICA must also approve the source capability for the Gateway's host DID,
+its public notice search endpoint and its current communication signing
+key. The Gateway builds the event from the committed publication revision,
+keeps the signed bytes in the protected outbox and rechecks both service
+approvals before network delivery and retry. Publish and update signals
+use the allocated publication second as the version. A withdrawal signal
+uses its stored revision identifier. A consumer must verify the event
+against its own subscription and use the approved source for readback.
+The JSON:API event carries no Markdown, staff identifiers or subscriber data.
 
 Whole-blood and plasma discovery joins the publishing tenant’s active coded
 HealthcareService to its published Service and its current Place in the

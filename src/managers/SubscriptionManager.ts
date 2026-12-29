@@ -4,6 +4,8 @@ import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
 import { assertPublicNotificationDatasetName, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
+import type { createPublicNoticeEventReader, PublicNoticeEventSelection } from '../services/PublicNoticeEventSource';
+import type { PublicationSourceSigner, SignedPublicationEvent } from '../services/IcaPublicationReceiver';
 import type { PublicNoticeCommit } from '../services/PublicNoticeVersion';
 import { isOrganizationPublicationEnvelope } from '../services/OrganizationPublicationOperations';
 import { publicationReceiverExtension, type AuthorizePublicationReceiver, type PublicationReceiver } from '../services/IcaPublicationReceiver';
@@ -53,12 +55,14 @@ export interface SubscriptionManagerDeps {
   tenantsCacheManager?: ITenantsManager;
   fetchFn?: FetchLike;
   authorizePublicationReceiver?: AuthorizePublicationReceiver;
+  publicationSigning?: Readonly<{signer: PublicationSourceSigner; readPublication: ReturnType<typeof createPublicNoticeEventReader>}>;
 }
 
 type CommittedPublicationRevision = PublicNoticeCommit & Readonly<{versionId: string}>;
 type BoundPublicationReceiver = PublicationReceiver & Readonly<{dataset: string; topic: string}>;
 const TOPICS_SECTION = 'fhir-r5-subscription-topics';
 const SUBSCRIPTIONS_SECTION = 'fhir-r5-subscriptions';
+const signedPublicationMediaType = 'application/vnd.api+json';
 const OUTBOX_SECTION = 'fhir-r5-subscription-notifications';
 
 /** Owns FHIR R5 SubscriptionTopic registration, matching and durable rest-hook delivery. */
@@ -96,6 +100,10 @@ export class SubscriptionManager implements ISubscriptionProcessor {
         } else {
           this.validateSubscription(resource, String(job.section));
           const publicDataset = hasPublicDatasetFilter(resource) ? publicDatasetFilter(resource, job.section, job) : undefined;
+          if (resource.contentType === signedPublicationMediaType && (!publicDataset || !this.deps.publicationSigning
+            || !this.deps.authorizePublicationReceiver || resource.parameter?.length)) {
+            throw new Error('Signed publication subscriptions require one admitted dataset and a configured source signer.');
+          }
           const topic = await this.findTopic(vaultId, resource.topic);
           if (!topic || topic.status !== 'active') throw new Error(`Active SubscriptionTopic not found: ${resource.topic}`);
           this.validateFilters(resource, topic);
@@ -187,6 +195,12 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           try { publicationReceiver = this.publicationReceiver(subscription, job, publicDatasetFilter(subscription, stored.scope, job)); }
           catch { continue; }
         }
+        const signedProfile = subscription.contentType === signedPublicationMediaType;
+        if (signedProfile && (!publicationReceiver || !publicationCommit || publicationCommit.sequence === undefined)) continue;
+        const signedPublicationSelection: PublicNoticeEventSelection | undefined = signedProfile && publicationReceiver && publicationCommit ? {
+          tenantId:job.tenantId, publicationId:resource.id, commit:publicationCommit,
+          sector:publicationReceiver.sector, jurisdiction:publicationReceiver.jurisdiction, dataset:publicationReceiver.dataset,
+        } : undefined;
         const eventNumber = Number(stored.eventCount || 0) + 1;
         const notification = this.buildNotification(subscription, topic, resource, eventNumber);
         stored.eventCount = eventNumber;
@@ -198,6 +212,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           publicPublication: publicDatasetSubscription,
           ...(publicationReceiver ? {publicationReceiver} : {}),
           ...(publicationCommit ? {publicationCommit} : {}),
+          ...(signedPublicationSelection ? {signedPublicationSelection} : {}),
           createdAt: new Date().toISOString(), nextAttemptAt: Date.now(),
         };
         await this.store(vaultId, OUTBOX_SECTION, outboxId, 'pending', outbox);
@@ -360,7 +375,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     let dataset: string;
     try { dataset = publicDatasetFilter(subscription, scope, receiver); }
     catch { return false; }
-    if (!outbox.publicationCommit) return false;
+    if (!outbox.publicationCommit || Boolean(outbox.signedPublicationSelection) !== (subscription.contentType === signedPublicationMediaType)) return false;
     return receiver.topic === subscription.topic && receiver.dataset === dataset && receiver.serviceDid === receiverIdentity(subscription)
       && await this.deps.authorizePublicationReceiver(receiverQuery(receiver));
   }
@@ -371,10 +386,13 @@ export class SubscriptionManager implements ISubscriptionProcessor {
         outbox.status = 'failed';
         outbox.lastError = 'delivery-authorization-inactive';
       } else {
-        const response = await this.post(outbox.endpoint, outbox.parameters, outbox.notification, outbox.serializedNotification);
+        const response = outbox.signedPublicationSelection
+          ? await this.postSignedPublication(vaultId,outbox)
+          : await this.post(outbox.endpoint, outbox.parameters, outbox.notification, outbox.serializedNotification);
         outbox.attempts += 1;
-        outbox.status = response.ok ? 'delivered' : outbox.attempts >= 5 ? 'failed' : 'retryable';
-        outbox.lastStatus = response.status;
+        outbox.status = response?.ok ? 'delivered' : !response || outbox.attempts >= 5 ? 'failed' : 'retryable';
+        if (response) outbox.lastStatus = response.status;
+        else outbox.lastError = 'publication-source-authorization-inactive';
       }
     } catch (error: any) {
       outbox.attempts += 1;
@@ -386,6 +404,29 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     outbox.nextAttemptAt = Date.now() + retryDelay;
     await this.store(vaultId, OUTBOX_SECTION, outbox.id, outbox.status, outbox);
     if (outbox.status === 'retryable') this.scheduleRetry(vaultId, outbox, retryDelay);
+  }
+
+  private async postSignedPublication(vaultId: string, outbox: any) {
+    const selection: PublicNoticeEventSelection = outbox.signedPublicationSelection;
+    const signing = this.deps.publicationSigning;
+    if (!signing) return undefined;
+    let message: SignedPublicationEvent | undefined = outbox.signedPublication;
+    if (!message) {
+      const document = await signing.readPublication(vaultId,selection);
+      if (!document) return undefined;
+      message = await signing.signer.sign(document,{
+        id:outbox.id, audience:outbox.publicationReceiver.serviceDid,
+        subscription:outbox.subscriptionId, issuedAt:outbox.createdAt,
+      });
+      if (!message) return undefined;
+      outbox.signedPublication = message;
+      await this.store(vaultId,OUTBOX_SECTION,outbox.id,outbox.status,outbox);
+    }
+    if (!await signing.signer.isAuthorized(selection,message.keyThumbprint)) return undefined;
+    return this.fetchFn(outbox.endpoint,{
+      method:HttpRequestMethods.Post, redirect:'error', signal:AbortSignal.timeout(5000),
+      headers:{'content-type':signedPublicationMediaType,'x-publication-signature':message.proof}, body:message.body,
+    });
   }
 
   private async retryPending(vaultId: string): Promise<void> {
@@ -462,11 +503,12 @@ function committedPublicationRevision(requestEntry: any, committedEntry: any): C
   const isPublish = commit.action === 'publish';
   if (String(requestEntry.request?.method || '').toUpperCase() !== (isPublish ? 'POST' : 'PUT')
     || String(committedEntry.response?.status) !== (isPublish ? '201' : '200')) return undefined;
-  const {publicationSecond, changedAt} = commit;
+  const {publicationSecond, changedAt, sequence} = commit;
   if (typeof changedAt !== 'string' || !Number.isFinite(Date.parse(changedAt))
     || (publicationSecond !== undefined && (!Number.isSafeInteger(publicationSecond) || publicationSecond < 1))
-    || (publicationSecond === undefined && commit.action !== 'withdraw')) return undefined;
-  return {action:commit.action, changedAt, versionId, ...(publicationSecond === undefined ? {} : {publicationSecond})};
+    || (publicationSecond === undefined && commit.action !== 'withdraw')
+    || (sequence !== undefined && (!Number.isSafeInteger(sequence) || sequence < 0))) return undefined;
+  return {action:commit.action, changedAt, versionId, ...(sequence === undefined ? {} : {sequence}), ...(publicationSecond === undefined ? {} : {publicationSecond})};
 }
 
 function publicDatasetEventSelection(resource: any, subscription: any, scope: unknown, job: JobRequest, withdrawn: boolean) {

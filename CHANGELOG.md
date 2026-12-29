@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Send signed JSON:API lifecycle events to ICA-admitted receivers that request the JSON:API subscription profile. Open the committed notice revision and its retained Markdown, verify the host's current signing key with ICA, and preserve the exact signed bytes for authorized retries.
+- Pin the published Antifraud Data Utils 0.10.0 publication-event contract and lockfile integrity.
+
 - Retain the protected Markdown with each committed public notice revision. Require a matching public audience and publisher on the source DocumentReference and serve version links from the retained copy. Keep legacy entries with no retained payload in the feed without advertising an exact version link.
 
 - Add scoped public notice discovery and exact version readback by legal publisher, jurisdiction, sector and dataset. Suppress exact links when the current notice is withdrawn, expired or unavailable.

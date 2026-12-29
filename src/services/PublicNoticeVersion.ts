@@ -8,6 +8,7 @@ export type PublicNoticeVersionDocument = ConfidentialStorageDoc & Readonly<{ pu
 export type PublicNoticeCommit = Readonly<{
   action: 'publish' | 'update' | 'withdraw';
   changedAt: string;
+  sequence?: number;
   publicationSecond?: number;
 }>;
 

@@ -175,9 +175,11 @@ Set `PUBLICATION_ICA_SERVICE_LOOKUP_URL` to the approved HTTPS ICA
 `/publication-services/resolve` endpoint and
 `PUBLICATION_ICA_SERVICE_LOOKUP_TOKEN` to its dedicated server bearer
 credential. Enable the exact network and sector at ICA. The existing
-`FHIR_SUBSCRIPTION_ENDPOINT_HOSTS` network allowlist continues to govern
-outbound FHIR destinations. Network public publication subscriptions require
-the verified receiver lookup.
+`FHIR_SUBSCRIPTION_ENDPOINT_HOSTS` network allowlist governs outbound
+subscription destinations. Network public publication subscriptions require
+the verified receiver lookup. The signed JSON:API profile also requires a
+current ICA source approval for this host DID, the public notice search URL
+on the configured API origin and the host communication signing key.
 
 ### G
 
