@@ -1,5 +1,6 @@
-// Flow contract: real Employee, licence and DCR writers feed Group and workflow Consent managers. Current grants govern appointment access, public and private notices, and the assigned responder's emergency panel. The test injects verified transport and KMS ports.
+// Flow contract: real Employee, licence and DCR writers feed Group and workflow Consent managers. Current grants govern appointments, notices and emergency access. The committed public revision controls the governed notification outbox. The test injects verified transport and KMS ports.
 import {DirectoryManager} from '../../managers/DirectoryManager';
+import {SubscriptionManager} from '../../managers/SubscriptionManager';
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
 import {LicenseManager} from '../../managers/LicenseManager';
@@ -316,13 +317,48 @@ it('requires the current Gateway publishing grant and rejects requester substitu
    resourceType: 'CommunicationRequest', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
    authorizePublicPublisher: job => requirePublicNotificationPublisher({job, vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants}),
  });
+ const endpoint = 'https://receiver.example.invalid/publication-events';
+ const serviceDid = 'did:web:receiver.example.invalid:bff';
+ const deliveries: unknown[] = [];
+ const subscriptionManager = new SubscriptionManager({
+   vaultRepository:f.repository, kmsService:f.kms, tenantsCacheManager:f.tenants,
+   authorizePublicationReceiver:async receiver => receiver.endpoint === endpoint && receiver.serviceDid === serviceDid,
+   fetchFn:async (_url, init) => {
+     deliveries.push(JSON.parse(String(init?.body)));
+     return {ok:true,status:202};
+   },
+ });
+ const topic = 'https://publisher.example.invalid/SubscriptionTopic/donation';
+ const filterParameter = PublicAlertOperationalClaim.DatasetName;
+ const subscribe = async (resource: {resourceType: string; [field: string]: unknown}) => {
+   const reply = await subscriptionManager.process({
+     ...f.admittedJob, section:'entity', format:'org.hl7.fhir.r5', resourceType:resource.resourceType, action:'_batch',
+     content:{...f.admittedJob.content!,body:{entry:[{resource}]}},
+   });
+   expect((reply.body as any).data[0].response.status).toBe('201');
+ };
+ await subscribe({
+   resourceType:'SubscriptionTopic',id:'donation-events',url:topic,status:'active',
+   resourceTrigger:[{resource:'CommunicationRequest'}],
+   canFilterBy:[{resource:'CommunicationRequest',filterParameter,comparator:['eq']}],
+ });
+ await subscribe({
+   resourceType:'Subscription',id:'donation-receiver',topic,status:'requested',endpoint,content:'id-only',
+   filterBy:[{resourceType:'CommunicationRequest',filterParameter,comparator:'eq',value:datasetName}],
+   channelType:{code:'rest-hook'},
+   extension:[{url:'urn:antifraud:subscription:receiver-service:v1',valueReference:{reference:serviceDid}}],
+ });
+ expect(deliveries).toHaveLength(1);
+
  const publish = async (entryClaims: Record<string, string | undefined> = claims,
    request: {method: string; url: string; ifMatch?: string} = {method: 'POST', url: `CommunicationRequest/${notificationId}`}) => {
    const body = {data: [{request, resource: {resourceType: 'CommunicationRequest', id: notificationId, meta: {claims: entryClaims}}}]};
-   const reply = await manager.process({
+   const job: JobRequest = {
      ...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.r5', resourceType: 'CommunicationRequest', action: '_batch',
      content: {...f.admittedJob.content!, body},
-   });
+   };
+   const reply = await manager.process(job);
+   await subscriptionManager.captureEvents(job, reply);
    return (reply.body as any).data[0].response;
  };
  expect((await publish()).status).toBe('403');
@@ -331,11 +367,19 @@ it('requires the current Gateway publishing grant and rejects requester substitu
  expect(await history()).toEqual([]);
  expect(((await f.assign(publisherPlan)).body as any).data[0].response.status).toBe('201');
  expect((await publish({...claims, [CommunicationRequestClaim.Requester]: `PractitionerRole/${SAFE.wearableUuid}`})).status).toBe('403');
+ expect(deliveries).toHaveLength(1);
  const created = await publish();
  expect(created.status).toBe('201');
+ expect((await publish()).status).toBe('200');
+ expect(deliveries).toHaveLength(2);
  expect((await publish({...claims, [CommunicationRequestClaim.Status]: 'revoked'}, {
    method: 'PUT', url: `CommunicationRequest/${notificationId}`, ifMatch: created.etag,
  })).status).toBe('200');
+ expect(deliveries).toHaveLength(3);
+ const outbox = await f.repository.listContainersInSection<any>(f.vaultId, getEnvSectionId('fhir-r5-subscription-notifications'));
+ const signals = await Promise.all(outbox.map(row => f.kms.unprotectConfidentialData<any>(row, f.vaultId)));
+ expect(signals.map(signal => signal.publicationCommit.action).sort()).toEqual(['publish','withdraw']);
+ expect(new Set(signals.map(signal => signal.publicationCommit.versionId)).size).toBe(2);
  const archived = (await history()).sort((first, second) => first.sequence - second.sequence);
  expect(archived.map(record => record.id)).toEqual([`${notificationId}.0`, `${notificationId}.1`]);
  const contents = await Promise.all(archived.map(record => f.kms.unprotectConfidentialData<{claims: Record<string, string[]>}>(record, f.vaultId)));

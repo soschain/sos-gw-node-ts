@@ -195,9 +195,12 @@ the current approval before handshaking and again before each delivery or
 retry. It also rereads the active subscription. A receiver whose approval
 expires or is revoked stops receiving signals. The sender uses HTTPS without
 following redirects. Configure the ICA lookup before enabling network
-publication subscriptions. A receiver still needs its trusted event
-verification and authoritative public source readback.
-
+publication subscriptions. The sender takes the notice version and lifecycle
+action from the successful write receipt and retains them in the protected
+outbox. The receipt includes the public routing second when available.
+Rejected writes and unchanged replays produce no governed event. The FHIR
+rest-hook still carries the notice reference. Receiver verification of the
+signed JSON:API event and exact source readback is a separate integration gate.
 
 Whole-blood and plasma discovery joins the publishing tenant’s active coded
 HealthcareService to its published Service and its current Place in the

@@ -1,4 +1,4 @@
-// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version second and protected history readable only by the scoped public publisher, attachment bytes are never indexed, and native FHIR fields fail before persistence.
+// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version receipt and protected history readable only by the scoped public publisher, attachment bytes are never indexed, and native FHIR fields fail before persistence.
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { describe, expect, it, jest } from '@jest/globals';
 import {
@@ -228,11 +228,19 @@ describe('CareCoordinationManager', () => {
       expect([one.response.status, another.response.status]).toEqual(['201', '201']);
       const initial = await read('first');
       expect([initial.publicationSecond, (await read('second')).publicationSecond].sort()).toEqual([1798500000, 1798500001]);
-      expect((await submit('first', 'First')).response.status).toBe('200');
+      const replay = await submit('first', 'First');
+      expect(replay.response.status).toBe('200');
+      expect(replay.meta?.publicNoticeCommit).toBeUndefined();
+      expect(one.meta?.publicNoticeCommit).toEqual({
+        action: 'publish', publicationSecond: initial.publicationSecond, changedAt: '2026-12-28T23:20:00.123Z',
+      });
       expect((await read('first')).publicationSecond).toBe(initial.publicationSecond);
       const revised = await submit('first', 'Updated', one.response.etag);
       expect(revised.response.status).toBe('200');
       expect(revised.resource.id).toBe('first');
+      expect(revised.meta?.publicNoticeCommit).toEqual({
+        action: 'update', publicationSecond: 1798500002, changedAt: '2026-12-28T23:20:00.123Z',
+      });
       expect((await read('first')).publicationSecond).toBe(1798500002);
       expect(revised.resource.meta.claims[CommunicationRequestClaim.AuthoredOn]).toEqual(
         initial.content.claims[CommunicationRequestClaim.AuthoredOn],
@@ -285,6 +293,9 @@ describe('CareCoordinationManager', () => {
       const withdrawn = {...update, [CommunicationRequestClaim.Status]: 'revoked'};
       const attempts = await Promise.all([submit(withdrawn, revised.response.etag), submit(withdrawn, revised.response.etag)]);
       expect(attempts.map(result => result.response.status).sort()).toEqual(['200', '412']);
+      expect(attempts.find(result => result.response.status === '200')?.meta?.publicNoticeCommit)
+        .toEqual({action: 'withdraw', publicationSecond: 1792609260, changedAt: '2026-10-21T19:02:00.000Z'});
+      expect(attempts.find(result => result.response.status === '412')?.meta?.publicNoticeCommit).toBeUndefined();
       const stored = await revisions();
       expect(stored.map(row => row.id)).toEqual(['request-one.0', 'request-one.1', 'request-one.2']);
       expect(stored.map(row => row.audit.updated)).toEqual([
