@@ -1,3 +1,4 @@
+import type { PublicNoticeVersionDocument } from '../services/PublicNoticeVersion';
 // src/routes/discovery.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // Always create JSDoc, do not use strings inline in keys nor values, use types instead, and reuse the data test examples.
@@ -1709,7 +1710,14 @@ export function createDiscoveryRouter(
    *                 - type: object
    *                   required: [notifications]
    *                   properties:
-   *                     notifications: { type: array, items: { type: object } }
+   *                     notifications:
+   *                       type: array
+   *                       items:
+   *                         type: object
+   *                         properties:
+   *                           publicationSecond:
+   *                             type: integer
+   *                             description: Allocated UTC epoch second of the current public version, when available.
    *                 - type: object
    *                   required: [publishers]
    *                   properties:
@@ -1780,7 +1788,7 @@ export function createDiscoveryRouter(
         if (availableTopics.length) publishers.push({ issuerDid, issuerName, datasetNames: availableTopics });
         continue;
       }
-      const records = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'care-communication-requests');
+      const records = await vaultRepository.listContainersInSection<PublicNoticeVersionDocument>(collectionName, 'care-communication-requests');
       const documentRecords = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'organization-document-references');
       const documents = new Map<string, FlatClaims>();
       for (const record of documentRecords) {
@@ -1820,6 +1828,8 @@ export function createDiscoveryRouter(
           if (payloadContentType !== 'text/markdown' || !payloadData) continue;
           notifications.push({
             notificationId: record.id, datasetName,
+            ...(Number.isSafeInteger(record.publicationSecond) && record.publicationSecond! > 0
+              ? {publicationSecond: record.publicationSecond} : {}),
             issuerReference, issuerDid, status: 'active',
             issuerName,
             subject: one(CommunicationRequestClaim.Note),

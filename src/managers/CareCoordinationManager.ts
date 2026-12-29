@@ -32,6 +32,7 @@ import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '..
 import { createOperationOutcome } from '../utils/outcome';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
+import { publicNoticeVersionAddress, type PublicNoticeVersionDocument } from '../services/PublicNoticeVersion';
 
 export type CareCoordinationResourceType = 'Encounter' | 'ServiceRequest' | 'Task' | 'CommunicationRequest' | 'DocumentReference' | 'HealthcareService';
 
@@ -169,7 +170,7 @@ export class CareCoordinationManager implements IJobProcessor {
     delete contentClaims[versionClaim];
     const versionId = buildOperationalClaimsContentCid(contentClaims);
     const versionedClaims: FlatClaims = { ...contentClaims, [versionClaim]: [versionId] };
-    const current = await this.deps.repository.get<ConfidentialStorageDoc>(storage.collectionName, normalized.id, resourceConfig.section);
+    const current = await this.deps.repository.get<PublicNoticeVersionDocument>(storage.collectionName, normalized.id, resourceConfig.section);
     const currentClaims = current
       ? readClaimsOnlyContent(await this.deps.kms.unprotectConfidentialData<unknown>(current, storage.vaultId))
       : undefined;
@@ -229,11 +230,28 @@ export class CareCoordinationManager implements IJobProcessor {
     const encrypted = await this.deps.kms.protectConfidentialData(document, storage.vaultId);
     if (isCommunicationRequest) {
       const address = { sectionId: resourceConfig.section, documentId: normalized.id };
-      const persisted = await this.deps.repository.transactVaultDocuments<ConfidentialStorageDoc, boolean>(
-        storage.collectionName, [address], async transaction => {
+      const newPublicVersion = Boolean(publicDataset && !withdrawal && currentClaims?.[versionClaim]?.[0] !== versionId);
+      const counter = publicNoticeVersionAddress;
+      const publicationTime = Math.floor(Date.now() / 1000);
+      const persisted = await this.deps.repository.transactVaultDocuments<PublicNoticeVersionDocument, boolean>(
+        storage.collectionName, newPublicVersion ? [address, counter] : [address], async transaction => {
           const latest = transaction.read(address);
           if (latest?.sequence !== current?.sequence) return false;
-          transaction.write(address, encrypted);
+          if (!newPublicVersion) {
+            transaction.write(address, latest?.publicationSecond === undefined
+              ? encrypted : {...encrypted, publicationSecond: latest.publicationSecond});
+            return true;
+          }
+          const previous = transaction.read(counter);
+          const publicationSecond = Math.max(publicationTime, (previous?.publicationSecond ?? 0) + 1);
+          if (publicationSecond > publicationTime + 2) {
+            throw new ManagerError('No public version second is available. Retry publication shortly.', IssueType.Conflict);
+          }
+          transaction.write(address, {...encrypted, publicationSecond});
+          transaction.write(counter, {
+            id: counter.documentId, status: EntityLifecycleStatus.Active,
+            sequence: (previous?.sequence ?? -1) + 1, publicationSecond,
+          });
           return true;
         },
       );

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Reserve a unique public version second within the publishing tenant vault on creation and on each edited public notice. Public notification discovery projects the current allocated second and keeps the original publication identifier and authored timestamp.
+
 - Allow a server-configured paid sandbox Checkout for professional seats. Confirm the exact Stripe session, currency and order total before allocating seats. Keep verified payment amounts in the protected receipt and issue PDF and UBL for the same total.
 
 - Persist the verified professional licence Checkout Session separately from the issued invoice reference. Repeated confirmations return the original stored receipt.

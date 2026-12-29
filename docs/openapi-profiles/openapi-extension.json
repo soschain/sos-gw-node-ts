@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-29T06:25:42.781Z",
+    "x-profile-generated-at": "2026-12-29T06:59:15.737Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -5831,7 +5831,13 @@
                         "notifications": {
                           "type": "array",
                           "items": {
-                            "type": "object"
+                            "type": "object",
+                            "properties": {
+                              "publicationSecond": {
+                                "type": "integer",
+                                "description": "Allocated UTC epoch second of the current public version, when available."
+                              }
+                            }
                           }
                         }
                       }

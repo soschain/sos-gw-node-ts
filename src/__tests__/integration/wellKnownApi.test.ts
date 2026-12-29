@@ -1370,7 +1370,7 @@ describe('DSP Discovery API', () => {
     expect(await publishers()).toEqual({publishers: []});
   });
 
-  it('returns active public notification projections without attachment bytes or subscriber data', async () => {
+  it('returns the current public version second without attachment bytes or subscriber data', async () => {
     mockTenantsCacheManager.getDidDocument.mockResolvedValue({ id: EXAMPLE_HOSTING_OPERATOR_DID } as any);
     mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([{
       didDocument: { id: 'did:web:clinic.example' },
@@ -1393,7 +1393,7 @@ describe('DSP Discovery API', () => {
         [PublicAlertOperationalClaim.DatasetName]: ['ca-bc_animal-care_public_blood-donation_dog_alert'],
     };
     const notices = [
-      { id: 'notice-1', content: { claims } },
+      { id: 'notice-1', publicationSecond: 1798500000, content: { claims } },
       { id: 'other-issuer', content: { claims: {
         ...claims, [CommunicationRequestClaim.InformationProvider]: ['Organization/other-clinic'],
       } } },
@@ -1423,7 +1423,7 @@ describe('DSP Discovery API', () => {
 
     expect(response.status).toBe(200);
     expect(parsed.notifications).toEqual([expect.objectContaining({
-      notificationId: 'notice-1', subject: 'Dog blood needed',
+      notificationId: 'notice-1', subject: 'Dog blood needed', publicationSecond: 1798500000,
       issuerDid: 'did:web:clinic.example', status: 'active',
     })]);
     expect(JSON.stringify(parsed)).not.toMatch(/contentData|subscriber|recipient/i);
