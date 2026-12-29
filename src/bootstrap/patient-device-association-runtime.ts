@@ -1,4 +1,5 @@
 import { IssueType } from 'fhir-data-utils-ts';
+import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { buildVitalSignObservation, ObservationClaim, type VitalSignDeviceReading, type VitalSignKind, type VitalSignObservationStatus } from 'fhir-data-utils-ts/vital-sign-observations';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { PatientDeviceObservationWithdrawalRequest } from 'sos-sdk-core-ts/patient-device-observation-withdrawal';
@@ -29,6 +30,8 @@ type Options = Readonly<{
   }>;
   remoteEquipmentAssignments?: Parameters<typeof createPatientDeviceAssociationCommands>[0]['resolveEquipmentReservations'];
   isObservationSender?(source: DeviceObservationSender, kinds: readonly VitalSignKind[]): boolean;
+  isControllerObservationDevice?(source: Omit<DeviceObservationSender, 'senderDid'>, kinds: readonly VitalSignKind[]): boolean;
+  resolveObservationController?(job: JobRequest): Promise<string | undefined>;
   clock?: () => Date;
 }>;
 type ProviderRoute = Parameters<Options['authorization']['resolveTenant']>[0];
@@ -45,7 +48,8 @@ type ImportedReading = VitalSignDeviceReading & Readonly<{ status?: VitalSignObs
 
 /** Both presenters use one directory in the verified patient's provider vault. */
 export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveCollection, resolvePatientReference, authorization, listDevices,
-  localEquipmentAssignments, remoteEquipmentAssignments, isObservationSender, clock }: Options) {
+  localEquipmentAssignments, remoteEquipmentAssignments, isObservationSender, isControllerObservationDevice,
+  resolveObservationController, clock }: Options) {
   const directories = new Map<string, { collection: string; directory: PatientDeviceAssociationDirectory;
     store: ReturnType<typeof createPatientDeviceAssociationVault> }>();
 
@@ -106,6 +110,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
     readings: readonly ImportedReading[],
     expectedSubjectDid?: string,
     reportedPatientReference?: string,
+    controllerCapture = false,
   ) {
     const { tenantId, sector, jurisdiction, reference, permittedKinds } = source;
     const provider = await authorization.resolveTenant({ tenantId, sector, jurisdiction });
@@ -123,7 +128,7 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
         }
         const devices = await listDevices({ issuer: provider.issuer, target });
         const device = devices.find(choice => choice.reference === reference);
-        if (!device) return undefined;
+        if (!device || (controllerCapture && (device.ownerOrganizationDid || device.retired))) return undefined;
         registeredOwners.set(target.reference, device.ownerOrganizationDid);
         const patientReference = await resolvePatientReference({ vaultId: provider.vaultId, subjectDid: target.reference, kind: target.kind });
         if (reportedPatientReference !== undefined && patientReference !== reportedPatientReference) {
@@ -149,6 +154,9 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       // Earlier assignments have no ownership snapshot. Use the provider's
       // existing registration for those captures until classified explicitly.
       const owner = 'ownerOrganizationDid' in association ? association.ownerOrganizationDid : registeredOwners.get(association.target.reference);
+      if (controllerCapture && typeof owner === 'string') {
+        throw new ManagerError('Controller upload requires a personal device assignment.', IssueType.Forbidden);
+      }
       return { observation, ownerOrganizationDid: typeof owner === 'string' ? owner : undefined };
     });
     await recordPatientDeviceObservationCollection(recordsIn(collection, section), { vaultId: provider.vaultId, kms }, captures);
@@ -252,14 +260,18 @@ export function createPatientDeviceAssociationRuntime({ recordsIn, kms, resolveC
       return projection;
     },
     /** Import one authenticated device's readings for the declared patient. Validate every assignment before any write. */
-    async recordDeviceReadingCollection(source: RegisteredReadingSource & Readonly<{ senderDid: string }>, subjectDid: string, readings: readonly ImportedReading[], reportedPatientReference?: string) {
+    async recordDeviceReadingCollection(source: RegisteredReadingSource & Readonly<{ senderDid: string }>, subjectDid: string,
+      readings: readonly ImportedReading[], reportedPatientReference?: string, authenticatedJob?: JobRequest) {
       if (!subjectDid || !readings.length || new Set(readings.map(reading => reading.entryId)).size !== readings.length) {
         throw new ManagerError('A device reading collection requires one patient and distinct reading identifiers.', IssueType.Invalid);
       }
-      if (!isObservationSender?.(source, readings.map(({ kind }) => kind))) {
+      const kinds = readings.map(({ kind }) => kind);
+      const registeredSender = isObservationSender?.(source, kinds) === true;
+      if (!registeredSender && !(authenticatedJob && isControllerObservationDevice?.(source, kinds)
+        && await resolveObservationController?.(authenticatedJob) === subjectDid)) {
         throw new ManagerError('The authenticated sender or observation types are outside the device registration.', IssueType.Forbidden);
       }
-      return recordReadings(source, readings, subjectDid, reportedPatientReference);
+      return recordReadings(source, readings, subjectDid, reportedPatientReference, !registeredSender);
     },
   };
 }

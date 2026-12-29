@@ -3,6 +3,7 @@
 // A qualifying emergency responder can read a different organization's measurements for the exact patient while the incident consent is current.
 // A current clinical reader can read their organization's own attributed captures without gaining access to another owner's readings or corrections.
 // An authenticated collection commits together, and a conflict on a later reading leaves all earlier readings in that request uncommitted.
+// A currently registered card controller can publish only to an opted-in personal device, for that exact card and its declared metrics.
 import { createHmac, randomUUID } from 'node:crypto';
 import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
@@ -55,7 +56,7 @@ it.each([
   const senderDid = `${example.didWeb}:observation-sender`;
   const source = { ...provider, issuer: example.didWeb, reference, permittedKinds: ['temperature'] as const, senderDid };
   const reading = { kind: 'temperature' as const, entryId: example.resourceUuid, measuredAt, value: 38 };
-  const start = (configureSender = true) => createPatientDeviceAssociationRuntime({
+  const start = (configureSender = true, publicationOptions: Record<string, unknown> = {}) => createPatientDeviceAssociationRuntime({
     recordsIn: (collection, section) => createPatientDeviceAssociationMemoryRecords(vaultRepository, collection, section),
     resolveCollection: async vaultId => vaultId === logicalVaultId ? physicalCollection : undefined,
     clock: () => new Date(now),
@@ -119,6 +120,7 @@ it.each([
     ],
     ...(configureSender && { isObservationSender: (input: { issuer: string; reference: string; senderDid: string }) =>
       input.issuer === source.issuer && input.reference === reference && input.senderDid === senderDid }),
+    ...publicationOptions,
   });
   const personal = { ...presenter, bearer: 'personal' };
   const professional = { ...presenter, bearer: 'professional' };
@@ -254,7 +256,23 @@ it.each([
   })) };
   await expect(createPatientDeviceCommunicationImport(start())({ ...delivery, collection: misaddressed }))
     .rejects.toMatchObject({ status: '403' });
-  await expect(start().listDeviceObservations({ ...query, bearer: 'professional-readings' })).resolves.toEqual(page);
+  const controllerDid = `${example.didWeb}:personal`;
+  const controllerJob = { ...job, content: { ...job.content!, iss: controllerDid },
+    authenticatedTransport: { ...job.authenticatedTransport, actorDid: controllerDid } };
+  const currentController = async () => target.reference;
+  const personalDevice = (input: { reference: string }, kinds: readonly string[]) =>
+    input.reference === reference && kinds.every(kind => kind === 'temperature') && ownerOrganizationDid === undefined;
+  const controllerOptions = { isControllerObservationDevice: personalDevice, resolveObservationController: currentController };
+  const openControllerRuntime = start(false, controllerOptions);
+  const controllerDelivery = { ...delivery, job: controllerJob, collection: { ...collection, entry: [collection.entry[0]] } };
+  await expect(createPatientDeviceCommunicationImport(start(false))(controllerDelivery)).rejects.toMatchObject({ status: '403' });
+  await expect(createPatientDeviceCommunicationImport(openControllerRuntime)({ ...controllerDelivery, subjectDid: otherSubject }))
+    .rejects.toMatchObject({ status: '403' });
+  await expect(createPatientDeviceCommunicationImport(openControllerRuntime)({ ...controllerDelivery, collection }))
+    .rejects.toMatchObject({ status: '403' });
+  await expect(createPatientDeviceCommunicationImport(start(false, { ...controllerOptions,
+    resolveObservationController: async () => undefined }))(controllerDelivery)).rejects.toMatchObject({ status: '403' });
+  await expect(createPatientDeviceCommunicationImport(openControllerRuntime)(controllerDelivery)).resolves.toBeUndefined();
   for (const runtime of [commands, start()]) await createPatientDeviceCommunicationImport(runtime)(delivery);
   const imported = await start().listDeviceObservations({ ...query, bearer: 'personal-readings' });
   expect(imported.observations).toHaveLength(3);

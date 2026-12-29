@@ -1,5 +1,6 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // Association inventory is filtered by provider and species. The configured observation sender is verified separately.
+// An opted-in personal device accepts only its declared upload metrics on its own provider index.
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import { VitalSignCode } from 'fhir-data-utils-ts/vital-sign-observations';
 import { configurePatientDeviceAssociationCatalog } from '../../../bootstrap/patient-device-association-catalog';
@@ -8,6 +9,20 @@ const reference = `urn:uuid:${example.wearableUuid}`;
 const otherProvider = `${example.didWeb}:other-provider`;
 const senderDid = `${example.didWeb}:observation-sender`;
 const observationDefinitionUrl = 'https://manufacturer.example/monitoring/version-2.json';
+
+it('opts a personal device into controller upload only for its declared provider and metrics', () => {
+  const registration = { issuer: example.didWeb, reference, patientKinds: ['person'], controllerObservationUpload: true,
+    observationCodes: [VitalSignCode.heartRate, VitalSignCode.oxygenSaturation] };
+  const catalogue = configurePatientDeviceAssociationCatalog(JSON.stringify([registration]))!;
+  const source = { issuer: example.didWeb, reference };
+  expect(catalogue.isControllerObservationDevice(source, ['heart-rate', 'oxygen-saturation'])).toBe(true);
+  expect(catalogue.isControllerObservationDevice(source, ['heart-rate', 'temperature'])).toBe(false);
+  expect(catalogue.isControllerObservationDevice({ ...source, issuer: otherProvider }, ['heart-rate'])).toBe(false);
+  expect(() => configurePatientDeviceAssociationCatalog(JSON.stringify([{ ...registration, ownerOrganizationDid: otherProvider }])))
+    .toThrow(/personal device/);
+  expect(() => configurePatientDeviceAssociationCatalog(JSON.stringify([{ ...registration, observationCodes: undefined }])))
+    .toThrow(/explicit observationCodes/);
+});
 const human = { issuer: example.didWeb, target: { kind: 'person' as const } };
 const veterinary = { issuer: otherProvider, target: { kind: 'animal' as const } };
 
