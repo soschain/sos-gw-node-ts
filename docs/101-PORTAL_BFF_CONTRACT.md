@@ -396,7 +396,9 @@ The [paired Local Demo SDK release run](evidence/donation-pilot-sdk-0112-local-b
 repeated this browser journey with the SOS SDK 0.11.2 candidate, built portals
 and the Firebase Auth emulator. It verified the exact anonymous link using the
 centre's legal identifier and confirmed that the three original seats were
-preserved. The record identifies the tested revisions and package artifact.
+preserved. Both built portals repeated the journey with registry-pinned
+SOS Data Utils 0.8.17 and SOS Node SDK 0.11.2. The record includes the
+registry integrity, tested revisions and pushed portal merges.
 
 #### Test Network cutover
 
