@@ -272,6 +272,18 @@ organizations in the decision service for each environment. Validate role
 reservations, the available seat, replay and a separate paid sandbox order
 before promoting the pilot.
 
+For the paid acceptance, start with a verified pilot organization that has
+exactly three professional seats. Configure a positive Professional sandbox
+unit amount on the Gateway and the Stripe sandbox provider in Professional.
+As its controller, request one extra seat through the normal purchase screen.
+Confirm the inventory stays at three before payment, including after an
+abandoned Checkout. Complete a sandbox payment and reopen the same controller
+profile after the return. Read back four seats, with the original three
+identifiers and assignments intact. Confirm the same order again and verify
+that the total stays at four. Check the server-authored amount and currency
+against the paid session, the linked payment receipt and the invoice.
+Capture the terminal state through the authenticated portal on Test Network.
+
 In the isolated local Demo runtime, the ICA client can use an explicit
 loopback HTTPS endpoint with synthetic evidence. The Gateway applies the same
 scope, signed application, controller and PDF digest checks to the response.

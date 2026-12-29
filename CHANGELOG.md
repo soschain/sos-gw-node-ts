@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Cover a paid professional sandbox confirmation over three existing pilot seats. An unpaid session keeps the inventory at three, and one paid seat and its replay leave exactly four. Document the corresponding Test Network browser acceptance.
+
 - Record local Fabric organization creation, committed transaction readback and retry isolation across the North American, European, APAC, mainland China, and West and South Asia identity channels.
 - Resolve organization activation, recipient verification and lifecycle persistence by verified tenant jurisdiction when the governed regional identity profile is enabled. Use registered tenant jurisdiction for professional key checks and enrolled issuer authority for credential status. Preserve the natural-person route.
 
