@@ -122,6 +122,32 @@ The neutral screen ids and their product routes are deployment configuration.
 VetChain and UHC can keep existing URLs during extraction. The new standalone
 administration portal is not mounted inside `soschain-professional-next`.
 
+### Public discovery links and BFF capabilities
+
+CH Personal's white-label profiles reuse `/{locale}/space/…` for public
+publication discovery. A route such as
+`/es/space/human/donate/blood/o-negative/ca-qc` opens **Data Space →
+Publications** with filters selected. Locale, audience, species, jurisdiction,
+public organization identifier and version are navigation and search inputs.
+The domain and trusted deployment configuration select the flavour and its
+sources.
+
+| Boundary | Public publication journey |
+| --- | --- |
+| Browser route | The product's Next.js page opens the publications tab and applies the selected filters. White-label variants reuse the page and its route vocabulary. |
+| Personal server composition | Resolves configured publishers and dataset names. The anonymous discovery page sends only topic names to the Gateway. |
+| SOS Gateway | `POST /api/public-notifications/search` returns the current public projection for the requested topics, including the allocated epoch second when available. |
+| Authenticated Personal BFF | `GET /api/notifications/donation` reads the card's private subscriptions and matching notices. `PUT` on the same route changes one verified publisher/topic opt-in. Opening a public link leaves preferences unchanged. |
+
+A virtual BFF or transport harness can exercise reusable request and response
+contracts and authorization failures. Record the actual adapter exercised.
+Prove the deep link and selected tab in the normal Next.js app. Record local
+browser, Gateway integration, deployed Test Network and production evidence
+at their respective boundaries.
+
+See the [CH Personal public publication use case](https://github.com/Fundacion-UNID/connect-health-personal-next/blob/main/USE_CASES.md#browse-public-data-space-publications) for examples
+and current acceptance status.
+
 ## BFF capability families
 
 A conforming product advertises which families it implements:
