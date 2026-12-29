@@ -48,7 +48,7 @@ export function isStripeSandboxPaymentRuntime(key: string): boolean {
 export function stripeSandboxCheckoutId(paymentUrl: string): string | undefined {
   const url = URL.parse(paymentUrl);
   if (url?.origin !== 'https://checkout.stripe.com' || url.username || url.password) return undefined;
-  return /^\/c\/pay\/(cs_test_[a-zA-Z0-9_]{1,200})$/u.exec(url.pathname)?.[1];
+  return /^\/[cg]\/pay\/(cs_test_[a-zA-Z0-9_]{1,200})$/u.exec(url.pathname)?.[1];
 }
 
 function offerTotalMinor(price: unknown): number | undefined {

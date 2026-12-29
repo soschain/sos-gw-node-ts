@@ -366,6 +366,11 @@ The stored Offer carries the total and currency for later reconciliation.
 The exact Stripe session, amount, currency and tenant must match before seats
 are issued. Personal retains the zero-EUR Checkout.
 
+The hosted Sandbox can return Checkout paths under `/c/pay/` or `/g/pay/`.
+Both require the exact Stripe Checkout origin and a `cs_test_` identifier.
+The local adapter probe against Stripe reopened the same CAD 2.50 session
+on retry and rejected an unpaid session. It used a synthetic tenant.
+
 Set the enablement flag on a dedicated `test-network` host using `portal-bff` payment
 orchestration, `live` payment verification against Stripe's sandbox,
 `ALLOWED_PAYMENT_METHODS=Stripe` and a sandbox Stripe API key.

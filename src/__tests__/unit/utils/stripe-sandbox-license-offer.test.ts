@@ -1,4 +1,5 @@
-// Flow contract: an opt-in Test Network licence Offer can open the exact zero-EUR Stripe sandbox Checkout.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// An opt-in Test Network licence Offer can open the exact zero-EUR Stripe sandbox Checkout.
 // The Offer issuer chooses the portal return and may set an exact professional sandbox seat price.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SchemaOrgOfferClaim } from 'antifraud-data-utils-ts/schema-org-claims';
@@ -8,7 +9,7 @@ class StripeFixture {
   checkout = { sessions: { create } };
 }
 jest.unstable_mockModule('stripe', () => ({
-  default: { Stripe: StripeFixture },
+  default: StripeFixture,
 }));
 const { prepareStripeSandboxLicenseOffer } = await import('../../../utils/order-communication');
 
@@ -63,9 +64,11 @@ describe('Stripe sandbox licence Offer', () => {
     });
   });
 
-  it('charges the configured sandbox cents per professional seat and stores the total in the Offer', async () => {
+  it.each(['c', 'g'])('charges the configured sandbox cents per professional seat with a /%s/pay Checkout', async path => {
     process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_UNIT_AMOUNT_MINOR = '125';
     process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY = 'CAD';
+    const hosted = checkoutUrl.replace('/c/pay/', '/' + path + '/pay/') + '#opaque';
+    create.mockResolvedValue({ url: hosted, livemode: false });
     const offer = await prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional');
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       adaptive_pricing: { enabled: false },
@@ -75,6 +78,7 @@ describe('Stripe sandbox licence Offer', () => {
     }), expect.any(Object));
     expect(offer[SchemaOrgOfferClaim.Price]).toBe('2.50');
     expect(offer[SchemaOrgOfferClaim.PriceCurrency]).toBe('CAD');
+    expect(offer).toMatchObject({[SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: hosted});
   });
 
   it('preserves ordinary pricing while the sandbox feature is disabled', async () => {

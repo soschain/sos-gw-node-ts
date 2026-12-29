@@ -1,7 +1,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // File: src/utils/order-communication.ts
 
-import stripe from 'stripe';
+import Stripe from 'stripe';
 import { v4 as uuidv4 } from 'uuid';
 import { SchemaOrgOfferClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
@@ -83,7 +83,7 @@ async function createStripeCheckoutUrl(
   const amount = toStripeAmount(context.price);
   if (!amount || amount <= 0) return '';
 
-  const stripeClient = new stripe.Stripe(process.env.STRIPE_SECRET_KEY!, {
+  const stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY!, {
     apiVersion: '2026-02-25.clover',
   });
 
@@ -158,7 +158,7 @@ export async function prepareStripeSandboxLicenseOffer<T extends Record<string, 
     throw new ManagerError('Invalid professional sandbox licence price.', IssueType.Invalid);
   }
 
-  const stripeClient = new stripe.Stripe(key, { apiVersion: '2026-02-25.clover' });
+  const stripeClient = new Stripe(key, { apiVersion: '2026-02-25.clover' });
   const session = await stripeClient.checkout.sessions.create({
     mode: 'payment',
     success_url: successUrl,
@@ -197,7 +197,7 @@ async function createStripeInvoice(
     return { paymentUrl: '', invoiceId: '' };
   }
 
-  const stripeClient = new stripe.Stripe(process.env.STRIPE_SECRET_KEY!, {
+  const stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY!, {
     apiVersion: '2026-02-25.clover',
   });
 
