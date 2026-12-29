@@ -26,7 +26,10 @@ describe('approved blood donation pilot Offer and Order', () => {
     { scenario: 'verified donation centre with a shared email', eligibility: 'donation-centre', contactKind: 'email' },
     { scenario: 'verified donor association with a shared phone', eligibility: 'donor-association', contactKind: 'phone' },
     { scenario: 'verified organization without a pilot grant', eligibility: undefined, contactKind: 'phone' },
-  ] as const)('honors exact pilot seat eligibility for a $scenario', async ({ eligibility, contactKind }) => {
+    { scenario: 'donation centre interrupted during seat persistence', eligibility: 'donation-centre', contactKind: 'email', failure: 'device-licenses' },
+    { scenario: 'donor association interrupted before final confirmation', eligibility: 'donor-association', contactKind: 'phone', failure: 'communications' },
+  ] as const)('honors exact pilot seat eligibility for a $scenario', async (scenario) => {
+    const { eligibility, contactKind, failure } = scenario;
     const transaction = structuredClone(ORGANIZATION_VERIFICATION_TRANSACTION_REQUEST) as any;
     transaction.thid = 'donation-pilot-transaction';
     transaction.jti = 'donation-pilot-application';
@@ -107,8 +110,6 @@ describe('approved blood donation pilot Offer and Order', () => {
       order.body.data[0].resource = { meta: { claims: {
         '@context': 'org.schema', [SchemaOrgOrderClaim.AcceptedOfferIdentifier]: offerId,
       } } };
-      expect((await submit('/Order/_batch', order)).response.status).toBe('201');
-
       const tenantVaultId = getTenantVaultId(
         offer.resource.meta.claims[SchemaOrgServiceClaim.Category],
         offer.resource.meta.claims[SchemaOrgOrganizationClaim.AlternateName],
@@ -116,7 +117,37 @@ describe('approved blood donation pilot Offer and Order', () => {
       const readSeats = async () => (await vaultRepository.getContainersInSection<ConfidentialStorageDoc>(
         tenantVaultId, getEnvSectionId('device-licenses'),
       )).map(document => document.content as DeviceLicense);
+      let previouslyAllocated: DeviceLicense[] = [];
+      if (failure) {
+        const section = getEnvSectionId(failure);
+        const put = vaultRepository.put.bind(vaultRepository);
+        const transact = vaultRepository.transactVaultDocuments.bind(vaultRepository);
+        const fail = new Error('Synthetic repository outage before durable write');
+        const putOutage = jest.spyOn(vaultRepository, 'put').mockImplementation(async (vault, records, targetSection) => {
+          if (targetSection === section) throw fail;
+          return put(vault, records, targetSection);
+        });
+        const transactionOutage = jest.spyOn(vaultRepository, 'transactVaultDocuments').mockImplementation(
+          async (vault, addresses, apply) => {
+            if (addresses.some(address => address.sectionId === section)) throw fail;
+            return transact(vault, addresses, apply);
+          },
+        );
+        try {
+          const interrupted = await submit('/Order/_batch', { ...order, thid: 'donation-pilot-interrupted', jti: 'donation-pilot-interrupted' });
+          expect(interrupted.response.status).toBe('500');
+          const pending = await vaultRepository.get<ConfidentialStorageDoc>('host', tenantVaultId, getEnvSectionId('tenants'));
+          expect(pending?.status).toBe('pending');
+          previouslyAllocated = await readSeats();
+          expect(previouslyAllocated).toHaveLength(failure === 'device-licenses' ? 0 : 3);
+        } finally {
+          putOutage.mockRestore();
+          transactionOutage.mockRestore();
+        }
+      }
+      expect((await submit('/Order/_batch', order)).response.status).toBe('201');
       const seats = await readSeats();
+      if (previouslyAllocated.length) expect(seats).toEqual(previouslyAllocated);
       expect(seats).toHaveLength(3);
       expect(seats.every(seat => seat.orderId === offerId && seat.userClass === 'employee')).toBe(true);
       expect(seats.filter(seat => seat.status === 'available')).toHaveLength(1);

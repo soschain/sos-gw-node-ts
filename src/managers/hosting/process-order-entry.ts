@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import type { BundleEntry } from 'sos-data-utils-ts/bundle-contract';
 import type { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
 import { SchemaOrgOfferClaim, SchemaOrgOrderClaim, SchemaOrgOrganizationClaim, SchemaOrgPersonClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
@@ -22,7 +22,7 @@ import { AllowedIndexableClaims } from '../../gdc-backend-utils-node/models/inde
 import { registerOrganizationOnLedger } from '../../utils/ledger-organization-registration';
 import type { PublicJwk } from 'antifraud-data-utils-ts/cryptography';
 import type { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
-import { issueActivationCodeFromPool, reserveTechnicalControllerSeat } from '../../utils/license-issuance';
+import { allocateSponsoredProfessionalSeats, issueActivationCodeFromPool, reserveTechnicalControllerSeat } from '../../utils/license-issuance';
 import { getPersonOccupationClaim } from '../../utils/occupation';
 import { buildPaymentCommunication, readOfferPaymentContext } from '../../utils/order-communication';
 import { buildGatewayInvoiceBundle } from '../../utils/invoice-bundle';
@@ -94,6 +94,21 @@ export function isConfiguredHostLegalPersonTenant(
   return Boolean(tenantType && tenantValue && tenantType === hostType && tenantValue === hostValue);
 }
 
+function replayOrganizationOrder(offerId: string, document: ConfidentialStorageDoc, tenantDid: string): BundleEntry {
+  return {
+    type: GatewayResponseEntryTypes.OrganizationOrder,
+    resource: {
+      resourceType: ResourceTypesFhirR4.Organization, id: document.id,
+      meta: { claims: {
+        ...readProjectedOfferOrderClaims(document),
+        [SchemaOrgOrderClaim.AcceptedOfferIdentifier]: offerId,
+        ...(tenantDid ? { [GatewayClaim.OrganizationDid]: tenantDid } : {}),
+      } },
+    },
+    response: { status: '200' },
+  };
+}
+
 export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Promise<BundleEntry> {
   const rawClaims = deps.entry?.resource?.meta?.claims;
   const claims = rawClaims ? normalizeContextualizedClaims(rawClaims) : rawClaims;
@@ -144,21 +159,8 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
       decryptedContent?.status === EntityLifecycleStatus.Active
       && storedOfferId === offerId
     ) {
-      const replayClaims: Record<string, unknown> = {
-        ...projectedClaims,
-        [SchemaOrgOrderClaim.AcceptedOfferIdentifier]: offerId,
-      };
-      const replayTenantDid = String((decryptedContent as any)?.didDocument?.id || '').trim();
-      if (replayTenantDid) {
-        replayClaims[GatewayClaim.OrganizationDid] = replayTenantDid;
-      }
-      return {
-        type: GatewayResponseEntryTypes.OrganizationOrder,
-        resource: { resourceType: ResourceTypesFhirR4.Organization, id: String(decryptedContent.id || ''), meta: { claims: {
-          ...replayClaims,
-        } } },
-        response: { status: '200' },
-      };
+      const tenantDid = String((decryptedContent as any)?.didDocument?.id || '').trim();
+      return replayOrganizationOrder(offerId, { ...secureDoc, id: String(decryptedContent.id || '') }, tenantDid);
     }
     throw new ManagerError(`Found registration for offerId '${offerId}', but it is not in 'pending' state.`, IssueType.Conflict);
   }
@@ -272,7 +274,9 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
   // mandatory ledger write succeeds. This makes Order retries safe after a
   // ledger timeout and prevents a partially active tenant from losing the
   // commercial continuation that created it.
-  await deps.vaultRepository.put(hostCollectionName!, [secureFinalDoc], getEnvSectionId('tenants'));
+  if (!donationPilotApproval) {
+    await deps.vaultRepository.put(hostCollectionName!, [secureFinalDoc], getEnvSectionId('tenants'));
+  }
 
   const legalParticipantDoc: ConfidentialStorageDoc = { id: 'legal-participant.vc.json', status: 'active', sequence: 0, content: finalTenantConfig.governanceVc };
   const legacyVcDoc: ConfidentialStorageDoc = { id: 'vc.json', status: 'active', sequence: 0, content: finalTenantConfig.governanceVc };
@@ -293,34 +297,32 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
 
   const initialEmployeeSeats = processedClaims[SchemaOrgOfferClaim.EligibleQuantityValue] as number | undefined;
   const offerIdentifier = processedClaims[SchemaOrgOfferClaim.Identifier] as string | undefined;
+  if (donationPilotApproval && (initialEmployeeSeats !== 3 || offerIdentifier !== offerId)) {
+    throw new ManagerError('Sponsored professional registration requires its approved three-seat Offer.', IssueType.Conflict);
+  }
+
   if (initialEmployeeSeats && initialEmployeeSeats > 0 && offerIdentifier) {
-    const now = Date.now();
-    const expiryDate = new Date(now);
+    const expiryDate = new Date();
     expiryDate.setFullYear(expiryDate.getFullYear() + 1);
     const exp = Math.floor(expiryDate.getTime() / 1000);
-
-    const licenseDocs: ConfidentialStorageDoc[] = [];
-    for (let i = 0; i < initialEmployeeSeats; i++) {
-      const licenseId = uuidv4();
+    const licenseDocs = Array.from({ length: initialEmployeeSeats }, (_, position): ConfidentialStorageDoc => {
+      const id = donationPilotApproval
+        ? uuidv5(JSON.stringify(['sponsored-professional-seat', vaultId, offerIdentifier, position]), uuidv5.URL)
+        : uuidv4();
       const license: DeviceLicense = {
-        id: licenseId,
-        tenantId: alternateName,
-        orderId: offerIdentifier,
-        userClass: 'employee',
-        userCategory: 'default',
-        type: 'mobile',
-        status: 'available',
-        plan: 'default',
-        renewalCycle: '12m',
-        reactivationEnabled: false,
-        exp,
+        id, tenantId: alternateName, orderId: offerIdentifier,
+        userClass: 'employee', userCategory: 'default', type: 'mobile', status: 'available',
+        plan: 'default', renewalCycle: '12m', reactivationEnabled: false, exp,
       };
-      licenseDocs.push({ id: licenseId, status: license.status, sequence: 0, content: license });
-    }
-    await deps.vaultRepository.put(vaultId, licenseDocs, getEnvSectionId('device-licenses'));
-
+      return { id, status: license.status, sequence: 0, content: license };
+    });
     const legalRepContact = readBootstrapControllerContact(processedClaims);
     const legalRepRole = getPersonOccupationClaim(processedClaims as Record<string, any> | undefined);
+    if (!donationPilotApproval) {
+      await deps.vaultRepository.put(vaultId, licenseDocs, getEnvSectionId('device-licenses'));
+    } else if (!legalRepContact || !legalRepRole) {
+      throw new ManagerError('Sponsored professional registration requires a representative contact and role.', IssueType.Required);
+    }
     if (legalRepContact && legalRepRole) {
       try {
         const organizationOfficialId = resolveLedgerOrganizationId(processedClaims);
@@ -332,12 +334,10 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
           ...legalRepContact,
           licensedRole: legalRepRole,
         });
-        const { activationCode, licenseId } = await issueActivationCodeFromPool({
+        const issuance = {
           vaultRepository: deps.vaultRepository,
           kmsService: deps.kmsService,
           tenantVaultId: vaultId,
-          userClass: 'employee',
-          type: 'mobile',
           ...(legalRepContact.contactKind === 'email'
             ? { email: legalRepContact.contact } : { phone: legalRepContact.contact }),
           role: legalRepRole,
@@ -348,19 +348,34 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
             identity: ledgerIdentity,
             sector: String(processedClaims[SchemaOrgServiceClaim.Category] || '').trim(),
           }).then(() => undefined),
-        });
-        (processedClaims as any)['org.schema.IndividualProduct.serialNumber'] = activationCode;
-        (processedClaims as any)['org.schema.IndividualProduct.category'] = 'professional';
-        await reserveTechnicalControllerSeat({
-          vaultRepository: deps.vaultRepository,
-          tenantVaultId: vaultId,
-          representativeLicenseId: licenseId,
-          ownerOrganizationId: organizationOfficialId,
-        });
-      } catch (e: any) {
-        deps.logger.warn?.(
-          `[HostingManager] Failed to auto-issue legal rep activation code: ${String(e?.message || e)}`,
-        );
+        };
+        let activationCode: string;
+        let standardRepresentativeSeat: string | undefined;
+        if (donationPilotApproval) {
+          activationCode = await allocateSponsoredProfessionalSeats({
+            ...issuance,
+            orderId: offerIdentifier,
+            seats: [licenseDocs[0], licenseDocs[1], licenseDocs[2]],
+          });
+        } else {
+          const issued = await issueActivationCodeFromPool({ ...issuance, userClass: 'employee', type: 'mobile' });
+          activationCode = issued.activationCode;
+          standardRepresentativeSeat = issued.licenseId;
+        }
+        processedClaims['org.schema.IndividualProduct.serialNumber'] = activationCode;
+        processedClaims['org.schema.IndividualProduct.category'] = 'professional';
+        if (standardRepresentativeSeat) {
+          await reserveTechnicalControllerSeat({
+            vaultRepository: deps.vaultRepository,
+            tenantVaultId: vaultId,
+            representativeLicenseId: standardRepresentativeSeat,
+            ownerOrganizationId: organizationOfficialId,
+          });
+        }
+      } catch (error) {
+        if (donationPilotApproval) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        deps.logger.warn?.(`[HostingManager] Failed to auto-issue legal rep activation code: ${message}`);
       }
     }
   }
@@ -410,7 +425,9 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
   });
 
   const communicationDoc: ConfidentialStorageDoc & { meta?: Record<string, unknown> } = {
-    id: paymentCommunication.communicationId,
+    id: donationPilotApproval
+      ? uuidv5(JSON.stringify(['sponsored-professional-order', vaultId, offerId]), uuidv5.URL)
+      : paymentCommunication.communicationId,
     status: EntityLifecycleStatus.Active,
     sequence: 0,
     meta: { claims: paymentCommunication.claims },
@@ -421,13 +438,33 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
     content: { claims: paymentCommunication.claims, invoiceBundle },
   };
   const secureCommunicationDoc = await deps.kmsService.protectConfidentialData(communicationDoc, 'host');
-  await deps.vaultRepository.put(hostCollectionName, [secureCommunicationDoc], getEnvSectionId('communications'));
-
-  return {
+  const confirmed: BundleEntry = {
     type: GatewayResponseEntryTypes.OrganizationOrder,
-    resource: { ...(invoiceBundle as any), meta: { ...((invoiceBundle as any).meta || {}), claims: paymentCommunication.claims } },
+    resource: { ...invoiceBundle, resourceType: ResourceTypesFhirR4.Bundle, meta: { claims: paymentCommunication.claims } },
     response: { status: '201' },
   };
+  if (donationPilotApproval) {
+    const registration = { sectionId: getEnvSectionId('tenants'), documentId: vaultId };
+    const receipt = { sectionId: getEnvSectionId('communications'), documentId: communicationDoc.id };
+    // The reserved seats are already durable. Make the receipt and activation
+    // visible together so a late failure leaves the same Offer retryable.
+    return deps.vaultRepository.transactVaultDocuments<ConfidentialStorageDoc, BundleEntry>(
+      hostCollectionName, [registration, receipt], async transaction => {
+        const current = transaction.read(registration);
+        if (current?.status === EntityLifecycleStatus.Active && transaction.read(receipt)) {
+          return replayOrganizationOrder(offerId, current, tenantDid);
+        }
+        if (current?.status !== EntityLifecycleStatus.Pending || current.sequence !== secureDoc.sequence) {
+          throw new ManagerError('Sponsored registration changed during Order confirmation.', IssueType.Conflict);
+        }
+        transaction.write(registration, secureFinalDoc);
+        transaction.write(receipt, secureCommunicationDoc);
+        return confirmed;
+      },
+    );
+  }
+  await deps.vaultRepository.put(hostCollectionName, [secureCommunicationDoc], getEnvSectionId('communications'));
+  return confirmed;
 }
 
 type ProcessActivatedTenantOrderEntryDeps = Readonly<{
