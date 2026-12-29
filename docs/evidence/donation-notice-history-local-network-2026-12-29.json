@@ -1,0 +1,52 @@
+{
+  "case": "Authorized institutional notice history through the Professional BFF with Personal Chromium",
+  "date": "2026-12-29",
+  "environment": {
+    "network": "local-network",
+    "security": "strict",
+    "node": "26.15.1",
+    "transport": "signed encrypted DIDComm over HTTPS",
+    "organizationAdmission": "Real ICA runtime with synthetic evidence and local Fabric",
+    "professionalAuthentication": "Firebase Auth emulator",
+    "replayProtection": "Redis"
+  },
+  "revisions": {
+    "gatewayCommit": "3945a4229218f4bc539938166da4e0c36a90af44",
+    "professionalCommit": "f7d47ba47619eacce5ef7113ca72fdefabda26e3",
+    "professionalNextBuildIdSha256": "7cfea6bf40ea48ed92dff89820fbb89962a648d1b80ddcbffce3fa264d177e81",
+    "sosSdkCommit": "0c77a87",
+    "sosSdkPackedCandidateSha256": "ae2ffd8f4d15f5a7067b89377f73ddc1400be2863162ff36cef6e1b1e66994ba",
+    "sosDataRegistryVersion": "0.8.17",
+    "pairedHarnessSha256": "0546e31959e352b270cc3d1e079f13e525c99e9b9dd0cb6d56f5d50855dc4584"
+  },
+  "terminalResult": {
+    "result": "DONATION_FABRIC_PAIRED_PUBLICATION_SUBSCRIPTION_OK",
+    "network": "local-network",
+    "thirdSeatEnrolled": true,
+    "professionalInventory": 3,
+    "deniedBeforeAndAfterGrant": true,
+    "distinctDonationTopics": true,
+    "anonymousVersionReadback": true,
+    "publisherWithdrawal": true,
+    "authorizedPublicationHistory": true,
+    "revokedHistoryDenied": true
+  },
+  "checks": {
+    "wrongTopicHistoryStatus": 404,
+    "withdrawnHistory": [
+      "revoked",
+      "active"
+    ],
+    "originalRevisionUnchanged": true,
+    "successiveRevisionsShareTheAuthorizedPublisherRole": true,
+    "withdrawalTimestampRecorded": true,
+    "withdrawnNoticeInAuthorizedList": true,
+    "revokedGrantHistoryStatus": 403,
+    "publicFeedAndExactVersionUnavailableAfterWithdrawal": true
+  },
+  "limits": [
+    "The Professional history calls used the built authenticated BFF. The filter UI was exercised separately in component tests.",
+    "Personal reused the Chromium build from the paired donation pilot fixture.",
+    "Professional used a temporary packed SOS SDK candidate. No Test Network deployment or Stripe checkout was exercised."
+  ]
+}
