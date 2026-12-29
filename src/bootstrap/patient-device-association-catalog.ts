@@ -34,10 +34,11 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
   const devicesByProvider = new Map<string, DeviceRegistration[]>();
   const indexesByDevice = new Map<string, readonly string[]>();
   const observationSenders = new Map<string, { did: string; kinds?: ReadonlySet<VitalSignKind> }>();
+  const controllerObservationKinds = new Map<string, ReadonlySet<VitalSignKind>>();
   for (const item of input) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${key} contains an invalid device registration.`);
     const { issuer, reference, patientKinds, name, type, observationSenderDid, ownerOrganizationDid, additionalIndexProviderDids,
-      retired, observationCodes, observationDefinitionUrl } = item as Record<string, unknown>;
+      retired, observationCodes, observationDefinitionUrl, controllerObservationUpload } = item as Record<string, unknown>;
     if (typeof issuer !== 'string' || !didWeb.test(issuer)
       || !isPatientDeviceReference(reference) || !Array.isArray(patientKinds) || !patientKinds.length
       || !patientKinds.every(validKind) || references.has(reference)) {
@@ -66,8 +67,8 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
     let admittedKinds: ReadonlySet<VitalSignKind> | undefined;
     let declaredCodes: readonly string[] | undefined;
     if (observationCodes !== undefined) {
-      if (!observationSenderDid || !Array.isArray(observationCodes) || !observationCodes.length) {
-        throw new Error(`${key} requires observationSenderDid and a nonempty observationCodes list.`);
+      if ((!observationSenderDid && controllerObservationUpload !== true) || !Array.isArray(observationCodes) || !observationCodes.length) {
+        throw new Error(`${key} requires an observation sender or controller upload and a nonempty observationCodes list.`);
       }
       const kinds = observationCodes.map(code => typeof code === 'string' ? deviceObservationKinds.get(code) : undefined);
       if (!kinds.every(kind => kind !== undefined) || new Set(kinds).size !== kinds.length) {
@@ -75,6 +76,15 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       }
       admittedKinds = new Set(kinds);
       declaredCodes = observationCodes;
+    }
+    if (controllerObservationUpload !== undefined && typeof controllerObservationUpload !== 'boolean') {
+      throw new Error(`${key} requires controllerObservationUpload to be a boolean.`);
+    }
+    if (controllerObservationUpload === true) {
+      if (ownerOrganizationDid || !admittedKinds) {
+        throw new Error(`${key} requires a personal device and explicit observationCodes for controller upload.`);
+      }
+      controllerObservationKinds.set(reference, admittedKinds);
     }
     let definitionUrl: string | undefined;
     if (observationDefinitionUrl !== undefined) {
@@ -126,6 +136,11 @@ export function configurePatientDeviceAssociationCatalog(config: string | undefi
       const admittedKinds = sender?.kinds;
       return indexesByDevice.get(reference)?.includes(issuer) === true && sender?.did === senderDid
         && (!admittedKinds || kinds.every(kind => admittedKinds.has(kind)));
+    },
+    isControllerObservationDevice({ issuer, reference }: Omit<DeviceObservationSender, 'senderDid'>, kinds: readonly VitalSignKind[]) {
+      const admittedKinds = controllerObservationKinds.get(reference);
+      return indexesByDevice.get(reference)?.includes(issuer) === true && admittedKinds !== undefined
+        && kinds.length > 0 && kinds.every(kind => admittedKinds.has(kind));
     },
     equipmentIndexes: (reference: string) => indexesByDevice.get(reference),
   };

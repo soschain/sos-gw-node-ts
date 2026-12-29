@@ -93,6 +93,6 @@ export function createPatientDeviceCommunicationImport(runtime: Runtime): Device
     }
     await runtime.recordDeviceReadingCollection({
       tenantId, sector, jurisdiction, issuer, senderDid, reference, permittedKinds: [...deviceObservationKinds.values()],
-    }, subjectDid, observations.map(observation => observation.reading), patientReference);
+    }, subjectDid, observations.map(observation => observation.reading), patientReference, job);
   };
 }

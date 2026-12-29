@@ -74,6 +74,7 @@ import { CommunicationManager, type DeviceCollectionImport } from './managers/Co
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { createPatientDeviceCommunicationImport } from './bootstrap/patient-device-communication-import';
+import { requireRegisteredIndividualController } from './utils/appointment-scheduling-authority';
 import { DocumentReferenceManager } from './managers/DocumentReferenceManager';
 import { DeviceRegistrationManager } from './managers/DeviceRegistrationManager';
 import { IAuthorizationManager } from './managers/auth/IAuthorizationManager';
@@ -695,6 +696,14 @@ async function startServer(options?: StartServerOptions) {
         ? clearingHouseService.equipmentReservations({ tenantDid: issuer, tenantVaultId: vaultId, ownerDid }) : undefined;
     },
     isObservationSender: configuredDeviceCatalog?.isObservationSender,
+    isControllerObservationDevice: configuredDeviceCatalog?.isControllerObservationDevice,
+    async resolveObservationController(job) {
+      const authority = await requireRegisteredIndividualController({
+        job, tenantManager, kmsService, vaultRepository,
+        resolveSubject: async input => (await resolvePatient(input))?.target,
+      });
+      return authority.subjectReference;
+    },
     authorization: {
       resolveTenant: resolveSmartTenant,
       verify: verifySmartAccess,

@@ -11,10 +11,11 @@
 // Active source discovery: discover an assigned device with declared observation codes before capture, under the patient and equipment owner's routine reading scope.
 // Capability link: return the registered public FHIR description only for an active assignment in the caller's reading scope.
 // Monitoring notices: the patient controller can read the two clinic monitoring events after assignment and closure. Retries keep one Communication per transition. Routine professionals and other patients cannot read these notices.
+// Controller capture: a verified individual installation submits the exact patient collection and loses publishing authority when its protected licence is revoked.
 import {afterEach,beforeEach,describe,expect,it,jest} from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
-import {decodeJwt,importJWK,jwtVerify} from 'jose';
+import {decodeJwt,importJWK,jwtVerify,SignJWT} from 'jose';
 import {randomUUID} from 'node:crypto';
 import {CryptographyService,Content,type MlkemPrivateJwk} from 'antifraud-data-utils-ts/cryptography';
 import {SchemaOrgOrganizationClaim} from 'antifraud-data-utils-ts/schema-org-claims';
@@ -24,9 +25,9 @@ import {DataspaceSectors} from 'sos-data-utils-ts/dataspace-sectors';
 import {BundleTypes} from 'sos-data-utils-ts/bundle-contract';
 import type {ConfidentialStorageDoc} from 'sos-data-utils-ts/confidential-storage';
 import {HealthcareCoreSections} from 'sos-data-utils-ts/healthcare-sections';
-import {HealthcareActorRoles} from 'sos-data-utils-ts/healthcare-roles';
+import {HealthcareActorRoleCodes,HealthcareActorRoles} from 'sos-data-utils-ts/healthcare-roles';
 import {createPatientDeviceAssociationClient} from 'sos-sdk-core-ts/patient-device-association-client';
-import {buildIndividualDidWeb,buildSecureIdValueIndividual} from 'sos-data-utils-ts/hosted-did';
+import {buildIndividualDidWeb,buildIndividualMemberDidWeb,buildSecureIdValueIndividual,buildSecureIdValueMember} from 'sos-data-utils-ts/hosted-did';
 import {SecureIdTypesIndividual} from 'sos-data-utils-ts/identity-identifiers';
 import {HealthcareConsentPurposes,ResourceTypesFhirR4} from 'fhir-data-utils-ts';
 import {CommunicationClaim,DeviceClaim,DocumentReferenceClaim} from 'fhir-data-utils-ts/claims';
@@ -60,6 +61,8 @@ import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { initializeTenantServicesConfig } from '../../utils/services';
 import { APPOINTMENT_ATTENDANCE_EXAMPLE, APPOINTMENT_AVAILABILITY_EXAMPLE, APPOINTMENT_DONOR_RESERVATION_EXAMPLE, APPOINTMENT_MARKETPLACE_EXAMPLE, APPOINTMENT_OFFER_EXAMPLE } from '../../shared/appointment-reservation-contract';
 import {AnimalIndividualRegistration,GatewayClaim} from '../../shared/gateway-claim-contract';
+import {LICENSE_USER_CLASS_INDIVIDUAL} from '../../constants/domain';
+import {requireRegisteredIndividualController} from '../../utils/appointment-scheduling-authority';
 // Synthetic measured values are asserted at the gateway boundary to detect metric confusion.
 const temperature = { kind: 'temperature', code: VitalSignCode.temperature, value: 38, conflictingValue: 39 } as const;
 const pulse = { kind: 'heart-rate', code: VitalSignCode.heartRate, value: 82, conflictingValue: 83 } as const;
@@ -141,6 +144,27 @@ it.each([
     resolveProvider: async id => id === vaultId ? { collection: vaultId, issuer: providerDid } : undefined,
   });
   const controllerDid = `${providerDid}:controller`;
+  const controllerUpload = measurement === pulse;
+  const uploadClientId = e.wearableUuid;
+  const uploadLicenceId = e.organizationScopedResources.serviceUuid;
+  const uploadActor = buildIndividualMemberDidWeb({
+    individualDidWeb: subjectDid, roleType: HealthcareActorRoles.Controller.split('|')[0], roleValue: HealthcareActorRoleCodes.Controller,
+    memberId: buildSecureIdValueMember({ secureIdTypeMember: SecureIdTypesIndividual.Phone, privateIdValueMember: e.phoneE164 }),
+  });
+  const uploadGrant = await (async () => {
+    if (!controllerUpload) return '';
+    await vault.put(vaultId, [await kms.protectConfidentialData({
+      id: uploadClientId, status: 'active', sequence: 0,
+      content: { clientId: uploadClientId, actorDid: uploadActor, profileDid: uploadActor, authorizedSubjectDid: subjectDid,
+        authenticatedSubject: 'fixture-controller', authenticatedTelephone: e.phoneE164, licenseId: uploadLicenceId,
+        jwks: { keys: [wallet.publicJwk, senderEncryptionKeyPublic()] } },
+    }, vaultId)], getEnvSectionId('device-profiles'));
+    const grant = await buildDeterministicSignedJwt({ seed: e.resourceUuid, purpose: e.tenantId, payload: {
+      iss: providerDid, aud: providerDid, sub: uploadActor, client_id: uploadClientId, acr: individualMemberAssurance,
+      amr: [...registeredIndividualControllerMethods], exp: Math.floor(Date.now() / 1000) + 300,
+    } });
+    return grant.compactToken;
+  })();
   const clinicalOrganization = `${providerDid}:organization:taxid:${e.demoOrganizationUuids.healthCare}`;
   const emergencyOrganization = `${providerDid}:organization:taxid:${e.demoOrganizationUuids.animalCare}`;
   const clinicalRole = kind === 'person' ? HealthcareActorRoles.NursingProfessional : HealthcareActorRoles.Veterinarian;
@@ -173,9 +197,19 @@ it.each([
   const observationCodes = measurement === temperature ? [temperature.code] : [pulse.code, oxygen.code];
   const catalog = configurePatientDeviceAssociationCatalog(JSON.stringify([{
     issuer: providerDid, reference, patientKinds: [kind], observationSenderDid: e.didWeb,
-    observationCodes,
+    observationCodes, ...(controllerUpload && { controllerObservationUpload: true }),
   }]))!;
   const capabilityUrl = 'https://manufacturer.example/monitoring/version-2.json';
+  const services = [{
+    id: `#${section}:${format}`, type: 'ApiService', serviceEndpoint: ResourceTypesFhirR4.Communication,
+    actions: ['_batch', '_batch-response'], selector: { sector, section, format },
+  }];
+  const tenants = {
+    tenantExists: async () => true, getTenantDid: async () => providerDid, getTenantJurisdiction: async () => jurisdiction,
+    isTenantOperational: async () => true, findTenantVaultIdByDid: async () => vaultId,
+    getCollectionName: async () => vaultId, getDidServiceConfig: async () => services,
+    getTenant: async () => ({ status: 'active', authorizationStatus: 'active', didConfig: { service: services } }),
+  };
   const runtime = createPatientDeviceAssociationRuntime({
     recordsIn: (collection, section) => createPatientDeviceAssociationMemoryRecords(vault, collection, section),
     kms, clock: () => clock,
@@ -189,6 +223,14 @@ it.each([
       ...(equipmentOwner && { ownerOrganizationDid: equipmentOwner }),
     }] : [],
     isObservationSender: catalog.isObservationSender,
+    isControllerObservationDevice: catalog.isControllerObservationDevice,
+    async resolveObservationController(job) {
+      const authority = await requireRegisteredIndividualController({
+        job, tenantManager: tenants, kmsService: kms, vaultRepository: vault,
+        resolveSubject: async input => (await resolvePatient(input))?.target,
+      });
+      return authority.subjectReference;
+    },
     authorization: {
       resolveTenant: async input => input.tenantId === e.tenantId && input.sector === sector && input.jurisdiction === jurisdiction
         ? { issuer: providerDid, vaultId } : undefined,
@@ -208,15 +250,6 @@ it.each([
       },
     },
   });
-  const services = [{
-    id: `#${section}:${format}`, type: 'ApiService', serviceEndpoint: ResourceTypesFhirR4.Communication,
-    actions: ['_batch', '_batch-response'], selector: { sector, section, format },
-  }];
-  const tenants = {
-    tenantExists: async () => true, getTenantDid: async () => providerDid,
-    getCollectionName: async () => vaultId, getDidServiceConfig: async () => services,
-    getTenant: async () => ({ status: 'active', authorizationStatus: 'active', didConfig: { service: services } }),
-  };
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenants as unknown as TenantsCacheManager, kmsService: kms, vaultRepository: vault,
     importDeviceCollection: createPatientDeviceCommunicationImport(runtime),
@@ -232,8 +265,13 @@ it.each([
   server.use(express.json());
   server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations,
     runtime.listObservationSources, runtime.listMonitoringNotices));
+  const registeredAuth = { async verifyBearerToken(value: string) {
+    return uploadGrant && value === uploadGrant
+      ? { valid: true, payload: (await jwtVerify(value, grantKey, { issuer: providerDid, audience: providerDid, algorithms: ['ES384'] })).payload }
+      : auth.verifyBearerToken(value);
+  } };
   server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
-    e.httpsBaseUrl, auth as any, new ReplayProtectionStoreMem()));
+    e.httpsBaseUrl, registeredAuth as any, new ReplayProtectionStoreMem()));
   const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
   const endpoint = `${base}/Communication/_batch`;
   const associationEndpoint = `${base}/DeviceUseStatement/_association`;
@@ -263,16 +301,22 @@ it.each([
     expect((await listSources(controllerGrant).expect(200)).body.entry).toEqual([]);
     await request(server).put(associationEndpoint).set('Authorization', `Bearer ${associationGrant}`).send(association).expect(200);
     expect((await listSources(controllerGrant).expect(200)).body.entry).toMatchObject([{ resource: { id: e.wearableUuid } }]);
-    const deliver = async (attachment: typeof collection | URL, status: string) => {
+    const deliver = async (attachment: typeof collection | URL, status: string, asController = false) => {
       const thid = randomUUID();
-      const signed = await kms.createCompactJws({
-        iss: e.didWeb, aud: e.httpsBaseUrl, thid, jti: randomUUID(), client_id: clientId,
+      const payload = {
+        iss: asController ? uploadActor : e.didWeb, aud: asController ? providerDid : e.httpsBaseUrl,
+        thid, jti: randomUUID(), client_id: asController ? uploadClientId : clientId,
         type: 'application/didcomm-plain+json', body: communicationBody(attachment),
-      }, communicationKid, vaultId, 'comm_sig');
+      };
+      const signed = asController
+        ? await new SignJWT(payload).setProtectedHeader({ kid: wallet.publicJwk.kid!, alg: 'ES384' })
+          .sign(await importJWK(wallet.privateJwk as any, 'ES384'))
+        : await kms.createCompactJws(payload, communicationKid, vaultId, 'comm_sig');
       const encrypted = await crypto.encryptJweToCompact(signed, {
         cty: 'JWS', skid: senderEncryptionKey.kid, jwk: senderEncryptionKeyPublic(),
       }, senderEncryptionKey, encryptionKey);
-      await request(server).post(endpoint).set('Authorization', `Bearer ${bearer}`).type('form').send({ request: encrypted }).expect(202);
+      await request(server).post(endpoint).set('Authorization', `Bearer ${asController ? uploadGrant : bearer}`)
+        .type('form').send({ request: encrypted }).expect(202);
       await transportQueue.waitForEmptyQueue();
       const receipt = responseStore.get(thid);
       expect(receipt).toMatchObject({ status: 'COMPLETED', vaultId });
@@ -318,6 +362,23 @@ it.each([
     const deniedHistory = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
       .query({ subjectDid, deviceReference: reference }).expect(200);
     expect(deniedHistory.body.entry).toEqual([]);
+    if (controllerUpload) {
+      await deliver(collection, '403', true);
+      await vault.put(vaultId, [await kms.protectConfidentialData({
+        id: uploadLicenceId, status: 'active', sequence: 1,
+        content: { id: uploadLicenceId, status: 'active', userClass: LICENSE_USER_CLASS_INDIVIDUAL,
+          exp: Math.floor(Date.now() / 1000) + 300, issuedToRole: HealthcareActorRoles.Controller, issuedToPhone: e.phoneE164,
+          subjectId: e.resourceUuid, authorizedSubjectDid: subjectDid, deviceBindings: [{ clientId: uploadClientId, status: 'active' }] },
+      }, vaultId)], getEnvSectionId('device-licenses'));
+      await deliver(collection, '200', true);
+      const controllerReadback = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
+        .query({ subjectDid, deviceReference: reference }).expect(200);
+      expect(controllerReadback.body.entry).toMatchObject([{ resource: { meta: { claims: {
+        [ObservationClaim.Code]: pulse.code, [ObservationClaim.ValueQuantityNumber]: String(pulse.value),
+      } } } }]);
+      await vault.put(vaultId, [{ id: uploadLicenceId, sequence: 2, status: 'inactive' }], getEnvSectionId('device-licenses'));
+      await deliver(collection, '403', true);
+    }
     await deliver(collection, '200');
     await deliver(collection, '200');
     const conflictingObservation = projectVitalSignObservationR4(buildVitalSignObservation({

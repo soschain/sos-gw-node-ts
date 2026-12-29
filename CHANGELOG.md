@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Permit registered card controllers to submit signed device observations via `Communication/_batch` for their own active personal-device assignment when the provider opts that device into controller upload. Require its declared measurement types and the current registered controller licence and signing key.
+
 - Reserve a unique public version second within the publishing tenant vault on creation and on each edited public notice. Public notification discovery projects the current allocated second and keeps the original publication identifier and authored timestamp.
 
 - Allow a server-configured paid sandbox Checkout for professional seats. Confirm the exact Stripe session, currency and order total before allocating seats. Keep verified payment amounts in the protected receipt and issue PDF and UBL for the same total.
