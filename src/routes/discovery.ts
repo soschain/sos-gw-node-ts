@@ -1,4 +1,8 @@
-import type { PublicNoticeVersionDocument } from '../services/PublicNoticeVersion';
+import {
+  findPublicNoticeIdBySecond, isPublicNoticeResourceId, parsePublicNoticeSelection, publicNoticeRevisionAddress,
+  readActivePublicNoticeRevision, type PublicNoticeVersionDocument,
+} from '../services/PublicNoticeVersion';
+import { resolveLedgerOrganizationId } from '../utils/ledger-organization-registration-helpers';
 // src/routes/discovery.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // Always create JSDoc, do not use strings inline in keys nor values, use types instead, and reuse the data test examples.
@@ -1725,6 +1729,26 @@ export function createDiscoveryRouter(
    *                 maxItems: 50
    *                 items: { type: string }
    *               view: { type: string, enum: [publishers], description: List active publishers for donation topics }
+   *               scope:
+   *                 type: object
+   *                 additionalProperties: false
+   *                 required: [jurisdiction, sector]
+   *                 properties:
+   *                   jurisdiction: { type: string, example: CA-BC }
+   *                   sector: { type: string, example: animal-care }
+   *                   organization: { type: string, example: 'urn:org:bn:clinic-example' }
+   *               version:
+   *                 type: object
+   *                 additionalProperties: false
+   *                 required: [publicationSecond]
+   *                 description: Exact public revision. Requires one dataset and the legal organization in scope.
+   *                 properties:
+   *                   notificationId: { type: string, example: notice-1 }
+   *                   publicationSecond: { type: integer, minimum: 1, example: 1798500000 }
+   *             example:
+   *               datasetNames: [ca-bc_animal-care_public_blood-donation_dog_alert]
+   *               scope: { jurisdiction: CA-BC, sector: animal-care, organization: 'urn:org:bn:clinic-example' }
+   *               version: { notificationId: notice-1, publicationSecond: 1798500000 }
    *     responses:
    *       '200':
    *         description: Active notifications or verified publishers and their supported topics
@@ -1742,7 +1766,11 @@ export function createDiscoveryRouter(
    *                         properties:
    *                           publicationSecond:
    *                             type: integer
-   *                             description: Allocated UTC epoch second of the current public version, when available.
+   *                             description: Allocated UTC epoch second for this public version, when available.
+   *                           publicationVersion: { type: string, description: Stored revision identifier for exact readback }
+   *                           organization: { type: string, description: Legal organization when scope is supplied }
+   *                           jurisdiction: { type: string }
+   *                           sector: { type: string }
    *                 - type: object
    *                   required: [publishers]
    *                   properties:
@@ -1755,10 +1783,15 @@ export function createDiscoveryRouter(
    *                           issuerDid: { type: string }
    *                           issuerName: { type: string }
    *                           datasetNames: { type: array, items: { type: string } }
-   *       '400': { description: Invalid view or public topics }
+   *                           organization: { type: string, description: Legal organization when scope is supplied }
+   *                           jurisdiction: { type: string }
+   *                           sector: { type: string }
+   *       '400': { description: Invalid view, public topics, scope or version }
+   *       '404': { description: Exact public revision unavailable in this scope }
    *       '503': { description: Host publication is unavailable }
    */
   router.post(publicNotificationSearchPath, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
     if (!(await isDiscoveryPublicationOperational('host'))) {
       return res.status(503).type('text').send('Service Unavailable');
     }
@@ -1770,8 +1803,13 @@ export function createDiscoveryRouter(
     if (!datasetNames.length || datasetNames.length > 50) {
       return res.status(400).json({ error: 'datasetNames must contain between 1 and 50 valid public topics.' });
     }
+    let selection: ReturnType<typeof parsePublicNoticeSelection>;
+    try { selection = parsePublicNoticeSelection(req.body?.scope, req.body?.version, datasetNames.length); }
+    catch { return res.status(400).json({error:'Invalid public publication scope or version.'}); }
+    const {scope, version: exactVersion} = selection;
     const view = req.body?.view;
     const publisherView = view === 'publishers';
+    if (publisherView && exactVersion) return res.status(400).json({error:'A version requires a publication search.'});
     if (view !== undefined && !publisherView) {
       return res.status(400).json({ error: 'The supported explicit view is publishers.' });
     }
@@ -1786,7 +1824,7 @@ export function createDiscoveryRouter(
     }
     const requested = new Set(datasetNames);
     const now = Date.now();
-    const publishers: { issuerDid: string; issuerName: string; datasetNames: string[] }[] = [];
+    const publishers: ({issuerDid: string; issuerName: string; datasetNames: string[]; organization?: string; jurisdiction?: string; sector?: string})[] = [];
     const notifications: any[] = [];
     for (const tenant of await tenantsCacheManager.listAutodiscoverableTenants()) {
       const tenantId = String(tenant?.claims?.[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
@@ -1798,7 +1836,12 @@ export function createDiscoveryRouter(
       const collectionName = String(tenant?.collectionName || await tenantsCacheManager.getCollectionName(vaultId) || '');
       if (!collectionName) continue;
       const tenantJurisdiction = String(await tenantsCacheManager.getTenantJurisdiction(vaultId) || '').toUpperCase();
-      if (!tenantJurisdiction) continue;
+      if (!tenantJurisdiction || (scope && (scope.jurisdiction !== tenantJurisdiction || scope.sector !== sector))) continue;
+      let organization: string | undefined;
+      if (scope) {
+        try { organization = resolveLedgerOrganizationId(tenant.claims); } catch { continue; }
+        if (scope.organization && scope.organization !== organization) continue;
+      }
       const datasetPrefix = `${tenantJurisdiction.toLowerCase()}_${sector}${sector === 'public-health' ? '_' : '_public_'}`;
       const donationDatasets = datasetNames.filter(dataset => dataset.startsWith(datasetPrefix) && donationServiceTypeForDataset(dataset));
       const donationTypes = donationDatasets.length
@@ -1810,11 +1853,51 @@ export function createDiscoveryRouter(
           const type = donationServiceTypeForDataset(dataset);
           return type && donationTypes?.has(type);
         });
-        if (availableTopics.length) publishers.push({ issuerDid, issuerName, datasetNames: availableTopics });
+        if (availableTopics.length) publishers.push({
+          issuerDid, issuerName, datasetNames: availableTopics,
+          ...(scope ? {organization, jurisdiction:tenantJurisdiction, sector} : {}),
+        });
         continue;
       }
-      const records = await vaultRepository.listContainersInSection<PublicNoticeVersionDocument>(collectionName, 'care-communication-requests');
-      const documentRecords = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'organization-document-references');
+      const readNotice = (id: string) => vaultRepository.get<PublicNoticeVersionDocument>(collectionName, id, 'care-communication-requests');
+      const readClaims = async (record: ConfidentialStorageDoc) =>
+        readClaimsOnlyContent(await kmsService.unprotectConfidentialData<unknown>(record, vaultId));
+      const one = (claims: FlatClaims, name: string) => {
+        const value = claims[name];
+        const values = (Array.isArray(value) ? value : [value]).map(String).map(item => item.trim()).filter(Boolean);
+        return value !== undefined && values.length === 1 ? values[0] : '';
+      };
+      const available = (claims: FlatClaims) => {
+        const dataset = one(claims, PublicAlertOperationalClaim.DatasetName).toLowerCase();
+        const donationType = donationServiceTypeForDataset(dataset);
+        return requested.has(dataset) && dataset.startsWith(datasetPrefix)
+          && (!donationType || donationTypes?.has(donationType))
+          && one(claims, CommunicationRequestClaim.InformationProvider) === issuerReference
+          && one(claims, CommunicationRequestClaim.Status) === 'active'
+          && Date.parse(one(claims, CommunicationRequestClaim.AuthoredOn)) <= now
+          && now < Date.parse(one(claims, CommunicationRequestClaim.OccurrencePeriodEnd));
+      };
+      let head: PublicNoticeVersionDocument | undefined;
+      let records: PublicNoticeVersionDocument[];
+      if (exactVersion) {
+        const noticeId = exactVersion.notificationId
+          ?? await findPublicNoticeIdBySecond(vaultRepository, collectionName, exactVersion.publicationSecond);
+        if (!noticeId) continue;
+        head = await readNotice(noticeId);
+        if (!head || head.id !== noticeId) continue;
+        const headClaims = await readClaims(head).catch(() => undefined);
+        if (!headClaims || !available(headClaims)) continue;
+        const selected = await readActivePublicNoticeRevision(head, exactVersion.publicationSecond, sequence => {
+          const address = publicNoticeRevisionAddress(noticeId, sequence);
+          return vaultRepository.get<PublicNoticeVersionDocument>(collectionName, address.documentId, address.sectionId);
+        });
+        records = selected ? [selected] : [];
+      } else {
+        records = await vaultRepository.listContainersInSection<PublicNoticeVersionDocument>(collectionName, 'care-communication-requests');
+      }
+      if (!records.length) continue;
+      const documentRecords = exactVersion ? []
+        : await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(collectionName, 'organization-document-references');
       const documents = new Map<string, FlatClaims>();
       for (const record of documentRecords) {
         try {
@@ -1825,41 +1908,42 @@ export function createDiscoveryRouter(
       }
       for (const record of records) {
         try {
-          const content = await kmsService.unprotectConfidentialData<any>(record, vaultId);
-          const claims = readClaimsOnlyContent(content);
-          if (!claims) continue;
-          const one = (name: string) => {
-            const value = claims[name];
-            const values = (Array.isArray(value) ? value : [value]).map(String).map(item => item.trim()).filter(Boolean);
-            return values.length === 1 ? values[0] : '';
-          };
-          const many = (name: string) => (Array.isArray(claims[name]) ? claims[name] as unknown[] : claims[name] === undefined ? [] : [claims[name]]).map(String);
-          const datasetName = one(PublicAlertOperationalClaim.DatasetName).toLowerCase();
-          const publishedAt = one(CommunicationRequestClaim.AuthoredOn);
-          const donationType = donationServiceTypeForDataset(datasetName);
-          const validUntil = one(CommunicationRequestClaim.OccurrencePeriodEnd);
-          if (!requested.has(datasetName) || !datasetName.startsWith(datasetPrefix)
-            || (donationType && !donationTypes?.has(donationType))
-            || one(CommunicationRequestClaim.InformationProvider) !== issuerReference
-            || one(CommunicationRequestClaim.Status) !== 'active'
-            || !(Date.parse(publishedAt) <= now && now < Date.parse(validUntil))) continue;
-          const payloadReference = one(CommunicationRequestClaim.PayloadReference);
-          const payloadClaims = documents.get(payloadReference.replace(/^DocumentReference\//u, ''));
+          const claims = await readClaims(record);
+          if (!claims || !available(claims)) continue;
+          const get = (name: string) => one(claims, name);
+          const publicationVersion = get('CommunicationRequest.meta.versionId');
+          if (exactVersion && !publicationVersion) continue;
+          const datasetName = get(PublicAlertOperationalClaim.DatasetName).toLowerCase();
+          const publishedAt = get(CommunicationRequestClaim.AuthoredOn);
+          const validUntil = get(CommunicationRequestClaim.OccurrencePeriodEnd);
+          const payloadId = get(CommunicationRequestClaim.PayloadReference).replace(/^DocumentReference\//u, '');
+          let payloadClaims = documents.get(payloadId);
+          if (exactVersion && isPublicNoticeResourceId(payloadId)) {
+            const stored = await vaultRepository.get<ConfidentialStorageDoc>(collectionName, payloadId, 'organization-document-references');
+            if (stored) payloadClaims = await readClaims(stored) ?? undefined;
+          }
           const rawPayloadContentType = payloadClaims?.[DocumentReferenceClaim.ContentType];
           const payloadContentType = String(Array.isArray(rawPayloadContentType) ? rawPayloadContentType[0] || '' : rawPayloadContentType || '').trim();
           const payloadData = Array.isArray(payloadClaims?.[DocumentReferenceClaim.ContentData])
             ? String(payloadClaims?.[DocumentReferenceClaim.ContentData]?.[0] || '')
             : String(payloadClaims?.[DocumentReferenceClaim.ContentData] || '');
           if (payloadContentType !== 'text/markdown' || !payloadData) continue;
+          if (head) {
+            const current = await readNotice(head.id);
+            if (!current || current.sequence !== head.sequence || current.publicationSecond !== head.publicationSecond) continue;
+          }
+          const attachments = claims[CommunicationRequestClaim.About];
           notifications.push({
             notificationId: record.id, datasetName,
+            ...(scope ? {organization, jurisdiction:tenantJurisdiction, sector} : {}),
+            ...(exactVersion ? {publicationVersion} : {}),
             ...(Number.isSafeInteger(record.publicationSecond) && record.publicationSecond! > 0
               ? {publicationSecond: record.publicationSecond} : {}),
             issuerReference, issuerDid, status: 'active',
             issuerName,
-            subject: one(CommunicationRequestClaim.Note),
+            subject: get(CommunicationRequestClaim.Note),
             bodyMarkdown: Buffer.from(payloadData, 'base64').toString('utf8'),
-            attachmentReferences: many(CommunicationRequestClaim.About),
+            attachmentReferences: (Array.isArray(attachments) ? attachments : attachments === undefined ? [] : [attachments]).map(String),
             locations: [tenantJurisdiction],
             publishedAt, validUntil,
           });
@@ -1872,6 +1956,7 @@ export function createDiscoveryRouter(
       publishers.sort((left, right) => left.issuerName.localeCompare(right.issuerName) || left.issuerDid.localeCompare(right.issuerDid));
       return res.json({ publishers });
     }
+    if (exactVersion && notifications.length !== 1) return res.status(404).json({error:'Public publication version unavailable.'});
     notifications.sort((left, right) => String(right.publishedAt).localeCompare(String(left.publishedAt)));
     return res.json({ notifications });
   });

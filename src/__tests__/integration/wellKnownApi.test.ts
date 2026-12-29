@@ -1,4 +1,4 @@
-// Flow contract: tenant discovery serves only authorized metadata, and public donation catalogues and feeds use the same regional collection-service evidence.
+// Flow contract: tenant discovery serves only authorized metadata, and public donation catalogues and feeds use the same regional collection-service evidence, and exact public readback requires the matching legal publisher and its active head.
 // src/__tests__/integration/wellKnownApi.test.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // Always create JSDoc, do not use strings inline in keys nor values, use types instead, and reuse the data test examples.
@@ -66,6 +66,7 @@ const mockTenantsCacheManager = {
 } as unknown as jest.Mocked<TenantsCacheManager>;
 
 const mockVaultRepository = {
+  get: jest.fn(),
   getContainersInSection: jest.fn(async () => []),
   listContainersInSection: jest.fn(async () => []),
 } as unknown as jest.Mocked<IVaultRepository>;
@@ -1477,4 +1478,73 @@ describe('DSP Discovery API', () => {
     })]);
     expect(JSON.stringify(parsed)).not.toMatch(/contentData|subscriber|recipient/i);
   });
+
+  it('resolves a scoped exact public revision and closes its link on withdrawal', async () => {
+    const organization = 'urn:org:bn:clinic-example';
+    const jurisdiction = 'CA-BC';
+    const sector = 'animal-care';
+    const dataset = 'ca-bc_animal-care_public_blood-donation_dog_alert';
+    mockTenantsCacheManager.getDidDocument.mockResolvedValue({id:EXAMPLE_HOSTING_OPERATOR_DID} as any);
+    mockTenantsCacheManager.getTenantJurisdiction.mockResolvedValue(jurisdiction);
+    mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([{
+      collectionName:'clinic-collection', didDocument:{id:'did:web:clinic.example'},
+      claims:{[SchemaOrgOrganizationClaim.AlternateName]:'clinic',[SchemaOrgServiceClaim.Category]:sector,
+        [SchemaOrgOrganizationClaim.IdentifierType]:'bn',[SchemaOrgOrganizationClaim.IdentifierValue]:'clinic-example'},
+    }] as any);
+    const activeClaims = {
+      [CommunicationRequestClaim.Status]: ['active'],
+      [CommunicationRequestClaim.InformationProvider]: ['Organization/clinic'],
+      [CommunicationRequestClaim.Note]: ['First notice'],
+      [CommunicationRequestClaim.PayloadReference]: ['DocumentReference/content-1'],
+      [CommunicationRequestClaim.AuthoredOn]: ['2020-01-01T00:00:00.000Z'],
+      [CommunicationRequestClaim.OccurrencePeriodEnd]: ['2099-01-01T00:00:00.000Z'],
+      [PublicAlertOperationalClaim.DatasetName]: [dataset],
+      'CommunicationRequest.meta.versionId': ['stored-first-version'],
+    };
+    const prior = {id:'notice-1.0',sequence:0,publicationSecond:1798500000,content:{claims:activeClaims}};
+    let head = {id:'notice-1',sequence:1,publicationSecond:1798500001,content:{claims:{
+      ...activeClaims,[CommunicationRequestClaim.Note]:['Updated notice'],'CommunicationRequest.meta.versionId':['updated-version'],
+    }}};
+    mockVaultRepository.get.mockImplementation(async (_collection, id, section) => (
+      section === 'care-communication-requests' && id === 'notice-1' ? head
+        : section === 'public-notice-revisions' && id === prior.id ? prior
+        : section === 'organization-document-references' && id === 'content-1' ? {id,content:{claims:{
+          [DocumentReferenceClaim.ContentType]:['text/markdown'],
+          [DocumentReferenceClaim.ContentData]:[Buffer.from('Call first.').toString('base64')],
+        }}} : undefined
+    ) as any);
+    mockVaultRepository.listContainersInSection.mockImplementation(async (_collection, section) => (
+      section === 'public-notice-revisions' ? [prior] : section === 'care-communication-requests' ? [head] : []
+    ) as any);
+    const scope = {organization, jurisdiction, sector};
+    const version = {notificationId:'notice-1',publicationSecond:1798500000};
+    const read = (selection:unknown) => invokeExpress(app, {
+      method:'POST',url:'/api/public-notifications/search',
+      headers:{host:EXAMPLE_HOST_PUBLIC_HOSTNAME,'content-type':'application/json'},
+      body:{datasetNames:[dataset],scope,version,...(selection as object)},
+    });
+    const original = await read({});
+    expect(original.status).toBe(200);
+    expect(original.headers['cache-control']).toBe('no-store');
+    expect(JSON.parse(original.text)).toEqual({notifications:[expect.objectContaining({
+      ...scope, notificationId:'notice-1', publicationSecond:1798500000, publicationVersion:'stored-first-version',
+      subject:'First notice', bodyMarkdown:'Call first.', issuerDid:'did:web:clinic.example',
+    })]});
+    const routedVersion = await read({version:{publicationSecond:version.publicationSecond}});
+    expect(routedVersion.status).toBe(200);
+    expect(JSON.parse(routedVersion.text)).toEqual(JSON.parse(original.text));
+    const latest = await read({version:{...version, publicationSecond:1798500001}});
+    expect(JSON.parse(latest.text).notifications[0].subject).toBe('Updated notice');
+    expect((await read({scope:{...scope, organization:organization.replace('clinic-example','another')}})).status).toBe(404);
+    expect((await read({scope:{...scope, jurisdiction:'CA-ON'}})).status).toBe(404);
+    expect((await read({version:{...version, publicationSecond:1798500099}})).status).toBe(404);
+    expect((await read({scope:{jurisdiction,sector}})).status).toBe(400);
+    expect((await read({datasetNames:[dataset,'ca-bc_animal-care_public_blood-donation_cat_alert']})).status).toBe(400);
+    expect((await read({version:{...version, notificationId:'../notice-1'}})).status).toBe(400);
+    head = {...head, sequence:2,content:{claims:{...head.content.claims,[CommunicationRequestClaim.Status]:['revoked']}}};
+    const removed = await read({});
+    expect(removed.status).toBe(404);
+    expect(removed.text).not.toContain('First notice');
+  });
+
 });

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add scoped public notice discovery and exact version readback by legal publisher, jurisdiction, sector and dataset. Suppress exact links when the current notice is withdrawn, expired or unavailable.
+
 - Bind ICA-governed rest-hook outbox entries to the committed public notice revision. Keep the authoritative version, publication second and lifecycle timestamp from the transaction receipt. Suppress events for failed writes, unchanged replays and mismatched receipts.
 
 - Require current ICA receiver approval before network public publication handshakes, delivery and retry. Recheck the active subscription and bind signals to the approved HTTPS endpoint.
