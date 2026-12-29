@@ -152,11 +152,16 @@ PractitionerRole.
 Send the Antifraud institutional publication document using
 `body.organizationPublication.document` on the same registered
 `CommunicationRequest/_batch` route. The asynchronous result reports
-`organizationPublication.status` as `created`, `updated` or `unchanged`.
+`organizationPublication.id` and `version`, with `status` set to `created`,
+`updated` or `unchanged`.
 The publishing grant binds the registered employee and the verified
 organization. The Gateway writes the encrypted flat claims for the current
 publication and exact version atomically, together with its server audit time.
 The publication envelope carries only this private operation.
+
+The authenticated SDK obtains the verified publisher DID, organization legal
+identifier, jurisdiction and sector from `body.organizationPublication: {scope:true}`
+on the search route.
 
 For a currently valid recipient read, send
 `body.organizationPublication: {id, version?}` on `CommunicationRequest/_search`.

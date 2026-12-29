@@ -50,15 +50,15 @@ describe('OrganizationPublicationVault', () => {
     const publish = (value: InstitutionalPublication) => vault.commit(context, buildInstitutionalPublication(value), at);
     const read = (recipients: readonly string[], version?: string) =>
       vault.read(context, {id: notice.id, version, at}, async () => ({...scope, recipients}));
-    await expect(publish(notice)).resolves.toBe('created');
-    await expect(publish(notice)).resolves.toBe('unchanged');
+    await expect(publish(notice)).resolves.toEqual({id:notice.id, version:notice.version, status:'created'});
+    await expect(publish(notice)).resolves.toEqual({id:notice.id, version:notice.version, status:'unchanged'});
     expect(protect).toHaveBeenCalledWith(expect.objectContaining({content: {
       claims: buildInstitutionalPublication(notice).data[0].meta.claims,
     }}), context.vaultId);
     expect(await repository.get(context.collectionName, notice.id, 'care-communication-requests')).toBeUndefined();
     expect((await read([member]))?.data[0].meta.claims['org.schema.SpecialAnnouncement.version']).toBe(notice.version);
 
-    await expect(publish(revised)).resolves.toBe('updated');
+    await expect(publish(revised)).resolves.toEqual({id:notice.id, version:revised.version, status:'updated'});
     await expect(read([member], notice.version)).resolves.toBeUndefined();
     expect((await read([group], notice.version))?.data[0].meta.claims).toEqual(buildInstitutionalPublication(notice).data[0].meta.claims);
     expect((await read([group]))?.data[0].meta.claims).toEqual(buildInstitutionalPublication(revised).data[0].meta.claims);
@@ -68,7 +68,7 @@ describe('OrganizationPublicationVault', () => {
     const withdrawn: InstitutionalPublication = {
       ...revised, action:'withdraw', version:'revision-three', previousVersion:revised.version, changedAt:at,
     };
-    await expect(publish(withdrawn)).resolves.toBe('updated');
+    await expect(publish(withdrawn)).resolves.toEqual({id:notice.id, version:withdrawn.version, status:'updated'});
     await expect(read([group])).resolves.toBeUndefined();
     await expect(read([group], notice.version)).resolves.toBeUndefined();
   });

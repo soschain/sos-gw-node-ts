@@ -42,7 +42,7 @@ export class OrganizationPublicationVault {
     vault: PublicationVault & Readonly<{publisherActor: string}>,
     input: unknown,
     at: string,
-  ): Promise<'created' | 'updated' | 'unchanged'> {
+  ) {
     const candidate = readInstitutionalPublication(input);
     if (candidate.audience.type !== 'organization' || candidate.actor !== vault.publisherActor
       || !idPattern.test(candidate.id) || candidate.publisher !== vault.publisher
@@ -59,7 +59,7 @@ export class OrganizationPublicationVault {
     const claims = normalized.data[0].meta.claims;
     const headAddress = {sectionId: headsSection, documentId: id};
     const revision = revisionAddress(id, version);
-    return this.repository.transactVaultDocuments<ConfidentialStorageDoc, 'created' | 'updated' | 'unchanged'>(
+    const status = await this.repository.transactVaultDocuments<ConfidentialStorageDoc, 'created' | 'updated' | 'unchanged'>(
       vault.collectionName,
       [headAddress, revision],
       async transaction => {
@@ -90,6 +90,7 @@ export class OrganizationPublicationVault {
         return current ? 'updated' : 'created';
       },
     );
+    return { id, version, status };
   }
 
   async read(

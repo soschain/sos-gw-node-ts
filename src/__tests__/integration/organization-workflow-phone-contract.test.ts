@@ -649,13 +649,18 @@ it('publishes a private organization notice and excludes unregistered callers, b
  };
  const write = () => run('_batch', {organizationPublication:{document:buildInstitutionalPublication(draft)}});
  const request = {organizationPublication:{id:draft.id}};
+ const scopeRequest = {organizationPublication:{scope:true}};
+ expect((await run('_search', scopeRequest)).body).toEqual({organizationPublication:{
+   scope:{publisher:draft.publisher, organization:draft.organization, jurisdiction:draft.jurisdiction, sector:draft.sector},
+ }});
  await expect(write()).rejects.toMatchObject({status:'403'});
  expect(((await f.assign(publisherPlan)).body as any).data[0].response.status).toBe('201');
- expect((await write()).body).toEqual({organizationPublication:{status:'created'}});
+ expect((await write()).body).toEqual({organizationPublication:{id:draft.id, version:draft.version, status:'created'}});
  expect((await run('_search', request)).body).toEqual({
    organizationPublication:{document:buildInstitutionalPublication(draft)},
  });
  const withoutRegistration = {...f.admittedJob, authenticatedTransport:undefined};
+ await expect(run('_search', scopeRequest, withoutRegistration)).rejects.toMatchObject({status:'403'});
  await expect(run('_search', request, withoutRegistration)).rejects.toMatchObject({status:'403'});
  const broad = await run('_search', {data:[{resource:{resourceType:'CommunicationRequest',id:'search',meta:{claims:{}}}}]});
  expect((broad.body as any).data).toEqual([]);

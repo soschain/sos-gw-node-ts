@@ -3323,7 +3323,7 @@ export function createApiRouter(
    *       body field organizationPublication with a document containing the
    *       Antifraud institutional JSON:API claims. The existing registered
    *       publishing grant binds the actor. The private vault commits the
-   *       current record and exact version together.
+   *       current record and exact version together and returns both identifiers.
    *       DocumentReference stores
    *       the organization-authored payload or attachment without indexing bytes.
    *     parameters:
@@ -3383,6 +3383,8 @@ export function createApiRouter(
    *       with id and an optional version. Current registered employment and exact
    *       direct or group audience are checked before readback. An inaccessible notice
    *       returns the same result as a missing notice.
+   *       Send organizationPublication.scope set to true to obtain the registered
+   *       publisher DID, legal identifier, jurisdiction and sector.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'

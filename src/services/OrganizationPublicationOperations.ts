@@ -46,17 +46,22 @@ export class OrganizationPublicationOperations {
       throw new ManagerError('A verified organization publication session is required.', IssueType.Forbidden);
     };
     if (!publisher || !organization) return deny();
-    const vault = { ...storage, publisher, organization, jurisdiction:String(job.jurisdiction), sector:String(job.sector) };
+    const scope = { publisher, organization, jurisdiction:String(job.jurisdiction), sector:String(job.sector) };
+    const vault = { ...storage, ...scope };
     const at = new Date().toISOString();
     if (job.action === '_batch' && Object.keys(operation).length === 1 && Object.hasOwn(operation, 'document')) {
       const publisherActor = await requirePublicNotificationPublisher(deps);
-      let status;
-      try { status = await this.publications.commit({...vault, publisherActor}, operation.document, at); }
+      let receipt;
+      try { receipt = await this.publications.commit({...vault, publisherActor}, operation.document, at); }
       catch (error) {
         if (!(error instanceof TypeError)) throw error;
         throw new ManagerError('The institutional publication claims are invalid.', IssueType.Invalid);
       }
-      return this.response(job, { status });
+      return this.response(job, receipt);
+    }
+    if (job.action === '_search' && Object.keys(operation).length === 1 && operation.scope === true) {
+      await requireRegisteredOrganizationProfessional({...deps, deny});
+      return this.response(job, { scope });
     }
     if (job.action !== '_search' || typeof operation.id !== 'string'
       || (operation.version !== undefined && typeof operation.version !== 'string')
