@@ -1,0 +1,94 @@
+{
+  "result": "DONATION_REVIEWED_HTTPS_FABRIC_OK",
+  "network": "local-network",
+  "verificationProvider": "synthetic HTTPS registry and certificate report",
+  "gatewayEntry": "HostingManager Organization transaction",
+  "gatewayTransportProvenance": "fixture",
+  "offerVault": "memory",
+  "ledger": {
+    "channel": "identity-local",
+    "mspId": "Host1MSP"
+  },
+  "finalCredentialAssembly": "Gateway-generated with local KMS adapter",
+  "pdfReads": 4,
+  "decisions": 4,
+  "proof": [
+    {
+      "organizationType": "donor-association",
+      "quantity": 3,
+      "charge": "complimentary",
+      "sponsored": true,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true,
+      "order": {
+        "confirmation": 201,
+        "replay": 200,
+        "seats": [
+          "available",
+          "issued",
+          "issued"
+        ],
+        "committedTransactions": {
+          "organization": "42732d1ad7d9555a78328bd4e4becfa111e8d87be1d6a00da931575f2d633978",
+          "roleLicense": "349fa4f45434264bb6dbcb601613b3f46611dab4ecdfdfb901da7666438218f9",
+          "hostingBinding": "e6b57d286df9125e66730d08d9264ed82cd336954f95317dea7c2a019ac6ade9"
+        },
+        "ledgerHistory": {
+          "organization": 1,
+          "roleLicense": 1,
+          "hostingBinding": 1
+        }
+      }
+    },
+    {
+      "organizationType": "donation-centre",
+      "quantity": 3,
+      "charge": "complimentary",
+      "sponsored": true,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true,
+      "order": {
+        "confirmation": 201,
+        "replay": 200,
+        "seats": [
+          "available",
+          "issued",
+          "issued"
+        ],
+        "committedTransactions": {
+          "organization": "618770ec01aa7bd35fd1928f11ed0402c5d9816f02d30923e6516041c9b1f357",
+          "roleLicense": "5ecf5af76bec3943bb8e743f01c7416d63438745e9bac949f01b6706862e114a",
+          "hostingBinding": "0317fc42076575326905ef3a2b3ba51388572e913963eca8ef958b6271d9aac0"
+        },
+        "ledgerHistory": {
+          "organization": 1,
+          "roleLicense": 1,
+          "hostingBinding": 1
+        }
+      }
+    },
+    {
+      "organizationType": "ordinary-small",
+      "quantity": 2,
+      "charge": "complimentary",
+      "sponsored": false,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true
+    },
+    {
+      "organizationType": "ordinary-priced",
+      "quantity": 6,
+      "charge": "standard",
+      "sponsored": false,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true
+    }
+  ],
+  "gatewayCommit": "0a0500c48b8e6e69627b21c16dfa2f9d4999af22",
+  "icaCommit": "7b511970607937ce1c0c629ab9d7e506a988667d",
+  "nodeVersion": "26.15.1"
+}

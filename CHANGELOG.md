@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record the reviewed HTTPS ICA admission and committed Local Network Fabric Order lifecycle for both sponsored pilot organization types, including controller key and PDF digest denials before Offer creation.
+
 - Record the isolated Local Network sponsored Order and Fabric readback for both pilot organization types, including the three-seat inventory and replay.
 
 - Keep a sponsored donation registration pending until all three professional seats and the Order receipt are durable. Retry the same Offer after a failed write without duplicating seats or changing the representative activation code.

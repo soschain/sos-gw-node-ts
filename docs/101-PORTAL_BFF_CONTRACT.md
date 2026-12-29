@@ -304,6 +304,19 @@ used synthetic admission and credentials. Authenticated browser acceptance,
 deployed Test Network readback and the paid sandbox acceptance remain separate
 gates.
 
+The [reviewed admission and Fabric run](evidence/donation-pilot-reviewed-ica-fabric-2026-12-29.json)
+used the Gateway and Antifraud ICA implementations over HTTPS with synthetic
+registry and PDF verification providers. A mismatched controller key or PDF
+digest left the Offer vault untouched. The Gateway read back the protected
+offers and confirmed both sponsored Orders through its normal Order manager,
+with Gateway-issued credentials and fresh keys. The evidence records committed
+organization, role licence and hosting binding transactions alongside replay
+and inventory results. A small ordinary organization received its two-seat
+offer, and the larger ordinary case retained its priced offer. This run used
+test transport provenance at the Gateway manager boundary and a local KMS
+adapter. Browser authentication and the deployed Test Network and Stripe sandbox
+gates require their own acceptance runs.
+
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
 traceability and integrations have their own commercial terms, permissions
