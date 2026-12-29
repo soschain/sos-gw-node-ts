@@ -1,4 +1,4 @@
-// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version second, attachment bytes are never indexed, and native FHIR fields fail before persistence.
+// Flow contract: authenticated organization workflows store Encounter, ServiceRequest, triage Task, CommunicationRequest and DocumentReference as encrypted flat claims only; public requests require current publishing authority and retain an explicit dataset routing claim and an atomic public version second and protected history for effective revisions, attachment bytes are never indexed, and native FHIR fields fail before persistence.
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { describe, expect, it, jest } from '@jest/globals';
 import {
@@ -244,6 +244,90 @@ describe('CareCoordinationManager', () => {
     }
   });
 
+  it('retains each authorized publication revision and its actor and time without exposing it in a broad care search', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-21T19:00:00Z'));
+    try {
+      const repository = new VaultMemRepository();
+      const kms = {
+        protectAttributesNameAndValue: async (attributes: unknown[]) => attributes,
+        protectConfidentialData: async ({content, ...document}: any) => ({
+          ...document, jwe: {ciphertext: JSON.stringify(content)},
+        }),
+        unprotectConfidentialData: async (document: any) => JSON.parse(document.jwe.ciphertext),
+      } as any;
+      const authorizePublicPublisher = jest.fn(async () => 'PractitionerRole/publisher-one');
+      const manager = new CareCoordinationManager({
+        resourceType: 'CommunicationRequest', repository, kms, tenantManager: tenantManager(), authorizePublicPublisher,
+      });
+      const original = publicCommunicationRequestClaims();
+      const submit = async (claims: Record<string, unknown>, ifMatch?: string) => {
+        const request = job('CommunicationRequest', '_batch', resource('CommunicationRequest', 'request-one', claims));
+        if (ifMatch) Object.assign(request.content.body.data[0].request, {method: 'PUT', ifMatch});
+        return ((await manager.process(request)).body as any).data[0];
+      };
+      const vault = 'tenant-collection';
+      const revisions = async () => (await repository.listContainersInSection<any>(vault, 'public-notice-revisions'))
+        .sort((a, b) => a.sequence - b.sequence);
+      const created = await submit(original);
+      expect(created.response.status).toBe('201');
+      expect((await submit(original)).response.status).toBe('200');
+      expect((await submit(original, created.response.etag)).response.status).toBe('200');
+      expect((await revisions()).map(row => row.id)).toEqual(['request-one.0']);
+      // Simulate an existing notice written before revision archival was enabled.
+      expect(await repository.delete(vault, 'request-one.0', 'public-notice-revisions')).toBe(true);
+      clock.mockReturnValue(Date.parse('2026-10-21T19:01:00Z'));
+      const update = {...original, [CommunicationRequestClaim.Note]: 'Updated collection notice'};
+      expect((await submit({...update, [CommunicationRequestClaim.Identifier]: 'urn:uuid:another-notice'}, created.response.etag)).response.status).toBe('400');
+      expect((await submit({...update, [CommunicationRequestClaim.AuthoredOn]: '2026-10-21T18:30:00.000Z'}, created.response.etag)).response.status).toBe('400');
+      const revised = await submit(update, created.response.etag);
+      expect(revised.response.status).toBe('200');
+      clock.mockReturnValue(Date.parse('2026-10-21T19:02:00Z'));
+      const withdrawn = {...update, [CommunicationRequestClaim.Status]: 'revoked'};
+      const attempts = await Promise.all([submit(withdrawn, revised.response.etag), submit(withdrawn, revised.response.etag)]);
+      expect(attempts.map(result => result.response.status).sort()).toEqual(['200', '412']);
+      const stored = await revisions();
+      expect(stored.map(row => row.id)).toEqual(['request-one.0', 'request-one.1', 'request-one.2']);
+      expect(stored.map(row => row.audit.updated)).toEqual([
+        '2026-10-21T19:00:00.000Z', '2026-10-21T19:01:00.000Z', '2026-10-21T19:02:00.000Z',
+      ]);
+      expect(stored.every(row => !row.content && !row.indexed && row.jwe)).toBe(true);
+      const history = await Promise.all(stored.map(row => kms.unprotectConfidentialData(row)));
+      expect(history.map(row => row.claims[CommunicationRequestClaim.Status])).toEqual([['active'], ['active'], ['revoked']]);
+      expect(history.map(row => row.claims[CommunicationRequestClaim.Requester])).toEqual(
+        Array(3).fill([original[CommunicationRequestClaim.Requester]]),
+      );
+      expect(stored[2].publicationSecond).toBe(stored[1].publicationSecond);
+      const broadSearch = job('CommunicationRequest', '_search', resource('CommunicationRequest', 'search', {}));
+      expect(((await manager.process(broadSearch)).body as any).data).toEqual([]);
+      expect(await revisions()).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('keeps an addressed request separate from public notice history', async () => {
+    const repository = new VaultMemRepository();
+    const kms = {
+      protectAttributesNameAndValue: async (attributes: unknown[]) => attributes,
+      protectConfidentialData: async (document: unknown) => document,
+      unprotectConfidentialData: async (document: any) => document.content,
+    } as any;
+    const manager = new CareCoordinationManager({
+      resourceType: 'CommunicationRequest', repository, kms, tenantManager: tenantManager(),
+      authorizePublicPublisher: async () => 'PractitionerRole/publisher-one',
+    });
+    const id = 'addressed-request';
+    const addressed = job('CommunicationRequest', '_batch', resource('CommunicationRequest', id, communicationRequestClaims()));
+    const created = ((await manager.process(addressed)).body as any).data[0];
+    expect(created.response.status).toBe('201');
+    const promotion = job('CommunicationRequest', '_batch', resource('CommunicationRequest', id, publicCommunicationRequestClaims()));
+    Object.assign(promotion.content.body.data[0].request, {method: 'PUT', ifMatch: created.response.etag});
+    expect(((await manager.process(promotion)).body as any).data[0].response.status).toBe('400');
+    expect(await repository.listContainersInSection('tenant-collection', 'public-notice-revisions')).toEqual([]);
+    const retained = await repository.get<any>('tenant-collection', id, 'care-communication-requests');
+    expect(retained.content.claims[PublicAlertOperationalClaim.DatasetName]).toBeUndefined();
+  });
+
   it('rejects a human donation publication by a tenant without a matching catalogued collection service', async () => {
     const put = jest.fn(async () => true);
     const repository = {get: jest.fn(async () => undefined), put, listContainersInSection: jest.fn(async () => [])} as any;
@@ -295,7 +379,8 @@ describe('CareCoordinationManager', () => {
     expect((documentResult.body as any).data[0].response.status).toBe('201');
     expect((requestResult.body as any).data[0].response.status).toBe('201');
     expect(stored[0].indexed.attributes.map((entry: any) => entry.name)).not.toContain(DocumentReferenceClaim.ContentData);
-    expect(stored[1].content.claims[PublicAlertOperationalClaim.DatasetName]).toEqual(['ca-bc_animal-care_public_blood-donation_dog_alert']);
+    const notice = stored.find(record => record.id === 'request-one');
+    expect(notice.content.claims[PublicAlertOperationalClaim.DatasetName]).toEqual(['ca-bc_animal-care_public_blood-donation_dog_alert']);
   });
 });
 

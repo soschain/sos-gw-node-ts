@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Archive effective public notice revisions atomically with their current record. Preserve publication identity and audience, and require the scoped public publisher search to read public notices.
+
 - Advertise verified centres’ eligible regional donation topics in tenant DCAT catalogues and link them to the public notice search service.
 
 - Document the donation pilot Test Network cutover against the active portal revisions, approved publisher configuration and authoritative fourth-seat Stripe sandbox readback.

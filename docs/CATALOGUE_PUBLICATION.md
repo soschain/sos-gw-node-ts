@@ -124,6 +124,15 @@ the status to `revoked`. The Gateway keeps the original audience and payload.
 The notice leaves the public feed, and matching rest hooks receive an
 identifier-only signal to refresh the source.
 
+The Gateway archives each effective revision in the tenant vault in the same
+transaction as the current notice. The snapshot retains the encrypted flat
+claims, including the registered PractitionerRole, and records the write time.
+A same-version retry creates no additional revision. The first change to a
+notice created before revision archival retains its last recorded version.
+The original identifier, publication time and public dataset stay fixed.
+An addressed request keeps its own identity and cannot be repurposed as a
+public notice. The archive is outside public discovery and general care searches.
+
 The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
 for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
 `content` set to `id-only`. For public notices, the topic allows the
