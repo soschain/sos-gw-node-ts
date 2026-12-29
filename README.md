@@ -312,7 +312,9 @@ Start with [the documentation index](docs/README.md):
 - [Organization sectors and admission](https://github.com/soschain/sos-data-utils-ts/blob/main/docs/ORGANIZATION_SECTORS.md)
 - [Identifier-free public-health statistics](docs/PUBLIC_HEALTH_STATISTICS.md)
 - [Uso secundario de códigos clínicos para vigilancia epidemiológica](docs/PUBLIC_HEALTH_STATISTICS_SECONDARY_USE.md)
-- [Security and deployment](docs/security-and-deployment.md)
+- [Portal use cases and API migrations](docs/PORTAL_API_TO_GW_CORE.md)
+- [Personal wearables, clinic equipment and monitoring](docs/PATIENT_DEVICE_INTEGRATION.md)
+- [Security and deployment](docs/security-and-deployment.md) · [OWASP verification evidence](docs/security-and-deployment.md#owasp-verification-for-portal-and-vitals-migrations)
 - [Security report and operator deliverables](deliverables/README.md)
 - [Upstream projects and history](docs/upstream-and-history.md)
 
