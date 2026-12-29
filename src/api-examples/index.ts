@@ -8,3 +8,4 @@ export * from './patient-device-association.examples';
 export * from './subject-index.examples';
 
 export * from './demo-emergency-panel.examples';
+export * from './identity-auth.examples';

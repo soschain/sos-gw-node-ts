@@ -16,8 +16,6 @@ function writeJson(filePath, value) {
 
 function classifyPath(p) {
   if (p.includes('/identity/openid/smart/token')) return 'core';
-  if (p.includes('/identity/openid/Token/_exchange')) return 'core';
-  if (p.includes('/identity/openid/Device/_dcr')) return 'core';
 
   // Compatibility aliases and legacy-only routes.
   if (
@@ -53,10 +51,10 @@ const CORE_FLOW_PATHS = [
   '/host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Organization/_activate-response',
   '/host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Order/_batch',
   '/host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Order/_batch-response',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange-response',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr-response',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange-response',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr-response',
   '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Organization/_batch',
   '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Organization/_batch-response',
   '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Order/_batch',
@@ -82,10 +80,10 @@ const CORE_FLOW_STEP_BY_PATH = {
   '/host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Organization/_activate-response': '1.2',
   '/host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Order/_batch': '2.1',
   '/host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Order/_batch-response': '2.2',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange': '3.1',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange-response': '3.2',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr': '3.3',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr-response': '3.4',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange': '3.1',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange-response': '3.2',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr': '3.3',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr-response': '3.4',
   '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Organization/_batch': '4.1',
   '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Organization/_batch-response': '4.2',
   '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Order/_batch': '4.3',
@@ -101,10 +99,10 @@ const CORE_FLOW_STEP_BY_PATH = {
 };
 
 const CORE_FLOW_DESCRIPTION_OVERRIDES = {
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Token/_exchange':
-    'After host/tenant Order, use activation code `org.schema.IndividualProduct.serialNumber` plus email-proof `id_token` to obtain the `initial_access_token` required by Dynamic Client Registration (DCR).',
-  '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/Device/_dcr':
-    'Use the `initial_access_token` from Token/_exchange to register device/wallet public key(s) and bind them to the license serial number and controller/professional email before additional employee operations.',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_exchange':
+    'After host/tenant Order, use activation code `org.schema.IndividualProduct.serialNumber` plus the verified account `id_token` to obtain the `initial_access_token` required by Dynamic Client Registration (DCR).',
+  '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_dcr':
+    'Use the `initial_access_token` from the canonical `identity/auth/_exchange` action to register device/wallet public key(s) and bind them to the license serial number and controller/professional email before additional employee operations.',
 };
 
 function deriveSpec(spec, targetProfile) {

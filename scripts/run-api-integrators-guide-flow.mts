@@ -300,7 +300,7 @@ async function main() {
       invalidReqBody.jti = 'token-exchange-request-id-invalid';
       const req = {
         method: 'POST',
-        url: '/acme/cds-ES/v1/health-care/identity/openid/Token/_exchange',
+        url: '/host/cds-ES/v1/health-care/acme/identity/auth/_exchange',
         headers: { 'content-type': 'application/didcomm-plain+json', authorization: `Bearer ${idToken}` },
         body: { ...invalidReqBody, body: { subject_token: activationCode } },
       };
@@ -333,7 +333,7 @@ async function main() {
     {
       const req = {
         method: 'POST',
-        url: '/acme/cds-ES/v1/health-care/identity/openid/License/_issue',
+        url: '/host/cds-ES/v1/health-care/acme/identity/auth/_issue',
         headers: { 'content-type': 'application/didcomm-plain+json', authorization: 'Bearer mock' },
         body: deepClone(LICENSE_ISSUE_REQUEST),
       };
@@ -357,7 +357,7 @@ async function main() {
       validReqBody.jti = 'token-exchange-request-id-valid';
       const req = {
         method: 'POST',
-        url: '/acme/cds-ES/v1/health-care/identity/openid/Token/_exchange',
+        url: '/host/cds-ES/v1/health-care/acme/identity/auth/_exchange',
         headers: { 'content-type': 'application/didcomm-plain+json', authorization: `Bearer ${idToken}` },
         body: { ...validReqBody, body: { subject_token: issuedCode || activationCode } },
       };
@@ -416,7 +416,7 @@ async function main() {
     {
       const req = {
         method: 'POST',
-        url: '/acme/cds-ES/v1/health-care/identity/openid/Device/_dcr',
+        url: '/host/cds-ES/v1/health-care/acme/identity/auth/_dcr',
         headers: { 'content-type': 'application/didcomm-plain+json', authorization: 'Bearer invalid.initial.access' },
         body: deepClone(DEVICE_REGISTRATION_REQUEST),
       };
@@ -427,7 +427,7 @@ async function main() {
     if (initialAccessToken) {
       const req = {
         method: 'POST',
-        url: '/acme/cds-ES/v1/health-care/identity/openid/Device/_dcr',
+        url: '/host/cds-ES/v1/health-care/acme/identity/auth/_dcr',
         headers: { 'content-type': 'application/didcomm-plain+json', authorization: `Bearer ${initialAccessToken}` },
         body: deepClone(DEVICE_REGISTRATION_REQUEST),
       };

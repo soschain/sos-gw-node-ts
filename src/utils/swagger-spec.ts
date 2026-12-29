@@ -1,6 +1,7 @@
 import swaggerJSDoc from 'swagger-jsdoc';
 import { appointmentOpenApiExamples } from '../shared/appointment-reservation-contract';
 import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../shared/individual-member-seat-offer-example';
+import { addIdentityAuthCompatibilityAliases } from './swagger-identity-auth';
 
 export type SwaggerSpec = Record<string, any>;
 
@@ -118,9 +119,10 @@ export async function generateSwaggerSpec(): Promise<SwaggerSpec> {
   swaggerDefinition.components.examples.EquipmentReservation = { value: apiExamples.EQUIPMENT_RESERVATION_REQUEST_EXAMPLE };
   swaggerDefinition.components.examples.PatientDeviceObservationSubject = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.subjectDid };
   swaggerDefinition.components.examples.PatientDeviceObservationDevice = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.deviceReference };
+  swaggerDefinition.components.examples.RegisteredDeviceRevocation = { value: apiExamples.REGISTERED_DEVICE_REVOCATION_EXAMPLE };
 
-  return swaggerJSDoc({
+  return addIdentityAuthCompatibilityAliases(swaggerJSDoc({
     swaggerDefinition,
     apis: options.apis,
-  }) as SwaggerSpec;
+  })) as SwaggerSpec;
 }

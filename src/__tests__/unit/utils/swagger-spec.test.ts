@@ -4,6 +4,29 @@ import { generateSwaggerSpec } from '../../../utils/swagger-spec';
 import { testClaimsRegisterTenantExpanded } from '../../data/organization.data';
 
 describe('Swagger Spec Generation', () => {
+  it('advertises canonical registered identity actions and marks the matching tenant aliases as deprecated', async () => {
+    const spec = await generateSwaggerSpec();
+    const host = '/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth';
+    const legacy = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid';
+    for (const [resource, action] of [
+      ['Token', '_exchange'], ['Device', '_dcr'], ['Device', '_revoke'], ['License', '_issue'],
+    ]) {
+      for (const operation of [action, `${action}-response`]) {
+        const canonical = spec.paths[`${host}/${operation}`]?.post;
+        expect(canonical?.security).toEqual([{ BearerAuth: [] }]);
+        expect(canonical?.requestBody.content['application/x-www-form-urlencoded']).toBeDefined();
+        expect(canonical?.deprecated).toBeUndefined();
+        const alias = spec.paths[`${legacy}/${resource}/${operation}`]?.post;
+        expect(alias?.deprecated).toBe(true);
+        expect(alias?.['x-canonical-path']).toBe(`${host}/${operation}`);
+        expect(alias?.requestBody).toEqual(canonical.requestBody);
+      }
+    }
+    expect(spec.paths[`${host}/_revoke`]?.post['x-signed-body-example'].$ref).toBe('#/components/examples/RegisteredDeviceRevocation');
+    expect(spec.components.examples.RegisteredDeviceRevocation.value.body).toHaveProperty('client_id');
+    expect(spec.paths[`${legacy}/smart/token`]?.post.deprecated).toBeUndefined();
+  });
+
   it('documents the registered donor action and its protected polling route', async () => {
     const spec = await generateSwaggerSpec();
     const prefix = '/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment';

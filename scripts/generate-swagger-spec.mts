@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { appointmentOpenApiExamples } from '../src/shared/appointment-reservation-contract.ts';
 import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../src/shared/individual-member-seat-offer-example.ts';
+import { addIdentityAuthCompatibilityAliases } from '../src/utils/swagger-identity-auth.ts';
 
 const require = createRequire(import.meta.url);
 const { options, swaggerDefinition } = require('../swagger.config.cjs');
@@ -14,6 +15,7 @@ const apiExamples = await import('../src/api-examples/index.ts');
 swaggerDefinition.components.examples.DemoEmergencyPanel = { value: apiExamples.DEMO_EMERGENCY_PANEL_EXAMPLE };
 swaggerDefinition.components.examples.SubjectIndexMatch = { value: apiExamples.SUBJECT_INDEX_MATCH_EXAMPLE };
 swaggerDefinition.components.examples.SubjectScopedDelete = { value: apiExamples.SUBJECT_SCOPED_DELETE_EXAMPLE };
+swaggerDefinition.components.examples.RegisteredDeviceRevocation = { value: apiExamples.REGISTERED_DEVICE_REVOCATION_EXAMPLE };
 Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
 swaggerDefinition.components.examples.IndividualMemberSeatOfferRequest = {
   summary: 'Quote additional member seats for an individual organization',
@@ -126,10 +128,10 @@ swaggerDefinition.components.examples.PatientDeviceMonitoringSubject = { value: 
 swaggerDefinition.components.examples.PatientDeviceObservationDevice = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.deviceReference };
 swaggerDefinition.components.examples.PatientDeviceObservationWithdrawal = { value: apiExamples.PATIENT_DEVICE_OBSERVATION_WITHDRAWAL_EXAMPLE };
 
-const swaggerSpec = swaggerJSDoc({
+const swaggerSpec = addIdentityAuthCompatibilityAliases(swaggerJSDoc({
   swaggerDefinition,
   apis: options.apis,
-});
+}));
 
 const outputPath = path.resolve(process.cwd(), 'swagger-spec.json');
 const referencePath = path.resolve(process.cwd(), 'swagger-spec.reference.json');
