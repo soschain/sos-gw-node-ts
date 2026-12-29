@@ -251,6 +251,8 @@ the responsibilities of each layer and the
 for the difference between a readiness check and an accepted portal
 journey with ledger readback.
 
+For a white-label example, see how [public Data Space links map to BFF and Gateway capabilities](docs/101-PORTAL_BFF_CONTRACT.md#public-discovery-links-and-bff-capabilities).
+
 ### Patient device assignments
 
 - [Clinical assignment and equipment ownership](docs/PATIENT_DEVICE_INTEGRATION.md#gateway-implementation-status)
