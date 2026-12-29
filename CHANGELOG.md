@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Record local Fabric organization creation, committed transaction readback and retry isolation across the North American, European, APAC, mainland China, and West and South Asia identity channels.
 - Resolve organization activation, recipient verification and lifecycle persistence by verified tenant jurisdiction when the governed regional identity profile is enabled. Use registered tenant jurisdiction for professional key checks and enrolled issuer authority for credential status. Preserve the natural-person route.
 
 - Let the host's bound admission decision approve three initial complimentary professional seats for an ICA-verified healthcare donor association or donation centre. Persist the approved offer through Order confirmation and keep additional purchases on the existing licence checkout.
