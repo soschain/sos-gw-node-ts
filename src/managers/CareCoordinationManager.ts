@@ -34,7 +34,7 @@ import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
 import { isOrganizationPublicationEnvelope, type OrganizationPublicationOperations } from '../services/OrganizationPublicationOperations';
 import {
-  publicNoticeRevisionAddress, publicNoticeVersionAddress, retainPublicNoticeRevision, type PublicNoticeVersionDocument,
+  publicNoticeRevisionAddress, publicNoticeVersionAddress, retainPublicNoticeRevision, type PublicNoticeCommit, type PublicNoticeVersionDocument,
 } from '../services/PublicNoticeVersion';
 
 export type CareCoordinationResourceType = 'Encounter' | 'ServiceRequest' | 'Task' | 'CommunicationRequest' | 'DocumentReference' | 'HealthcareService';
@@ -247,6 +247,7 @@ export class CareCoordinationManager implements IJobProcessor {
       audit: { updated: new Date(writtenAt).toISOString() } as any,
     };
     const encrypted = await this.deps.kms.protectConfidentialData(document, storage.vaultId);
+    let publicNoticeCommit: PublicNoticeCommit | undefined;
     if (isCommunicationRequest) {
       const address = { sectionId: resourceConfig.section, documentId: normalized.id };
       const newPublicVersion = Boolean(publicDataset && !withdrawal);
@@ -257,7 +258,7 @@ export class CareCoordinationManager implements IJobProcessor {
         ? publicNoticeRevisionAddress(normalized.id, current.sequence) : undefined;
       const addresses = [address, ...(newPublicVersion ? [counter] : []),
         ...(revision ? [revision] : []), ...(previousRevision ? [previousRevision] : [])];
-      const persisted = await this.deps.repository.transactVaultDocuments<PublicNoticeVersionDocument, boolean>(
+      const persisted = await this.deps.repository.transactVaultDocuments<PublicNoticeVersionDocument, false | {publicationSecond?: number}>(
         storage.collectionName, addresses, async transaction => {
           const latest = transaction.read(address);
           if (latest?.sequence !== current?.sequence || (revision && transaction.read(revision))) return false;
@@ -281,17 +282,24 @@ export class CareCoordinationManager implements IJobProcessor {
             transaction.write(previousRevision, retainPublicNoticeRevision(latest, previousRevision.documentId));
           }
           if (revision) transaction.write(revision, retainPublicNoticeRevision(head, revision.documentId));
-          return true;
+          return {publicationSecond};
         },
       );
       if (!persisted) {
         return errorEntry(this.deps.resourceType, new Error('The request changed during the write.'),
           method === 'PUT' ? '412' : '409', IssueType.Conflict);
       }
+      if (publicDataset) {
+        publicNoticeCommit = {
+          action: withdrawal ? 'withdraw' : method === 'POST' ? 'publish' : 'update',
+          changedAt: new Date(writtenAt).toISOString(),
+          ...(persisted.publicationSecond === undefined ? {} : {publicationSecond: persisted.publicationSecond}),
+        };
+      }
     } else if (!(await this.deps.repository.put(storage.collectionName, [encrypted], resourceConfig.section))) {
       throw new ManagerError(`${this.deps.resourceType} could not be persisted.`, IssueType.NoStore);
     }
-    return successEntry(
+    const entryReceipt = successEntry(
       this.deps.resourceType,
       normalized.id,
       versionedClaims,
@@ -299,6 +307,7 @@ export class CareCoordinationManager implements IJobProcessor {
       false,
       versionId,
     );
+    return publicNoticeCommit ? {...entryReceipt, meta:{publicNoticeCommit}} : entryReceipt;
   }
 
   private async requirePublicPublisher(job: JobRequest, claims: FlatClaims): Promise<string> {

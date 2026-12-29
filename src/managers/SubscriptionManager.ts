@@ -4,6 +4,7 @@ import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
 import { assertPublicNotificationDatasetName, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
+import type { PublicNoticeCommit } from '../services/PublicNoticeVersion';
 import { isOrganizationPublicationEnvelope } from '../services/OrganizationPublicationOperations';
 import { publicationReceiverExtension, type AuthorizePublicationReceiver, type PublicationReceiver } from '../services/IcaPublicationReceiver';
 import { randomUUID } from 'crypto';
@@ -54,6 +55,7 @@ export interface SubscriptionManagerDeps {
   authorizePublicationReceiver?: AuthorizePublicationReceiver;
 }
 
+type CommittedPublicationRevision = PublicNoticeCommit & Readonly<{versionId: string}>;
 type BoundPublicationReceiver = PublicationReceiver & Readonly<{dataset: string; topic: string}>;
 const TOPICS_SECTION = 'fhir-r5-subscription-topics';
 const SUBSCRIPTIONS_SECTION = 'fhir-r5-subscriptions';
@@ -144,6 +146,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     const entries = this.readEntries(job).map((entry, index) => ({
       entry, responseStatus: responses[index] ? String(responses[index]?.response?.status || '') : undefined,
       committedResource: responses[index]?.resource,
+      committedEntry: responses[index],
     })).filter(({responseStatus}) => responseStatus === undefined || /^2\d\d$/.test(responseStatus));
     if (!entries.length) return;
     const vaultId = getTenantVaultId(job.sector as string, job.tenantId);
@@ -151,7 +154,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     const subscriptions = await this.readSection(vaultId, SUBSCRIPTIONS_SECTION);
     const topics = await this.readSection(vaultId, TOPICS_SECTION);
 
-    for (const {entry, responseStatus, committedResource} of entries) {
+    for (const {entry, responseStatus, committedResource, committedEntry} of entries) {
       const resource = entry?.resource;
       if (!resource?.resourceType || !resource.id) continue;
       for (const stored of subscriptions) {
@@ -167,12 +170,16 @@ export class SubscriptionManager implements ISubscriptionProcessor {
         }
         const publicDatasetSubscription = hasPublicDatasetFilter(subscription);
         if (publicDatasetSubscription && responseStatus === '200' && String(entry?.request?.method || '').toUpperCase() === 'POST') continue;
-        const withdrawn = publicDatasetSubscription && publicNoticeClaim(resource, CommunicationRequestClaim.Status) === 'revoked';
+        const publicationCommit = publicDatasetSubscription && this.deps.authorizePublicationReceiver
+          ? committedPublicationRevision(entry, committedEntry) : undefined;
+        if (publicDatasetSubscription && this.deps.authorizePublicationReceiver && !publicationCommit) continue;
+        const withdrawn = publicDatasetSubscription && (publicationCommit
+          ? publicationCommit.action === 'withdraw' : publicNoticeClaim(resource, CommunicationRequestClaim.Status) === 'revoked');
         if (withdrawn && (responseStatus !== '200' || String(entry?.request?.method || '').toUpperCase() !== HttpRequestMethods.Put
           || committedResource?.id !== resource.id || committedResource?.resourceType !== resource.resourceType
           || publicNoticeClaim(committedResource, CommunicationRequestClaim.Status) !== 'revoked')) continue;
         const eventSelection = publicDatasetSubscription
-          ? publicDatasetEventSelection(withdrawn ? committedResource : resource, subscription, stored.scope, job, withdrawn)
+          ? publicDatasetEventSelection(publicationCommit || withdrawn ? committedResource : resource, subscription, stored.scope, job, withdrawn)
           : resource;
         if (!matchingTopic || !eventSelection || !matchesSubscriptionEventR5(subscription, matchingTopic, eventSelection)) continue;
         let publicationReceiver: BoundPublicationReceiver | undefined;
@@ -190,6 +197,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
           parameters: subscription.parameter || [], notification, serializedNotification: JSON.stringify(notification), status: 'pending', attempts: 0,
           publicPublication: publicDatasetSubscription,
           ...(publicationReceiver ? {publicationReceiver} : {}),
+          ...(publicationCommit ? {publicationCommit} : {}),
           createdAt: new Date().toISOString(), nextAttemptAt: Date.now(),
         };
         await this.store(vaultId, OUTBOX_SECTION, outboxId, 'pending', outbox);
@@ -352,6 +360,7 @@ export class SubscriptionManager implements ISubscriptionProcessor {
     let dataset: string;
     try { dataset = publicDatasetFilter(subscription, scope, receiver); }
     catch { return false; }
+    if (!outbox.publicationCommit) return false;
     return receiver.topic === subscription.topic && receiver.dataset === dataset && receiver.serviceDid === receiverIdentity(subscription)
       && await this.deps.authorizePublicationReceiver(receiverQuery(receiver));
   }
@@ -440,6 +449,24 @@ function publicNoticeClaim(resource: any, claim: string): string | undefined {
   if (typeof value === 'string') return value;
   if (Array.isArray(value) && value.length === 1 && typeof value[0] === 'string') return value[0];
   return undefined;
+}
+
+/** The worker supplies a manager result. A caller-supplied entry can only identify the expected resource. */
+function committedPublicationRevision(requestEntry: any, committedEntry: any): CommittedPublicationRevision | undefined {
+  const resource = committedEntry?.resource;
+  if (resource?.resourceType !== 'CommunicationRequest' || resource.id !== requestEntry.resource?.id) return undefined;
+  const versionId = publicNoticeClaim(resource, 'CommunicationRequest.meta.versionId');
+  if (!versionId || committedEntry.response?.etag !== `W/"${versionId}"`) return undefined;
+  const commit = committedEntry.meta?.publicNoticeCommit;
+  if (!commit || !['publish', 'update', 'withdraw'].includes(commit.action)) return undefined;
+  const isPublish = commit.action === 'publish';
+  if (String(requestEntry.request?.method || '').toUpperCase() !== (isPublish ? 'POST' : 'PUT')
+    || String(committedEntry.response?.status) !== (isPublish ? '201' : '200')) return undefined;
+  const {publicationSecond, changedAt} = commit;
+  if (typeof changedAt !== 'string' || !Number.isFinite(Date.parse(changedAt))
+    || (publicationSecond !== undefined && (!Number.isSafeInteger(publicationSecond) || publicationSecond < 1))
+    || (publicationSecond === undefined && commit.action !== 'withdraw')) return undefined;
+  return {action:commit.action, changedAt, versionId, ...(publicationSecond === undefined ? {} : {publicationSecond})};
 }
 
 function publicDatasetEventSelection(resource: any, subscription: any, scope: unknown, job: JobRequest, withdrawn: boolean) {

@@ -1,4 +1,4 @@
-// Flow contract: a tenant registers an exact R5 topic/subscription, authorized public writes enter a durable outbox, and the admitted BFF rest-hook receives notices only while its exact service and subscription remain active.
+// Flow contract: a tenant registers an exact R5 topic/subscription, only committed public writes with their authoritative revision enter a governed outbox, and the admitted BFF rest-hook receives notices only while its exact service and subscription remain active.
 import { CommunicationRequestClaim } from 'fhir-data-utils-ts/claims';
 import { PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
 import { SubscriptionManager } from '../../managers/SubscriptionManager';
@@ -228,10 +228,24 @@ describe('public institutional notice rest-hook', () => {
       [CommunicationRequestClaim.AuthoredOn]:[new Date(Date.now() - 60_000).toISOString()],
       [CommunicationRequestClaim.OccurrencePeriodEnd]:[new Date(Date.now() + 60_000).toISOString()],
     }}};
-    const notify = () => manager.captureEvents({
-      ...base, section:'organization', resourceType:'CommunicationRequest', content:{body:{data:[{resource}]}},
-    } as any);
+    const request = {
+      ...base, section:'organization', resourceType:'CommunicationRequest',
+      content:{body:{data:[{request:{method:'POST'},resource}]}},
+    } as any;
+    const changedAt = new Date().toISOString();
+    const accepted = {...resource, meta:{claims:{...resource.meta.claims, 'CommunicationRequest.meta.versionId':['version-1']}}};
+    const commit = {action:'publish',publicationSecond:Math.floor(Date.parse(changedAt) / 1000),changedAt};
+    const receipt = {response:{status:'201',etag:'W/"version-1"'},resource:accepted,meta:{publicNoticeCommit:commit}};
+    const notify = (result = receipt) => manager.captureEvents(request, {body:{data:[result]}} as any);
+    await manager.captureEvents(request);
+    await notify({...receipt, meta:{} as typeof receipt.meta});
+    await notify({...receipt, resource:{...accepted,id:'different-notice'}});
+    await notify({...receipt, response:{...receipt.response,etag:'W/"some-other-version"'}});
+    expect(fetchFn).toHaveBeenCalledTimes(1);
     await notify();
+    const outboxRows = await vaultRepository.getContainersInSection<any>(tenantVaultId, getEnvSectionId('fhir-r5-subscription-notifications'));
+    const outboxContents = await Promise.all(outboxRows.map(row => mockKmsService.unprotectConfidentialData(row, tenantVaultId)));
+    expect(outboxContents).toEqual([expect.objectContaining({publicationCommit:{...commit,versionId:'version-1'}})]);
     expect(fetchFn).toHaveBeenCalledTimes(2);
     resolve.mockResolvedValue(false);
     await notify();
