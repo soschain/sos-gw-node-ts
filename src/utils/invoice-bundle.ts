@@ -3,6 +3,8 @@ import { Buffer } from 'buffer';
 import { breakTextIntoLines, PDFDocument, StandardFonts } from 'pdf-lib';
 import { v5 as uuidv5 } from 'uuid';
 
+type SandboxPaymentReceipt = Readonly<{ amountTotalMinor: number; currency: string }>;
+
 type InvoiceBundleInput = Readonly<{
   invoiceId: string;
   subjectReference: string;
@@ -16,6 +18,7 @@ type InvoiceBundleInput = Readonly<{
   currency?: string;
   paymentMethod?: string;
   paymentUrl?: string;
+  sandboxPaymentReceipt?: SandboxPaymentReceipt;
 }>;
 
 function normalizeText(value: unknown): string | undefined {
@@ -78,6 +81,39 @@ async function buildInvoicePdfBase64(input: InvoiceBundleInput): Promise<string>
     }
   }
   return document.saveAsBase64();
+}
+
+function buildSandboxPaymentReceiptEntry(input: InvoiceBundleInput, receipt: SandboxPaymentReceipt) {
+  const receiptReference = `${input.invoiceId}-payment-receipt`;
+  const paymentStatus = receipt.amountTotalMinor === 0 ? 'no-payment-required' : 'paid';
+  return {
+    resource: {
+      resourceType: ResourceTypesFhirR4.DocumentReference,
+      id: toInvoiceResourceId(receiptReference),
+      status: 'current',
+      identifier: [{ value: receiptReference }],
+      subject: { reference: input.subjectReference },
+      date: input.issuedAt,
+      description: 'Gateway verification of sandbox Checkout',
+      relatesTo: [{ code: 'appends', target: { reference: `DocumentReference/${toInvoiceResourceId(`${input.invoiceId}-pdf`)}` } }],
+      content: [{
+        attachment: {
+          contentType: 'application/json',
+          title: `${receiptReference}.json`,
+          creation: input.issuedAt,
+          data: encodeBase64(JSON.stringify({
+            receiptReference,
+            invoiceReference: input.invoiceId,
+            verifiedAt: input.issuedAt,
+            environment: 'sandbox',
+            paymentStatus,
+            amountTotalMinor: receipt.amountTotalMinor,
+            currency: receipt.currency,
+          })),
+        },
+      }],
+    },
+  };
 }
 
 function buildInvoiceJson(input: InvoiceBundleInput): string {
@@ -234,6 +270,7 @@ export async function buildGatewayInvoiceBundle(
           ],
         },
       },
+      ...(input.sandboxPaymentReceipt ? [buildSandboxPaymentReceiptEntry(input, input.sandboxPaymentReceipt)] : []),
     ],
   };
 }

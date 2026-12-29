@@ -357,6 +357,7 @@ export class HostingOfferOrderService {
       itemName: 'Employee licences',
       amount: String(matchedOfferClaims[SchemaOrgOfferClaim.Price] ?? ''),
       currency: String(matchedOfferClaims[SchemaOrgOfferClaim.PriceCurrency] || ''),
+      ...(checkoutSessionId ? { sandboxPaymentReceipt: verification.sandboxCheckoutPayment } : {}),
       paymentMethod: verification.paymentMethod,
       paymentUrl: verification.paymentUrl,
     });
