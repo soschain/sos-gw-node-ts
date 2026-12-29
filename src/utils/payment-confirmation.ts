@@ -30,7 +30,32 @@ export type PaymentConfirmationResult = Readonly<{
   invoiceId?: string;
   paymentUrl?: string;
   sandboxCheckoutSessionId?: string;
+  sandboxCheckoutPayment?: Readonly<{ amountTotalMinor: number; currency: string }>;
 }>;
+
+const stripeSandboxCurrencies = new Set(['CAD', 'EUR', 'USD']);
+export const stripeSandboxMaximumAmountMinor = 99_999_999;
+
+export function isStripeSandboxCurrency(currency: string): boolean {
+  return stripeSandboxCurrencies.has(currency);
+}
+
+export function isStripeSandboxPaymentRuntime(key: string): boolean {
+  return process.env.NETWORK_MODE === 'test-network' && process.env.DEPLOYMENT_ENV !== 'production'
+    && /^(sk|rk)_test_/u.test(key);
+}
+
+export function stripeSandboxCheckoutId(paymentUrl: string): string | undefined {
+  const url = URL.parse(paymentUrl);
+  if (url?.origin !== 'https://checkout.stripe.com' || url.username || url.password) return undefined;
+  return /^\/c\/pay\/(cs_test_[a-zA-Z0-9_]{1,200})$/u.exec(url.pathname)?.[1];
+}
+
+function offerTotalMinor(price: unknown): number | undefined {
+  if (isExplicitZeroPrice(price)) return 0;
+  const match = /^(\d{1,6})(?:\.(\d{1,2}))?$/u.exec(String(price ?? ''));
+  return match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : undefined;
+}
 
 function normalizeText(value: unknown): string | undefined {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -88,17 +113,22 @@ async function verifyStripePaymentLive(
   paymentUrl: string | undefined,
   offerClaims: Record<string, unknown>,
   tenantId: string | undefined,
-): Promise<string | undefined> {
-  if (!process.env.STRIPE_SECRET_KEY) {
+  sandboxOfferId: string | undefined,
+): Promise<Pick<PaymentConfirmationResult, 'sandboxCheckoutSessionId' | 'sandboxCheckoutPayment'> | undefined> {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) {
     throw new ManagerError('Stripe live payment verification requires STRIPE_SECRET_KEY.', IssueType.Required);
   }
-  const stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2026-02-25.clover' });
   const refs = extractStripeReference(invoiceId, paymentUrl);
   const testNetworkZeroOffer = process.env.NETWORK_MODE === 'test-network'
     && isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price]);
-  if (testNetworkZeroOffer && !refs.checkoutSessionId) {
-    throw new ManagerError('Stripe no-cost Checkout requires a Checkout Session ID.', IssueType.Required);
+  if ((sandboxOfferId || testNetworkZeroOffer) && !refs.checkoutSessionId) {
+    throw new ManagerError('Stripe sandbox Checkout requires a Checkout Session ID.', IssueType.Required);
   }
+  if (sandboxOfferId && (refs.checkoutSessionId !== sandboxOfferId || !isStripeSandboxPaymentRuntime(key))) {
+    throw new ManagerError('Stripe sandbox Checkout did not match the authorized Test Network Offer.', IssueType.Conflict);
+  }
+  const stripeClient = new Stripe(key, { apiVersion: '2026-02-25.clover' });
   if (refs.invoiceId) {
     const invoice = await stripeClient.invoices.retrieve(refs.invoiceId);
     if (invoice.status !== 'paid') {
@@ -108,22 +138,25 @@ async function verifyStripePaymentLive(
   }
   if (refs.checkoutSessionId) {
     const session = await stripeClient.checkout.sessions.retrieve(refs.checkoutSessionId);
-    if (testNetworkZeroOffer || session.payment_status === 'no_payment_required') {
+    if (sandboxOfferId || testNetworkZeroOffer || session.payment_status === 'no_payment_required') {
       const offerId = normalizeText(offerClaims[SchemaOrgOfferClaim.Identifier]);
-      const currency = normalizeText(offerClaims[SchemaOrgOfferClaim.PriceCurrency])?.toLowerCase();
+      const currency = normalizeText(offerClaims[SchemaOrgOfferClaim.PriceCurrency]);
+      const amountTotalMinor = offerTotalMinor(offerClaims[SchemaOrgOfferClaim.Price]);
+      const paymentStatus = amountTotalMinor === 0 ? 'no_payment_required' : 'paid';
       const quantity = Number(offerClaims[SchemaOrgOfferClaim.EligibleQuantityValue]);
-      if (process.env.NETWORK_MODE !== 'test-network' || process.env.DEPLOYMENT_ENV === 'production'
-        || !tenantId || !offerId || currency !== 'eur' || !isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price])
+      if (!isStripeSandboxPaymentRuntime(key)
+        || !tenantId || !offerId || !currency || !isStripeSandboxCurrency(currency)
+        || amountTotalMinor === undefined || (amountTotalMinor === 0 && currency !== 'EUR')
         || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100
         || session.id !== refs.checkoutSessionId || session.livemode !== false
         || session.mode !== 'payment' || session.status !== 'complete'
-        || session.payment_status !== 'no_payment_required'
-        || session.amount_total !== 0 || session.currency !== currency
+        || session.payment_status !== paymentStatus
+        || session.amount_total !== amountTotalMinor || session.currency !== currency.toLowerCase()
         || session.client_reference_id !== tenantId || session.metadata?.offerId !== offerId
         || session.metadata?.quantity !== String(quantity)) {
-        throw new ManagerError('Stripe no-cost Checkout did not match the authorized Test Network Offer.', IssueType.Conflict);
+        throw new ManagerError('Stripe sandbox Checkout did not match the authorized Test Network Offer.', IssueType.Conflict);
       }
-      return session.id;
+      return { sandboxCheckoutSessionId: session.id, sandboxCheckoutPayment: { amountTotalMinor, currency } };
     }
     if (session.payment_status !== 'paid') {
       throw new ManagerError(`Stripe checkout session '${refs.checkoutSessionId}' is not paid.`, IssueType.Conflict);
@@ -144,9 +177,10 @@ export async function verifyOrderPaymentConfirmation(input: {
   const { orderClaims, offerClaims } = input;
   const amount = resolveOrderPrice(offerClaims);
   const checkoutUrl = normalizeText(offerClaims[SchemaOrgOfferClaim.CheckoutPageUrlTemplate]);
-  const sandboxCheckoutOffer = isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price])
-    && offerClaims[SchemaOrgOfferClaim.AcceptedPaymentMethod] === PAYMENT_METHOD_STRIPE
-    && checkoutUrl && URL.canParse(checkoutUrl) && new URL(checkoutUrl).origin === 'https://checkout.stripe.com';
+  const sandboxOfferId = checkoutUrl ? stripeSandboxCheckoutId(checkoutUrl) : undefined;
+  const sandboxCheckoutOffer = offerClaims[SchemaOrgOfferClaim.AcceptedPaymentMethod] === PAYMENT_METHOD_STRIPE
+    && (sandboxOfferId || (isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price])
+      && checkoutUrl && URL.parse(checkoutUrl)?.origin === 'https://checkout.stripe.com'));
   if (sandboxCheckoutOffer && (resolvePaymentOrchestrationMode() !== PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF
     || normalizeText(orderClaims[SchemaOrgOrderClaim.PaymentMethod]) !== PAYMENT_METHOD_STRIPE)) {
     throw new ManagerError('The sandbox licence Offer requires Stripe Checkout confirmation.', IssueType.Conflict);
@@ -190,12 +224,13 @@ export async function verifyOrderPaymentConfirmation(input: {
     if ((sandboxCheckoutOffer || (process.env.NETWORK_MODE === 'test-network'
       && isExplicitZeroPrice(offerClaims[SchemaOrgOfferClaim.Price])))
       && verificationMode !== PAYMENT_VERIFICATION_MODE_LIVE) {
-      throw new ManagerError('Stripe no-cost Checkout requires provider verification.', IssueType.Required);
+      throw new ManagerError('Stripe sandbox Checkout requires provider verification.', IssueType.Required);
     }
     if (verificationMode === PAYMENT_VERIFICATION_MODE_LIVE) {
-      const sandboxCheckoutSessionId = await verifyStripePaymentLive(invoiceId, paymentUrl, offerClaims, input.tenantId);
-      if (sandboxCheckoutSessionId) {
-        return { verified: true, paymentMethod, invoiceId: sandboxCheckoutSessionId, sandboxCheckoutSessionId };
+      const sandboxPayment = await verifyStripePaymentLive(invoiceId, paymentUrl, offerClaims, input.tenantId,
+        sandboxCheckoutOffer ? sandboxOfferId : undefined);
+      if (sandboxPayment) {
+        return { verified: true, paymentMethod, invoiceId: sandboxPayment.sandboxCheckoutSessionId, ...sandboxPayment };
       }
       if (sandboxCheckoutOffer) {
         throw new ManagerError('The sandbox licence Offer requires Stripe Checkout confirmation.', IssueType.Conflict);

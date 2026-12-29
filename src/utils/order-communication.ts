@@ -10,6 +10,10 @@ import {
   PAYMENT_METHOD_STRIPE,
   PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF,
   PAYMENT_VERIFICATION_MODE_LIVE,
+  isStripeSandboxCurrency,
+  isStripeSandboxPaymentRuntime,
+  stripeSandboxCheckoutId,
+  stripeSandboxMaximumAmountMinor,
   resolvePaymentOrchestrationMode,
   resolvePaymentVerificationMode,
 } from './payment-confirmation';
@@ -126,10 +130,10 @@ export async function prepareStripeSandboxLicenseOffer<T extends Record<string, 
   const success = URL.canParse(successUrl) ? new URL(successUrl) : undefined;
   const cancel = URL.canParse(cancelUrl) ? new URL(cancelUrl) : undefined;
   const sessionParam = 'stripe_checkout_session';
-  if (process.env.NETWORK_MODE !== 'test-network' || process.env.DEPLOYMENT_ENV === 'production'
+  if (!isStripeSandboxPaymentRuntime(key)
     || resolvePaymentOrchestrationMode() !== PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF
     || resolvePaymentVerificationMode() !== PAYMENT_VERIFICATION_MODE_LIVE
-    || !/^(sk|rk)_test_/.test(key) || !success || !cancel
+    || !success || !cancel
     || success.protocol !== 'https:' || cancel.origin !== success.origin
     || success.username || success.password || cancel.username || cancel.password
     || !success.search.slice(1).split('&').includes(`${sessionParam}={CHECKOUT_SESSION_ID}`)
@@ -144,6 +148,16 @@ export async function prepareStripeSandboxLicenseOffer<T extends Record<string, 
     throw new ManagerError('Stripe sandbox Checkout requires a tenant, Offer and seat quantity.', IssueType.Invalid);
   }
 
+  const rawUnitAmount = portal === 'professional'
+    ? process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_UNIT_AMOUNT_MINOR?.trim() ?? '0' : '0';
+  const unitAmount = Number(rawUnitAmount);
+  const totalAmount = unitAmount * quantity;
+  const currency = unitAmount > 0
+    ? process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY?.trim().toUpperCase() || 'EUR' : 'EUR';
+  if (!/^\d{1,8}$/u.test(rawUnitAmount) || totalAmount > stripeSandboxMaximumAmountMinor || !isStripeSandboxCurrency(currency)) {
+    throw new ManagerError('Invalid professional sandbox licence price.', IssueType.Invalid);
+  }
+
   const stripeClient = new stripe.Stripe(key, { apiVersion: '2026-02-25.clover' });
   const session = await stripeClient.checkout.sessions.create({
     mode: 'payment',
@@ -151,20 +165,22 @@ export async function prepareStripeSandboxLicenseOffer<T extends Record<string, 
     cancel_url: cancelUrl,
     client_reference_id: tenantId,
     metadata: { offerId, quantity: String(quantity) },
+    adaptive_pricing: { enabled: false },
     line_items: [{
       quantity,
-      price_data: { currency: 'eur', unit_amount: 0, product_data: { name: 'License purchase' } },
+      price_data: { currency: currency.toLowerCase(), unit_amount: unitAmount, product_data: { name: 'License purchase' } },
     }],
   }, { idempotencyKey: `licence-checkout:${offerId}` });
 
   if (session.livemode !== false || !session.url || !URL.canParse(session.url)
-    || new URL(session.url).origin !== 'https://checkout.stripe.com') {
+    || new URL(session.url).origin !== 'https://checkout.stripe.com'
+    || (unitAmount > 0 && !stripeSandboxCheckoutId(session.url))) {
     throw new ManagerError('Stripe did not return an approved sandbox Checkout URL.', IssueType.Conflict);
   }
   return {
     ...claims,
-    [SchemaOrgOfferClaim.Price]: '0.00',
-    [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
+    [SchemaOrgOfferClaim.Price]: (totalAmount / 100).toFixed(2),
+    [SchemaOrgOfferClaim.PriceCurrency]: currency,
     [SchemaOrgOfferClaim.EligibleQuantityValue]: quantity,
     [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: session.url,
   };

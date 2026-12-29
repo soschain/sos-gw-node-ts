@@ -21,7 +21,12 @@ const { HostingOfferOrderService } = await import('../../../managers/hosting/Hos
 
 type ServiceDependencies = ConstructorParameters<typeof HostingOfferOrderService>;
 
-it('persists exactly one professional invoice and allocation despite repeated confirmations', async () => {
+it.each([
+  { unitAmount: '0', amount: '0.00', currency: 'EUR', amountMinor: 0, paymentStatus: 'no_payment_required' },
+  { unitAmount: '125', amount: '2.50', currency: 'CAD', amountMinor: 250, paymentStatus: 'paid' },
+])('persists one professional invoice and allocation for a repeated $currency Checkout at $amount', async ({
+  unitAmount, amount, currency, amountMinor, paymentStatus,
+}) => {
   const env = jest.replaceProperty(process, 'env', {
     ...process.env,
     NETWORK_MODE: 'test-network', DEPLOYMENT_ENV: 'staging',
@@ -29,6 +34,8 @@ it('persists exactly one professional invoice and allocation despite repeated co
     STRIPE_SECRET_KEY: 'sk_test_fixture', STRIPE_TEST_LICENSE_CHECKOUT_ENABLED: 'true',
     STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: 'https://professional.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}',
     STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL: 'https://professional.example/en',
+    STRIPE_TEST_LICENSE_PROFESSIONAL_UNIT_AMOUNT_MINOR: unitAmount,
+    STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY: currency,
   });
   try {
     const repository = new VaultMemRepository();
@@ -51,7 +58,7 @@ it('persists exactly one professional invoice and allocation despite repeated co
     const offerId = String(offer.resource?.meta?.claims?.[SchemaOrgOfferClaim.Identifier]);
     const session = {
       id: sessionId, livemode: false, mode: 'payment', status: 'complete',
-      payment_status: 'no_payment_required', amount_total: 0, currency: 'eur',
+      payment_status: paymentStatus, amount_total: amountMinor, currency: currency.toLowerCase(),
       client_reference_id: EXAMPLE_TENANT_IDENTIFIER, metadata: { offerId, quantity: String(quantity) },
     };
     const confirm = () => service.processLicenseOrderEntry({
@@ -61,6 +68,10 @@ it('persists exactly one professional invoice and allocation despite repeated co
     const seats = () => repository.getContainersListInSection(getTenantVaultId(EXAMPLE_SECTOR, EXAMPLE_TENANT_IDENTIFIER), getEnvSectionId('device-licenses'));
 
     retrieveSession.mockResolvedValueOnce({ ...session, client_reference_id: `${EXAMPLE_TENANT_IDENTIFIER}-other` });
+    await expect(confirm()).rejects.toThrow(/did not match/);
+    expect(await seats()).toHaveLength(0);
+
+    retrieveSession.mockResolvedValueOnce({ ...session, amount_total: amountMinor + 1 });
     await expect(confirm()).rejects.toThrow(/did not match/);
     expect(await seats()).toHaveLength(0);
 
@@ -87,12 +98,15 @@ it('persists exactly one professional invoice and allocation despite repeated co
     expect(invoiceReference).toEqual(expect.any(String));
     expect(invoiceReference).not.toBe(sessionId);
     expect(Buffer.from(xml?.data ?? '', 'base64').toString('utf8')).toContain(`<cbc:ID>${invoiceReference}</cbc:ID>`);
+    expect(Buffer.from(xml?.data ?? '', 'base64').toString('utf8'))
+      .toContain(`<cbc:PayableAmount currencyID="${currency}">${amount}</cbc:PayableAmount>`);
     expect(receipt).toMatchObject({
       claims: {[SchemaOrgOrderClaim.PartOfInvoice]: invoiceReference},
-      paymentReceipt: {paymentMethod: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, checkoutSessionId: sessionId},
+      paymentReceipt: {paymentMethod: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE, checkoutSessionId: sessionId, amountTotalMinor: amountMinor, currency},
     });
     expect(resources.map(resource => resource.id)).toEqual(resources.map(() => expect.stringMatching(/^[A-Za-z0-9.-]{1,64}$/)));
 
+    if (amountMinor > 0) return;
     const historicalClaims = { ...first.resource?.meta?.claims, [SchemaOrgOrderClaim.PartOfInvoice]: sessionId };
     const historicalBundle = await buildGatewayInvoiceBundle({
       invoiceId: sessionId, subjectReference: `urn:tenant:${EXAMPLE_TENANT_IDENTIFIER}`,

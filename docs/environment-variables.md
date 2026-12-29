@@ -296,8 +296,17 @@ Test-runner and deployment-script-only knobs are covered by the relevant
 ### Stripe sandbox licence offers
 
 `STRIPE_TEST_LICENSE_CHECKOUT_ENABLED=true` enables zero-EUR Checkout
-links on the existing additional professional and personal seat Offers.
-Set it on a dedicated `test-network` host using `portal-bff` payment
+links by default on the existing additional professional and personal seat Offers.
+For a paid Professional sandbox scenario, set
+`STRIPE_TEST_LICENSE_PROFESSIONAL_UNIT_AMOUNT_MINOR` to the price of one seat
+in cents and `STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY` to `CAD`, `USD` or
+`EUR` (default). For example, 125 and CAD produce a 2.50 CAD Offer for two
+seats. Both values are server configuration and never come from the buyer.
+The stored Offer carries the total and currency for later reconciliation.
+The exact Stripe session, amount, currency and tenant must match before seats
+are issued. Personal retains the zero-EUR Checkout.
+
+Set the enablement flag on a dedicated `test-network` host using `portal-bff` payment
 orchestration, `live` payment verification against Stripe's sandbox,
 `ALLOWED_PAYMENT_METHODS=Stripe` and a sandbox Stripe API key.
 Configure the return URLs for each portal that issues an additional-seat

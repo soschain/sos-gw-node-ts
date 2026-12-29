@@ -68,7 +68,7 @@ describe('Stripe zero-EUR checkout', () => {
     { metadata: { offerId: 'test-offer', quantity: '3' } },
   ])('rejects a session with mismatched confirmation fields %j', async (changes) => {
     retrieve.mockResolvedValue({ ...session, ...changes });
-    await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('Stripe no-cost Checkout did not match');
+    await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('Stripe sandbox Checkout did not match');
   });
   it('requires verification by the payment provider for Stripe at zero EUR', async () => {
     process.env.PAYMENT_VERIFICATION_MODE = 'mock';
@@ -94,7 +94,7 @@ describe('Stripe zero-EUR checkout', () => {
 
   it('rejects a matching sandbox session on Network', async () => {
     process.env.NETWORK_MODE = 'network';
-    await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('Stripe no-cost Checkout did not match');
+    await expect(verifyOrderPaymentConfirmation(order)).rejects.toThrow('Stripe sandbox Checkout did not match');
   });
 
 });

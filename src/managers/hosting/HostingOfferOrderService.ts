@@ -332,7 +332,7 @@ export class HostingOfferOrderService {
       content: {
         claims: paymentCommunication.claims,
         invoiceBundle,
-        ...(checkoutSessionId ? { paymentReceipt: { paymentMethod: verification.paymentMethod, checkoutSessionId } } : {}),
+        ...(checkoutSessionId ? { paymentReceipt: { paymentMethod: verification.paymentMethod, checkoutSessionId, ...verification.sandboxCheckoutPayment } } : {}),
       },
     };
     if (checkoutSessionId) {
