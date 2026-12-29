@@ -49,6 +49,7 @@ export class LedgerPresentationVerifier implements IClearingHouseService {
     cryptography?: ICryptography;
     now?: () => number;
     channelName?: string;
+    resolveCredentialStatusChannel?: (issuer: string) => string;
     resolveHolderKeys: (holder: string, tenantDid: string, request: ClearingHouseVerificationRequest) => Promise<JSONWebKeySet>;
     resolveIssuerKeys: (issuer: string) => Promise<JSONWebKeySet>;
     assertActiveKey: (owner: string, key: JWK, request: ClearingHouseVerificationRequest) => Promise<void>;
@@ -191,7 +192,8 @@ export class LedgerPresentationVerifier implements IClearingHouseService {
       }
       const id = String(credential.id || credential.jti || '');
       if (!id) throw new Error('Credential identifier is missing.');
-      const status = await this.options.ledger.getCredentialStatus(id, this.options.network, { channelName: this.options.channelName });
+      const channelName = this.options.resolveCredentialStatusChannel?.(issuer) ?? this.options.channelName;
+      const status = await this.options.ledger.getCredentialStatus(id, this.options.network, { channelName });
       if (!status || status.status !== 'active' || (status.issuer && status.issuer !== issuer)
         || (status.expiresAt != null && status.expiresAt <= now)) throw new Error('Credential is not currently active on the authoritative ledger.');
       const professional = summarizeProfessionalIdentityCredential(credential);

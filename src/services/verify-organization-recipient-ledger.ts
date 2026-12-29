@@ -43,7 +43,7 @@ export async function verifyOrganizationRecipientLedger(
   if (config.networkMode === 'test' || config.ledger?.enabled === false || !mspId) {
     throw new Error('The organization recipient ledger is unavailable.');
   }
-  const channelName = config.ledger?.channelName || resolveOrganizationIdentityChannel(resolveOrganizationRouteJurisdiction(claims));
+  const channelName = resolveOrganizationIdentityChannel(resolveOrganizationRouteJurisdiction(claims), config.ledger?.channelName);
   const organizationId = resolveLedgerOrganizationId(claims);
   const sectorUrn = buildLegalSectorOrganizationUrn({
     sector,

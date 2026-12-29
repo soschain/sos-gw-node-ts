@@ -7,7 +7,8 @@ import { OrganizationConfig } from '../gdc-backend-utils-node/models/entity';
 import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { PdfSignatureEvidence } from './pdf-evidence';
 import { ILogger } from '../loggers/ILogger';
-import { resolveOrganizationIdentityChannel } from './ledger';
+import { hasGovernedOrganizationIdentityRoutes, resolveOrganizationIdentityChannel } from './ledger';
+import { resolveOrganizationRouteJurisdiction } from './tenant';
 import { ManageAssetOrganization } from '../blockchain/fabric/v3/manageAssetOrganization';
 import { ManageAssetArtifact } from '../blockchain/fabric/v3/manageAssetArtifact';
 import { ManageAssetArtifactEvent } from '../blockchain/fabric/v3/manageAssetArtifactEvent';
@@ -121,10 +122,15 @@ export async function registerOrganizationOnLedger(params: {
   }
 
   const chaincodeName = params.ledgerConfig?.chaincodeName || process.env.LEDGER_ORG_CHAINCODE;
-  const channelName = params.ledgerConfig?.channelName
-    || resolveOrganizationIdentityChannel(params.jurisdiction || params.hostJurisdiction);
+  const governedRouting = hasGovernedOrganizationIdentityRoutes();
+  const organizationClaims = governedRouting
+    ? params.config.claims
+    : (params.organization?.meta as any)?.claims || params.config.claims;
+  const jurisdiction = governedRouting
+    ? resolveOrganizationRouteJurisdiction(organizationClaims)
+    : params.jurisdiction || params.hostJurisdiction;
+  const channelName = resolveOrganizationIdentityChannel(jurisdiction, params.ledgerConfig?.channelName);
   const manager = new ManageAssetOrganization({ chaincodeName, channelName });
-  const organizationClaims = (params.organization?.meta as any)?.claims || (params.config as any)?.claims;
   const ledgerOrgId = resolveLedgerOrganizationId(organizationClaims, params.orgId);
 
   const organizationVc = params.config.governanceVc || params.config.selfDescriptionVc;
@@ -161,7 +167,7 @@ export async function registerOrganizationOnLedger(params: {
         tenantDid: params.config.didDocument?.id,
         providerDomain: params.hostExternalDomain,
         sector: params.sector,
-        jurisdiction: params.jurisdiction || params.hostJurisdiction,
+        jurisdiction,
         status: 'validated',
       });
     }

@@ -1,7 +1,8 @@
 /**
  * Flow contract: natural persons route to the global human plane while legal
  * organizations and organization-scoped employee records route to an explicit
- * regional identity plane and fail closed when none is configured.
+ * regional identity plane and fail closed when none is configured. A governed
+ * tenant route cannot use a host default or cross the mainland China boundary.
  */
 import {
   resolveIdentityChannel,
@@ -15,7 +16,14 @@ describe('resolveIdentityChannel', () => {
   const originalOrganizationIdentityChannelDefault =
     process.env.LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT;
 
+  const originalOrganizationIdentityRoutes = process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON;
+
   afterEach(() => {
+    if (originalOrganizationIdentityRoutes === undefined) {
+      delete process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON;
+    } else {
+      process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON = originalOrganizationIdentityRoutes;
+    }
     if (originalNetworkMode === undefined) {
       delete process.env.NETWORK_MODE;
     } else {
@@ -83,4 +91,30 @@ describe('resolveIdentityChannel', () => {
     process.env.LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT = 'identity-na';
     expect(resolveOrganizationIdentityChannel('US')).toBe('identity-na');
   });
+
+  it('routes separate tenants in the same host through the configured jurisdiction policy', () => {
+    process.env.NETWORK_MODE = 'test-network';
+    process.env.LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT = 'identity-eu';
+    process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON = JSON.stringify({
+      CA: 'na', ES: 'eu', BR: 'latam', KE: 'africa', JP: 'apac', CN: 'cn', IN: 'wsa',
+    });
+    expect(resolveOrganizationIdentityChannel('ca-bc')).toBe('identity-na');
+    expect(resolveOrganizationIdentityChannel('ES-CT')).toBe('identity-eu');
+    expect(resolveOrganizationIdentityChannel('JP')).toBe('identity-apac');
+    expect(resolveOrganizationIdentityChannel('CN')).toBe('identity-cn');
+    expect(resolveSubjectIdentityChannel('employee', 'IN')).toBe('identity-wsa');
+    expect(resolveOrganizationIdentityChannel('BR')).toBe('identity-latam');
+    expect(resolveOrganizationIdentityChannel('KE')).toBe('identity-africa');
+    expect(resolveSubjectIdentityChannel('person', 'CN')).toBe('identity-global');
+    expect(() => resolveOrganizationIdentityChannel('ZZ')).toThrow('Organization identity jurisdiction has no governed channel.');
+    expect(() => resolveOrganizationIdentityChannel()).toThrow('Organization identity requires a verified jurisdiction.');
+  });
+
+  it.each(['{"CN":"apac"}', '{"JP":"cn"}', '{"CA":"identity-na"}', '{"US":"global"}', '{"*":"eu"}', '[]', '{}', 'invalid'])(
+    'rejects malformed or cross-region admitted routing %s',
+    (policy) => {
+      process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON = policy;
+      expect(() => resolveOrganizationIdentityChannel('ES')).toThrow('Invalid governed organization identity routes.');
+    },
+  );
 });

@@ -20,7 +20,7 @@ import { getTenantVaultIdFromIss } from '../utils/tenant';
 import { getEnvSectionId } from '../utils/section-env';
 import { tryGetJwkThumbprint } from '../utils/ledger-organization-registration-helpers';
 import { ManageAssetCryptographicKey } from '../blockchain/fabric/v3/manageAssetCryptographicKey';
-import { CryptographicKeyIdentityChaincode, SubjectKeyBindingIdentityChaincode, resolveSubjectIdentityChannel, resolveOrganizationIdentityChannel } from '../utils/ledger';
+import { CryptographicKeyIdentityChaincode, SubjectKeyBindingIdentityChaincode, resolveSubjectIdentityChannel, resolveOrganizationIdentityChannel, hasGovernedOrganizationIdentityRoutes } from '../utils/ledger';
 import type { ITenantsManager } from '../managers/ITenantsManager';
 
 /** Native verifier reads registered holder keys and the authoritative ledger. */
@@ -51,7 +51,14 @@ export function buildLocalClearingHouseVerifier(options: {
     ledgerKind: options.ledgerKind,
     ledger: options.ledger,
     cryptography: options.cryptography,
-    channelName: options.ledgerKind === 'fabric' ? resolveOrganizationIdentityChannel(process.env.HOST_JURISDICTION) : undefined,
+    channelName: options.ledgerKind === 'fabric' && !hasGovernedOrganizationIdentityRoutes()
+      ? resolveOrganizationIdentityChannel(process.env.HOST_JURISDICTION) : undefined,
+    resolveCredentialStatusChannel: options.ledgerKind === 'fabric' && hasGovernedOrganizationIdentityRoutes()
+      ? issuer => {
+        const channelName = trustedIssuer(issuer).channelName;
+        if (!channelName?.trim()) throw new Error('Issuer credential status channel is not configured.');
+        return channelName.trim();
+      } : undefined,
     resolveHolderKeys: async (holder, tenantDid, request) => {
       const vaultId = await holderVault(request);
       const document = await options.vaultRepository.get<any>(vaultId, holder, getEnvSectionId('device-profiles'));
@@ -104,7 +111,9 @@ export function buildLocalClearingHouseVerifier(options: {
           await loadRegisteredIndividualMemberAuthority({ holder: owner, vaultId, kmsService: options.kmsService, vaultRepository: options.vaultRepository });
           channelName = resolveSubjectIdentityChannel('person', process.env.HOST_JURISDICTION);
         } else {
-          channelName = resolveOrganizationIdentityChannel(process.env.HOST_JURISDICTION);
+          const jurisdiction = hasGovernedOrganizationIdentityRoutes()
+            ? await options.tenants.getTenantJurisdiction(vaultId) : process.env.HOST_JURISDICTION;
+          channelName = resolveOrganizationIdentityChannel(jurisdiction);
         }
       }
       assertFabricTargetAllowed(channelName, CryptographicKeyIdentityChaincode);
