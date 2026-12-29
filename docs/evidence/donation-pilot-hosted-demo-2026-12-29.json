@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-29",
+  "case": "Hosted SOS beta plasma notice publication and subscription in Demo",
+  "environment": {
+    "mode": "demo",
+    "portalHosting": "Firebase App Hosting",
+    "authentication": "Independent registered Firebase staging phone fixtures in Chrome",
+    "transport": "Normal PIN-bound portal sessions and HTTPS BFF-to-BFF exchange",
+    "node": "26.15.1"
+  },
+  "personal": {
+    "url": "https://personal-st.soschain.app/es/demo",
+    "source": "422a51b917e99d79b76fdfb0231b25be9b4253e2",
+    "revision": "soschain-personal-staging-donation-422a51b917e9",
+    "imageDigest": "sha256:9da624329f4346f8c1021c4c64039dc942175132fc54fed634709f02fa64f99a",
+    "trafficPercent": 100
+  },
+  "professional": {
+    "url": "https://professional-st.soschain.app/es/demo",
+    "source": "b8c3ee9474c0b8bf8841076b7efdc6fb5f167ff1",
+    "revision": "soschain-professional-staging-donation-b8c3ee9474c0",
+    "imageDigest": "sha256:0b8c177a678e6a9a2b6ecd40f4532c094af8f3c253edb2cd9315e4ead040dd75",
+    "trafficPercent": 100
+  },
+  "checks": {
+    "deployedRuntimeConfigurationMatchesPreviousServingRevisions": true,
+    "personalPublicBloodGroupRouteStatus": 200,
+    "anonymousProfessionalNoticeRequestStatus": 401,
+    "controllerWithoutPublishingGrantStatus": 403,
+    "syntheticPlasmaServicePublishedThroughProfessionalUi": true,
+    "donorReadPublishedCentreAndPlasmaTopic": true,
+    "professionalActivatedWithExplicitPublishingGrant": true,
+    "donorOptedInBeforePublication": true,
+    "publicationAcceptedStatus": 202,
+    "publishedNoticeInSubscribedDonorFeed": true,
+    "withdrawalStatus": 200,
+    "withdrawnNoticeAbsentFromDonorFeed": true,
+    "donorOptOutReadBack": true
+  },
+  "scope": "Chrome opened the hosted portals and authenticated the fixtures. The paired acceptance exercised the normal hosted BFF routes. Public exact version, deployed ICA and Fabric, and the paid Stripe checkout are separate Test Network acceptance cases."
+}

@@ -400,6 +400,11 @@ preserved. Both built portals repeated the journey with registry-pinned
 SOS Data Utils 0.8.17 and SOS Node SDK 0.11.2. The record includes the
 registry integrity, tested revisions and pushed portal merges.
 
+[Hosted Demo acceptance](evidence/donation-pilot-hosted-demo-2026-12-29.json)
+verified the synthetic plasma catalogue, licensed publication, donor opt-in,
+feed readback, notice withdrawal and donor opt-out against the two serving
+beta portal revisions.
+
 #### Test Network cutover
 
 Read the traffic-serving App Hosting revisions before changing the pilot
