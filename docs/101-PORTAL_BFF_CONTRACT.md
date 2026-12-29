@@ -408,6 +408,9 @@ configuration. The Professional beta routes registration and workforce to
 in OVH k3s. Match the ingress, public DID and exact image digest before
 promotion. Kubernetes and Fabric operations for this pilot use OVH. The
 portal App Hosting runtime and image registry have their own access.
+The separate hostname reserved for production has no serving deployment.
+Use the staging origin for beta portal configuration and Test Network
+acceptance.
 
 The [OVH Fabric preflight](evidence/donation-pilot-ovh-fabric-2026-12-29.json)
 verified the staging channel genesis, committed and read a synthetic
