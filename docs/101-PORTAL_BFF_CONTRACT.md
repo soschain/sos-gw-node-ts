@@ -294,6 +294,16 @@ loopback HTTPS endpoint with synthetic evidence. The Gateway applies the same
 scope, signed application, controller and PDF digest checks to the response.
 The browser fixture issues a grant only for its designated donation centre.
 
+The [Local Network Fabric evidence](evidence/donation-pilot-local-fabric-2026-12-29.json)
+records direct execution of the Gateway's Order manager with a synthetic
+reviewed association and centre. Each Order persisted two reserved seats and
+one available seat in the memory vault. Replay preserved the seat identifiers.
+Fabric readback and history confirmed one legal organization, one
+representative role licence and one sector hosting binding per Order. The run
+used synthetic admission and credentials. Authenticated browser acceptance,
+deployed Test Network readback and the paid sandbox acceptance remain separate
+gates.
+
 The initial pilot covers publication of donation needs, public discovery and
 subscriber opt-in. The health index, verified donation certificates, product
 traceability and integrations have their own commercial terms, permissions
