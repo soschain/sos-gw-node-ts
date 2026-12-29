@@ -1,0 +1,125 @@
+{
+  "result": "DONATION_SIGNED_ICA_FABRIC_WORKFORCE_OK",
+  "network": "local-network",
+  "verificationProvider": "synthetic HTTPS registry and certificate report",
+  "gatewayEntry": "SDK to Organization, Order, Employee, License, Token, DCR, Group and Consent routes",
+  "gatewayTransportProvenance": "verified OIDC fixture and signed encrypted DIDComm",
+  "offerVault": "memory",
+  "unsignedAnonymousHttpStatus": 401,
+  "ledger": {
+    "channel": "identity-local",
+    "mspId": "Host1MSP",
+    "professionalAssignmentChaincode": "employee-sc"
+  },
+  "finalCredentialAssembly": "Gateway-generated with local KMS adapter",
+  "pdfReads": 4,
+  "decisions": 4,
+  "proof": [
+    {
+      "organizationType": "donor-association",
+      "quantity": 3,
+      "charge": "complimentary",
+      "sponsored": true,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true,
+      "order": {
+        "confirmation": 201,
+        "replay": 200,
+        "seats": [
+          "available",
+          "issued",
+          "issued"
+        ],
+        "committedTransactions": {
+          "organization": "9d65328347fb0f37471ad3b911995ebd425260cd5353a2df07dc0286eef04f4e",
+          "roleLicense": "0d69283f980f4fdcc5f6fda086a68d3cea93874c1816c602144a046a313801a8",
+          "hostingBinding": "d23aea12724f550d1a2ec167024dcc14855c50f9c44fc745b43aa093f9091c16"
+        },
+        "ledgerHistory": {
+          "organization": 1,
+          "roleLicense": 1,
+          "hostingBinding": 1
+        },
+        "workforce": {
+          "complimentarySeatInventory": 3,
+          "employeeAssignedThirdSeat": true,
+          "employeeDcrReadback": true,
+          "fourthRequiresOffer": true,
+          "professionalAssignmentFabricReadback": true,
+          "publisherGroupAndConsentReadBack": true
+        },
+        "dcr": {
+          "registeredAndReadBack": true,
+          "loopbackPortalCallback": true,
+          "secureGatewayTransport": true,
+          "inventorySizeAfterRegistration": 3,
+          "keyCount": 5
+        }
+      }
+    },
+    {
+      "organizationType": "donation-centre",
+      "quantity": 3,
+      "charge": "complimentary",
+      "sponsored": true,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true,
+      "order": {
+        "confirmation": 201,
+        "replay": 200,
+        "seats": [
+          "available",
+          "issued",
+          "issued"
+        ],
+        "committedTransactions": {
+          "organization": "3be5f60ab2d32cbea1658863896e1efeaac38c8780a18575c38f66895e159ffa",
+          "roleLicense": "fb5584e25757ee2331a9d123577e7feeaafd2d261816112866fdf013c9bbaf69",
+          "hostingBinding": "d38e744ef720cc37ff33e0f8250835633dafa89085a97ecd11bd9ca99dc80bd7"
+        },
+        "ledgerHistory": {
+          "organization": 1,
+          "roleLicense": 1,
+          "hostingBinding": 1
+        },
+        "workforce": {
+          "complimentarySeatInventory": 3,
+          "employeeAssignedThirdSeat": true,
+          "employeeDcrReadback": true,
+          "fourthRequiresOffer": true,
+          "professionalAssignmentFabricReadback": true,
+          "publisherGroupAndConsentReadBack": true
+        },
+        "dcr": {
+          "registeredAndReadBack": true,
+          "loopbackPortalCallback": true,
+          "secureGatewayTransport": true,
+          "inventorySizeAfterRegistration": 3,
+          "keyCount": 5
+        }
+      }
+    },
+    {
+      "organizationType": "ordinary-small",
+      "quantity": 2,
+      "charge": "complimentary",
+      "sponsored": false,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true
+    },
+    {
+      "organizationType": "ordinary-priced",
+      "quantity": 6,
+      "charge": "standard",
+      "sponsored": false,
+      "protectedPendingOffer": true,
+      "wrongControllerDeniedBeforeOffer": true,
+      "wrongDigestDeniedBeforeOffer": true
+    }
+  ],
+  "node": "26.15.1",
+  "sdkCandidate": "0.11.2"
+}
