@@ -1,4 +1,7 @@
-// Flow contract: host registration persists the approved Offer, confirms its Order, and preserves the three pilot seats on replay.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Verified donor associations and donation centres receive three complimentary
+// professional seats only with an explicit host pilot grant. Their legal
+// representative and controller occupy distinct seats with one shared contact.
 import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import type { StoryHarness } from './helpers/story-flow';
 import { installIcaVerifyFetchMock, pollJsonBody, startStoryServer, stopStoryServer } from './helpers/story-flow';
@@ -19,18 +22,27 @@ import {
 } from '../data/example-payloads';
 
 describe('approved blood donation pilot Offer and Order', () => {
-  it('persists three sponsored seats with distinct representative and controller reservations across Order replay', async () => {
+  it.each([
+    { scenario: 'verified donation centre with a shared email', eligibility: 'donation-centre', contactKind: 'email' },
+    { scenario: 'verified donor association with a shared phone', eligibility: 'donor-association', contactKind: 'phone' },
+    { scenario: 'verified organization without a pilot grant', eligibility: undefined, contactKind: 'phone' },
+  ] as const)('honors exact pilot seat eligibility for a $scenario', async ({ eligibility, contactKind }) => {
     const transaction = structuredClone(ORGANIZATION_VERIFICATION_TRANSACTION_REQUEST) as any;
     transaction.thid = 'donation-pilot-transaction';
     transaction.jti = 'donation-pilot-application';
     const entry = transaction.body.data[0];
-    const applicant = REPOSITORY_SAFE_EXAMPLES.individualEmail;
+    const applicant = contactKind === 'phone' ? REPOSITORY_SAFE_EXAMPLES.phoneE164 : REPOSITORY_SAFE_EXAMPLES.individualEmail;
+    const applicantClaim = contactKind === 'phone' ? SchemaOrgPersonClaim.Telephone : SchemaOrgPersonClaim.Email;
     const claims = {
       ...entry.resource.meta.claims,
       [SchemaOrgOrganizationClaim.NumberOfEmployees]: 51,
-      [SchemaOrgPersonClaim.Email]: applicant,
-      'org.schema.Person.hasOccupation.identifier.value': 'RESPRSN',
+      [applicantClaim]: applicant,
+      [SchemaOrgPersonClaim.OccupationIdentifierValue]: 'RESPRSN',
     };
+    if (contactKind === 'phone') delete claims[SchemaOrgPersonClaim.Email];
+    const contact = contactKind === 'phone' ? { telephone: applicant } : { email: applicant };
+    entry.resource.controller = { ...entry.resource.controller, ...contact };
+    entry.resource.legalRepresentativePayload = contact;
     entry.resource.meta.claims = claims;
     delete entry.meta;
 
@@ -46,7 +58,7 @@ describe('approved blood donation pilot Offer and Order', () => {
         expect(evidence.applicationId).toBe(transaction.jti);
         return Response.json({
           binding, decision: 'approved', reference: 'urn:example:donation-admission',
-          donationPilotEligibility: 'donation-centre',
+          ...(eligibility ? { donationPilotEligibility: eligibility } : {}),
         });
       }
       if (new URL(String(url)).origin === 'https://ica.example.com') {
@@ -78,6 +90,11 @@ describe('approved blood donation pilot Offer and Order', () => {
       };
       const offer = await submit('/Organization/_transaction', transaction);
       expect(offer.response).toMatchObject({ status: '200' });
+      if (!eligibility) {
+        expect(offer.resource.meta.claims[SchemaOrgOfferClaim.EligibleQuantityValue]).toBe(51);
+        expect(Number(offer.resource.meta.claims[SchemaOrgOfferClaim.Price])).toBeGreaterThan(0);
+        return;
+      }
       expect(offer.resource.meta.claims).toMatchObject({
         [SchemaOrgOrganizationClaim.NumberOfEmployees]: 51,
         [SchemaOrgOfferClaim.EligibleQuantityValue]: 3,
@@ -105,10 +122,14 @@ describe('approved blood donation pilot Offer and Order', () => {
       expect(seats.filter(seat => seat.status === 'available')).toHaveLength(1);
       const issued = seats.filter(seat => seat.status === 'issued');
       expect(issued).toHaveLength(2);
-      expect(issued.find(seat => seat.issuedToEmail === applicant)?.activationCode).toBeTruthy();
-      const reserved = issued.find(seat => seat.issuedToRole === 'RESPRSN' && !seat.issuedToEmail);
-      expect(reserved).toBeDefined();
-      expect(reserved?.issuedToPhone).toBeUndefined();
+      const contactField = contactKind === 'phone' ? 'issuedToPhone' : 'issuedToEmail';
+      const otherContactField = contactKind === 'phone' ? 'issuedToEmail' : 'issuedToPhone';
+      const representative = issued.find(seat => seat[contactField] === applicant);
+      expect(representative?.activationCode).toBeTruthy();
+      expect(representative?.[otherContactField]).toBeUndefined();
+      const reserved = issued.find(seat => seat.issuedToRole === 'RESPRSN' && !seat.issuedToEmail && !seat.issuedToPhone);
+      expect(reserved?.id).toBeTruthy();
+      expect(reserved?.id).not.toBe(representative?.id);
       expect(new Set(seats.map(seat => seat.id)).size).toBe(3);
 
       const replay = { ...order, thid: 'donation-pilot-order-replay', jti: 'donation-pilot-order-replay' };

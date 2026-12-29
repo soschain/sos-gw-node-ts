@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Verify the three-seat donation pilot Offer and Order for a donor association using one shared telephone and a donation centre using one shared email. Confirm that a verified organization without an explicit pilot grant keeps its ordinary priced Offer.
+
 - Cover a paid professional sandbox confirmation over three existing pilot seats. An unpaid session keeps the inventory at three, and one paid seat and its replay leave exactly four. Document the corresponding Test Network browser acceptance.
 
 - Record local Fabric organization creation, committed transaction readback and retry isolation across the North American, European, APAC, mainland China, and West and South Asia identity channels.
