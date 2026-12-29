@@ -76,6 +76,9 @@ type LegalOrganizationIssueResponseResource = Readonly<{
   icaResponse: unknown;
 }>;
 
+/** Queued provenance set only by the HTTP boundary after verifying the bearer and signing key. */
+export type OrganizationAdmissionTransport = Readonly<{ actorDid: string; controllerKeyThumbprint: string }>;
+
 export const ORGANIZATION_VERIFICATION_TRANSACTION_RESPONSE_TYPE = 'Organization-verification-transaction-response-v1.0';
 export const ORGANIZATION_VERIFICATION_TRANSACTION_REQUEST_TYPE = 'Organization-verification-transaction-request-v1.0';
 export const ORGANIZATION_VERIFICATION_TRANSACTION_NEXT_ACTION = 'Order/_batch';
@@ -132,6 +135,40 @@ type VerificationDeps = Readonly<{
   }) => Promise<void>;
 }>;
 
+async function verifyLocalOrganizationAdmission(input: {
+  deps: VerificationDeps;
+  resource: LegalOrganizationVerificationTransactionResource;
+  sector: string;
+  claims: ClaimsRecord;
+  controllerDid?: string;
+}) {
+  const { deps, resource, sector, claims, controllerDid } = input;
+  const provenance = (deps.job as JobRequest & { organizationAdmissionTransport?: OrganizationAdmissionTransport }).organizationAdmissionTransport;
+  if (!controllerDid || provenance?.actorDid !== controllerDid || !provenance.controllerKeyThumbprint
+    || resource.controller?.did !== controllerDid) {
+    throw new ManagerError('Local Network admission requires a verified controller.', IssueType.Security);
+  }
+  const proposal = resource.verification?.applicationProof;
+  if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal)) {
+    throw new ManagerError('Local Network admission requires a signed application reference.', IssueType.Security);
+  }
+  const { applicationId, pdfSha256 } = proposal as Record<string, unknown>;
+  if (typeof applicationId !== 'string' || !/^[a-zA-Z0-9._:-]{1,200}$/.test(applicationId)
+    || typeof pdfSha256 !== 'string' || !/^[a-fA-F0-9]{64}$/.test(pdfSha256)) {
+    throw new ManagerError('Local Network admission requires a valid application reference.', IssueType.Security);
+  }
+  if (!deps.verifyIcaAdmission || !deps.authorizeNewOffer) {
+    throw new ManagerError('Local Network admission requires ICA and host approval.', IssueType.NotSupported);
+  }
+  const applicationProof = { applicationId, pdfSha256 };
+  const { controllerKeyThumbprint } = provenance;
+  const evidence = await deps.verifyIcaAdmission({
+    hostDid: deps.issuerDid, network: 'local-network', sector, controllerDid, controllerKeyThumbprint, claims, applicationProof,
+  });
+  if (!evidence) throw new ManagerError('Verified ICA admission evidence is required.', IssueType.Security);
+  return { applicationProof, controllerKeyThumbprint, evidence };
+}
+
 export async function processOrganizationVerificationTransaction(
   deps: VerificationDeps,
 ): Promise<IDecodedDidcommPayload> {
@@ -177,7 +214,19 @@ export async function processOrganizationVerificationTransaction(
   if (testNetworkAdmissionCredential && !deps.verifyTestNetworkAdmissionCredential) {
     throw new ManagerError('Host authorization verification is not configured.', IssueType.NotSupported);
   }
-  const verificationResponse = testNetworkAdmissionCredential
+  const requestedLocalProof = resource.verification?.applicationProof !== undefined;
+  if ((requestedLocalProof || (runtimeNetwork === 'local-network' && deps.verifyIcaAdmission))
+    && (hostNetwork !== 'local-network' || runtimeNetwork !== 'local-network' || resourceType !== 'contract')) {
+    throw new ManagerError('Local Network admission requires its own contract route and runtime.', IssueType.Security);
+  }
+
+  const registrationControllerDid = String(deps.job.content?.iss || '').trim() || undefined;
+  const localAdmission = runtimeNetwork === 'local-network' && (requestedLocalProof || deps.verifyIcaAdmission)
+    ? await verifyLocalOrganizationAdmission({ deps, resource, sector: requestedSector, claims, controllerDid: registrationControllerDid })
+    : undefined;
+  const verificationResponse = localAdmission
+    ? { mode: 'ica-local-network' }
+    : testNetworkAdmissionCredential
     ? await deps.verifyTestNetworkAdmissionCredential!({ credential: testNetworkAdmissionCredential, claims, resource })
     : await deps.forwardOrganizationVerificationTransactionToIca({
         job: deps.job,
@@ -190,7 +239,7 @@ export async function processOrganizationVerificationTransaction(
         requestedSector,
         resourceType,
       });
-  const vc = testNetworkAdmissionCredential
+  const vc = localAdmission ? [] : testNetworkAdmissionCredential
     ? [...(verificationResponse as TestNetworkAdmissionVerificationResult).credentials] as unknown as Array<Record<string, unknown>>
     : deps.extractCredentialResourcesFromIcaPayload(verificationResponse);
   const requestedPrimaryDid = typeof resource.organization?.did === 'string'
@@ -200,31 +249,31 @@ export async function processOrganizationVerificationTransaction(
     throw new ManagerError('Organization verification organization.did must be a valid DID.', IssueType.Value);
   }
   const environment = hostNetwork || runtimeNetwork || undefined;
-  const registrationControllerDid = String(deps.job.content?.iss || '').trim() || undefined;
-  const reRegisteredClaims = await deps.reregisterExistingLegacyRepresentativeController?.({
+  const reRegisteredClaims = localAdmission ? undefined : await deps.reregisterExistingLegacyRepresentativeController?.({
     claims,
     credentials: vc,
     environment,
     jobMeta: deps.job.content?.meta,
   });
   if (!reRegisteredClaims && deps.authorizeNewOffer) {
-    const applicationProof = testNetworkAdmissionCredential
+    const applicationProof = localAdmission?.applicationProof ?? (testNetworkAdmissionCredential
       ? (verificationResponse as TestNetworkAdmissionVerificationResult).applicationProof
-      : undefined;
-    const icaEvidence = testNetworkAdmissionCredential && await deps.verifyIcaAdmission?.({
+      : undefined);
+    const icaEvidence = localAdmission?.evidence ?? (testNetworkAdmissionCredential && await deps.verifyIcaAdmission?.({
       hostDid: deps.issuerDid,
       network: environment,
       sector: requestedSector,
       controllerDid: registrationControllerDid,
       claims,
       applicationProof,
-    });
+    }));
     await deps.authorizeNewOffer({
       hostDid: deps.issuerDid,
       network: environment,
       sector: requestedSector,
       organizationDid: requestedPrimaryDid || undefined,
       controllerDid: registrationControllerDid,
+      ...(localAdmission ? { controllerKeyThumbprint: localAdmission.controllerKeyThumbprint } : {}),
       claims,
       applicationProof,
       evidence: icaEvidence || verificationResponse,
@@ -257,7 +306,7 @@ export async function processOrganizationVerificationTransaction(
         resource: buildOrganizationVerificationTransactionResponseResource(
           verificationResponse,
           processedClaims,
-          testNetworkAdmissionCredential ? 'host' : 'ica',
+          localAdmission || testNetworkAdmissionCredential ? 'host' : 'ica',
           !reRegisteredClaims,
         ),
         response: { status: String(HttpStatusCodes.Ok) },

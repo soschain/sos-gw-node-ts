@@ -728,7 +728,11 @@ describe('CompositionManager', () => {
     }));
 
     const bundle = (response.body as any).data[0].resource;
-    expect(bundle.entry[0].resource.author).toEqual([{ reference: EXAMPLE_TENANT_SERVICE_DID }]);
+    const organization = bundle.entry.find(({ resource }: any) =>
+      resource.resourceType === ResourceTypesFhirR4.Organization);
+    expect(organization.fullUrl).toMatch(/^urn:uuid:[a-f0-9-]{36}$/u);
+    expect(organization.resource.identifier).toEqual([{ value: EXAMPLE_TENANT_SERVICE_DID }]);
+    expect(bundle.entry[0].resource.author).toEqual([{ reference: organization.fullUrl }]);
     expect(bundle.entry[0].resource.attester).toEqual([{
       mode: CompositionAttesterModes.Professional,
       party: { reference: practitionerRoleIdentifier },
@@ -743,7 +747,7 @@ describe('CompositionManager', () => {
         resource: expect.objectContaining({
           resourceType: ResourceTypesFhirR4.PractitionerRole,
           practitioner: { reference: practitionerIdentifier },
-          organization: { reference: EXAMPLE_TENANT_SERVICE_DID },
+          organization: { reference: organization.fullUrl },
         }),
       }),
     ]));

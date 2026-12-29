@@ -108,6 +108,8 @@ or turns a directory failure into “no card”. Human and animal adapters reuse
 the lifecycle without treating demographics, species, breed, race or ethnicity
 as interchangeable fields.
 
+For a registered individual profile, licence search preserves the contact scope recorded at device enrollment. A current, verified alias from the same account may appear alongside that contact. The Gateway removes the additional alias from licence filtering and still requires a matching registered contact. The signed device profile and the authenticated account binding remain required.
+
 ## Clinical data, documents and IPS
 
 | Operation | Stable behavior | Status |
@@ -208,18 +210,18 @@ identity, distance, donation interval or device destinations.
 
 ## Terminology and schema-driven forms
 
-| Operation | Stable behavior | Status |
-| --- | --- | --- |
-| capabilities | return sources and fields allowed by server policy | Portal adapter |
-| candidate search | search reviewed text-to-code candidates server-side | Implemented shared rule |
-| exact labels | resolve `system|code` to localized text and English display | Implemented shared rule |
-| ValueSet options | return complete allowed options for a governed parameter | Implemented shared rule |
-| form definition | render the same versioned JSON Schema rules across channels | Implemented shared rule |
-| validated submission | normalize values before mapping them to claims-first resources | Implemented shared rule |
+Use versioned JSON Schema rules consistently across channels. Validate a
+submission before mapping it into canonical claims. A generated suggestion
+requires user review and carries no authorization.
 
-The browser never receives terminology credentials. Selecting a code is a user
-decision; free text or machine candidates do not silently become authoritative
-coding.
+Keep question and answer codes stable across languages. Resolve display
+labels in the requested locale and preserve BCP 47 tags for language answers.
+The emergency questionnaire definitions use LOINC panels and coded options.
+For a registered human card, Personal and authorized Healthcare staff save
+flat claims through the Gateway. The controller approves a revision for an
+exact card, panel and responder audience. Professional reads the approved
+revision for the assigned incident. Active Diagnoses references selected,
+confirmed clinical Conditions.
 
 ## Assistant and channel adapters
 
@@ -250,4 +252,4 @@ Each row records:
 This common map is not proof that every portal implements every capability.
 Conversely, a product-specific handler does not become shared merely because
 it calls the Gateway. Shared behavior belongs in neutral data and SDK layers;
-sector terminology, screens and policies remain adapter configuration.
+sector-specific screens and policies remain adapter configuration.

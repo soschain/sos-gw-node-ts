@@ -48,6 +48,44 @@ export function buildPreparedLedgerEnvironment({ identityChannel, dataChannel, c
   return { LEDGER_IDENTITY_CHANNEL_DEFAULT: identityChannel, LEDGER_ORGANIZATION_IDENTITY_CHANNEL_DEFAULT: identityChannel,
     LEDGER_DATA_CHANNEL_DEFAULT: dataChannel, DEFAULT_SECTOR: sector };
 }
+/** An isolated registration can use an explicit synthetic UUID in a reused local ledger. */
+export function buildLocalImageHostIdentity({ hostIdentifierType, hostIdentifierValue }) {
+  if (hostIdentifierType === undefined && hostIdentifierValue === undefined) {
+    return { HOST_ID_TYPE: e.organizationIdentifierType, HOST_ID_VALUE: e.organizationBusinessNumber };
+  }
+  if (hostIdentifierType !== 'UUID' || typeof hostIdentifierValue !== 'string'
+    || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(hostIdentifierValue)) {
+    throw new Error('The local image proof requires a synthetic UUID host identity.');
+  }
+  return { HOST_ID_TYPE: hostIdentifierType, HOST_ID_VALUE: hostIdentifierValue };
+}
+
+export function buildLocalImageGatewayAddressEnvironment(baseUrl) {
+  const url = new URL(baseUrl);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.origin !== baseUrl) {
+    throw new Error('The local image proof requires an explicit HTTP loopback origin.');
+  }
+  return { HOST_PUBLIC_URL: baseUrl, HOST_EXTERNAL_DOMAIN: '' };
+}
+
+const reviewedFabricReads = new Set([
+  'org.hyperledger.fabric:GetMetadata', 'ReadRoleLicense', 'GetRoleLicenseHistory',
+  'ReadConsentAccess', 'GetConsentAccessHistory', 'readConsentAccess', 'getConsentAccessHistory',
+  'GetKey', 'GetProfessionalAssignment',
+]);
+const reviewedDeviceReads = new Set([
+  'cryptographickey-sc/ReadCryptographicKey', 'cryptographickey-sc/GetKeyHistory',
+  'subjectkeybinding-sc/ReadSubjectKeyBinding', 'subjectkeybinding-sc/GetSubjectKeyBindingHistory',
+]);
+
+export function assertLocalImageFabricQuery(channels, { channel, chaincode, functionName, args = [] }) {
+  const permitted = reviewedFabricReads.has(functionName) || reviewedDeviceReads.has(`${chaincode}/${functionName}`);
+  if (!channels.has(channel) || !/^[a-z0-9-]+$/.test(chaincode) || !permitted
+    || !Array.isArray(args) || !args.every(value => typeof value === 'string' && value.length <= 4096)) {
+    throw new Error('Read-only local Fabric query is outside the reviewed contract.');
+  }
+}
+
 const execute = (cmd, args, options = {}) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, ...options });
 function parseEnv(path) {
   const entries = new Map();
@@ -73,6 +111,7 @@ export async function runLocalFabricImageProof(config) {
   const driverModule = await import(pathToFileURL(realpathSync(config.driverModule)).href);
   if (typeof driverModule.prepareStrictSdkDriver !== 'function' || typeof driverModule.prepareNativeFixtureReview !== 'function') throw new Error('Select the reviewed external SDK interoperability driver.');
   const driverConfig = JSON.parse(readFileSync(config.driverConfig, 'utf8'));
+  const hostIdentity = buildLocalImageHostIdentity(driverConfig);
   if (!driverConfig.ctx?.tenantId || !driverConfig.ctx?.jurisdiction || !driverConfig.ctx?.sector || !driverConfig.hostCtx?.jurisdiction) throw new Error('The driver must supply canonical local route contexts.');
   const evidenceRoot = process.env.LOCAL_FABRIC_EVIDENCE_DIR;
   if (!evidenceRoot) throw new Error('Select a private LOCAL_FABRIC_EVIDENCE_DIR for receipts and redacted operational review.');
@@ -93,10 +132,8 @@ export async function runLocalFabricImageProof(config) {
     if (!identityChannel || !dataChannel || !channels.has(identityChannel) || !channels.has(dataChannel)) throw new Error('Select the actual prepared local Fabric channels.');
     const msp = env.get('LEDGER_FABRIC_MSP_ID'); const orgDomain = config.orgDomain || 'host1.example.com';
     if (!msp || !/^[A-Za-z0-9.-]+$/.test(orgDomain)) throw new Error('The prepared local Fabric identity is required.');
-    const permitted = new Set(['org.hyperledger.fabric:GetMetadata', 'ReadRoleLicense', 'GetRoleLicenseHistory', 'ReadConsentAccess', 'GetConsentAccessHistory', 'readConsentAccess', 'getConsentAccessHistory', 'GetKey', 'GetProfessionalAssignment']);
     const evaluateFabric = async ({ channel, chaincode, functionName, args = [] }) => {
-      if (!channels.has(channel) || !/^[a-z0-9-]+$/.test(chaincode) || !permitted.has(functionName)
-        || !Array.isArray(args) || !args.every(value => typeof value === 'string' && value.length <= 4096)) throw new Error('Read-only local Fabric query is outside the reviewed contract.');
+      assertLocalImageFabricQuery(channels, { channel, chaincode, functionName, args });
       const raw = execute('docker', ['exec', config.fabricToolsContainer || 'gdc-fabric-tools', 'env',
         `CORE_PEER_LOCALMSPID=${msp}`, `CORE_PEER_MSPCONFIGPATH=/workspace/organizations/peerOrganizations/${orgDomain}/users/Admin@${orgDomain}/msp`,
         'CORE_PEER_ADDRESS=peer0-host1:7051', 'CORE_PEER_TLS_ENABLED=true',
@@ -151,8 +188,8 @@ export async function runLocalFabricImageProof(config) {
       CLEARING_HOUSE_REQUESTERS_JSON: '{}', GXDCH_TENANTS_JSON: '{}', DEV_SEED: 'true',
       ICA_MODE: 'external', ICA_URL_EXTERNAL: oracle.advertisedOrigin, ICA_DID_WEB: issuer.issuerDid, ICA_JURISDICTION: driverConfig.hostCtx.jurisdiction,
       JSON_LEGACY: 'false', FHIR_LEGACY: 'false', DIDCOMM_PLAIN: 'false', DEMO_ALLOW_INSECURE_BEARER: 'false',
-      HOST_PUBLIC_URL: baseUrl, HOST_EXTERNAL_DOMAIN: `127.0.0.1:${hostPort}`, HOST_INTERNAL_PORT: '3000', PORT: '3000',
-      HOST_LEGAL_NAME: e.organizationLegalName, HOST_ID_TYPE: e.organizationIdentifierType, HOST_ID_VALUE: e.organizationBusinessNumber,
+      ...buildLocalImageGatewayAddressEnvironment(baseUrl), HOST_INTERNAL_PORT: '3000', PORT: '3000',
+      HOST_LEGAL_NAME: e.organizationLegalName, ...hostIdentity,
       HOST_ADMIN_EMAIL: e.firstContactEmail, HOST_ADMIN_UID: e.resourceUuid, HOST_ADMIN_ROLE: HealthcareActorRoles.Controller, HOST_JURISDICTION: driverConfig.hostCtx.jurisdiction,
       NODE_EXTRA_CA_CERTS: '/run/local-fabric-fixture/tls-cert.pem',
     };

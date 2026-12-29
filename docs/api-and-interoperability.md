@@ -22,6 +22,61 @@ The `resource.meta.claims` field is an SOS/GW extension, not a standard FHIR
 element. Standard FHIR exports must materialize valid resources and must not
 leak internal claims or storage metadata.
 
+Native FHIR R4 individual summaries retain version-independent HTTP(S) entry
+URLs and valid UUID URNs where available. Other entry references receive a
+UUID URN within the document. References to those entries resolve to the
+projected URLs, while business identifiers remain in their resource fields.
+
+## Gateway request contract and compatibility
+
+Application code calls the high-level SDK for the operation. A frontend can
+call a private BFF path. The BFF supplies the verified actor and provider and
+uses the SDK to validate, author and submit the Gateway request. Route
+assembly, DIDComm packaging, polling and result decoding belong in the
+shared SDK. Reuse the existing operation and canonical example before
+proposing a new public path.
+
+For a resource batch, use an outer POST and place the method and explicit
+target in each entry's `request`. Reuse `BundleEditor`, `BundleReader` or
+their shared Communication extensions. SOS operational Bundles use `data[]`.
+Native FHIR Bundles use `entry[]` at their explicit FHIR boundary. A clinical
+document uses a document Bundle with Composition first. A collection of
+independently authorized documents belongs in an outer batch, with an
+outcome for each entry. Commands such as DCR, appointment reservation and
+notification delivery retain their documented protocol and purpose.
+
+For emergency panels, the controller uses the registered individual
+Communication batch to save a revision and manage panel consent. A Healthcare
+contributor uses the organization Communication batch with the draft-edit
+category. The Gateway verifies the contributor's current organization grant
+and the controller's editing consent for the exact card, panel and staff
+identity. Saving a draft advances its revision. Responders continue to receive
+the revision that the controller approved.
+
+The registered responder uses the organization Communication batch with the
+exact card and panel. If the portal supplies a triage Task, it must match the
+current assignment. Otherwise the Gateway requires exactly one current
+assignment for that responder and card. Disclosure requires an active organization
+emergency panel workflow grant, the Task assignment and the controller's
+current grant to the responder's organization, occupation and jurisdiction.
+Public safety and public health use this same Communication contract.
+
+The public individual clinical index uses `Communication/_batch` and the SDK's
+clinical facades. The Gateway resolves internal Composition work and summary
+operations after authorization. Retired individual `Composition/_batch` and
+`Composition/_batch-response` return HTTP 410 before dispatch. The Digital Twin
+Composition batch accepts researcher working selections. Canonical twins are
+consent-governed projections; a protected summary can return a document
+Bundle beginning with Composition.
+
+Review changes to an external method, path, envelope, payload or authorization
+scope before implementing them. The review records the SDK owner, existing
+callers, generated OpenAPI difference, migration and retirement criteria, and
+tests in the affected portal and provider environments. Compatibility adapters
+reuse one validation and persistence implementation. Remove an old interface
+only at its agreed retirement point. Verify rejection at runtime and remove
+the old operation from the advertised profiles and examples.
+
 ## SDK and data repositories
 
 - [antifraud-data-utils-ts](https://github.com/antifraudservices/antifraud-data-utils-ts)
@@ -57,10 +112,10 @@ Keep the downloadable terms separate from the evidence submitted for
 verification. Resolve the evidence policy by exact jurisdiction, then by
 its jurisdiction family when the authority publishes one.
 
-| Jurisdiction | Evidence |
+| Configured verification method | Evidence |
 | --- | --- |
-| CA-BC | Use a verified controller presentation or governed host preauthorization without an applicant-signed PDF. For a marketplace claim, use the official registry entry and the contact verification required by the active admission policy. |
-| ES | The certificate-PDF workflow submits the applicable agreement signed with a supported representative certificate. Preserve the original attachment and verify the certificate trust and the represented organization. |
+| Verified presentation | Supply the verified controller evidence or the applicable host preauthorization. Apply the active policy to any contact verification. |
+| Signed document | Supply the versioned agreement and signature evidence. Preserve the original attachment and verify certificate trust and representation. |
 
 Use the host's published terms URL for the downloadable agreement. When a
 workflow requires a signed template, bind the applicable document version to
@@ -97,3 +152,31 @@ change its licence or repeat ledger registration. Historical profiles without a
 server-stored replay binding are not inferred to have one. The response retains
 the actual registration fields; it does not manufacture a registration access
 token. These manager/API tests do not establish online or blockchain acceptance.
+
+### Personal Demo emergency panel drafts
+
+The Personal Demo BFF verifies the current PIN-bound manager of the exact
+synthetic human card before sending a coded Communication batch to
+`POST /api/internal/demo/emergency-panels`. The deployment enables the
+endpoint with `DEMO_EMERGENCY_PANEL_SERVICE_TOKEN` and
+`DEMO_EMERGENCY_PANEL_SCOPE`. The scope uses the configured deployment,
+Demo network, portal family and tenant key. The service credential is
+dedicated to the Personal BFF and the endpoint is disabled on the production
+network.
+
+The Gateway uses the standard emergency panel manager, protected flat claims,
+revision checks and vault adapter. The workspace key and generation
+partition its storage from registered card data and from earlier Demo
+generations. This endpoint accepts draft reads, revision-bound writes,
+approval and withdrawal. For Active Diagnoses, the authenticated Personal BFF
+supplies code-only evidence from the card’s professionally attested original
+clinical documents. The Gateway checks the selected references before saving,
+approving or disclosing them. For responder reads, the Personal BFF verifies
+the current assigned case through the authenticated Professional peer and
+supplies the organization, jurisdiction and occupation of the responder.
+Unshared panels return an empty result.
+
+For delegated editing, the Personal BFF verifies the Healthcare worker through
+the authenticated Professional peer and supplies the worker’s synthetic identity.
+The Gateway requires a current edit grant for the exact card and panel. The
+controller approves a revision separately for responder access.

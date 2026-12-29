@@ -10,6 +10,7 @@ import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-stor
 import type { IReplayProtectionStore } from '../adapters/replay-protection-store';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import type { OpenBaoWalletSigner } from '../services/openbao-wallet-signer';
 import type { LedgerPresentationVerifier } from '../services/LedgerPresentationVerifier';
 import { getEnvSectionId } from '../utils/section-env';
 import type { ProfessionalWalletIssuerCertificate } from '../utils/professional-wallet-certificate';
@@ -146,6 +147,7 @@ export class ProfessionalWalletIssuanceManager {
     kms: Pick<IKmsService, 'protectConfidentialData' | 'unprotectConfidentialData' | 'getPublicVerificationKey'
       | 'createCompactJws' | 'createCompactJwsFromEncodedPayload'>;
     replay: IReplayProtectionStore;
+    issuerSigner?: OpenBaoWalletSigner;
     verify: LedgerPresentationVerifier['verifyProfessionalWalletEligibility'];
     reviewedIdentity?: EmployerIdentityWalletApproval;
     reviewedQualification?: EmployerQualificationWalletApproval;
@@ -282,15 +284,24 @@ export class ProfessionalWalletIssuanceManager {
       _sd_alg: 'sha-256',
       _sd: disclosures.map(disclosure => hash(disclosure).digest('base64url')),
     };
-    const credential = certificate
-      ? await this.dependencies.kms.createCompactJwsFromEncodedPayload!(
-        Buffer.from(JSON.stringify(payload)).toString('base64url'), signingKeyId, tenant.tenantVaultId, 'vc_sign',
-        { typ: 'dc+sd-jwt', x5c: certificate.x5c },
-      )
-      : await this.dependencies.kms.createCompactJws(payload, signingKeyId, tenant.tenantVaultId, 'vc_sign', { typ: 'dc+sd-jwt' });
+    const issuerSigner = this.getIssuerSigner(tenant);
+    const credential = issuerSigner
+      ? await issuerSigner.sign(tenant, Buffer.from(JSON.stringify(payload)).toString('base64url'),
+        certificate ? { typ: 'dc+sd-jwt', x5c: certificate.x5c } : { typ: 'dc+sd-jwt' })
+      : await this.signLocally(tenant, payload, signingKeyId);
     await this.assertCurrentEmployment(tenant, authorization);
     await this.currentReviewedApproval(tenant, authorization, holderKey);
     return { issuanceId, credential: `${credential}~${disclosures.join('~')}~` };
+  }
+
+  private signLocally(tenant: ProfessionalWalletTenant, payload: object, signingKeyId: string) {
+    const certificate = tenant.issuerCertificate;
+    return certificate
+      ? this.dependencies.kms.createCompactJwsFromEncodedPayload!(
+        Buffer.from(JSON.stringify(payload)).toString('base64url'), signingKeyId, tenant.tenantVaultId, 'vc_sign',
+        { typ: 'dc+sd-jwt', x5c: certificate.x5c },
+      )
+      : this.dependencies.kms.createCompactJws(payload, signingKeyId, tenant.tenantVaultId, 'vc_sign', { typ: 'dc+sd-jwt' });
   }
 
   private async currentReviewedApproval(tenant: ProfessionalWalletTenant, authorization: WalletAuthorization,
@@ -372,17 +383,22 @@ export class ProfessionalWalletIssuanceManager {
     }
   }
 
+  private getIssuerSigner(tenant: ProfessionalWalletTenant) {
+    return tenant.credentialSigningAlgorithm === 'ML-DSA-65' ? this.dependencies.issuerSigner : undefined;
+  }
+
   private async getSigningKeyId(tenant: ProfessionalWalletTenant): Promise<string> {
     const algorithm = tenant.credentialSigningAlgorithm ?? 'ES256';
     // The default credential slot excludes communication keys even on a historical tenant.
-    const key = await this.dependencies.kms.getPublicVerificationKey(
+    const issuerSigner = this.getIssuerSigner(tenant);
+    const key = issuerSigner?.keyFor(tenant) ?? await this.dependencies.kms.getPublicVerificationKey(
       tenant.tenantVaultId, algorithm === 'ML-DSA-65' ? undefined : algorithm, 'vc_sign',
     );
     if (!key?.kid || !('alg' in key) || key.alg !== algorithm) throw new Error('Tenant wallet credential signing key is unavailable.');
     const certificate = tenant.issuerCertificate;
     if (certificate) {
       const now = this.now();
-      if (algorithm !== certificate.algorithm || !this.dependencies.kms.createCompactJwsFromEncodedPayload
+      if (algorithm !== certificate.algorithm || (!issuerSigner && !this.dependencies.kms.createCompactJwsFromEncodedPayload)
         || now < certificate.validFrom || now >= certificate.validUntil
         || !certificate.publicKey.equals(createPublicKey({ key, format: 'jwk' }))) {
         throw new WalletAuthorizationError('The issuer certificate does not match the current tenant wallet key or validity period.');

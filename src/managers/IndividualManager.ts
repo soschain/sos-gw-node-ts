@@ -36,6 +36,7 @@ import { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
 import { EntityLifecycleStatus, EntityType } from '../gdc-backend-utils-node/models/enums';
 import { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
 import { generateLicenseOffer } from '../utils/offer';
+import { prepareStripeSandboxLicenseOffer } from '../utils/order-communication';
 import { getEnvSectionId } from '../utils/section-env';
 import { extractSearchFiltersFromEntry, extractSearchFiltersFromParametersResource } from '../utils/search-request';
 import { getSubjectScopedSectionId } from '../utils/individual-sections';
@@ -514,9 +515,11 @@ export class IndividualManager {
       )) || [];
 
     const individualLicenseDocs = licenseDocs.filter((doc) => {
-      const cls = (doc.content as any)?.userClass;
-      // Backward compatibility: old stored licenses used `customer`.
-      return cls === LICENSE_USER_CLASS_INDIVIDUAL || cls === LICENSE_USER_CLASS_CUSTOMER;
+      const license = doc.content as DeviceLicense | undefined;
+      if (!license || license.ownerOrganizationId) return false;
+      // Backward compatibility: old tenant-capacity licenses used `customer`.
+      const userClass = String(license.userClass);
+      return userClass === LICENSE_USER_CLASS_INDIVIDUAL || userClass === LICENSE_USER_CLASS_CUSTOMER;
     });
     if (individualLicenseDocs.length === 0) {
       // No individual licenses in the vault => licensing not configured; do not gate.
@@ -528,14 +531,14 @@ export class IndividualManager {
     );
     if (!availableDoc) {
       const allowedPaymentMethods = (process.env.ALLOWED_PAYMENT_METHODS || 'Stripe').split(',').map(s => s.trim()).filter(Boolean);
-      const offerClaims = generateLicenseOffer(
+      const offerClaims = await prepareStripeSandboxLicenseOffer(generateLicenseOffer(
         1,
         this.hostRuntime.hostDid,
         params.jurisdiction,
         params.sector,
         allowedPaymentMethods,
         LICENSE_CATEGORY_INDIVIDUAL,
-      );
+      ), params.tenantId, 1, 'personal');
       offerClaims[SchemaOrgOrganizationClaim.AlternateName] = params.tenantId;
       await this.persistCommercialIndividualOffer(params.tenantVaultId, offerClaims);
       return {

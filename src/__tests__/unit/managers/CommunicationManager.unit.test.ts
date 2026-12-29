@@ -1,4 +1,4 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: Communication preserves the selected route's authorization before processing attachments and changes.
 // Communication ingestion persists authorized resources and
 // returns independent per-entry outcomes for mixed clinical batch operations.
 // Authorization invariant: only the exact subject's creator or the same
@@ -24,6 +24,7 @@ import { PublicHealthStatisticsCollection } from '../../../services/PublicHealth
 import { PUBLIC_HEALTH_STATISTICS_CONSENT_PURPOSE, PUBLIC_HEALTH_STATISTICS_REPORT } from '../../../utils/public-health-statistics';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { buildIndividualSummaryRequestCommunication } from 'sos-sdk-core-ts/individual-summary-request';
 import { PublicHealthStatisticsCollectionPurposes } from 'sos-data-utils-ts/public-health-statistics-policy';
 import { TwinCompositionManager } from '../../../managers/TwinCompositionManager';
 import type { TenantsCacheManager } from '../../../managers/TenantsCacheManager';
@@ -186,6 +187,32 @@ describe('CommunicationManager Unit Tests', () => {
       terminologyServer = undefined;
     }
     jest.clearAllMocks();
+  });
+
+  it('rejects EHR launch evidence that lacks registered transport before the ordinary summary or Communication writes', async () => {
+    mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
+    const thid = randomUUID();
+    const summary = buildIndividualSummaryRequestCommunication({ subjectId: EXAMPLE_SUBJECT_DID, requesterId: EXAMPLE_PROFESSIONAL_DID, thid });
+    const job = {
+      action: '_batch', resourceType: 'Communication', section: 'individual', format: 'org.hl7.fhir.api',
+      sector: 'health-care', tenantId: 'acme', jurisdiction: 'CA-BC',
+      content: { ...summary, aud: testServerDid, iss: EXAMPLE_PROFESSIONAL_DID,
+        ehrLaunch: { identity: { issuer: 'https://ehr.example.test', subject: 'synthetic-clinician' } } },
+    } as unknown as JobRequest;
+    await expect(communicationManager.process(job)).rejects.toMatchObject({ code: IssueType.Forbidden });
+    expect(mockCompositionManager.process).not.toHaveBeenCalled();
+    expect(mockVaultRepository.put).not.toHaveBeenCalled();
+  });
+
+  it('does not route an ordinary Communication through the public safety emergency panel surface', async () => {
+    const job = {
+      action: '_batch', resourceType: 'Communication', section: 'organization', format: 'org.hl7.fhir.api',
+      sector: 'public-safety', tenantId: 'acme', jurisdiction: 'CA-BC',
+      content: { thid: randomUUID(), body: { data: [{ resource: { resourceType: 'Communication', meta: { claims: {} } } }] } },
+    } as unknown as JobRequest;
+    await expect(communicationManager.process(job)).rejects.toMatchObject({ code: IssueType.Forbidden });
+    expect(mockCompositionManager.process).not.toHaveBeenCalled();
+    expect(mockVaultRepository.put).not.toHaveBeenCalled();
   });
 
   describe('process (Communication-carried mixed clinical batch)', () => {

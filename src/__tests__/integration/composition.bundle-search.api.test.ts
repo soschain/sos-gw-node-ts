@@ -1,4 +1,4 @@
-// Flow contract: clinical ingestion and consented summary readback preserve the native FHIR document graph and use an absolute coding-system URI for professional provenance.
+// Flow contract: clinical ingestion and scoped summary readback preserve the native FHIR graph, retire direct individual Composition HTTP writes and polling, keep PDF bytes out of the document index, and include them only in an authorized clinical section.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
@@ -10,12 +10,14 @@ import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
 // the separate consent/offboarding lifecycle contracts remain intact.
 // TDD contract: write this test red first; make it green only with complete behavior.
 import { invokeExpress } from './helpers/invokeExpress';
+import { CompositionManager } from '../../managers/CompositionManager';
 import { createHash } from 'crypto';
 import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
 import { Isco08Hl7CodingSystem, readIsco08Code } from 'antifraud-data-utils-ts/isco-08';
 import { REPOSITORY_SAFE_EXAMPLES } from 'sos-data-utils-ts/repository-privacy';
 import { DataCollectionIds } from 'sos-data-utils-ts/gateway-data-collections';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
+import { JobStatus } from 'sos-data-utils-ts/confidential-job';
 import { BlockchainAdapterMem } from '../../adapters/BlockchainAdapterMem';
 import { readFileSync } from 'fs';
 import { getTenantVaultId, generateTenantCollectionNameFromClaims } from '../../utils/tenant';
@@ -57,6 +59,7 @@ import { ClaimConsent, ConsentStatuses } from "fhir-data-utils-ts/claims";
 import { CommunicationClaim } from "fhir-data-utils-ts/claims";
 import { ServiceCapability } from 'sos-data-utils-ts/service-capabilities';
 import { EXAMPLE_INTER_TENANT_ACCESS_CONTRACT_PROVIDER_ORGANIZATION_URN } from 'sos-data-utils-ts/gateway-resource-flow-examples';
+import { EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64 } from 'sos-data-utils-ts/gateway-flow-examples';
 import {
   DEMO_SMART_ACCESS_LOCAL_IDS,
   buildDemoResearchPermitByRoleConsent,
@@ -284,61 +287,47 @@ describe('Composition Bundle _search API (integration)', () => {
         },
       };
 
-      const thidBatch = 'composition-batch-001';
-      const submitResp = await invokeExpress(app, {
-        method: 'POST',
-        url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch`,
-        headers: { 'content-type': 'application/json', authorization: 'Bearer demo-token' },
-        body: {
-          thid: thidBatch,
-          body: {
-            data: [submittedComposition],
-          },
+      for (const format of ['org.hl7.fhir.r4', 'org.hl7.fhir.api', 'org.schema']) {
+        const path = `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/${format}/Composition`;
+        const headers = { 'content-type': 'application/json', authorization: 'Bearer demo-token' };
+        const retired = await invokeExpress(app, {
+          method: 'POST', url: `${path}/_batch`, headers,
+          body: { thid: 'retired-composition-submit', body: { data: [submittedComposition] } },
+        });
+        expect(retired.status).toBe(410);
+        for (const method of ['POST', 'GET'] as const) {
+          const poll = await invokeExpress(app, {
+            method, url: `${path}/_batch-response`, headers,
+            body: { thid: 'retired-composition-submit' },
+          });
+          expect(poll.status).toBe(410);
+        }
+      }
+
+      const internalManager = new CompositionManager(vaultRepository, undefined, tenantManager, kmsService);
+      const internalJob = {
+        id: REPOSITORY_SAFE_EXAMPLES.resourceUuid, sequence: 0, status: JobStatus.SENT, createdAtTimestamp: Date.now(),
+        tenantId: testTenant1TenantId,
+        jurisdiction: 'ES',
+        sector: GatewaySector.HEALTH_CARE,
+        section: 'individual',
+        format: 'org.hl7.fhir.r4',
+        resourceType: ResourceTypesFhirR4.Composition,
+        action: '_batch',
+        content: {
+          thid: 'internal-composition-batch', jti: REPOSITORY_SAFE_EXAMPLES.resourceUuid,
+          iss: EXAMPLE_PROFESSIONAL_DID, aud: EXAMPLE_TENANT_SERVICE_DID,
+          type: 'application/bundle-api+json', body: { data: [submittedComposition] },
         },
-      });
-      expect(submitResp.status).toBe(202);
+      } satisfies Parameters<CompositionManager['process']>[0];
+      const created = await internalManager.process(structuredClone(internalJob));
+      expect(created.body).toMatchObject({ resourceType: 'Bundle', data: [{ response: { status: '201' } }] });
 
-      let batchPayload: any;
-      for (let i = 0; i < 50; i++) {
-        const pollResp = await invokeExpress(app, {
-          method: 'POST',
-          url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch-response`,
-          headers: { 'content-type': 'application/json' },
-          body: { thid: thidBatch },
-        });
-        if (pollResp.status === 200) {
-          batchPayload = JSON.parse(pollResp.text);
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(batchPayload?.resourceType).toBe('Bundle');
-      expect(batchPayload?.data?.[0]?.response?.status).toBe('201');
-
-      const overwriteThid = 'composition-overwrite-001';
-      const overwriteSubmit = await invokeExpress(app, {
-        method: 'POST',
-        url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch`,
-        headers: { 'content-type': 'application/json', authorization: 'Bearer demo-token' },
-        body: { thid: overwriteThid, body: { data: [submittedComposition] } },
+      const overwrite = await internalManager.process({
+        ...internalJob, content: { ...internalJob.content, thid: 'internal-composition-overwrite' },
       });
-      expect(overwriteSubmit.status).toBe(202);
-      let overwritePayload: any;
-      for (let i = 0; i < 50; i++) {
-        const pollResp = await invokeExpress(app, {
-          method: 'POST',
-          url: `/${testTenant1TenantId}/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch-response`,
-          headers: { 'content-type': 'application/json' },
-          body: { thid: overwriteThid },
-        });
-        if (pollResp.status === 200) {
-          overwritePayload = JSON.parse(pollResp.text);
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(overwritePayload?.data?.[0]?.response?.status).toBe('403');
-      expect(JSON.stringify(overwritePayload)).toContain('repeated author URN');
+      expect(overwrite.body).toMatchObject({ data: [{ response: { status: '403' } }] });
+      expect(JSON.stringify(overwrite.body)).toContain('repeated author URN');
 
       const thidSearch = 'bundle-search-001';
       const searchResp = await invokeExpress(app, {
@@ -1092,6 +1081,8 @@ describe('Composition Bundle _search API (integration)', () => {
         role: EXAMPLE_HEALTHCARE_ACTOR_ROLE_PHYSICIAN, actorDids: [EXAMPLE_PROFESSIONAL_DID],
       }], getClinicalCreatorBindingsSectionId());
       const ipsBundle = loadIpsAllSectionsFixture(subjectDid);
+      const pdfDocument = ipsBundle.entry.find((entry: any) => entry.resource.resourceType === ResourceTypesFhirR4.DocumentReference);
+      pdfDocument.resource.content[0].attachment.data = EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64;
       const documentReference = {
         resourceType: 'DocumentReference',
         id: 'ips-all-sections-document-reference-001',
@@ -1314,10 +1305,14 @@ describe('Composition Bundle _search API (integration)', () => {
         ?.find((bundleEntry: any) => bundleEntry?.resource?.resourceType === 'Composition')
         ?.resource;
       const documentResources = new Map(completeSummary.entry.map((entry: any) => [entry.fullUrl, entry.resource]));
-      expect(documentResources.get(completeComposition.subject.reference)).toEqual({
-        resourceType: 'Patient', id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+      const exportedPatient = documentResources.get(completeComposition.subject.reference) as any;
+      expect(exportedPatient?.id).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/u));
+      expect(exportedPatient.id).not.toBe(patientId);
+      const { id: _redundantId, ...receivedPatient } = exportedPatient;
+      expect(receivedPatient).toEqual({
+        resourceType: 'Patient',
+        text: { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">Patient</div>' },
       });
-      expect((documentResources.get(completeComposition.subject.reference) as any).id).not.toBe(patientId);
       expect(documentResources.get(completeComposition.author[0].reference)).toMatchObject({ resourceType: 'Organization' });
       expect(documentResources.get(completeComposition.attester[0].party.reference)).toMatchObject({
         resourceType: ResourceTypesFhirR4.PractitionerRole,
@@ -1328,6 +1323,35 @@ describe('Composition Bundle _search API (integration)', () => {
       expect(completeComposition.identifier.value).toMatch(/^urn:uuid:ips-composition-/u);
       const nativeEntryUrls = new Set(completeSummary.entry.map((entry: any) => entry.fullUrl));
       expect(nativeEntryUrls.size).toBe(completeSummary.entry.length);
+      const sourceAttachmentUrls = ipsBundle.entry
+        .filter((entry: any) => entry.resource.resourceType === ResourceTypesFhirR4.DocumentReference)
+        .flatMap((entry: any) => entry.resource.content.map((content: any) => content.attachment.url))
+        .filter(Boolean);
+      expect(sourceAttachmentUrls).not.toHaveLength(0);
+      const exportedDocumentEntries = completeSummary.entry
+        .filter((entry: any) => entry.resource.resourceType === ResourceTypesFhirR4.DocumentReference);
+      const exportedAttachmentUrls = exportedDocumentEntries
+        .flatMap((entry: any) => entry.resource.content.map((content: any) => content.attachment.url))
+        .filter(Boolean);
+      expect(exportedAttachmentUrls.sort()).toEqual([...sourceAttachmentUrls].sort());
+      const exportedPdf = exportedDocumentEntries.find((entry: any) => entry.resource.id === pdfDocument.resource.id)
+        ?.resource.content[0].attachment;
+      expect(exportedPdf?.data).toBe(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
+      expect(exportedPdf).not.toHaveProperty('id');
+      const documentRows = await vaultRepository.listContainersInSection(
+        tenantVaultId, getSubjectScopedSectionId(subjectDid, 'individual', 'document-references'),
+      );
+      expect(JSON.stringify(documentRows)).not.toContain(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
+      const storedAttachments = await vaultRepository.listContainersInSection(
+        tenantVaultId, getSubjectScopedSectionId(subjectDid, 'individual', 'attachments'),
+      );
+      expect(storedAttachments).toHaveLength(2);
+      expect(JSON.stringify(storedAttachments)).not.toContain(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
+      const clinicalDocumentReferences = completeComposition.section
+        .flatMap((section: any) => (section.entry ?? []).map((entry: any) => entry.reference));
+      for (const { fullUrl } of exportedDocumentEntries) {
+        expect(clinicalDocumentReferences).toContain(fullUrl);
+      }
       for (const entry of completeSummary.entry) {
         expect(URL.canParse(entry.fullUrl)).toBe(true);
         expect(entry.resource).not.toHaveProperty('meta.claims');
@@ -1510,6 +1534,11 @@ describe('Composition Bundle _search API (integration)', () => {
         ResourceTypesFhirR4.Condition,
         ResourceTypesFhirR4.MedicationStatement,
       ]));
+      expect(returnedScopedResourceTypes).not.toContain(ResourceTypesFhirR4.DocumentReference);
+      expect(JSON.stringify(scopedSummary)).not.toContain(EXAMPLE_CONSENT_ATTACHMENT_DATA_BASE64);
+      for (const attachmentUrl of sourceAttachmentUrls) {
+        expect(JSON.stringify(scopedSummary)).not.toContain(attachmentUrl);
+      }
       expect(returnedScopedResourceTypes).not.toEqual(expect.arrayContaining([
         ResourceTypesFhirR4.AllergyIntolerance,
         ResourceTypesFhirR4.Immunization,

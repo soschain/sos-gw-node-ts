@@ -52,6 +52,71 @@ uses the independently configured tenant algorithm.
 The signed profile assertion targets the exact configured gateway
 `_authorize` URL.
 
+## Organization signing and the isolated signer pilot
+
+The organization hosted by SOS Gateway is the issuer. The professional binds
+the credential request to an authorized wallet. The Gateway checks the
+current actor, tenant, authorization and issuance purpose. The issuer key
+signs the approved credential. This also applies when the organization issues
+a SMART Health Card. The clinical attester and the organization issuer may
+have different signing roles in that flow.
+
+The current Gateway deployment design unwraps its runtime protection key at
+process startup. It uses that key locally to open protected key material
+when required. The EHR client key held by a portal identifies that portal to
+an EHR and serves a different purpose.
+
+### OpenBao Transit deployment profile
+
+The professional SD-JWT issuance flow can use OpenBao Transit for the
+organization signature. The Gateway authorizes the employee and binds the
+holder wallet before requesting the signature. It checks the returned
+signature against the pinned issuer public key and rechecks employment
+before releasing the credential. A configured remote signer fails closed
+when unavailable. SMART Health Cards and other issuer flows require their
+own migration evidence.
+
+Use a single Swiss OpenBao endpoint with dedicated Transit mounts and
+application identities for each product and environment. The SOS client
+requires the mount named for the active network mode. Antifraud can use the
+same endpoint with its own mounts and credentials.
+
+| Product | Test Network Transit mount | Production Transit mount |
+| --- | --- | --- |
+| SOS Gateway | `sos-test-network` | `sos-network` |
+| Antifraud Gateway | `antifraud-test-network` | `antifraud-network` |
+
+These names are OpenBao mount names. Fabric channels remain configured
+independently by sector, jurisdiction and network. Sharing an instance also
+shares its administrative trust and availability boundaries.
+
+For each configured SOS wallet issuer, set
+`PROFESSIONAL_WALLET_OPENBAO_JSON` with `origin` (HTTPS), `mount`,
+`keyName`, `keyVersion`, `keyId`, `tenantVaultId`, `tenantDid` and
+`publicJwk` (the public AKP JWK containing `kty`, `alg` and `pub`).
+Set `PROFESSIONAL_WALLET_OPENBAO_TOKEN_FILE` to the absolute path of a
+managed token file and set the wallet issuer profile to ML-DSA-65. Give
+the token only update permission on the exact Transit sign path and use
+dedicated key management credentials for provisioning. Disable key export,
+plaintext backups and implicit key creation. Pin the published issuer key
+and verify its equality before enabling the gateway. Use wrapped key import
+to preserve the issuer identity. Verify after restart and preserve the public
+verification history. For existing issuers, importing a copy preserves identity
+but leaves the historical private key reachable through its current custody
+path. Before calling the migration complete, inventory and migrate the other
+writers sharing that credential key, then remove Gateway access to its
+historical private copy while retaining the public key for verification. The local contract is exercised by
+`node scripts/tests/openbao-wallet-live.mjs`, which uses Docker and synthetic
+keys. The AMD EPYC confidential runtime still needs hosted attestation,
+restricted secret release and verification with the actual workload identity.
+
+Record the issuer, tenant, approved signing purpose, key location, public key,
+expiry, revocation and accepted failover behavior. Verify that every supported
+operation uses the intended boundary and that a protected signer outage
+cannot silently switch production back to in-process signing. The acceptance
+work supports OWASP ASVS 5.0.0 13.3.3 and is tracked in
+[SOS-149](https://soschain.atlassian.net/browse/SOS-149).
+
 For OpenID4VP, configure `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL` with
 the protected HTTPS verifier API. If the wallet fetches request objects from
 a separate origin, set `PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN` to

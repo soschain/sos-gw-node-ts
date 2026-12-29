@@ -1,4 +1,5 @@
-// Flow contract: the Gateway requests ICA evidence for the signed application and immutable PDF reference without forwarding the credential or personal claims.
+// Flow contract: each Gateway network requests only its own ICA evidence for the signed application and immutable PDF reference without forwarding the credential or personal claims.
+import { createHash } from 'node:crypto';
 import { describe, expect, it, jest } from '@jest/globals';
 import { SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { createIcaAdmissionClient } from '../../../managers/hosting/ica-admission-client';
@@ -45,6 +46,42 @@ describe('ICA admission client', () => {
       network: 'test-network', sector: 'health-tech', jurisdiction: 'ES-MD',
       identifier: { scheme: 'NIF', value: 'VATES-B00000001' }, proofReference: `urn:sha256:${'a'.repeat(64)}`,
     });
+  });
+
+  it('binds Local Network requests and responses to the configured Gateway network', async () => {
+    const thumbprint = (name: string) => `urn:ietf:params:oauth:jwk-thumbprint:sha-256:${createHash('sha256').update(name).digest('base64url')}`;
+    const controllerKeyThumbprint = thumbprint('controller fixture');
+    const localScope = { ...scope, network: 'local-network', controllerKeyThumbprint };
+    const localEvidence = { ...evidence, network: 'local-network', admissionBinding: { ...evidence.admissionBinding, controllerKeyThumbprint } };
+    const wrongKey = { ...localEvidence, admissionBinding: { ...localEvidence.admissionBinding, controllerKeyThumbprint: thumbprint('other actor') } };
+    const transport = jest.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(evidence))
+      .mockResolvedValueOnce(Response.json(wrongKey))
+      .mockResolvedValueOnce(Response.json(localEvidence));
+    const verify = createIcaAdmissionClient({ ...config, NETWORK_MODE: 'local-network' }, transport)!;
+    await expect(verify(scope)).resolves.toBeUndefined();
+    const noKey = { ...localScope, controllerKeyThumbprint: undefined };
+    await expect(verify(noKey)).resolves.toBeUndefined();
+    expect(transport).not.toHaveBeenCalled();
+    await expect(verify(localScope)).resolves.toBeUndefined();
+    await expect(verify(localScope)).resolves.toBeUndefined();
+    await expect(verify(localScope)).resolves.toEqual(localEvidence);
+    expect(transport).toHaveBeenCalledTimes(3);
+    const [, options] = transport.mock.calls[0];
+    expect(options?.headers).toMatchObject({ 'x-admission-controller-key': controllerKeyThumbprint });
+    expect(JSON.parse(String(options?.body))).toEqual({
+      network: 'local-network', sector: 'health-tech', jurisdiction: 'ES-MD',
+      identifier: { scheme: 'NIF', value: 'VATES-B00000001' }, proofReference: `urn:sha256:${'a'.repeat(64)}`,
+    });
+  });
+
+  it('does not forward Local Network requests from Test Network or admission requests from production', async () => {
+    const transport = jest.fn<typeof fetch>();
+    const verifyTestNetwork = createIcaAdmissionClient({ ...config, NETWORK_MODE: 'test-network' }, transport)!;
+    const verifyProduction = createIcaAdmissionClient({ ...config, NETWORK_MODE: 'network' }, transport)!;
+    await expect(verifyTestNetwork({ ...scope, network: 'local-network' })).resolves.toBeUndefined();
+    await expect(verifyProduction(scope)).resolves.toBeUndefined();
+    expect(transport).not.toHaveBeenCalled();
   });
 
   it('withholds checks from a response for another signer or submitted proof', async () => {

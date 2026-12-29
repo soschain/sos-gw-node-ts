@@ -15,7 +15,6 @@ import {
   FAMILY_ORDER_REQUEST,
   CONSENT_CREATION_MESSAGE,
   COMMUNICATION_CREATION_MESSAGE,
-  COMPOSITION_UPDATE_MESSAGE,
 } from '../src/__tests__/data/example-payloads';
 import { AppAuthorizationManager } from '../src/managers/AppAuthorizationManager';
 import { testConsentRulePermitOrgDid } from '../src/__tests__/data/consent-rules.data';
@@ -550,17 +549,6 @@ async function main() {
       report.steps.push({ name: '6. Communication', request: req, submit, ...(poll ? { poll } : {}) });
     }
 
-    // --- 7. Composition (currently not implemented; expected to fail) ---
-    {
-      const req = {
-        method: 'POST',
-        url: '/acme/cds-ES/v1/health-care/individual/org.hl7.fhir.r4/Composition/_batch',
-        headers: { 'content-type': 'application/didcomm-plain+json', authorization: 'Bearer mock' },
-        body: deepClone(COMPOSITION_UPDATE_MESSAGE),
-      };
-      const { submit, poll } = await submitAndMaybePoll(app, req);
-      report.steps.push({ name: '7. Composition', request: req, submit, ...(poll ? { poll } : {}) });
-    }
   } finally {
     queueAdapter.stop();
   }

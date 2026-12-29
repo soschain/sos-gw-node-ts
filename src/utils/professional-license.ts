@@ -1,6 +1,6 @@
 import { SchemaOrgPersonClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import type { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
-import { buildStableActorIdentifier } from 'antifraud-data-utils-ts/organization-identity';
+import { buildStableActorIdentifier, normalizeUuid } from 'antifraud-data-utils-ts/organization-identity';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { LICENSE_STATUS_ACTIVE } from '../constants/domain';
@@ -24,6 +24,8 @@ export async function hasActiveProfessionalIdentityAndLicense(input: {
   identity: ActiveProfessionalIdentity;
   vaultRepository: IVaultRepository;
   kmsService: IKmsService;
+  employeeId?: string;
+  registeredDevice?: Readonly<{ clientId?: string }>;
 }): Promise<boolean> {
   const employeeDocuments = await input.vaultRepository.getContainersInSection<any>(
     input.employeeCollectionName,
@@ -31,6 +33,7 @@ export async function hasActiveProfessionalIdentityAndLicense(input: {
   );
   let activeEmployeeContact: Parameters<typeof buildStableActorIdentifier>[0] | undefined;
   for (const document of employeeDocuments || []) {
+    if (input.employeeId && normalizeUuid(document?.id) !== input.employeeId) continue;
     try {
       const employee = await input.kmsService.unprotectConfidentialData<any>(document, input.tenantVaultId);
       if (String(employee?.status || '').trim().toLowerCase() !== LICENSE_STATUS_ACTIVE) continue;
@@ -62,6 +65,9 @@ export async function hasActiveProfessionalIdentityAndLicense(input: {
         input.tenantVaultId,
       );
       if (!license || String(license.status || document?.status || '') !== LICENSE_STATUS_ACTIVE) continue;
+      if (input.employeeId && normalizeUuid(license.subjectId) !== input.employeeId) continue;
+      if (input.registeredDevice && !license.deviceBindings?.some(binding => binding.status === 'active'
+        && (!input.registeredDevice?.clientId || binding.clientId === input.registeredDevice.clientId))) continue;
       if (Number.isFinite(Number(license.exp)) && Number(license.exp) <= now) continue;
       if (normalizeCodeSystemAndValue(String(license.issuedToRole || '')) !== normalizeCodeSystemAndValue(input.identity.role)) {
         continue;

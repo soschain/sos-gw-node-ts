@@ -1,10 +1,9 @@
-import { resolveOrganizationRecipient } from './services/organization-recipient-discovery';
-import { verifyOrganizationRecipientLedger } from './services/verify-organization-recipient-ledger';
+import { resolveOrganizationRecipient, type FindOrganizationRecipientRegistrations } from './services/organization-recipient-discovery';
+import { createOrganizationRecipientBindingVerifier } from './services/verify-organization-recipient-ledger';
 import { createReviewedWalletAuthority, readReviewedWalletAuthority } from './services/ReviewedWalletAuthority';
 import { EudiVerifierClient, loadOpenId4VciAuthorizationProvider } from 'antifraud-sdk-node-ts';
 import { signTenantBackendAssertion } from './services/ClearingHouseService';
 import { createHash } from 'node:crypto';
-import { getFirestore } from 'firebase-admin/firestore';
 import { createFirestoreWalletOfferStore } from './adapters/professional-wallet-offer-store-firestore';
 import { createMemoryWalletOfferStore } from './adapters/professional-wallet-offer-store-mem';
 import { createProfessionalWalletRouter, readProfessionalWalletProfile, resolveProfessionalWalletEs256TenantVaultId, type EmployerWalletProfile, type ProfessionalWalletAuthorizationCode } from './routes/professional-wallet';
@@ -25,7 +24,7 @@ import * as express from 'express';
 import { createServer } from 'node:http';
 
 
-import { initializeFirebase } from './utils/firebase';
+import { getGatewayFirestore, initializeFirebase } from './utils/firebase';
 
 // Initialize Firebase Admin SDK early if configured
 if (!isTestEnv && (
@@ -37,6 +36,7 @@ if (!isTestEnv && (
 }
 
 import { Worker } from './worker';
+import { configureDemoEmergencyPanelRouter } from './routes/demo-emergency-panel';
 import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
@@ -300,8 +300,9 @@ async function startServer(options?: StartServerOptions) {
     kmsService,
     asyncJobPayloadProtection,
     infrastructureReplayProtectionStore,
+    walletIssuerSigner,
   } = await buildInfrastructure({
-    config, hostCollectionName, initializeKms: false,
+    config, hostCollectionName, initializeKms: false, walletProfile: walletProfile?.profile,
     es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(
       walletProfile?.profile,
       reviewedWalletAuthority?.reviewedIdentity ?? options?.reviewedEmployerIdentity,
@@ -406,6 +407,7 @@ async function startServer(options?: StartServerOptions) {
       return patient?.target.reference === subjectDid;
     },
     resolveAppointmentRecipient: async input => (await resolvePatient({ ...input, allowPrintedCard: true }))?.target,
+    resolveEmergencyPanelPatient: resolvePatient,
     async resolveClinicalDevicePatient(input) {
       const patient = await resolvePatient({ ...input, allowPrintedCard: true, includeCardAliases: true });
       if (patient) return { ...patient.target, cardAliases: patient.cardAliases };
@@ -532,20 +534,22 @@ async function startServer(options?: StartServerOptions) {
   // This is the FHIR-specific AuthorizationManager, not our AppAuthorizationManager.
   const authManager: IAuthorizationManager = options?.authManager || new SmartAuthorizationManager();
 
+  const findRecipientRegistrations: FindOrganizationRecipientRegistrations = async (did, sector) => {
+    const vaultIds = await tenantManager.findTenantVaultIdsByDid(did, sector);
+    const registrations = await Promise.all(vaultIds.map(async vaultId => (
+      await tenantManager.isTenantOperational(vaultId) ? tenantManager.getTenant(vaultId) : undefined
+    )));
+    return registrations.filter(registration => registration != null);
+  };
+  const verifyRecipientBinding = createOrganizationRecipientBindingVerifier(config, findRecipientRegistrations);
   const discoveryRouter = createDiscoveryRouter(
     tenantManager, discoveryService, kmsService, logger, vaultRepository, cryptographyService,
     publicOfferingCatalogManager, config.apiBaseUrl, config.host,
     input => resolveOrganizationRecipient(input, {
       hostDid: composeHostDidWebId(config.apiBaseUrl, config.hostExternalDomain),
-      async findRegistrations(did, sector) {
-        const vaultIds = await tenantManager.findTenantVaultIdsByDid(did, sector);
-        const registrations = await Promise.all(vaultIds.map(async vaultId => (
-          await tenantManager.isTenantOperational(vaultId) ? tenantManager.getTenant(vaultId) : undefined
-        )));
-        return registrations.filter(Boolean);
-      },
+      findRegistrations: findRecipientRegistrations,
       verifyCredential: verifyRecipientCredential,
-      verifyLedgerBinding: binding => verifyOrganizationRecipientLedger(binding, config),
+      verifyLedgerBinding: verifyRecipientBinding,
     }),
   );
 
@@ -621,7 +625,7 @@ async function startServer(options?: StartServerOptions) {
   }
   const configuredIncidentAuthority = configureRegionalIncidentDeviceAuthority({
     namespace: incidentDeviceNamespace, repository: vaultRepository, kms: kmsService,
-    getFirestore, networkMode: config.networkMode, dbProvider: config.dbProvider,
+    getFirestore: getGatewayFirestore, networkMode: config.networkMode, dbProvider: config.dbProvider,
   });
   const incidentDeviceAuthorization = options?.incidentDevices?.({ vaultRepository, kmsService })
     ?? (configuredIncidentAuthority && { authority: configuredIncidentAuthority });
@@ -797,11 +801,11 @@ async function startServer(options?: StartServerOptions) {
   const professionalWalletManager = walletProfile && new ProfessionalWalletIssuanceManager({
     repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,
     verify: input => localClearingHouseVerifier.verifyProfessionalWalletEligibility(input),
-    reviewedIdentity, reviewedQualification, presentationVerifier,
+    reviewedIdentity, reviewedQualification, presentationVerifier, issuerSigner: walletIssuerSigner,
   });
   const professionalWalletRouter = walletProfile && professionalWalletManager ? createProfessionalWalletRouter({
     ...walletProfile, apiBase: config.apiBaseUrl, tenants: tenantManager,
-    store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getFirestore(), walletNamespace),
+    store: localWalletStore ? createMemoryWalletOfferStore() : createFirestoreWalletOfferStore(getGatewayFirestore(), walletNamespace),
     manager: professionalWalletManager,
     presentation: presentationVerifier && {
       start: professionalWalletManager.startPresentation.bind(professionalWalletManager),
@@ -821,6 +825,8 @@ async function startServer(options?: StartServerOptions) {
     resolveSubjectIndexMatch, config.networkMode === 'network' ? 'network' : 'test-network',
   );
   if (subjectIndexMatchRouter) app.use('/', subjectIndexMatchRouter);
+  const demoEmergencyPanels = configureDemoEmergencyPanelRouter({ repository: vaultRepository, kms: kmsService }, config.networkMode);
+  if (demoEmergencyPanels) app.use('/', demoEmergencyPanels);
   registerCoreRouters({
     app,
     discoveryRouter,

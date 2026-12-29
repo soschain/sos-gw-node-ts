@@ -3,10 +3,136 @@
 - Render the exact licence quantity and known order total in the PDF and UBL 2.4 invoice attachments. Omit the XML attachment when the order has no usable invoice amount or currency.
 
 - Return a readable PDF attachment from organization and individual Offer/Order invoice confirmations.
+- Allow professional wallet SD-JWT issuance to use a tenant- and environment-bound OpenBao Transit key with pinned ML-DSA-65 verification. Keep issuer authorization in Gateway and fail closed when configured signing is unavailable.
+
+## 2.4.1 - 2026-12-27
+
+- Pin the verified FHIR Data and SOS SDK release versions for the emergency panel routes.
+
+- Validate the coded Active Diagnoses panel against current evidence supplied by the authenticated Personal Demo BFF. Disclose only approved Condition codes.
+
+- Require an exact, current per-panel editor grant for delegated Demo draft reads and writes. Keep responder access bound to the approved revision.
+
+- Apply and withdraw synthetic workspace emergency panel grants and disclose only the approved revision to an assigned responder through the existing Consent manager.
+
+- Persist Personal Demo questionnaire drafts through the same claims-first Communication processor and vault as registered emergency panels. Require a dedicated BFF credential and partition every response by the verified synthetic workspace generation.
+
+- Resolve organization sharing recipients against current signed sector registrations in the isolated loopback memory profile. Require the Fabric binding in network environments.
+
+- Permit an authorized Healthcare worker to edit one emergency panel draft when the card controller grants access to that exact employee. Recheck the grant and draft revision together in the vault transaction.
+
+- Authorize emergency panel responses using the dedicated organization workflow grant, active employee and registered device, and the assigned incident. Resolve the responder's occupation independently of clinical author provenance.
+
+- Return a shared emergency panel to a registered responder with a current incident assignment and a matching card, role, organization and jurisdiction. For Active Diagnoses, return the selected confirmed Condition codes without the clinical summary.
+- Add Gateway vault storage for coded emergency panel responses, with separate approved snapshots and revision checks for draft writes. Registered card controllers can read and write drafts through the existing Communication batch. Active Diagnoses only accepts existing, professionally attested and confirmed clinical Conditions on the selected card.
+
+- Add encrypted emergency panel consent storage. Bind each whole-panel grant to its approved response revision and an organization, role and jurisdiction. Require a matching live incident assignment for responder readback and invalidate withdrawn grants.
+
+- Clarify Gateway input validation and authorization boundaries in the integration guides, including which presentation choices belong to consuming applications.
+
+- Require a verified controller, matching Antifraud ICA evidence and an independent host approval for governed Local Network organization transactions before issuing an Offer.
+
+- Scope the ICA admission client used by HostingManager to the configured Gateway network. Support Local Network evidence over the same HTTPS contract and reject requests and evidence from a different network.
+
+- Return HTTP 410 for retired individual Composition write and polling routes. Preserve clinical Communication, internal composition processing and Digital Twin working selections.
+
+- Keep registered personal licence searches scoped to the device profile contacts. When the same verified account adds a sign-in contact, omit the new alias from licence filtering. Reject searches with unverified aliases or without a protected profile contact.
+
+- Require verification of every requested owner contact for individual directory searches and contact-bound disable and purge operations. Retain the target-tenant controller authorization path.
+
+- Keep pending organization Offer projections without a DID out of the Gateway runtime cache so discovery sees the committed provider activation.
+
+- Reject Firebase bearer tokens for disabled accounts or revoked sessions before processing Gateway requests.
+
+- Initialize Firebase ID token verification for the configured project when the Gateway uses a local vault or a different storage project.
+
+- Recheck incident consent for signed emergency SMART access and again before releasing a queued individual Communication summary.
+
+- Permit an authenticated registered individual controller to read only the member-seat inventory of the active organization they currently control.
+
+- Add controller-authorized individual member-seat Offers on Test Network with an encrypted organization binding and a Stripe sandbox Checkout URL.
+
+- Require the current controller for owner-bound individual member Orders and allocate their verified sandbox seats to the organization on the stored Offer.
+
+- Route personal and professional sandbox licence Checkout sessions back to their respective configured portals.
+
+- Fulfill each verified Stripe sandbox licence Offer once and resume invoice storage after interrupted member or employee seat purchases.
+
+- Offer opt-in zero-EUR Stripe sandbox Checkout URLs on additional professional and personal licence Offers.
+
+- Verify completed Stripe sandbox zero-EUR Checkout Sessions against the exact Order tenant, Offer and quantity before licence fulfilment.
+
+- Exercise exact protected PDF download and post-revocation denial through the registered EHR browser integration.
+
+- Resolve protected clinical PDF attachments in registered EHR summary reads after the provider verifies the clinician and grants the exact clinical section.
+
+- Store clinical IPS PDF bytes in the protected attachment vault and include them only in native R4 summaries that authorize the document's subject and section.
+
+- Bind encrypted registered Patient/$match and Communication summary reads to the configured index DID and sector, independently of the verified clinical requester sector.
+
+- Pin FHIR Data Utils 0.8.5 and SOS Data Utils 0.8.15 so consented patient matching preserves the canonical Medicare identifier type.
+
+## 2.4.0 - 2026-12-17
+
+- Allow one named Firestore database per deployment for the vault, replay protection, async responses, incident device authorizations and hosted wallet offers.
+
+## 2.3.0 - 2026-12-16
+
+- Use Node.js 26.15.0 LTS for the build and runtime images.
+
+- Use document-local UUIDs for business URNs and other non-portable entry URLs in native FHIR R4 individual summaries. Resolve author, attester and clinical references to the projected entries while preserving the original business identifiers.
+
+- Bind the strict local image proof and its signed SMART requests to the same loopback HTTP origin. Allow the reviewed driver to read device key and binding histories on the prepared local ledger.
+
+- Allow the strict local image proof to use an explicit synthetic host UUID when rerunning against a prepared Fabric ledger.
+
+- Return FHIR R4 searchsets from `Patient/$match` with a Bundle-local Patient UUID and matching `fullUrl` on a hit. Omit `entry` on an empty result and retain the existing authorized card identifier on a hit.
+
+- Keep the minimal Patient in native FHIR R4 individual summaries valid when a receiver removes its redundant resource ID. Retain the document reference and add only a generic narrative.
+
+- Pin SOS Data Utils 0.8.14 for authority-scoped hospital identifier matching and removal.
+
+- Allow a controller to remove the exact hospital identifier link through the existing Subject deletion route. Keep links in other assigning namespaces and reject scoped clinical readers.
+
+- Preserve an explicitly configured assigning authority through registered SMART patient matching and summary lookup, so the same chart number in another hospital namespace cannot resolve this link.
+
+- Persist a donor’s response to a centre appointment proposal with the exact booking revision, Slot and notice. Return the protected AppointmentResponse on decision polling and authorized appointment readback.
+
+- Bind registered Personal Task searches to the verified card and routed provider. Return the protected Task response to the registered actor.
+
+- Accept the read-only appointment-viewing Consent. Require a current viewing or scheduling grant for registered employees who search their organization's calendar. Booking decisions continue to require scheduling authority.
+
+- Withdraw public notices through an authorized, atomic CommunicationRequest update. Remove revoked notices from discovery and signal the exact subscribed dataset.
+
+- Require a current organization publishing grant and the registered requester for public CommunicationRequest writes. Apply the same authority when replacing a previously public record.
+
+- Advertise the existing organization R5 DocumentReference write used for public notice payloads in tenant DID services.
+
+- List verified donation publishers and their supported topics in public notification discovery before they issue any notice.
+
+- Reject human donation publications without a matching catalogued collection service and suppress rest-hook events for idempotent publication retries.
+
+- Require a current matching collection service and public Place before returning whole-blood and plasma alerts.
+
+- Send FHIR R5 id-only subscription signals for active public CommunicationRequests on one exact tenant-scoped dataset.
+
+- Bind public notification discovery to the active publisher tenant and alert validity interval. Include the registered publisher DID in discovery results.
+
+- Exercise the shared image release checks with the current staging example, runtime guards, immutable Helm image and local Fabric proof contracts.
+
+- Check that operational Communication reads and updates use the shared guard that rejects historical nested FHIR records.
+
+- Recheck the registered EHR chart link and current consent before delivering an audited native FHIR R4 summary through the existing encrypted Communication submit and poll. Protect the async result for the submitting credential.
+
+- Authorize external SMART chart matching on the existing provider `Patient/$match` route with registered encrypted launch evidence, ICA role and organization checks, and current discovery and consent policy.
 
 - Pin the published FHIR and SOS Data contracts for national individual identifiers in consented SMART chart discovery. Reuse the subject index integration journey for the public synthetic SMART chart.
 
-- Let verified scheduling workers search published booking Places and Services for appointment offers. Directory writes stay controller-only.
+- Use the shared versioned booking decision and hold checks when the centre or donor responds to an appointment.
+
+- Label new appointment proposal and decline notices consistently in Communications.
+
+- Let verified scheduling workers search published booking Places and Services for appointment proposals. Directory writes stay controller-only.
 
 - Advertise the individual claims-first Communication search used by registered appointment notices and reminders in health and animal tenant DID services.
 
@@ -17,6 +143,8 @@
 - Use the centre’s verified published Place for appointment discovery, reservation and replacement when a separate FHIR Location is absent. Require any stored Location for that identifier to be active and match the authorized organization.
 
 - Exercise regional and country consent, a nonmatching subdivision, and revoked consent in the subject index runtime integration test.
+
+- Apply the shared service booking decision and capacity policies to appointment replies and rescheduling while retaining the current claims and atomic vault updates.
 
 - Pin the published SOS Data contract for purpose-specific identifier discovery and withdrawal.
 

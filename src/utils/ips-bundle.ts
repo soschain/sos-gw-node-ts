@@ -6,9 +6,11 @@ import { buildFlatClaimResourceEntry, CodingSystem, ResourceTypesFhirR4 } from '
 import { observationFlatGraphToFhirR4 } from 'fhir-data-utils-ts/converters';
 import { ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
+import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import { DocumentReferenceClaim } from 'fhir-data-utils-ts/claims';
 import { buildFhirResourceFromIndexedClaims } from './fhir-resource-rehydration';
 import { getClaimValue } from './claims';
-import { isProjectedDocumentReference } from './projected-document-reference';
+import { isProjectedDocumentReference, readClinicalDocumentPdf } from './projected-document-reference';
 import { getSubjectScopedSectionId, SubjectSectionScope } from './individual-sections';
 import { determineResourceId } from './resource';
 import {
@@ -40,6 +42,10 @@ type BuildConsolidatedIpsBundleDocumentParams = {
   requiredTypes: string[];
   exactSectionMembership?: boolean;
   nativeR4?: boolean;
+  clinicalAttachments?: {
+    vaultRepository: Pick<IVaultRepository, 'get'>;
+    kmsService: Pick<IKmsService, 'unprotectConfidentialData'>;
+  };
   hasCurrentPatient?: () => Promise<boolean>;
 };
 
@@ -271,6 +277,20 @@ export async function buildConsolidatedIpsBundleDocument(
     const resource = buildFhirResourceFromIndexedClaims(ResourceTypesFhirR4.DocumentReference, documentReferenceRecord);
     const entryKey = resolveBundleEntryKey(undefined, resource);
     if (!bundleEntries.has(entryKey)) {
+      const attachment = resource.content?.[0]?.attachment;
+      const contentHash = getClaimValue<string>(canonicalizeFhirClaims(documentReferenceRecord), DocumentReferenceClaim.ContentHash);
+      if (params.clinicalAttachments && params.nativeR4 && params.scope === 'individual' && matchingSectionTokens.length
+        && attachment?.contentType === 'application/pdf' && contentHash
+        && isRecordForSubject(documentReferenceRecord, ResourceTypesFhirR4.DocumentReference, params.subject)) {
+        const data = await readClinicalDocumentPdf({
+          ...params.clinicalAttachments, tenantVaultId: params.tenantVaultId, subject: params.subject,
+          documentId: documentReferenceRecord.id, contentHash,
+        });
+        if (data) {
+          attachment.data = data;
+          if (attachment.id === contentHash) delete attachment.id;
+        }
+      }
       bundleEntries.set(entryKey, {
         fullUrl: resolveBundleEntryFullUrl(undefined, { resource }),
         resource,
@@ -451,13 +471,13 @@ function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, an
   const usedUrls = new Set<string>();
   const entries = (bundle.entry as Array<{ fullUrl: string; resource: Record<string, any> }>).map(entry => {
     const { fullUrl: previousUrl, resource } = entry;
-    const absolute = previousUrl.startsWith('urn:uuid:')
+    const portableUrl = previousUrl.startsWith('urn:uuid:')
       ? validateUuid(previousUrl.slice(9))
-      : URL.canParse(previousUrl) && !previousUrl.includes('/_history/');
+      : /^https?:\/\//iu.test(previousUrl) && URL.canParse(previousUrl) && !previousUrl.includes('/_history/');
     const patientUrl = resource.resourceType === ResourceTypesFhirR4.Patient && validateUuid(resource.id)
       ? `urn:uuid:${resource.id}`
       : undefined;
-    const preferredUrl = patientUrl ?? (absolute ? previousUrl : undefined);
+    const preferredUrl = patientUrl ?? (portableUrl ? previousUrl : undefined);
     const fullUrl = preferredUrl && !usedUrls.has(preferredUrl) ? preferredUrl : `urn:uuid:${randomUUID()}`;
     usedUrls.add(fullUrl);
     // Clinical sections can reference the stored business identifier, while a
@@ -496,7 +516,18 @@ function nativeR4SummaryDocument(bundle: Record<string, any>): Record<string, an
     return projected;
   }
 
-  return { ...bundle, entry: entries.map(entry => ({ ...entry, resource: projectValue(entry.resource) })) };
+  return {
+    ...bundle,
+    entry: entries.map(entry => {
+      const resource = projectValue(entry.resource) as Record<string, unknown>;
+      if (resource.resourceType === ResourceTypesFhirR4.Patient
+        && typeof resource.id === 'string' && Object.keys(resource).length === 2) {
+        // A receiver can remove the redundant ID while retaining the fullUrl.
+        resource.text = { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">Patient</div>' };
+      }
+      return { ...entry, resource };
+    }),
+  };
 }
 
 export function projectSummaryBundleByFormat(

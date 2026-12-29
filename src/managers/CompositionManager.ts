@@ -315,6 +315,9 @@ export class CompositionManager implements IJobProcessor {
         excludedSections: search.excludedSearchSections,
         requiredTypes: search.searchTypes,
         nativeR4,
+        clinicalAttachments: nativeR4 && this.kmsService
+          ? { vaultRepository: this.vaultRepository, kmsService: this.kmsService }
+          : undefined,
         hasCurrentPatient: nativeR4 && hasSummaryPatient
           ? () => hasSummaryPatient(search.tenantVaultId, search.searchSubject!)
           : undefined,

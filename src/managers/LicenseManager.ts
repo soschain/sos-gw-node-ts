@@ -62,8 +62,11 @@ import {
 import { GatewayResponseEntryTypes } from 'sos-data-utils-ts/gateway-response-contract';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
-import { normalizeIndexedEmail, normalizeIndexedPhone } from '../utils/indexed-contact';
+import { normalizeIndexedEmail, normalizeIndexedPhone, splitIndexedEmails, splitIndexedPhones } from '../utils/indexed-contact';
+import { normalizeUuid } from 'antifraud-data-utils-ts/organization-identity';
+import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import { REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META } from '../utils/secure-route-bearer-binding';
+import { verifiedBearerContacts } from '../utils/authenticated-job-actor';
 
 /**
  * Manages the business logic for creating device activation licenses.
@@ -353,7 +356,7 @@ export class LicenseManager implements IJobProcessor {
     for (const entry of entries) {
       try {
         const filters = extractLicenseSearchFilters(entry);
-        this.assertRegisteredProfileDirectoryContact(job, filters);
+        await this.assertRegisteredProfileLicenseSearch(job, tenantVaultId, filters);
         const matches = await this.searchLicenseDocuments(tenantVaultId, filters);
         if (filters[SchemaOrgPersonClaim.Email]?.length || filters[SchemaOrgPersonClaim.Telephone]?.length) {
           await this.repairLegacySelfSubjectBindings(tenantVaultId, matches);
@@ -398,29 +401,80 @@ export class LicenseManager implements IJobProcessor {
     };
   }
 
-  /**
-   * Prevents a pre-SMART personal wallet from turning the account directory
-   * route into a tenant-wide licence scan. The API has already verified and
-   * authored this protected-profile marker; the business query must repeat at
-   * least one of that profile's issued contacts exactly.
-   */
-  private assertRegisteredProfileDirectoryContact(
+  /** Restricts registered personal searches to the verified contact or one organization it currently controls. */
+  private async assertRegisteredProfileLicenseSearch(
     job: JobRequest,
+    tenantVaultId: string,
     filters: ReturnType<typeof extractLicenseSearchFilters>,
-  ): void {
-    const binding = (job.content as any)?.meta?.[REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META];
+  ): Promise<void> {
+    const meta = (job.content as any)?.meta;
+    const binding = meta?.[REGISTERED_PROFILE_ACCOUNT_DIRECTORY_META];
     if (!binding) return;
 
     const expectedEmail = normalizeIndexedEmail(binding.authenticatedEmail);
     const expectedPhone = normalizeIndexedPhone(binding.authenticatedTelephone);
-    const requestedEmails = (filters[SchemaOrgPersonClaim.Email] || [])
-      .map(normalizeIndexedEmail)
-      .filter((value): value is string => Boolean(value));
-    const requestedPhones = (filters[SchemaOrgPersonClaim.Telephone] || [])
-      .map(normalizeIndexedPhone)
-      .filter((value): value is string => Boolean(value));
-    if ((expectedEmail && requestedEmails.includes(expectedEmail))
-      || (expectedPhone && requestedPhones.includes(expectedPhone))) return;
+    const ownerFilter = [...(filters.ownerOrganizationId ?? []), ...(filters['License.ownerOrganizationId'] ?? [])];
+    if (ownerFilter.length) {
+      const ownerId = ownerFilter.length === 1 ? normalizeUuid(ownerFilter[0]) : undefined;
+      const deny = () => new ManagerError(
+        'Registered member licence inventory requires one individual organization controlled by the verified profile contact.',
+        IssueType.Forbidden,
+      );
+      if (!ownerId || !this.kmsService || !(expectedEmail || expectedPhone)) throw deny();
+
+      const collection = await this.tenantsCacheManager?.getCollectionName(tenantVaultId) || tenantVaultId;
+      const document = await this.vaultRepository.get<ConfidentialStorageDoc>(
+        collection, ownerId, getEnvSectionId(SUBJECT_SECTION_INDIVIDUAL),
+      );
+      if (!document || document.status !== EntityLifecycleStatus.Active) throw deny();
+      const organization = await this.kmsService.unprotectConfidentialData<{
+        status: string;
+        claims: Record<string, unknown>;
+      }>(document, tenantVaultId);
+      const emails = splitIndexedEmails(organization?.claims?.[SchemaOrgOrganizationClaim.OwnerEmail]);
+      const phones = splitIndexedPhones(organization?.claims?.[SchemaOrgOrganizationClaim.OwnerTelephone]);
+      if (organization?.status !== EntityLifecycleStatus.Active
+        || !((expectedEmail && emails.includes(expectedEmail)) || (expectedPhone && phones.includes(expectedPhone)))) {
+        throw deny();
+      }
+
+      delete filters['License.ownerOrganizationId'];
+      filters.ownerOrganizationId = [ownerId];
+      filters.userClass = [LICENSE_USER_CLASS_INDIVIDUAL];
+      return;
+    }
+    const requestedEmails = filters[SchemaOrgPersonClaim.Email] ?? [];
+    const requestedPhones = filters[SchemaOrgPersonClaim.Telephone] ?? [];
+    const boundEmails = requestedEmails.filter(
+      (value) => Boolean(expectedEmail) && normalizeIndexedEmail(value) === expectedEmail,
+    );
+    const boundPhones = requestedPhones.filter(
+      (value) => Boolean(expectedPhone) && normalizeIndexedPhone(value) === expectedPhone,
+    );
+    if (boundEmails.length || boundPhones.length) {
+      if (boundEmails.length === requestedEmails.length && boundPhones.length === requestedPhones.length) return;
+
+      // A linked login may add another verified contact to the account token.
+      // The active DCR profile still owns the licence scope from enrollment.
+      const bearer = meta?.bearer?.jwt?.payload;
+      const contacts = verifiedBearerContacts(bearer);
+      const verifiedEmails = new Set(contacts.filter(contact => contact.kind === 'email')
+        .map(contact => normalizeIndexedEmail(contact.value)).filter(Boolean));
+      const verifiedPhones = new Set(contacts.filter(contact => contact.kind === 'phone')
+        .map(contact => normalizeIndexedPhone(contact.value)).filter(Boolean));
+      const allEmailsVerified = requestedEmails.every(value => boundEmails.includes(value)
+        || verifiedEmails.has(normalizeIndexedEmail(value)));
+      const allPhonesVerified = requestedPhones.every(value => boundPhones.includes(value)
+        || verifiedPhones.has(normalizeIndexedPhone(value)));
+      if (binding.authenticatedSubject && bearer?.sub === binding.authenticatedSubject
+        && allEmailsVerified && allPhonesVerified) {
+        if (boundEmails.length) filters[SchemaOrgPersonClaim.Email] = boundEmails;
+        else delete filters[SchemaOrgPersonClaim.Email];
+        if (boundPhones.length) filters[SchemaOrgPersonClaim.Telephone] = boundPhones;
+        else delete filters[SchemaOrgPersonClaim.Telephone];
+        return;
+      }
+    }
 
     throw new ManagerError(
       'Pre-SMART licence directory search must match the protected profile contact.',

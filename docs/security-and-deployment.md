@@ -43,6 +43,9 @@ tenant key material.
 
 ## Deployment
 
+Use the [environment variable reference](environment-variables.md) to select
+the storage layout, database, network and optional providers for the host.
+
 The service is released as an immutable container image, not as an npm package.
 Validate the complete affected local matrix before building an image. Promote
 the same verified source through local-network and later environments, and
@@ -183,6 +186,21 @@ replay key and an `expiresAt` timestamp, using an atomic transaction. It does
 not initialize another database or change vault custody. The collection must
 be separate from the host vault and credential-verification collections.
 
+Set `FIRESTORE_DATABASE_ID` to an existing named database in the initialized
+Firebase data project when a host needs its own database. The Gateway uses
+that instance for the vault, replay protection, durable job responses,
+incident device authorization and hosted wallet offers. An empty setting
+retains the Firebase project's default database. Grant the runtime access to
+the selected database and check that another database rejects the runtime.
+
+When `AUTH_TOKEN_VERIFIER=firebase`, the Gateway checks Firebase account status
+and token revocation for each bearer token it accepts. The workload identity
+needs Identity Platform account lookup permission (`firebaseauth.users.get`)
+in each configured Firebase authentication project, including any additional
+allowed projects. Verify the permission and an authenticated request before
+promotion. Account-status lookup is a runtime dependency for Firebase requests.
+[Identity Platform permissions](https://docs.cloud.google.com/identity-platform/docs/access-control)
+
 Alternatively, `REPLAY_PROTECTION_PROVIDER=redis` requires an explicit
 `REDIS_URL` using `redis:` or `rediss:` and an approved existing durable service.
 The generic deployer defaults to native `CLEARING_HOUSE_MODE=local`. For an
@@ -271,6 +289,12 @@ When a manufacturer requests verification, the signed index token supplies the
 clinic DID. The signed Clearing House request and receipt bind that DID to the
 verification. The patient index checks the incident consent and independently
 requests current workforce evidence from its configured clinic.
+
+Verification of a tenant-signed emergency SMART token also checks the
+current consent for its responder, patient, scope and incident. Individual
+Communication summaries queued under the grant bind their response to the
+submitting bearer. Polling rechecks consent before returning the pending or
+completed response. A revoked or expired authorization prevents delivery.
 
 For remote equipment reservations, the patient index's entry in
 `CLEARING_HOUSE_TENANTS_JSON` can include `equipmentSources`, keyed by the
@@ -381,11 +405,20 @@ and rejects an inactive licence, revoked key binding or unauthorized subject.
 
 ## Local image and Fabric proof
 
+Run `npm run test:release-scripts` with Node.js and Helm to check the
+shared image release scripts, the staging dry run and the local proof
+contracts. This check uses synthetic configuration and makes no cloud
+changes. The image and ledger checks below require their own execution.
+
 The local image gate runs one inspected `linux/amd64` image ID against the
 prepared local Fabric network. Its reviewed external SDK driver performs the
 actual signed HTTP operations; that test consumer is separate from runtime
 package ownership. Configure its explicit module and private fixture JSON with
-`STRICT_FABRIC_DRIVER_MODULE` and `STRICT_FABRIC_DRIVER_CONFIG`.
+`STRICT_FABRIC_DRIVER_MODULE` and `STRICT_FABRIC_DRIVER_CONFIG`. When reusing a
+prepared local ledger, set `hostIdentifierType` to `UUID` and supply a
+fresh synthetic `hostIdentifierValue` in the driver fixture. This gives
+each run its own host registration and keeps previous ledger records available
+for readback.
 
 The harness owns a temporary asymmetric ICA/OIDC fixture and TLS certificate,
 public issuer pins, a local Redis replay instance and the selected image

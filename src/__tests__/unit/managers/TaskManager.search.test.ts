@@ -1,5 +1,6 @@
-// Flow contract: staging Task search returns one subject-scoped Task row per
-// outer Bundle entry without a nested resource.data list.
+// Flow contract: legacy Task search returns one subject-scoped Task row per
+// outer Bundle entry without a nested resource.data list. A registered search
+// binds the reply and its rows to the exact verified card and routed provider.
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { createTaskService } from 'tasks-core-node-ts';
 import { TaskManager } from '../../../managers/TaskManager';
@@ -17,6 +18,46 @@ describe('TaskManager subject search', () => {
     process.env[SearchResponseProfileEnvironment.Variable] = SearchResponseProfiles.PrimaryResource;
   });
   afterAll(() => { delete process.env[SearchResponseProfileEnvironment.Variable]; });
+
+  it('binds a registered Task search to the verified controller and routed card', async () => {
+    const subject = 'did:web:subject-example';
+    const actor = 'did:web:registered-controller';
+    const provider = 'did:web:unid';
+    const taskService = createTaskService({ defaultChannels: ['phone'] });
+    const authorizeRegisteredTaskSearch = jest.fn(async (_job: unknown) => ({ subjectReference: subject, providerDid: provider }));
+    const options = {
+      taskService, authorizeRegisteredTaskSearch,
+      tenantsCacheManager: {
+        getTenantIdentifierUrn: jest.fn(async () => 'urn:uuid:unid'),
+        getTenantDid: jest.fn(async () => provider),
+      } as any,
+    };
+    const manager = new TaskManager(options);
+    for (const [id, tenantId, subjectId] of [
+      ['own-task', 'unid', subject], ['other-provider', 'other', subject], ['other-card', 'unid', 'did:web:other-card'],
+    ]) {
+      await taskService.createTask({ id, subjectId, title: 'Synthetic task',
+        metadata: { 'tenant-id': tenantId, jurisdiction: 'ES', sector: 'health-care' } });
+    }
+    const search = (claims: Record<string, unknown>) => {
+      const legacy = job('_search', [{ resource: { meta: { claims } } }]);
+      return { ...legacy, resourceType: 'Task',
+        authenticatedTransport: { kind: 'registered-didcomm', actorDid: actor, signedClientId: 'client' },
+        content: { ...legacy.content, iss: actor, aud: provider } };
+    };
+    const result = await manager.process(search({ 'Task.subject': subject }));
+    expect(result).toMatchObject({ iss: provider, aud: actor, thid: 'thid-_search',
+      body: { total: 1, data: [{ resource: { id: 'own-task' } }] } });
+    expect(authorizeRegisteredTaskSearch).toHaveBeenCalledTimes(1);
+    await expect(manager.process(search({ 'Task.subject': 'did:web:other-card' }))).rejects.toThrow(/task.*subject/i);
+    await expect(manager.process(search({ 'Task.subject': subject, 'Task.for': 'did:web:other-card' }))).rejects.toThrow(/task.*subject/i);
+    await expect(manager.process(search({ 'Task.subject': [subject, 'did:web:other-card'] }))).rejects.toThrow(/task.*subject/i);
+    const nativeFilter = search({ 'Task.subject': subject });
+    nativeFilter.content.body.data[0].resource.for = { reference: subject };
+    await expect(manager.process(nativeFilter)).rejects.toThrow(/flat-claims/i);
+    const withoutAuthority = new TaskManager({ taskService, tenantsCacheManager: options.tenantsCacheManager });
+    await expect(withoutAuthority.process(search({ 'Task.subject': subject }))).rejects.toThrow(/authority/i);
+  });
 
   it('creates, edits and reads a task for exactly one subject', async () => {
     const manager = new TaskManager({

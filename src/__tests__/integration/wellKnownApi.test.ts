@@ -44,7 +44,8 @@ import { SUBJECT_SECTION_DIGITAL_TWIN } from '../../constants/domain';
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { ContinuityServiceCapability } from 'sos-data-utils-ts/continuity-service-capabilities';
 import { PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
-import { CommunicationRequestClaim, DocumentReferenceClaim } from 'fhir-data-utils-ts/claims';
+import { CommunicationRequestClaim, DocumentReferenceClaim, HealthcareServiceClaim } from 'fhir-data-utils-ts/claims';
+import { ClaimsDirectoryServiceSchemaorg as DirectoryServiceClaim, ClaimsPlaceSchemaorg as PlaceClaim } from 'sos-data-utils-ts/place-service-directory';
 
 const EXAMPLE_SIGNED_TERMS_PDF_HASH = createHash('sha256')
   .update(EXAMPLE_SIGNED_TERMS_PDF_URL)
@@ -1278,6 +1279,97 @@ describe('DSP Discovery API', () => {
     );
   });
 
+  it('delivers only donation notices backed by the same tenant’s active catalogued collection service', async () => {
+    const issuerDid = 'did:web:verified-collection.example';
+    const jurisdiction = 'CA-BC';
+    const plasma = 'ca-bc_health-care_public_blood-donation_plasmapheresis';
+    const blood = 'ca-bc_health-care_public_blood-donation_whole-blood_o-rh-negative';
+    const plasmaCode = 'http://snomed.info/sct|20720000';
+    mockTenantsCacheManager.getDidDocument.mockResolvedValue({ id: EXAMPLE_HOSTING_OPERATOR_DID } as any);
+    mockTenantsCacheManager.getTenantJurisdiction.mockResolvedValue(jurisdiction);
+    mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([{
+      didDocument: { id: issuerDid }, collectionName: 'collection-provider', claims: {
+        [SchemaOrgOrganizationClaim.AlternateName]: 'donation-centre',
+        [SchemaOrgOrganizationClaim.Name]: 'Example verified donation centre',
+        [SchemaOrgServiceClaim.Category]: 'health-care',
+      },
+    }] as any);
+    const record = (id: string, claims: Record<string, string[]>) => ({id, status: 'active', content: {claims}});
+    const reference = 'donation-facility';
+    const published = {
+      [CommunicationRequestClaim.Status]: ['active'],
+      [CommunicationRequestClaim.InformationProvider]: ['Organization/donation-centre'],
+      [CommunicationRequestClaim.Note]: ['Collection requested'],
+      [CommunicationRequestClaim.PayloadReference]: ['DocumentReference/content-1'],
+      [CommunicationRequestClaim.AuthoredOn]: ['2026-10-20T00:00:00.000Z'],
+      [CommunicationRequestClaim.OccurrencePeriodEnd]: ['2099-10-21T00:00:00.000Z'],
+    };
+    let active = true;
+    let catalogued = true;
+    let hasAppeals = true;
+    let plasmaStatus = 'active';
+    mockVaultRepository.listContainersInSection.mockImplementation(async (_collection: string, section: string) => {
+      switch (section) {
+        case 'care-communication-requests': return (hasAppeals ? [
+          record('plasma-alert', {...published, [CommunicationRequestClaim.Status]: [plasmaStatus], [PublicAlertOperationalClaim.DatasetName]: [plasma]}),
+          record('whole-blood-alert', {...published, [PublicAlertOperationalClaim.DatasetName]: [blood]}),
+        ] : []) as any;
+        case 'organization-document-references': return [record('content-1', {
+          [DocumentReferenceClaim.ContentType]: ['text/markdown'],
+          [DocumentReferenceClaim.ContentData]: [Buffer.from('Synthetic collection request.').toString('base64')],
+        })] as any;
+        case 'healthcare-services': return [record('plasma-collection', {
+          [HealthcareServiceClaim.Active]: [String(active)], [HealthcareServiceClaim.ServiceType]: [plasmaCode],
+          [HealthcareServiceClaim.Organization]: ['Organization/collection-department'], [HealthcareServiceClaim.Location]: [`Location/${reference}`],
+        })] as any;
+        case 'services': return catalogued ? [{id: 'plasma-collection', status: 'active', content: {resource: {resourceType: 'Service', id: 'plasma-collection', meta: {claims: {
+          [DirectoryServiceClaim.providerIdentifier]: ['collection-department'], [DirectoryServiceClaim.placeIdentifier]: [reference],
+          [DirectoryServiceClaim.serviceType]: [plasmaCode],
+        }}}}}] as any : [];
+        case 'places': return [{id: reference, status: 'active', content: {resource: {resourceType: 'Place', id: reference, meta: {claims: {
+          [PlaceClaim.ownerIdentifier]: [issuerDid], [PlaceClaim.addressCountry]: ['CA'], [PlaceClaim.addressRegion]: [jurisdiction],
+        }}}}}] as any;
+        default: return [];
+      }
+    });
+    mockKmsService.unprotectConfidentialData.mockImplementation(async (stored: any) => stored.content);
+    const search = async () => {
+      const response = await invokeExpress(app, {
+        method: 'POST', url: '/api/public-notifications/search',
+        headers: {host: EXAMPLE_HOST_PUBLIC_HOSTNAME, 'content-type': 'application/json'},
+        body: {datasetNames: [plasma, blood]},
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(response.text).notifications;
+    };
+    expect(await search()).toEqual([expect.objectContaining({notificationId: 'plasma-alert', issuerDid})]);
+    const publishers = async () => {
+      const response = await invokeExpress(app, {
+        method: 'POST', url: '/api/public-notifications/search',
+        headers: {host: EXAMPLE_HOST_PUBLIC_HOSTNAME, 'content-type': 'application/json'},
+        body: {view: 'publishers', datasetNames: [plasma, blood]},
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(response.text);
+    };
+    plasmaStatus = 'revoked';
+    expect(await search()).toEqual([]);
+    expect(await publishers()).toMatchObject({publishers: [{issuerDid, datasetNames: [plasma]}]});
+    plasmaStatus = 'active';
+    hasAppeals = false;
+    expect(await publishers()).toEqual({publishers: [{
+      issuerDid, issuerName: 'Example verified donation centre', datasetNames: [plasma],
+    }]});
+    hasAppeals = true;
+    catalogued = false;
+    expect(await search()).toEqual([]);
+    expect(await publishers()).toEqual({publishers: []});
+    catalogued = true;
+    active = false;
+    expect(await search()).toEqual([]);
+    expect(await publishers()).toEqual({publishers: []});
+  });
+
   it('returns active public notification projections without attachment bytes or subscriber data', async () => {
     mockTenantsCacheManager.getDidDocument.mockResolvedValue({ id: EXAMPLE_HOSTING_OPERATOR_DID } as any);
     mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([{
@@ -1290,8 +1382,7 @@ describe('DSP Discovery API', () => {
         [SchemaOrgServiceClaim.Category]: 'animal-care',
       },
     }] as any);
-    mockVaultRepository.listContainersInSection.mockImplementation(async (_collection: string, section: string) => section === 'care-communication-requests'
-      ? [{ id: 'notice-1', content: { claims: {
+    const claims = {
         [CommunicationRequestClaim.Status]: ['active'],
         [CommunicationRequestClaim.InformationProvider]: ['Organization/clinic'],
         [CommunicationRequestClaim.Note]: ['Dog blood needed'],
@@ -1300,7 +1391,21 @@ describe('DSP Discovery API', () => {
         [CommunicationRequestClaim.AuthoredOn]: ['2026-10-20T00:00:00.000Z'],
         [CommunicationRequestClaim.OccurrencePeriodEnd]: ['2099-10-21T00:00:00.000Z'],
         [PublicAlertOperationalClaim.DatasetName]: ['ca-bc_animal-care_public_blood-donation_dog_alert'],
-      } } }]
+    };
+    const notices = [
+      { id: 'notice-1', content: { claims } },
+      { id: 'other-issuer', content: { claims: {
+        ...claims, [CommunicationRequestClaim.InformationProvider]: ['Organization/other-clinic'],
+      } } },
+      { id: 'future', content: { claims: {
+        ...claims, [CommunicationRequestClaim.AuthoredOn]: ['2099-10-20T00:00:00.000Z'],
+      } } },
+      { id: 'invalid-expiry', content: { claims: {
+        ...claims, [CommunicationRequestClaim.OccurrencePeriodEnd]: ['invalid'],
+      } } },
+    ];
+    mockVaultRepository.listContainersInSection.mockImplementation(async (_collection: string, section: string) => section === 'care-communication-requests'
+      ? notices
       : section === 'organization-document-references'
         ? [{ id: 'content-1', content: { claims: {
           [DocumentReferenceClaim.ContentType]: ['text/markdown'],
@@ -1317,7 +1422,10 @@ describe('DSP Discovery API', () => {
     const parsed = JSON.parse(response.text);
 
     expect(response.status).toBe(200);
-    expect(parsed.notifications).toEqual([expect.objectContaining({ notificationId: 'notice-1', subject: 'Dog blood needed' })]);
+    expect(parsed.notifications).toEqual([expect.objectContaining({
+      notificationId: 'notice-1', subject: 'Dog blood needed',
+      issuerDid: 'did:web:clinic.example', status: 'active',
+    })]);
     expect(JSON.stringify(parsed)).not.toMatch(/contentData|subscriber|recipient/i);
   });
 });

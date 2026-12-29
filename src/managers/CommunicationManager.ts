@@ -1,7 +1,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // File: src/managers/CommunicationManager.ts
 // Description: Manager for handling business logic related to FHIR Communications.
-import { FhirDataTypes } from 'fhir-data-utils-ts';
+import { FhirCodeSystems, FhirDataTypes, FHIR_IPS_DOCUMENT_CODE } from 'fhir-data-utils-ts';
 import { HttpRequestMethods } from 'sos-data-utils-ts/bff-wire-contract';
 import { HttpStatusCodes } from 'sos-data-utils-ts/bff-wire-contract';
 
@@ -14,6 +14,14 @@ import { CommunicationClaim } from 'fhir-data-utils-ts';
 import { CompositionAttesterModes, CompositionClaim, DocumentReferenceClaim } from 'fhir-data-utils-ts';
 import { Format } from 'sos-data-utils-ts/bff-wire-contract';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { IndividualSummaryRequestProfile } from 'sos-sdk-core-ts/individual-summary-request';
+import type { RegisteredEhrPatientRequest } from './SubjectIdentityManager';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
+import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorization';
+import { BundleType } from '../utils/bundle';
+import { buildTransactionResponse } from '../utils/didcomm-response';
+import { emergencyPanelBatchReference, type processEmergencyPanelCommunication } from './EmergencyPanelCommunication';
+import { isEmergencyResponseOnlySector } from '../utils/sector';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildOperationalClaimsContentCid } from '../utils/operational-claims-content-cid';
 import {
@@ -36,6 +44,7 @@ import { buildClinicalDocumentSearchAttributes } from '../utils/clinical-documen
 import { flatClaimsToIndexedAttributes, requireClaimsOnlyResourceShape } from '../utils/fhir-flat-claims';
 import {
   buildProjectedPdfArtifact,
+  clinicalDocumentAttachmentId,
   normalizeProjectedDocumentReferenceClaims,
   selectProjectedDocumentReferenceClaims,
 } from '../utils/projected-document-reference';
@@ -54,7 +63,7 @@ import { getEnvSectionId } from '../utils/section-env';
 import { createHash } from 'crypto';
 import { buildSha3_384EvidenceContentIdFromDigest } from 'antifraud-data-utils-ts/identity-assurance';
 import { applyFhirCidVersioningToEntry } from '../utils/fhir-versioning';
-import { canonicalizeFhirClaims, getClaimValue, normalizeContextualizedClaims } from '../utils/claims';
+import { canonicalizeFhirClaims, getClaimValue, normalizeContextualizedClaims, stripKnownFhirClaimContextPrefix } from '../utils/claims';
 import { persistConsentRuleAndAttachment } from '../utils/consent-storage';
 import { SUBJECT_SECTION_DIGITAL_TWIN, SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 import { GatewayResponseEntryTypes } from '../shared/gateway-response-types';
@@ -281,6 +290,8 @@ interface CommunicationManagerOptions {
   blockchainAdapter?: IBlockchainAdapter;
   importDeviceCollection?: DeviceCollectionImport;
   readAppointmentNotices?: AppointmentNoticeReader;
+  readRegisteredEhrSummary?: (input: RegisteredEhrPatientRequest, subject: string) => Promise<Record<string, unknown>>;
+  processEmergencyPanel?: (job: JobRequest, claims: Readonly<Record<string, string>>) => ReturnType<typeof processEmergencyPanelCommunication>;
 }
 
 const COMMUNICATION_RESOURCE_TYPE = 'Communication' as const;
@@ -337,7 +348,10 @@ export class CommunicationManager implements IJobProcessor {
   private readonly importDeviceCollection?: DeviceCollectionImport;
   private readonly readAppointmentNotices?: AppointmentNoticeReader;
 
-  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices }: CommunicationManagerOptions) {
+  private readonly readRegisteredEhrSummary?: CommunicationManagerOptions['readRegisteredEhrSummary'];
+  private readonly processEmergencyPanel?: CommunicationManagerOptions['processEmergencyPanel'];
+
+  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary, processEmergencyPanel }: CommunicationManagerOptions) {
     this.tenantsCacheManager = tenantsCacheManager;
     this.vaultRepository = vaultRepository;
     this.kmsService = kmsService;
@@ -347,6 +361,8 @@ export class CommunicationManager implements IJobProcessor {
     this.blockchainAdapter = blockchainAdapter;
     this.importDeviceCollection = importDeviceCollection;
     this.readAppointmentNotices = readAppointmentNotices;
+    this.readRegisteredEhrSummary = readRegisteredEhrSummary;
+    this.processEmergencyPanel = processEmergencyPanel;
   }
 
   /**
@@ -356,7 +372,9 @@ export class CommunicationManager implements IJobProcessor {
    * @returns A promise that resolves to a payload response containing the converted messages.
    */
   public async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
-    if (job.action === '_search') {
+    const emergencyOnly = job.section === 'organization' && isEmergencyResponseOnlySector(job.sector);
+    if (!emergencyOnly && job.content && Object.hasOwn(job.content, 'ehrLaunch')) return this.processRegisteredEhrSummary(job);
+    if (!emergencyOnly && job.action === '_search') {
       return this.processSearch(job);
     }
 
@@ -372,6 +390,36 @@ export class CommunicationManager implements IJobProcessor {
       (Array.isArray(body?.data) && body.data) ||
       (Array.isArray(body?.entry) && body.entry) ||
       [body];
+
+    const emergencyEntry = entries.find(entry => {
+      const claims = this.resolveCommunicationResource(entry)?.meta?.claims;
+      if (!claims) return false;
+      const reference = getClaimValue<unknown>(claims, CommunicationClaim.ContentReference);
+      return typeof reference === 'string' && reference.trim() === emergencyPanelBatchReference;
+    });
+    if (emergencyEntry) {
+      if (!this.processEmergencyPanel || entries.length !== 1) {
+        throw new ManagerError('A single protected emergency panel operation is required.', IssueType.Forbidden);
+      }
+      const resource = this.resolveCommunicationResource(emergencyEntry);
+      requireClaimsOnlyResourceShape(resource, ResourceTypesFhirR4.Communication, 'Emergency panel Communication');
+      const claims = normalizeCommunicationStorageClaims(resource.meta.claims);
+      const result = await this.processEmergencyPanel(job, claims);
+      const data: BundleEntryResponse[] = result ? [{
+        type: result.resource.resourceType,
+        id: result.resource.id,
+        response: { status: String(HttpStatusCodes.Ok), etag: `W/"${result.revision}"` },
+        resource: result.resource,
+      }] : [];
+      for (const diagnosis of result?.diagnoses ?? []) {
+        data.push({ type: diagnosis.resourceType, id: diagnosis.id,
+          response: { status: String(HttpStatusCodes.Ok) }, resource: diagnosis });
+      }
+      return buildTransactionResponse(job, {
+        resourceType: ResourceTypesFhirR4.Bundle, type: BundleType.BatchResponse, data, total: data.length,
+      });
+    }
+    if (emergencyOnly) throw new ManagerError('This Communication route accepts only emergency panel requests.', IssueType.Forbidden);
 
     for (const entry of entries) {
       let deviceCollectionImport = false;
@@ -507,6 +555,51 @@ export class CommunicationManager implements IJobProcessor {
       body: responseBundle,
     };
     return result;
+  }
+
+  private async processRegisteredEhrSummary(job: JobRequest): Promise<IDecodedDidcommPayload> {
+    const content = job.content!;
+    const launch = readSubjectIndexRecord(content)?.ehrLaunch;
+    const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+    const forbidden = () => new ManagerError('A registered encrypted EHR summary request is required.', IssueType.Forbidden);
+    if (job.action !== '_batch' || job.section !== SUBJECT_SECTION_INDIVIDUAL || job.format !== Format.FHIR_API
+      || !transport || !this.readRegisteredEhrSummary) throw forbidden();
+
+    const identifier = readSubjectIndexRecord(readSubjectIndexRecord(launch)?.identifier) ?? {};
+    const { system, value } = identifier;
+    if (typeof system !== 'string' || !system || typeof value !== 'string' || !value) throw forbidden();
+
+    const entries = readSubjectIndexRecord(content.body)?.data;
+    if (!Array.isArray(entries) || entries.length !== 1 || entries[0]?.type !== IndividualSummaryRequestProfile.messageType) {
+      throw forbidden();
+    }
+    const [entry] = entries;
+    const resource = this.resolveCommunicationResource(entry);
+    if (!resource) throw forbidden();
+    const claims = normalizeCommunicationStorageClaims(resource.meta?.claims as Record<string, unknown>);
+    if (claims[CommunicationClaim.ContentReference] !== IndividualSummaryRequestProfile.operationPath
+      || claims[CommunicationClaim.ContentAttachmentType] !== IndividualSummaryRequestProfile.attachmentType) throw forbidden();
+    const parameters = this.parseAttachmentJson({
+      contentType: claims[CommunicationClaim.ContentAttachmentType],
+      data: claims[CommunicationClaim.ContentAttachmentData],
+    });
+    const params = parameters?.parameter;
+    const subject = claims[CommunicationClaim.Subject];
+    if (typeof subject !== 'string' || parameters?.resourceType !== FHIR_PARAMETERS_RESOURCE_TYPE
+      || !Array.isArray(params) || params.length !== 2
+      || !params.some(param => param?.name === 'subject' && param.valueString === subject)
+      || !params.some(param => param?.name === 'document-type' && param.valueCoding?.system === FhirCodeSystems.Loinc
+        && param.valueCoding?.code === FHIR_IPS_DOCUMENT_CODE)) throw forbidden();
+
+    const summary = await this.readRegisteredEhrSummary({
+      tenantVaultId: getTenantVaultId(job.sector as string, job.tenantId as string),
+      recipient: content.aud as string, identifier: { system, value }, launch, transport,
+    }, subject);
+    return buildTransactionResponse(job, {
+      resourceType: ResourceTypesFhirR4.Bundle, type: BundleType.BatchResponse,
+      data: [{ type: GatewayResponseEntryTypes.BundleSummary, response: { status: '200' }, resource: summary }],
+      total: 1,
+    });
   }
 
   private async processSearch(job: JobRequest): Promise<IDecodedDidcommPayload> {
@@ -1999,16 +2092,52 @@ export class CommunicationManager implements IJobProcessor {
         : {}),
       ...(signingKeyId ? { signingKeyId } : {}),
     } : undefined;
+    let indexedClaims = persistedClaims;
+    let clinicalPdfHash: string | undefined;
+    if (!alreadyIndexed && input.resourceType === ResourceTypesFhirR4.DocumentReference
+      && this.getFirstClaimValue(persistedClaims, [DocumentReferenceClaim.ContentType]) === 'application/pdf') {
+      const data = this.getFirstClaimValue(persistedClaims, [DocumentReferenceClaim.ContentData]);
+      const contentHash = data ? this.deriveAttachmentCid(data) : undefined;
+      if (data && contentHash) {
+        const attachmentClaims = normalizeProjectedDocumentReferenceClaims({
+          [DocumentReferenceClaim.Identifier]: identifier,
+          [DocumentReferenceClaim.Subject]: subjectRef,
+          [DocumentReferenceClaim.ContentHash]: contentHash,
+          [DocumentReferenceClaim.ContentType]: 'application/pdf',
+          [DocumentReferenceClaim.ContentData]: Buffer.from(data, 'base64').toString('base64'),
+        });
+        const attachmentId = clinicalDocumentAttachmentId(recordId, contentHash);
+        const attachmentSection = getSubjectScopedSectionId(subjectRef, SUBJECT_SECTION_INDIVIDUAL, 'attachments');
+        if (!await this.vaultRepository.get(input.tenantVaultId, attachmentId, attachmentSection)) {
+          const protectedAttachment = await this.kmsService.protectConfidentialData({
+            id: attachmentId,
+            status: EntityLifecycleStatus.Active,
+            sequence: 0,
+            contentType: ResourceTypesFhirR4.DocumentReference,
+            content: { claims: attachmentClaims },
+          }, input.tenantVaultId);
+          if (!await this.vaultRepository.put(input.tenantVaultId, [protectedAttachment], attachmentSection)) {
+            throw new ManagerError('Clinical document attachment persistence failed.', IssueType.Exception);
+          }
+        }
+        indexedClaims = Object.fromEntries(Object.entries(persistedClaims).filter(([key]) =>
+          ![DocumentReferenceClaim.ContentData, DocumentReferenceClaim.ContentHash]
+            .some(attachmentClaim => attachmentClaim === stripKnownFhirClaimContextPrefix(key))));
+        indexedClaims[DocumentReferenceClaim.ContentHash] = contentHash;
+        clinicalPdfHash = contentHash;
+      }
+    }
     const record: Record<string, any> = {
       id: recordId,
-      ...persistedClaims,
+      ...indexedClaims,
       ...(audit ? { audit } : {}),
       indexed: {
         attributes: buildClinicalDocumentSearchAttributes({
-          claims: projectGatewayClinicalIndexClaims(persistedClaims, config.identifierClaimKeys, indexIdentity.indexValue),
+          claims: projectGatewayClinicalIndexClaims(indexedClaims, config.identifierClaimKeys, indexIdentity.indexValue),
           sector: String(input.job.sector || ''),
           audit,
-        }),
+        }).filter(attribute => !clinicalPdfHash
+          || stripKnownFhirClaimContextPrefix(attribute.name) !== DocumentReferenceClaim.ContentHash),
       },
     };
     if (!alreadyIndexed) {

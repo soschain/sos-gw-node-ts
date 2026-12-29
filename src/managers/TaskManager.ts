@@ -16,6 +16,12 @@ import { GatewayResponseEntryTypes } from '../shared/gateway-response-types';
 import { canonicalizeBundleEntryMetadata } from '../utils/canonical-entry-metadata';
 import { buildSearchResponseEntries } from '../utils/didcomm-response';
 import { TaskClaim } from 'sos-data-utils-ts/task-artifact-schema';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { individualMemberAssurance } from '../services/registered-individual-member-authority';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
+
+export type RegisteredTaskSearchAuthorizer = (job: JobRequest, subjectReference: string) =>
+  Promise<Readonly<{ subjectReference: string; providerDid: string }>>;
 
 const LEGACY_CONTEXT = 'org.schema';
 const FHIR_CONTEXT = 'org.hl7.fhir.api';
@@ -214,10 +220,12 @@ function buildTaskResource(task: TaskRecord): Record<string, unknown> {
 export class TaskManager implements IJobProcessor {
   private readonly taskService: TaskService;
   private readonly tenantsCacheManager: ITenantsManager;
+  private readonly authorizeRegisteredTaskSearch?: RegisteredTaskSearchAuthorizer;
 
-  constructor(options: { taskService: TaskService; tenantsCacheManager: ITenantsManager }) {
+  constructor(options: { taskService: TaskService; tenantsCacheManager: ITenantsManager; authorizeRegisteredTaskSearch?: RegisteredTaskSearchAuthorizer }) {
     this.taskService = options.taskService;
     this.tenantsCacheManager = options.tenantsCacheManager;
+    this.authorizeRegisteredTaskSearch = options.authorizeRegisteredTaskSearch;
   }
 
   async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
@@ -225,16 +233,31 @@ export class TaskManager implements IJobProcessor {
     const entries = job.content.body?.data ?? [];
     const responseEntries: (BundleEntry | ErrorEntry)[] = [];
     const vaultId = job.tenantId === 'host' ? 'host' : getTenantVaultId(job.sector as string, job.tenantId as string);
-    const issuer = await this.tenantsCacheManager.getTenantIdentifierUrn(vaultId)
-      || await this.tenantsCacheManager.getTenantDid(vaultId);
-    if (!issuer) throw new Error(`Tenant with ID '${job.tenantId}' not found.`);
-
     const context = {
       tenantId: String(job.tenantId || '').trim(),
       jurisdiction: String(job.jurisdiction || '').trim().toUpperCase(),
       sector: String(job.sector || '').trim(),
       format: String(job.format || '').trim(),
     };
+
+    const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+    const bearer = (job.content.meta as { bearer?: { jwt?: { payload?: { acr?: string } } } } | undefined)?.bearer?.jwt?.payload;
+    const registeredSearch = job.action === '_search' && job.section === 'individual' && job.format === FHIR_CONTEXT
+      && (transport?.kind === 'registered-didcomm' || bearer?.acr === individualMemberAssurance);
+    if (registeredSearch) {
+      const resource = (entries[0] as BundleEntryRequest | undefined)?.resource;
+      const claims = resource?.meta?.claims;
+      if (entries.length !== 1 || !resource || !claims || Array.isArray(claims)
+        || (resource.resourceType !== undefined && resource.resourceType !== 'Task')
+        || Object.keys(resource).some(key => !['resourceType', 'id', 'meta'].includes(key))) {
+        throw new ManagerError('Registered Task search requires one flat-claims filter.', IssueType.Invalid);
+      }
+      return this.searchRegisteredTasks(job, claims as ClaimsRecord, context);
+    }
+
+    const issuer = await this.tenantsCacheManager.getTenantIdentifierUrn(vaultId)
+      || await this.tenantsCacheManager.getTenantDid(vaultId);
+    if (!issuer) throw new Error(`Tenant with ID '${job.tenantId}' not found.`);
 
     if (job.action === '_search') {
       const claims = ((entries[0] as any)?.resource?.meta?.claims || {}) as ClaimsRecord;
@@ -305,6 +328,36 @@ export class TaskManager implements IJobProcessor {
       exp: Math.floor(Date.now() / 1000) + 300,
       type: 'batch-response',
       body: responseBundle,
+    };
+  }
+
+  private async searchRegisteredTasks(job: JobRequest, claims: ClaimsRecord,
+    context: { tenantId: string; jurisdiction: string; sector: string }): Promise<IDecodedDidcommPayload> {
+    if (!this.authorizeRegisteredTaskSearch || !job.content?.iss || !job.content.thid) {
+      throw new ManagerError('A registered individual Task search requires current card authority.', IssueType.Forbidden);
+    }
+    const subjects = [...new Set(CLAIM_KEYS.subject)].filter(key => Object.hasOwn(claims, key))
+      .flatMap(key => Array.isArray(claims[key]) ? claims[key] : [claims[key]]);
+    const [subjectReference] = subjects;
+    if (subjects.length !== 1 || typeof subjectReference !== 'string' || !subjectReference || subjectReference.trim() !== subjectReference) {
+      throw new ManagerError('Task search requires exactly one subject.', IssueType.Invalid);
+    }
+    const authority = await this.authorizeRegisteredTaskSearch(job, subjectReference);
+    if (authority.subjectReference !== subjectReference || !authority.providerDid || authority.providerDid !== job.content.aud) {
+      throw new ManagerError('Task search subject does not match the current card authority.', IssueType.Forbidden);
+    }
+    const status = claimFirst(claims, CLAIM_KEYS.status) as TaskRecord['status'] | undefined;
+    const tasks = await this.taskService.listTasks({ subjectId: subjectReference, ...(status ? { status } : {}) });
+    const rows = tasks
+      .filter(task => task.subjectId === subjectReference && task.metadata['tenant-id'] === context.tenantId
+        && task.metadata.jurisdiction === context.jurisdiction && task.metadata.sector === context.sector)
+      .map(buildTaskResource);
+    return {
+      jti: uuidv4(), thid: job.content.thid, iss: authority.providerDid, aud: job.content.iss,
+      exp: Math.floor(Date.now() / 1000) + 300, type: 'search-response',
+      body: { resourceType: 'Bundle', type: 'searchset', total: rows.length,
+        data: rows.map(resource => ({ type: GatewayResponseEntryTypes.BundleSearch, resource, response: { status: '200' } })),
+      },
     };
   }
 

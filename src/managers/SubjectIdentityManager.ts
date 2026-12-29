@@ -5,6 +5,7 @@ import type { IDecodedDidcommPayload } from 'sos-data-utils-ts/confidential-job'
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import {
   buildSubjectIdentifierAssetId,
+  buildSubjectIdentifierToken,
   readSubjectIdentityBundleEntry,
   SUBJECT_IDENTITY_DISCOVERY_PURPOSE_CLAIM,
 } from 'sos-data-utils-ts/subject-identity';
@@ -20,6 +21,7 @@ import { getIndividualSectionId } from '../utils/individual-sections';
 import { getEnvSectionId } from '../utils/section-env';
 import { SUBJECT_SECTION_INDIVIDUAL } from '../constants/domain';
 import { normalizeIndexedEmail, normalizeIndexedPhone } from '../utils/indexed-contact';
+import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
 import {
   type AntifraudAttributeValue,
   buildAntifraudRequestBoundCommitments,
@@ -38,6 +40,14 @@ export type SubjectIdentityLedgerPort = Readonly<{
   resolveProvider?(assetId: string): Promise<{ indexProviderDid: string } | undefined>;
 }>;
 
+export type RegisteredEhrPatientRequest = Readonly<{
+  tenantVaultId: string;
+  recipient: string;
+  identifier: { system: string; value: string };
+  launch: unknown;
+  transport: RegisteredDidcommTransportEvidence;
+}>;
+
 /**
  * Encrypted collection manager for identities associated with public cards.
  *
@@ -52,6 +62,7 @@ export class SubjectIdentityManager implements IJobProcessor {
     private readonly kmsService: IKmsService,
     private readonly tenantsManager: Pick<ITenantsManager, 'getCollectionName' | 'getTenantDid'>,
     private readonly ledger?: SubjectIdentityLedgerPort,
+    private readonly resolveEhrPatient?: (input: RegisteredEhrPatientRequest) => Promise<string | undefined>,
   ) {}
 
   /** Internal provider lookup for the same opaque key used by the encrypted identity link. */
@@ -155,25 +166,41 @@ export class SubjectIdentityManager implements IJobProcessor {
       await this.assertControllerAccess(job, collectionName, cardId);
       entries = await this.readCardEntries(collectionName, tenantVaultId, cardId);
     } else if (job.action === '_delete') {
-      const cardId = this.readParameter(body, 'card');
-      const codingSystem = this.readParameter(body, 'coding-system');
-      const jurisdiction = this.readParameter(body, 'jurisdiction');
-      const codeValue = this.readParameter(body, 'code-value');
+      const scoped = this.hasParameter(body, 'identifier-system');
+      const read = (name: string) => scoped ? this.readExactParameter(body, name) : this.readParameter(body, name);
+      const cardId = read('card');
+      const codingSystem = read('coding-system');
+      const jurisdiction = read('jurisdiction');
+      const codeValue = read('code-value');
+      const identifierSystem = scoped ? read('identifier-system') : undefined;
       if (!cardId || !codingSystem || !this.hasParameter(body, 'jurisdiction') || !codeValue) {
         throw new ManagerError(
           'Subject _delete requires card, coding-system, jurisdiction (possibly empty) and code-value.',
           IssueType.Required,
         );
       }
-      await this.assertControllerAccess(job, collectionName, cardId);
-      const assetId = buildSubjectIdentifierAssetId({ codingSystem, jurisdiction, codeValue });
-      await this.vaultRepository.delete(
-        collectionName,
-        assetId,
-        getIndividualSectionId(cardId, SUBJECT_IDENTITIES_SECTION),
-      );
-      await this.vaultRepository.delete(collectionName, assetId, SUBJECT_MATCH_INDEX_SECTION);
-      await this.removeDiscoveryAlias(assetId);
+      await this.assertControllerAccess(job, collectionName, cardId, !scoped);
+      let assetId: string;
+      let supportsIdentifierSystem: boolean;
+      const key = { codingSystem, jurisdiction, codeValue, identifierSystem };
+      try {
+        // Detect older data packages without applying legacy normalization to the chart number.
+        supportsIdentifierSystem = !scoped || buildSubjectIdentifierToken({ ...key, codeValue: '0' }).split('|').length === 4;
+        assetId = buildSubjectIdentifierAssetId(key);
+      } catch {
+        throw new ManagerError('Invalid Subject identifier parameters.', IssueType.Invalid);
+      }
+      if (!supportsIdentifierSystem) {
+        throw new ManagerError('Authority-scoped Subject links are unavailable.', IssueType.NotSupported);
+      }
+      const section = getIndividualSectionId(cardId, SUBJECT_IDENTITIES_SECTION);
+      if (!scoped || await this.hasScopedRemovalAuthority(collectionName, tenantVaultId, assetId, cardId, section)) {
+        // Keep the encrypted ownership pointer until distributed routing and the identity are removed.
+        if (scoped) await this.removeDiscoveryAlias(assetId);
+        await this.vaultRepository.delete(collectionName, assetId, section);
+        await this.vaultRepository.delete(collectionName, assetId, SUBJECT_MATCH_INDEX_SECTION);
+        if (!scoped) await this.removeDiscoveryAlias(assetId);
+      }
       entries = [{
         id: assetId,
         type: 'Subject-identity-delete-response-v1.0',
@@ -205,6 +232,26 @@ export class SubjectIdentityManager implements IJobProcessor {
     return doc.content
       ? Promise.resolve(doc.content as BundleEntry)
       : this.kmsService.unprotectConfidentialData<BundleEntry>(doc, tenantVaultId);
+  }
+
+  private async hasScopedRemovalAuthority(
+    collectionName: string, tenantVaultId: string, assetId: string, cardId: string, section: string,
+  ): Promise<boolean> {
+    const pointer = await this.vaultRepository.get<ConfidentialStorageDoc>(collectionName, assetId, SUBJECT_MATCH_INDEX_SECTION);
+    if (pointer?.status === 'active') {
+      const linked = pointer.content ?? await this.kmsService.unprotectConfidentialData<{ cardId: string }>(pointer, tenantVaultId);
+      if (linked.cardId !== cardId) {
+        throw new ManagerError('The authenticated actor cannot manage this Subject link.', IssueType.Forbidden);
+      }
+      return true;
+    }
+    const identity = await this.vaultRepository.get<ConfidentialStorageDoc>(collectionName, assetId, section);
+    if (identity?.status !== 'active') return false;
+    const link = readSubjectIdentityBundleEntry(await this.readIdentityDocument(identity, tenantVaultId));
+    if (link.cardId !== cardId || link.assetId !== assetId) {
+      throw new ManagerError('The authenticated actor cannot manage this Subject link.', IssueType.Forbidden);
+    }
+    return true;
   }
 
   private async removeDiscoveryAlias(assetId: string): Promise<void> {
@@ -398,7 +445,18 @@ export class SubjectIdentityManager implements IJobProcessor {
       throw new ManagerError('Patient $match requires onlyCertainMatches=true.', IssueType.Value);
     }
     let cardId = '';
-    if (system === URI_IDENTIFIER_SYSTEM && /^(?:did|urn|https):\S+$/i.test(value)) {
+    const content = job.content as (IDecodedDidcommPayload & { ehrLaunch?: unknown }) | undefined;
+    const isEhrLaunch = content && Object.hasOwn(content, 'ehrLaunch');
+    if (isEhrLaunch) {
+      const transport = (job as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport;
+      if (!this.resolveEhrPatient || transport?.kind !== 'registered-didcomm') {
+        throw new ManagerError('Patient $match EHR launch is not authorized.', IssueType.Forbidden);
+      }
+      cardId = await this.resolveEhrPatient({
+        tenantVaultId, recipient: String(content.aud || ''), identifier: { system, value },
+        launch: content.ehrLaunch, transport,
+      }) ?? '';
+    } else if (system === URI_IDENTIFIER_SYSTEM && /^(?:did|urn|https):\S+$/i.test(value)) {
       cardId = value;
     } else {
       const assetId = buildSubjectIdentifierAssetId({ codingSystem: system, jurisdiction: '', codeValue: value });
@@ -415,12 +473,15 @@ export class SubjectIdentityManager implements IJobProcessor {
       }
     }
 
-    const matches = cardId
-      ? await this.readCardEntries(collectionName, tenantVaultId, cardId)
-      : [];
-    const entry = matches.length > 0 ? [{
+    const matched = !!cardId && (isEhrLaunch
+      || (await this.readCardEntries(collectionName, tenantVaultId, cardId)).length > 0);
+    // The Patient projection has a Bundle-local identity. The card identifier remains the stable lookup result.
+    const patientId = matched ? randomUUID() : undefined;
+    const entry = patientId ? [{
+      fullUrl: `urn:uuid:${patientId}`,
       resource: {
         resourceType: 'Patient',
+        id: patientId,
         identifier: [{ system: URI_IDENTIFIER_SYSTEM, value: cardId }],
       },
       search: {
@@ -440,7 +501,12 @@ export class SubjectIdentityManager implements IJobProcessor {
       iss: String(job.content?.aud || ''),
       aud: String(job.content?.iss || ''),
       exp: now + 300,
-      body: { resourceType: 'Bundle', type: 'searchset', total: entry.length, entry } as any,
+      body: {
+        resourceType: 'Bundle',
+        type: 'searchset',
+        total: entry.length,
+        ...(entry.length > 0 && { entry }),
+      } as any,
     };
   }
 
@@ -462,6 +528,15 @@ export class SubjectIdentityManager implements IJobProcessor {
   private readParameter(body: any, name: string): string {
     if (body?.resourceType !== 'Parameters') return '';
     return String(body.parameter?.find?.((entry: any) => entry?.name === name)?.valueString || '').trim();
+  }
+
+  private readExactParameter(body: any, name: string): string {
+    const matches = body.parameter.filter((entry: any) => entry?.name === name);
+    const value: unknown = matches[0]?.valueString;
+    if (matches.length !== 1 || typeof value !== 'string' || value !== value.trim()) {
+      throw new ManagerError(`Subject _delete requires one exact ${name} value.`, IssueType.Invalid);
+    }
+    return value;
   }
 
   private hasParameter(body: any, name: string): boolean {

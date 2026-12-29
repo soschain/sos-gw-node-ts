@@ -18,6 +18,8 @@ import { createJobName } from '../utils/naming';
 import { isRequestValid } from '../utils/request-validator';
 import { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import type { RegisteredDidcommTransportEvidence } from '../utils/individual-registration-admission';
+import type { OrganizationAdmissionTransport } from '../managers/hosting/process-organization-verification';
+import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { computeJwkThumbprint, toBaseJwk } from '../gdc-backend-utils-node/jwk-thumbprint';
 import { IssueLevel, IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { Content } from 'antifraud-data-utils-ts/cryptography';
@@ -55,7 +57,7 @@ import {
 import { decodeJwt, flattenedVerify, importJWK, type JWK as JoseJwk } from 'jose';
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house';
 import { randomUUID } from 'node:crypto';
-import { appointmentReplyResponseId, enqueueAsyncJob } from '../services/async-job-submission';
+import { appointmentReplyResponseId, ehrSummaryResponseId, emergencySummaryResponseId, enqueueAsyncJob } from '../services/async-job-submission';
 import type { FederatedSmartVerificationManager } from '../managers/FederatedSmartVerificationManager';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildDemoWorkspaceScope } from 'sos-data-utils-ts/demo-workspace-scope';
@@ -928,6 +930,16 @@ export function createApiRouter(
 
   const cdsRoutePrefix = '/:tenantId/cds-:jurisdiction/v1/:sector/:section/:format/:resourceType';
 
+  // The clinical Communication flow calls Composition internally. Retired
+  // individual write and polling paths must stop before generic job dispatch.
+  const retiredIndividualCompositionRoute = '/:tenantId/cds-:jurisdiction/v1/:sector/individual/:format/Composition';
+  router.all(
+    [`${retiredIndividualCompositionRoute}/_batch`, `${retiredIndividualCompositionRoute}/_batch-response`],
+    (req, res) => sendDidcommEarlyError(
+      req, res, 410, IssueType.NotSupported, 'Individual Composition writes now use Communication/_batch.',
+    ),
+  );
+
   /**
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/identity/openid/smart/token/_verify:
@@ -1016,7 +1028,11 @@ export function createApiRouter(
       || parseIncomingContentType(normalizeContentType(req.headers['content-type'])) !== 'secure-form')) {
       return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Protected appointment polling requires the submitting bearer and an encrypted envelope.');
     }
-    let thid = isProtectedAppointmentPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
+    const isRegisteredSummaryPoll = req.params.section === 'individual' && req.params.format === 'org.hl7.fhir.api'
+      && String(req.params.resourceType).toLowerCase() === 'communication' && req.params.actionResponse === '_batch-response'
+      && req.method === 'POST' && /^Bearer\s+\S+$/i.test(authorization)
+      && parseIncomingContentType(normalizeContentType(req.headers['content-type'])) === 'secure-form';
+    let thid = isProtectedAppointmentPoll || isRegisteredSummaryPoll ? '' : String(req.method === 'POST' ? req.body?.thid || '' : req.query.thid || '').trim();
 
     // Secure submit and poll requests use the same form-encoded JWE contract.
     // The SDK therefore protects `{ thid }` inside `request=<JWE>` instead of
@@ -1049,8 +1065,29 @@ export function createApiRouter(
       );
     }
 
-    const responseId = isProtectedAppointmentPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
-    const job = await asyncResponseStore.get(responseId);
+    const scopedSummaryId = isRegisteredSummaryPoll ? ehrSummaryResponseId(req.path, authorization, thid) : undefined;
+    const scopedSummary = scopedSummaryId ? await asyncResponseStore.get(scopedSummaryId) : undefined;
+    const isEmergencySummaryPoll = req.params.section === 'individual'
+      && ['org.hl7.fhir.api', 'org.hl7.fhir.r4'].includes(String(req.params.format))
+      && String(req.params.resourceType).toLowerCase() === 'communication' && req.params.actionResponse === '_batch-response'
+      && req.method === 'POST' && /^Bearer\s+\S+$/i.test(authorization);
+    const emergencySummaryId = isEmergencySummaryPoll ? emergencySummaryResponseId(req.path, authorization, thid) : undefined;
+    const emergencySummary = emergencySummaryId ? await asyncResponseStore.get(emergencySummaryId) : undefined;
+    if (emergencySummary) {
+      try {
+        const registration = await controllerProofRegistrationContext(String(req.params.tenantId), String(req.params.sector));
+        if (!appAuthManager || !registration || registration.vaultId !== emergencySummary.vaultId) {
+          throw new Error('Emergency summary tenant is unavailable.');
+        }
+        await appAuthManager.verifySmartAccessToken(authorization.replace(/^Bearer\s+/iu, ''), registration);
+      } catch {
+        return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Emergency summary access is no longer authorized.');
+      }
+    }
+    const responseId = emergencySummary && emergencySummaryId ? emergencySummaryId
+      : scopedSummary && scopedSummaryId ? scopedSummaryId
+      : isProtectedAppointmentPoll ? appointmentReplyResponseId(req.path, authorization, thid) : thid;
+    const job = emergencySummary ?? scopedSummary ?? await asyncResponseStore.get(responseId);
     if (!job) {
       return sendDidcommEarlyError(req, res, 404, IssueType.NotFound);
     }
@@ -1574,6 +1611,8 @@ export function createApiRouter(
    *       - return three ICA credentials when controller identity and JWK evidence are complete: OrganizationCredential, LegalRepresentativeCredential and ServiceControllerCredential
    *       - on Test Network only, accept `OrganizationTestNetworkCredential` plus exactly those three domain credentials marked `TestNetworkCredential`, verify the reviewer's ML-DSA-65 proofs and return the three domain credentials in `vc[]` without calling ICA
    *       - carry that admission VC only in `body.data[].resource.organizationTestNetworkCredential` and the three domain VCs in `body.data[].resource.testNetworkCredentials`; no authorization-named alias is accepted
+   *       - on a governed Local Network host, put the signed application ID and PDF SHA-256 digest in `body.data[].resource.verification.applicationProof` using `applicationId` and `pdfSha256`
+   *       - for that Local Network flow, verify the bearer and signed envelope, obtain evidence from Antifraud ICA for the same controller key, and obtain the host's approval before storing any Offer
    *
    *       Separation of concerns:
    *       - `meta.jws` / `meta.jwe` remain communication/runtime keys of the portal app, confidential app, device profile, or BFF
@@ -2395,6 +2434,113 @@ export function createApiRouter(
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
    *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Submit a claims-first Communication
+   *     description: |
+   *       A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK
+   *       Communication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence
+   *       and the linked chart identifier. The provider checks the source binding, current chart link,
+   *       organization, role, jurisdiction and consent, then audits the decision before disclosure.
+   *       A registered card controller can load or revise one emergency panel draft through the
+   *       QuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to
+   *       the current registered controller. A draft write requires the current weak ETag.
+   *       A Consent attachment shares an approved revision with one organization, role and jurisdiction,
+   *       or withdraws that audience's permission. The draft-edit category instead grants or withdraws
+   *       editing permission for one registered professional and the selected panel.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Accepted. Poll the same operation with the submitting credential. }
+   *       '403': { description: Unauthorized registered transport. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch-response:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Poll a claims-first Communication
+   *     description: The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '200':
+   *         description: Encrypted and signed summary or OperationOutcome.
+   *         content:
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
+   *       '202': { description: Processing. }
+   *       '403': { description: Emergency consent is no longer active. }
+   *       '404': { description: Thread not found for this credential. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Communication/_batch:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Submit a registered organization Communication
+   *     description: |
+   *       An assigned responder sends an emergency QuestionnaireResponse batch read for the exact card,
+   *       LOINC panel and optional Task reference in Communication.about. Without a Task reference,
+   *       the Gateway requires one current assignment for that card and responder. It checks
+   *       workforce identity, incident assignment and whole-panel consent. An unshared panel yields
+   *       no entries. Active Diagnoses can include the selected confirmed Condition codes.
+   *       The draft-edit category opens a private draft for a registered Healthcare contributor
+   *       with the card controller's separate per-panel editing grant.
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Accepted for authorization. Poll with the submitting credential. }
+   *       '403': { description: Unauthorized registered transport. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.hl7.fhir.api/Communication/_batch-response:
+   *   post:
+   *     tags: [6. Communication]
+   *     summary: Poll a registered organization Communication
+   *     security:
+   *       - BearerAuth: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '200':
+   *         description: Encrypted and signed result or OperationOutcome.
+   *         content:
+   *           application/x-www-form-urlencoded:
+   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
+   *       '202': { description: Processing. }
+   *       '404': { description: Thread not found for this credential. }
+   *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Communication/_batch:
    *   post:
    *     tags:
@@ -2477,100 +2623,7 @@ export function createApiRouter(
    *           application/x-www-form-urlencoded:
    *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
    *       '400': { description: Missing or invalid thid. }
-   *       '404': { description: thid not found. }
-   *       '500': { description: Job failed or response decode failed. }
-   *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch:
-   *   post:
-   *     tags:
-   *       - 7. Composition
-   *     deprecated: true
-   *     x-contract-level: compatibility-deprecated
-   *     summary: Deprecated compatibility update of the individual index (FHIR Composition)
-   *     description: |
-   *       Deprecated compatibility route retained without behavioral changes for existing integrations.
-   *       New integrations submit complete FHIR documents or typed section changes through `Communication/_batch`,
-   *       normally via the SDK `updateClinicalSummary(...)` or `updateSubjectSection(...)` facades.
-   *     parameters:
-   *       - $ref: '#/components/parameters/AppId'
-   *       - $ref: '#/components/parameters/AppVersion'
-   *       - $ref: "#/components/parameters/TenantId"
-   *       - $ref: "#/components/parameters/Jurisdiction"
-   *       - $ref: "#/components/parameters/Sector"
-   *     requestBody:
-   *       description: |
-   *         Production: only `application/x-www-form-urlencoded` is accepted (secure JWE envelope with `request=`).
-   *         Demo/Test-Network: `application/didcomm-plain+json` is canonical, and `application/json` is also accepted for simplicity.
-   *         Legacy mode (non-production only): `application/fhir+json` may be used to send a raw FHIR Bundle without DIDComm envelope.
-   *       required: true
-   *       content:
-   *         application/didcomm-plain+json:
-   *           schema:
-   *             $ref: '#/components/schemas/DidcommPlaintextMessage'
-   *           examples:
-   *             message:
-   *               $ref: '#/components/examples/CompositionUpdatePlaintextMessage'
-   *         application/json:
-   *           schema:
-   *             $ref: '#/components/schemas/DidcommPlaintextMessage'
-   *         application/x-www-form-urlencoded:
-   *           schema:
-   *             $ref: '#/components/schemas/SecureRequest'
-   *         application/fhir+json:
-   *           schema:
-   *             type: object
-   *           description: |
-   *             Legacy FHIR JSON (raw Bundle without DIDComm envelope). Allowed only in non-production environments and only for `org.hl7.fhir.*` endpoints.
-   *             This mode is still asynchronous: submit with `_batch` and poll `_batch-response`.
-   *     security:
-   *       - BearerAuth: []
-   *     responses:
-   *       '202':
-   *         description: Accepted.
-   *
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.r4/Composition/_batch-response:
-   *   post:
-   *     tags:
-   *       - 7. Composition
-   *     deprecated: true
-   *     x-contract-level: compatibility-deprecated
-   *     summary: Poll a deprecated compatibility Composition job
-   *     parameters:
-   *       - $ref: '#/components/parameters/AppId'
-   *       - $ref: '#/components/parameters/AppVersion'
-   *       - $ref: "#/components/parameters/TenantId"
-   *       - $ref: "#/components/parameters/Jurisdiction"
-   *       - $ref: "#/components/parameters/Sector"
-   *     security:
-   *       - BearerAuth: []
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
-   *           examples:
-   *             message: { $ref: '#/components/examples/CompositionPollRequest' }
-   *         application/x-www-form-urlencoded:
-   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
-   *           examples:
-   *             message: { $ref: '#/components/examples/CompositionPollRequest' }
-   *     responses:
-   *       '202':
-   *         description: Pending. Retry later.
-   *         headers:
-   *           Retry-After:
-   *             schema: { type: string, example: '5' }
-   *         content:
-   *           application/json:
-   *             schema: { $ref: '#/components/schemas/AsyncPollPending' }
-   *       '200':
-   *         description: Completed.
-   *         content:
-   *           application/json:
-   *             schema: { type: object }
-   *           application/x-www-form-urlencoded:
-   *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }
-   *       '400': { description: Missing or invalid thid. }
+   *       '403': { description: Emergency consent is no longer active. }
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
    *
@@ -3243,7 +3296,15 @@ export function createApiRouter(
    *       but cannot choose it. A stale `ifMatch` returns 412 without writing.
    *       ServiceRequest records demand; Task records the
    *       separate operational triage assignment. CommunicationRequest records
-   *       governed intent and never proves delivery. DocumentReference stores
+   *       governed intent and never proves delivery. Public publication
+   *       requires the tenant's current Group and Consent publishing grant
+   *       and binds the requester to the registered employee's assignment.
+   *       This also applies when replacing a previously public request.
+   *       To withdraw an active public notice, send its full claims in a PUT
+   *       using its current weak ETag and change only status to revoked.
+   *       A withdrawn notice cannot be reopened. Concurrent writes cannot
+   *       replace a withdrawn publication using an earlier ETag.
+   *       DocumentReference stores
    *       the organization-authored payload or attachment without indexing bytes.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
@@ -3292,6 +3353,7 @@ export function createApiRouter(
    *   post:
    *     tags: [8.7 Care Continuity and SOS Work]
    *     summary: Search care-continuity work by governed FHIR R5 claims
+   *     description: A CommunicationRequest search by public dataset requires one dataset and the caller's authorized PractitionerRole as requester.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'
@@ -3847,9 +3909,11 @@ export function createApiRouter(
   *     summary: Remove one private identity and its current distributed resolution
   *     description: |
   *       Accepts `card`, `coding-system`, explicit `jurisdiction` (including an
-  *       empty string for a global identifier), and `code-value`. GW derives the
-  *       opaque asset id, deletes the encrypted current entry and, when enabled,
-  *       deletes its current Fabric resolution without publishing the raw value.
+  *       empty string for a global identifier), and `code-value`. For an
+  *       authority-scoped link, the controller supplies `identifier-system`
+  *       with the exact FHIR Identifier.system and the original case-sensitive
+  *       `code-value`. GW checks link ownership and removes the exact encrypted
+  *       entry and its Fabric resolution when enabled.
   *     parameters:
   *       - $ref: '#/components/parameters/AppId'
   *       - $ref: '#/components/parameters/AppVersion'
@@ -3861,6 +3925,7 @@ export function createApiRouter(
   *       content:
   *         application/json:
   *           schema: { $ref: '#/components/schemas/DidcommPlaintextMessage' }
+  *           examples: { scoped: { $ref: '#/components/examples/SubjectScopedDelete' } }
   *         application/x-www-form-urlencoded:
   *           schema: { $ref: '#/components/schemas/SecureRequest' }
   *     security:
@@ -3898,13 +3963,21 @@ export function createApiRouter(
   *       and `onlyCertainMatches=true`. The request may carry Parameters
   *       directly or as the sole resource in a DIDComm batch entry whose request is
   *       `POST Patient/$match`.
+  *       For an external SMART launch, send `ehrLaunch` only as signed context
+  *       in a registered encrypted DIDComm envelope. The provider verifies
+  *       the configured client, current ICA organization and controller
+  *       permission before returning the linked subject. The FHIR Parameters
+  *       carry only the original identifier system and value.
   *
   *       Identifier contract:
   *       - a chip is sent as its original `system` and `value`
   *       - a public card uses `urn:ietf:rfc:3986` and its stable URI value
   *       - clients must not send the derived alias or any hash
   *       - GW derives the opaque alias locally, resolves the encrypted card pointer,
-  *         and returns only a certain-match Patient alias or an empty searchset
+  *         and returns a certain-match Patient projection with the card URI in
+  *         `Patient.identifier`. Its generated `Patient.id` and matching
+  *         `urn:uuid:` entry `fullUrl` identify only the resource in this Bundle.
+  *       - when no link is eligible, the searchset has `total: 0` and omits `entry`
   *       - identity resolution does not authorize emergency-contact communication or
   *         clinical reads; those remain separate consent/SMART policy decisions
   *     parameters:
@@ -4449,15 +4522,70 @@ export function createApiRouter(
    *       '404': { description: thid not found. }
    *       '500': { description: Job failed or response decode failed. }
    *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Offer/_create:
+   *   post:
+   *     tags:
+   *       - 4.1 Family Registration
+   *     summary: Quote additional member seats for an individual organization
+   *     description: |
+   *       With sandbox Checkout enabled, the active organization's verified controller
+   *       can request 1 to 100 member seats. Use the private organization UUID and
+   *       quantity in resource.meta.claims. The response includes the Stripe Checkout
+   *       URL. Submit the returned session to Order/_batch after Checkout completes.
+   *       This operation creates an Offer only. Seats are allocated by the confirmed Order.
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *         application/didcomm-plain+json:
+   *           schema: { $ref: '#/components/schemas/DidcommPlaintextMessage' }
+   *           examples:
+   *             quote: { $ref: '#/components/examples/IndividualMemberSeatOfferRequest' }
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       '202': { description: Accepted. Poll the Location URL for the Offer or OperationOutcome. }
+   *       '401': { description: Authentication required. }
+   *       '404': { description: Tenant or route unavailable. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Offer/_create-response:
+   *   post:
+   *     tags:
+   *       - 4.1 Family Registration
+   *     summary: Poll the individual member-seat Offer
+   *     parameters:
+   *       - $ref: '#/components/parameters/TenantId'
+   *       - $ref: '#/components/parameters/Jurisdiction'
+   *       - $ref: '#/components/parameters/Sector'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
+   *         application/json:
+   *           schema: { $ref: '#/components/schemas/AsyncPollRequest' }
+   *     security:
+   *       - BearerAuth: []
+   *     responses:
+   *       '200': { description: Offer with a hosted Checkout URL or an entry-level OperationOutcome. }
+   *       '202': { description: Offer request is pending. }
+   *
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.schema/Order/_batch:
    *   post:
    *     tags:
    *       - 4.2 Family Order
-  *     summary: Confirm the legacy individual organization order (accept Offer)
+  *     summary: Confirm individual registration or an additional member-seat Offer
    *     description: |
-  *       Legacy compatibility only. Submits an Order that accepts the registration Offer to complete the historical onboarding flow.
-   *       The Offer ID is supplied in the request body as Order.acceptedOffer.identifier and must match the
-   *       Offer returned by the family registration _batch-response.
+   *       Accepts a registration Offer or an additional member-seat Offer.
+   *       Supply the Offer identifier as Order.acceptedOffer.identifier. For a member-seat
+   *       Offer, supply Stripe as Order.paymentMethod and the returned Checkout Session ID
+   *       as Order.partOfInvoice. The Gateway verifies the completed session and the
+   *       current controller before granting seats to the organization on the stored Offer.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'
@@ -5055,7 +5183,7 @@ export function createApiRouter(
    *             properties:
    *               request: { type: string, description: Encrypted DIDComm envelope containing the thread identifier. Use the same verified bearer as the original reply submission. }
    *     responses:
-   *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. }
+   *       '200': { description: Encrypted result with the committed Appointment and revision or an OperationOutcome. A recorded donor proposal decision includes proposalResponse in the Appointment entry metadata. }
    *       '202': { description: Decision still processing. }
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Appointment/_confirm-attendance:
    *   post:
@@ -5347,6 +5475,7 @@ export function createApiRouter(
     let jobRequest: JobRequest;
     let verifiedBearerPayload: Record<string, any> = {};
     let authenticatedTransport: RegisteredDidcommTransportEvidence | undefined;
+    let organizationAdmissionTransport: OrganizationAdmissionTransport | undefined;
 
     try {
       if (
@@ -5665,6 +5794,14 @@ export function createApiRouter(
             senderSigningKey,
             cryptographyService,
           );
+          if (sector === 'local-network' && action === '_transaction'
+            && isHostOrganizationVerificationRoute(tenantId, sector, section, req.params.format, resourceType, action)
+            && requireBearerHeader && verifiedBearerPayload.sub) {
+            organizationAdmissionTransport = {
+              actorDid: senderDid,
+              controllerKeyThumbprint: toJwkThumbprintSha256Urn(senderSigningKey as PublicJwk),
+            };
+          }
           if (!reviewedBootstrapKeys) {
             authenticatedTransport = {
               kind: 'registered-didcomm', actorDid: String(senderDid),
@@ -5821,6 +5958,8 @@ export function createApiRouter(
     // A decoded envelope can contain hostile top-level fields. Overwrite this
     // server-only fact for every transport, including unsigned bootstrap input.
     (jobRequest as JobRequest & { authenticatedTransport?: RegisteredDidcommTransportEvidence }).authenticatedTransport = authenticatedTransport;
+    (jobRequest as JobRequest & { organizationAdmissionTransport?: OrganizationAdmissionTransport })
+      .organizationAdmissionTransport = organizationAdmissionTransport;
 
     // Ensure contentType is always present for downstream handling (e.g. worker response encryption paths).
     (jobRequest as any).contentType = (jobRequest as any).contentType || contentType;
@@ -5834,6 +5973,15 @@ export function createApiRouter(
       && format === 'org.hl7.fhir.api'
       && normalizedResourceType === 'patient'
       && normalizedAction === '$match';
+    const hasEhrLaunch = jobRequest.content && Object.hasOwn(jobRequest.content, 'ehrLaunch');
+    const isRegisteredSummary = hasEhrLaunch && section === 'individual' && format === 'org.hl7.fhir.api'
+      && normalizedResourceType === 'communication' && normalizedAction === '_batch';
+    const isEmergencySummary = verifiedBearerPayload.emergency === true && section === 'individual'
+      && ['org.hl7.fhir.api', 'org.hl7.fhir.r4'].includes(format)
+      && normalizedResourceType === 'communication' && normalizedAction === '_batch';
+    if (hasEhrLaunch && (isDirectPatientMatch || isRegisteredSummary) && !authenticatedTransport) {
+      return sendDidcommEarlyError(req, res, 403, IssueType.Forbidden, 'Registered encrypted transport is required for EHR launch evidence.');
+    }
     if (parsedContentType === 'fhir' && isDirectPatientMatch && !jobRequest.content?.thid) {
       (jobRequest.content as any).thid = `pdqm-patient-match-${randomUUID()}`;
     }
@@ -6007,6 +6155,9 @@ export function createApiRouter(
       request: jobRequest,
       pending: { status: 'PENDING', vaultId },
       ...(protectedAppointmentResult && { responseStoreId: appointmentReplyResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
+      ...(isEmergencySummary
+        ? { responseStoreId: emergencySummaryResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }
+        : isRegisteredSummary && { responseStoreId: ehrSummaryResponseId(`${req.path}-response`, req.headers.authorization || '', thid) }),
     });
 
     // --- 6. Success Response ---

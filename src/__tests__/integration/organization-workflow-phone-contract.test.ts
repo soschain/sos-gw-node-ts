@@ -1,4 +1,4 @@
-// Flow contract: real phone Employee/Occupation, licence and DCR writers feed actual routed Group/workflow Consent managers and the managed appointment worker. Assignment requires current controller/provider/member authority; exact revocation preserves other groups. The test injects verified principal/transport ports and identity KMS, so it is not HTTP cryptography, Firebase or chain proof. Staff acceptance, arrival and completion require current scheduling authority.
+// Flow contract: real Employee, licence and DCR writers feed Group and workflow Consent managers. Current grants govern appointment access, notice publication and the assigned responder's emergency panel. The test injects verified transport and KMS ports.
 import {DirectoryManager} from '../../managers/DirectoryManager';
 import {mock} from 'jest-mock-extended';
 import {EmployeeManager} from '../../managers/EmployeeManager';
@@ -26,7 +26,7 @@ import {ResearchStudyConsentManager,ORGANIZATION_WORKFLOW_CONSENT_SECTION} from 
 import {ConsentManager} from '../../managers/ConsentManager';
 import {ClaimConsent,ConsentStatuses,ConsentDecisions,HealthcareConsentPurposes} from 'fhir-data-utils-ts';
 import {buildOrganizationControllerWorkflowAssignment,buildOrganizationSubjectRegisterCapability,OrganizationWorkflowGroupKinds,OrganizationWorkflowCapabilities} from 'sos-data-utils-ts/organization-workflow-access';
-import {requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requirePublishedAppointmentDirectoryAuthority} from '../../utils/appointment-scheduling-authority';
+import {requireAppointmentCalendarSearchAuthority,requireAppointmentCentreReplyAuthority,requireAppointmentSchedulingAuthority,requirePublishedAppointmentDirectoryAuthority} from '../../utils/appointment-scheduling-authority';
 import { SchedulingAppointmentReservation } from '../../managers/SchedulingAppointmentReservation';
 import { SchedulingManager } from '../../managers/SchedulingManager';
 import { createPatientDeviceAssociationSubjectResolver } from '../../bootstrap/patient-device-association-subject';
@@ -34,6 +34,19 @@ import { buildIndividualDidWeb, buildSecureIdValueIndividual } from 'sos-data-ut
 import { SecureIdTypesIndividual } from 'sos-data-utils-ts/identity-identifiers';
 import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import { ClaimsDirectoryServiceSchemaorg as CatalogService, ClaimsPlaceSchemaorg as Place } from 'sos-data-utils-ts/place-service-directory';
+import { HealthcareServiceClaim, CommunicationRequestClaim, TaskClaim } from 'fhir-data-utils-ts/claims';
+import { buildServiceRequestTriageTaskFlatEntry } from 'fhir-data-utils-ts/care-emergency-alert';
+import { EmergencyProfessionalRoles } from 'sos-data-utils-ts/emergency-professional-roles';
+import { openEmergencyPanelEditorAuthority, openEmergencyPanelResponderAuthority } from '../../utils/emergency-panel-responder-authority';
+import { EmergencyPanelManager, emergencyPanelResponseId } from '../../managers/EmergencyPanelManager';
+import { EmergencyPanelDisclosureManager } from '../../managers/EmergencyPanelDisclosureManager';
+import { processEmergencyPanelCommunication } from '../../managers/EmergencyPanelCommunication';
+import { buildEmergencyPanelRequest } from 'sos-sdk-core-ts/emergency-panel-request';
+import { encodeEmergencySupportAnswers } from 'sos-data-utils-ts/emergency-questionnaire';
+import { BloodDonationServiceType } from 'fhir-data-utils-ts/terminology-models';
+import { humanDonationNotificationTopics, publicAlertFormDataToCommunicationRequestFlatClaims, PublicAlertOperationalClaim } from 'sos-data-utils-ts/public-notifications';
+import { CareCoordinationManager } from '../../managers/CareCoordinationManager';
+import { requirePublicNotificationPublisher } from '../../utils/public-notification-authority';
 import {admitIndividualRegistration} from '../../utils/individual-registration-admission';
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints';
 import {normalizeCodeSystemAndValue} from '../../utils/normalize-codeAndSystem';
@@ -41,12 +54,12 @@ import type {ITenantsManager} from '../../managers/ITenantsManager';
 
 const cleanups:(()=>void)[]=[];
 afterEach(()=>{for(const cleanup of cleanups.splice(0))cleanup()});
-async function fixture(){
+async function fixture(role: string = HealthcareActorRoles.Dentist, sector = 'health-care'){
  const previousEnv=process.env;process.env={...previousEnv,LEDGER_ENABLED:'false'};
  try{
-   const tenantId=SAFE.tenantId,sector='health-care',vaultId=`${sector}_${tenantId}`;
+   const tenantId=SAFE.tenantId,vaultId=`${sector}_${tenantId}`;
    const providerDid=`${buildAuthorityDidWeb({authority:SAFE.httpsBaseUrl})}:${tenantId}:cds-es-md:v1:${sector}`;
-   const contact={contactKind:'phone' as const,contact:SAFE.phoneE164},role=HealthcareActorRoles.Dentist;
+   const contact={contactKind:'phone' as const,contact:SAFE.phoneE164};
    const stableActor=buildStableActorIdentifier(contact);
    const employeeDid=buildOrganizationEmployeeDidWeb({...contact,organizationDidWeb:providerDid,role});
    const controllerDid=`${providerDid}:employee:${stableActor.replace('urn:multibase:','')}:RESPRSN`;
@@ -141,12 +154,196 @@ async function fixture(){
    const admission=()=>admitIndividualRegistration({job:admittedJob,claims:{[Service.Category]:sector,[Organization.OwnerTelephone]:SAFE.secondContactPhoneE164},vaultRepository:repository,kmsService:kms,tenantManager:tenants});
    const creatorBindings=await repository.listContainersInSection<any>(vaultId,getClinicalCreatorBindingsSectionId());
    const creatorBinding=creatorBindings.find(binding=>binding.actorDids?.includes(employeeDid)&&binding.dcrClientIds?.includes(device.resource.client_id));
-   if(!creatorBinding)throw new Error('actual_registered_creator_binding_missing');
-   const expectedProfessionalCreator={actorDid:employeeDid,clientId:device.resource.client_id,authorIdentifier:creatorBinding.authorIdentifier,ownerIdentifier:creatorBinding.ownerIdentifier,role:normalizeCodeSystemAndValue(role)};
-   return {repository,kms,tenants,groups,consents,workflowJob,plan,assign,admission,admittedJob,organizationReference,expectedProfessionalCreator,vaultId,employeeResourceId,memberReference,controllerDid,employeeDid,cleanup:()=>{process.env=previousEnv}};
+   if(!creatorBinding && role === HealthcareActorRoles.Dentist)throw new Error('actual_registered_creator_binding_missing');
+   const expectedProfessionalCreator=creatorBinding && {actorDid:employeeDid,clientId:device.resource.client_id,authorIdentifier:creatorBinding.authorIdentifier,ownerIdentifier:creatorBinding.ownerIdentifier,role:normalizeCodeSystemAndValue(role)};
+   return {repository,kms,tenants,groups,consents,workflowJob,plan,assign,admission,admittedJob,organizationReference,expectedProfessionalCreator,vaultId,employeeResourceId,memberReference,controllerDid,employeeDid,role,cleanup:()=>{process.env=previousEnv}};
  }catch(error){process.env=previousEnv;throw error}
 }
-async function ready(){const value=await fixture();cleanups.push(value.cleanup);return value}
+async function ready(role?: string, sector?: string){const value=await fixture(role, sector);cleanups.push(value.cleanup);return value}
+
+it('binds a delegated editor to the registered healthcare contributor and exact card custodian', async () => {
+ const f = await ready();
+ f.tenants.isTenantOperational.mockResolvedValue(true);
+ const custodianDid = SAFE.subjectCardProviders.humanIndexDid;
+ const custodianVault = `health-care_${SAFE.organizationBusinessNumber}`;
+ f.tenants.findTenantVaultIdByDid = jest.fn(async did => did === custodianDid ? custodianVault : undefined);
+ f.tenants.getCollectionName.mockImplementation(async vaultId => vaultId);
+ const subject = `${custodianDid}:individual:multibase:z1234`;
+ const authorize = openEmergencyPanelEditorAuthority({
+   vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants,
+   resolvePatient: async ({subjectDid, vaultId}: { subjectDid: string; vaultId: string }) =>
+     subjectDid === subject && vaultId === custodianVault
+       ? { target: { kind: 'person', reference: subject }, patientReference: `Patient/${SAFE.resourceUuid}` } : undefined,
+ });
+ await expect(authorize(f.admittedJob, subject, '93165-9')).rejects.toThrow(/editor/iu);
+ const plan = buildOrganizationControllerWorkflowAssignment({
+   networkKind: 'test-network', controller: { authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid },
+   member: { accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role: f.role },
+   groupKind: OrganizationWorkflowGroupKinds.ClinicalContribution,
+   groupReference: `Group/${SAFE.demoOrganizationUuids.healthCare}`,
+   capabilities: [OrganizationWorkflowCapabilities.CompositionCuds], assignedAt: new Date().toISOString(),
+ });
+ expect(((await f.assign(plan)).body as any).data[0].response.status).toBe('201');
+ await expect(authorize(f.admittedJob, subject, '93165-9')).resolves.toEqual({
+   scope: { vaultId: custodianVault, collectionName: custodianVault, subject, panelCode: '93165-9' }, editorDid: f.employeeDid,
+ });
+ await expect(authorize(f.admittedJob, `${subject}-different`, '93165-9')).rejects.toThrow(/editor/iu);
+});
+
+it('derives emergency disclosure authority from the registered police officer and exact live case', async () => {
+ const role = EmergencyProfessionalRoles.police_officer;
+ const f = await ready(role.claim, 'public-safety');
+ expect(f.expectedProfessionalCreator).toBeUndefined();
+ expect(((await f.assign(f.plan(SAFE.demoOrganizationUuids.healthCare))).body as any).data[0].response.status).toBe('403');
+ await expect(f.admission()).rejects.toThrow(/licensed professional/u);
+ const assignmentPlan = buildOrganizationControllerWorkflowAssignment({
+   networkKind: 'test-network', controller: { authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid },
+   member: { accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role: role.claim },
+   groupKind: OrganizationWorkflowGroupKinds.EmergencyPanelResponse,
+   groupReference: `Group/${SAFE.demoOrganizationUuids.publicHealth}`,
+   capabilities: [OrganizationWorkflowCapabilities.EmergencyPanelRead], assignedAt: new Date().toISOString(),
+ });
+ expect(((await f.assign(assignmentPlan)).body as any).data[0].response.status).toBe('201');
+ f.tenants.isTenantOperational.mockResolvedValue(true);
+ const custodianDid = SAFE.subjectCardProviders.humanIndexDid;
+ const custodianVault = `health-care_${SAFE.tenantId}`;
+ f.tenants.findTenantVaultIdByDid = jest.fn(async did => did === custodianDid ? custodianVault : undefined);
+ f.tenants.getCollectionName.mockImplementation(async vaultId => vaultId);
+ const organizationDid = f.admittedJob.content!.aud!;
+ const subject = `${custodianDid}:individual:multibase:z1234`;
+ const incidentId = SAFE.organizationScopedResources.serviceUuid;
+ const patientReference = `Patient/${SAFE.resourceUuid}`;
+ const entry = buildServiceRequestTriageTaskFlatEntry({
+   identifier: `urn:uuid:${incidentId}`, entryId: incidentId, serviceRequestReference: `ServiceRequest/${SAFE.resourceUuid}`,
+   subjectReference: patientReference, requesterReference: patientReference,
+   ownerReference: f.memberReference, authoredAt: new Date().toISOString(),
+ });
+ const taskRecord = { id: incidentId, status: 'active', jwe: 'synthetic-protected-task', indexed: {
+   attributes: (await f.kms.protectAttributesNameAndValue([
+     { name: TaskClaim.For, value: patientReference, type: 'string' },
+     { name: TaskClaim.Owner, value: f.memberReference, type: 'string' },
+     { name: TaskClaim.Code, value: 'triage', type: 'string' },
+   ], f.vaultId)),
+ } };
+ await f.repository.put(f.vaultId, [taskRecord], 'care-triage-tasks');
+ let taskStatus = 'in-progress';
+ f.kms.unprotectConfidentialData.mockImplementation(async document =>
+   (document as any).id === incidentId ? { claims: Object.fromEntries(
+     Object.entries({ ...entry.claims, [TaskClaim.Status]: taskStatus }).map(([name, value]) => [name, [value]]),
+   ) } : (document as any).content);
+ const authorize = openEmergencyPanelResponderAuthority({
+   vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants,
+   resolvePatient: async ({subjectDid, vaultId}) => subjectDid === subject && vaultId === custodianVault
+     ? { target: { kind: 'person', reference: subject }, patientReference } : undefined,
+ });
+ const resolved = await authorize(f.admittedJob, subject, '93165-9', incidentId);
+ expect(resolved?.assignment).toEqual({ id: incidentId, subject, active: true,
+   audience: { organizationDid, role: role.id, jurisdiction: 'ES-MD' } });
+ expect(resolved?.scope.vaultId).toBe(custodianVault);
+ const cardLookup = await authorize(f.admittedJob, subject, '93165-9');
+ expect(cardLookup?.assignment).toEqual(resolved?.assignment);
+ if (!resolved) throw new Error('Expected a verified assignment');
+ const panels = new EmergencyPanelManager(f.repository, f.kms);
+ const disclosure = new EmergencyPanelDisclosureManager(f.repository, f.kms, panels);
+ const saved = await panels.save(resolved.scope, 0, {
+   id: emergencyPanelResponseId(resolved.scope), resourceType: 'QuestionnaireResponse',
+   meta: { claims: Object.fromEntries(Object.entries(encodeEmergencySupportAnswers('93165-9', subject, {
+     '95744-9': 'http://loinc.org|LA10944-9',
+   })).map(([key, value]) => [key, [value]])) },
+ });
+ const readPanel = (panelCode: string) => {
+   const { body } = buildEmergencyPanelRequest({ subject, sender: f.employeeDid, panelCode, operation: { kind: 'read' } });
+   const job = { ...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.api', resourceType: 'Communication', action: '_batch' };
+   return processEmergencyPanelCommunication(job, body.data[0].resource.meta.claims, panels, async () => undefined, disclosure, authorize);
+ };
+ await expect(readPanel('93165-9')).resolves.toBeUndefined();
+ await disclosure.approve(resolved.scope, resolved.assignment.audience, saved.revision);
+ await expect(readPanel('93165-9')).resolves.toEqual(saved);
+ await expect(readPanel('45993-3')).resolves.toBeUndefined();
+ await disclosure.withdraw(resolved.scope, resolved.assignment.audience);
+ await expect(readPanel('93165-9')).resolves.toBeUndefined();
+ await expect(authorize(f.admittedJob, subject, '93165-9', SAFE.resourceUuid)).rejects.toThrow(/assigned responder/u);
+ taskStatus = 'completed';
+ await expect(resolved?.isCurrent()).resolves.toBe(false);
+ await expect(authorize(f.admittedJob, subject, '93165-9', incidentId)).rejects.toThrow(/assigned responder/u);
+});
+it('requires the current Gateway publishing grant and rejects requester substitution and revoked grants', async () => {
+ const f = await ready();
+ const publisherPlan = buildOrganizationControllerWorkflowAssignment({
+   networkKind: 'test-network',
+   controller: {authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid},
+   member: {accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role: f.role},
+   groupKind: OrganizationWorkflowGroupKinds.PublicCommunicationRequestPublishing,
+   groupReference: `Group/${SAFE.demoOrganizationUuids.publicHealth}`,
+   capabilities: [OrganizationWorkflowCapabilities.CommunicationRequestCreate],
+   assignedAt: new Date().toISOString(),
+ });
+ const jurisdiction = 'ES-MD';
+ const facilityId = SAFE.demoOrganizationUuids.healthCare;
+ const serviceId = SAFE.organizationScopedResources.serviceUuid;
+ const serviceType = BloodDonationServiceType.Plasma;
+ const put = (section: string, id: string, content: Record<string, unknown>) =>
+   f.repository.put(f.vaultId, [{id, status: 'active', sequence: 0, content}], section);
+ const directoryResource = (resourceType: 'Place' | 'Service', id: string, claims: Record<string, string[]>) =>
+   ({resource: {resourceType, id, meta: {claims}}});
+ await put('places', facilityId, directoryResource('Place', facilityId, {
+   [Place.ownerIdentifier]: [String(f.admittedJob.content?.aud)], [Place.addressRegion]: [jurisdiction],
+ }));
+ await put('services', serviceId, directoryResource('Service', serviceId, {
+   [CatalogService.providerIdentifier]: [SAFE.tenantId], [CatalogService.placeIdentifier]: [facilityId], [CatalogService.serviceType]: [serviceType],
+ }));
+ await put('healthcare-services', serviceId, {claims: {
+   [HealthcareServiceClaim.Active]: ['true'], [HealthcareServiceClaim.Organization]: [f.organizationReference],
+   [HealthcareServiceClaim.Location]: [`Location/${facilityId}`], [HealthcareServiceClaim.ServiceType]: [serviceType],
+ }});
+
+ const datasetName = humanDonationNotificationTopics(jurisdiction).find(topic => topic.label === 'Plasma')!.datasetName;
+ const notificationId = SAFE.resourceUuid;
+ const claims = publicAlertFormDataToCommunicationRequestFlatClaims({
+   datasetName, subject: 'Plasma appointments available', bodyMarkdown: 'See the published service calendar.',
+   priority: 'routine', validUntil: new Date(Date.now() + 86_400_000).toISOString(), attachments: [],
+ }, {
+   identifier: `urn:uuid:${notificationId}`, status: 'active', intent: 'order',
+   subjectGroupReference: `Group/${publisherPlan.group.resource.id}`,
+   requesterPractitionerRoleReference: f.memberReference,
+   recipientTopicEndpointReference: `Endpoint/${serviceId}`,
+   informationProviderReference: f.organizationReference, authoredOn: new Date().toISOString(),
+   payloadDocumentReference: `DocumentReference/${SAFE.wearableUuid}`,
+ });
+ const manager = new CareCoordinationManager({
+   resourceType: 'CommunicationRequest', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
+   authorizePublicPublisher: job => requirePublicNotificationPublisher({job, vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants}),
+ });
+ const publish = async (entryClaims: Record<string, string | undefined> = claims, request = {method: 'POST', url: `CommunicationRequest/${notificationId}`}) => {
+   const body = {data: [{request, resource: {resourceType: 'CommunicationRequest', id: notificationId, meta: {claims: entryClaims}}}]};
+   const reply = await manager.process({
+     ...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.r5', resourceType: 'CommunicationRequest', action: '_batch',
+     content: {...f.admittedJob.content!, body},
+   });
+   return (reply.body as any).data[0].response;
+ };
+ expect((await publish()).status).toBe('403');
+ expect(await f.repository.get(f.vaultId, notificationId, 'care-communication-requests')).toBeUndefined();
+ expect(((await f.assign(publisherPlan)).body as any).data[0].response.status).toBe('201');
+ expect((await publish({...claims, [CommunicationRequestClaim.Requester]: `PractitionerRole/${SAFE.wearableUuid}`})).status).toBe('403');
+ const created = await publish();
+ expect(created.status).toBe('201');
+
+ const consent = publisherPlan.authorization;
+ const inactive = {
+   ...consent, request: {method: 'PUT', url: `Consent/${consent.resource.id}`},
+   resource: {...consent.resource, meta: {claims: {...consent.resource.meta.claims, [ClaimConsent.status]: ConsentStatuses.Inactive}}},
+ };
+ expect(((await f.consents.process(f.workflowJob('Consent', [inactive]))).body as any).data[0].response.status).toBe('200');
+ expect((await publish()).status).toBe('403');
+ const withoutDataset = {...claims};
+ delete withoutDataset[PublicAlertOperationalClaim.DatasetName];
+ const illicitUpdate = {method: 'PUT', url: `CommunicationRequest/${notificationId}`, ifMatch: created.etag};
+ expect((await publish(withoutDataset, illicitUpdate)).status).toBe('403');
+ const stored = await f.repository.get(f.vaultId, notificationId, 'care-communication-requests');
+ expect(stored).toMatchObject({content: {claims: {[PublicAlertOperationalClaim.DatasetName]: [datasetName]}}});
+});
+
 it('actual phone writer and explicit governed workflow grant authorize subject registration',async()=>{
  const f=await ready(),value=f.plan(SAFE.demoOrganizationUuids.publicHealth,true);
  expect(((await f.assign(value)).body as any).data[0].response.status).toBe('201');
@@ -212,6 +409,41 @@ it('the current controller may revoke the exact stale grant and legacy status-on
  expect(await f.repository.getContainersInSection(f.vaultId,ORGANIZATION_WORKFLOW_CONSENT_SECTION)).toEqual(before);
  const patch={request:{method:'PATCH',url:`Consent/${value.authorization.resource.id}`},resource:{resourceType:'Consent',id:value.authorization.resource.id,meta:{claims:{[ClaimConsent.status]:ConsentStatuses.Inactive}}}};
  expect(((await f.consents.process(f.workflowJob('Consent',[patch]))).body as any).data[0].response.status).toBe('200');
+});
+
+it('enforces current calendar viewing authority separately from appointment decisions', async () => {
+ const f = await ready();
+ f.tenants.isTenantOperational.mockResolvedValue(true);
+ const job = {...f.admittedJob, section: 'organization', format: 'org.hl7.fhir.api', resourceType: 'Appointment', action: '_search'};
+ const authority = {vaultRepository: f.repository, kmsService: f.kms, tenantManager: f.tenants};
+ const manager = new SchedulingManager({
+   resourceType: 'Appointment', repository: f.repository, kms: f.kms, tenantManager: f.tenants,
+   authorizeOrganizationAppointmentSearch: job => requireAppointmentCalendarSearchAuthority({...authority, job}),
+ });
+ await expect(manager.process(job)).rejects.toThrow(/appointment calendar authority/i);
+ const plan = buildOrganizationControllerWorkflowAssignment({
+   networkKind: 'test-network',
+   controller: {authorityKind: 'organization-controller', organizationReference: f.organizationReference, accountId: SAFE.resourceUuid},
+   member: {accountId: SAFE.resourceUuid, practitionerRoleReference: f.memberReference, role: f.role},
+   groupKind: OrganizationWorkflowGroupKinds.AppointmentViewing,
+   groupReference: `Group/${SAFE.demoOrganizationUuids.healthCare}`,
+   capabilities: [OrganizationWorkflowCapabilities.AppointmentReadSearch],
+   assignedAt: new Date().toISOString(),
+ });
+ expect(((await f.assign(plan)).body as any).data[0].response.status).toBe('201');
+ expect((await manager.process(job)).body).toMatchObject({type: 'searchset', data: []});
+ await expect(requireAppointmentCentreReplyAuthority({...authority, job: {...job, action: '_respond'}}))
+   .rejects.toThrow(/scheduling authority/i);
+ const id = plan.authorization.resource.id!;
+ const revoked = await f.consents.process(f.workflowJob('Consent', [{
+   request: {method: 'PATCH', url: `Consent/${id}`},
+   resource: {resourceType: 'Consent', id, meta: {claims: {[ClaimConsent.status]: ConsentStatuses.Inactive}}},
+ }]));
+ expect((revoked.body as any).data[0].response.status).toBe('200');
+ await expect(manager.process(job)).rejects.toThrow(/appointment calendar authority/i);
+ const scheduler = f.plan(SAFE.demoOrganizationUuids.publicHealth, false, true);
+ expect(((await f.assign(scheduler)).body as any).data[0].response.status).toBe('201');
+ expect((await manager.process(job)).body).toMatchObject({type: 'searchset', data: []});
 });
 
 it('binds an appointment offer to current organization scheduling authority and a registered recipient',async()=>{

@@ -128,6 +128,9 @@ authorization from an occupation code.
 public action must have route JSDoc, generated Swagger, a shared
 SOS-owned shared example payload, and unit plus integration proof in the
 same change.
+   Review public method, path, payload and authorization changes using the
+   [Gateway request contract](docs/api-and-interoperability.md#gateway-request-contract-and-compatibility).
+   Reuse the owning high-level SDK and its Bundle authoring and reading.
 8. Organization teardown never uses wildcard ids, implicit cascades,
 `_disable-descendants`, or `_purge-descendants`. Controllers enumerate
 authorized resources and send bounded Bundles with an explicit id per entry:

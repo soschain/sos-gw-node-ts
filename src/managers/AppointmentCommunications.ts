@@ -12,10 +12,10 @@ export type AppointmentCommunicationRecord = { id: string } & Record<string, str
 
 const messages = {
   requested: 'Appointment requested',
-  offered: 'Appointment offer',
+  offered: 'Appointment proposal',
   moved: 'Appointment time changed',
   booked: 'Appointment booked',
-  declined: 'Appointment offer declined',
+  declined: 'Appointment proposal declined',
   cancelled: 'Appointment cancelled',
   arrived: 'Arrival recorded',
   fulfilled: 'Appointment completed',

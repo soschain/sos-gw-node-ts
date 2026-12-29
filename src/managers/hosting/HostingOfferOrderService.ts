@@ -24,9 +24,10 @@ import {
 import { getEnvSectionId } from '../../utils/section-env';
 import { composeHostDidWebId } from '../../utils/did-backend';
 import { getTenantVaultId } from '../../utils/tenant';
-import { buildPaymentCommunication, readOfferPaymentContext } from '../../utils/order-communication';
+import { buildPaymentCommunication, prepareStripeSandboxLicenseOffer, readOfferPaymentContext } from '../../utils/order-communication';
 import { buildGatewayInvoiceBundle } from '../../utils/invoice-bundle';
 import { isTestNetworkVirtualPaymentEnabled, PAYMENT_METHOD_TEST_NETWORK_VIRTUAL, verifyOrderPaymentConfirmation } from '../../utils/payment-confirmation';
+import { persistStripeLicenseFulfillment } from '../../utils/stripe-license-fulfillment';
 import { generateLicenseOffer } from '../../utils/offer';
 import { getClaimValue, normalizeContextualizedClaims } from '../../utils/claims';
 import { LICENSE_CATEGORY_PROFESSIONAL } from '../../constants/domain';
@@ -120,7 +121,7 @@ export class HostingOfferOrderService {
     const paymentMethods = this.config.allowedPaymentMethods;
     const virtual = paymentMethods.length === 1 && paymentMethods[0] === PAYMENT_METHOD_TEST_NETWORK_VIRTUAL
       && isTestNetworkVirtualPaymentEnabled();
-    const claims: ClaimsRecord = {
+    const claims: ClaimsRecord = await prepareStripeSandboxLicenseOffer({
       ...generateLicenseOffer(
         quantity,
         composeHostDidWebId(this.config.apiBaseUrl, this.config.hostExternalDomain),
@@ -131,7 +132,7 @@ export class HostingOfferOrderService {
       ...(virtual ? { [SchemaOrgOfferClaim.Price]: '0.00', [SchemaOrgOfferClaim.PriceCurrency]: 'CAD' } : {}),
       [SchemaOrgOrganizationClaim.AlternateName]: tenantId,
       [SchemaOrgServiceClaim.Category]: sector,
-    };
+    }, tenantId, quantity, 'professional');
     delete claims[SchemaOrgOfferClaim.SerialNumber];
     const offerId = String(claims[SchemaOrgOfferClaim.Identifier]);
     const document: ConfidentialStorageDoc & { meta?: Record<string, unknown> } = {
@@ -250,12 +251,12 @@ export class HostingOfferOrderService {
       throw new ManagerError(`No pending registration or commercial offer found for offerId: '${offerId}'`, IssueType.NotFound);
     }
 
-    const verification = await verifyOrderPaymentConfirmation({ orderClaims, offerClaims: matchedOfferClaims });
+    const tenantId = String(matchedOfferClaims[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
+    const verification = await verifyOrderPaymentConfirmation({ orderClaims, offerClaims: matchedOfferClaims, tenantId });
     if (!verification.verified) {
       throw new ManagerError(`Payment confirmation failed for offerId '${offerId}'.`, IssueType.Conflict);
     }
 
-    const tenantId = String(matchedOfferClaims[SchemaOrgOrganizationClaim.AlternateName] || '').trim();
     const sector = String(matchedOfferClaims[SchemaOrgOfferClaim.Category] || matchedOfferClaims[SchemaOrgServiceClaim.Category] || '').trim();
     if (!tenantId || !sector) {
       throw new ManagerError('Commercial license offer is missing tenant alternateName or sector.', IssueType.Required);
@@ -284,7 +285,9 @@ export class HostingOfferOrderService {
       };
       licenseDocs.push({ id: licenseId, status: license.status, sequence: 0, content: license });
     }
-    await this.vaultRepository.put(tenantVaultId, licenseDocs, getEnvSectionId('device-licenses'));
+    if (!verification.sandboxCheckoutSessionId) {
+      await this.vaultRepository.put(tenantVaultId, licenseDocs, getEnvSectionId('device-licenses'));
+    }
 
     const hostDid = composeHostDidWebId(this.config.apiBaseUrl, this.config.hostExternalDomain);
     const paymentCommunication = await buildPaymentCommunication({
@@ -324,6 +327,27 @@ export class HostingOfferOrderService {
       },
       content: { claims: paymentCommunication.claims, invoiceBundle },
     };
+    if (verification.sandboxCheckoutSessionId) {
+      const receipt = await persistStripeLicenseFulfillment({
+        repository: this.vaultRepository,
+        offerId,
+        licenseVault: tenantVaultId,
+        licenseSection: getEnvSectionId('device-licenses'),
+        receiptVault: hostCollectionName,
+        receiptSection: getEnvSectionId('communications'),
+        licenseDocs,
+      }, id => this.kmsService.protectConfidentialData({ ...communicationDoc, id }, 'host'));
+      const stored = await this.kmsService.unprotectConfidentialData<{
+        claims: ClaimsRecord;
+        invoiceBundle: Record<string, unknown>;
+      }>(receipt, 'host');
+      return {
+        type: GatewayResponseEntryTypes.OrganizationOrder,
+        resource: { ...stored.invoiceBundle, meta: { claims: stored.claims } },
+        response: { status: String(HttpStatusCodes.Created) },
+      };
+    }
+
     const secureCommunicationDoc = await this.kmsService.protectConfidentialData(communicationDoc, 'host');
     await this.vaultRepository.put(hostCollectionName, [secureCommunicationDoc], getEnvSectionId('communications'));
 

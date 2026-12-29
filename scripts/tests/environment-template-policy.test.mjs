@@ -1,5 +1,7 @@
-// Flow contract: each supported tier has one generic, secret-free env.*.example while ignored .env* files hold runtime values.
+// Flow contract: each tier has one generic, secret-free template; the operator reference covers its settings and ignored .env files hold deployment values.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -46,4 +48,19 @@ test('rejects the legacy filename, unignored runtime files and populated secrets
 test('keeps the gateway compliant with the environment template contract', () => {
   const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
   assert.deepEqual(validateEnvironmentTemplateRepository(repositoryRoot), [])
+})
+
+test('documents environment template settings and both storage selectors in the operator reference', () => {
+  const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
+  const reference = readFileSync(resolve(repositoryRoot, 'docs/environment-variables.md'), 'utf8')
+  const documented = new Set(Array.from(reference.matchAll(/`([A-Z][A-Z0-9_]+)`/g), match => match[1]))
+  const configured = new Set([
+    'STORAGE_LAYOUT', 'DEPLOYMENT_ENV', 'NETWORK_MODE', 'HOST_STORAGE_SCOPE',
+    'HOST_LEGACY_PHYSICAL_COLLECTION', 'FIRESTORE_DATABASE_ID',
+  ])
+  for (const template of AllowedEnvironmentTemplates) {
+    const example = readFileSync(resolve(repositoryRoot, template), 'utf8')
+    for (const match of example.matchAll(/^\s*#?\s*([A-Z][A-Z0-9_]+)=/gm)) configured.add(match[1])
+  }
+  assert.deepEqual([...configured].filter(name => !documented.has(name)).sort(), [])
 })

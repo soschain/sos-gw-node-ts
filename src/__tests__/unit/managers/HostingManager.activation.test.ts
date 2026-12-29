@@ -1,6 +1,7 @@
 // Flow contract: verify host activation persistence/lifecycle using an explicit unit verifier boundary and real credential-consistency policy. Cryptographic verification is covered by the separate activation security/native-verifier suites; this suite does not represent a live ICA or Fabric run.
 import type {PublicJwk} from 'antifraud-data-utils-ts/cryptography';
 import {assertActivationCredentialConsistency,type IActivationTrustAdapter} from '../../../adapters/activation-trust.adapter';
+import * as uuid from 'uuid';
 import { REPOSITORY_SAFE_EXAMPLES as SAFE } from 'sos-data-utils-ts/repository-privacy';
 import { resolveHostPhysicalCollectionName } from '../../../config/storage-layout';
 // Authorization invariant: a tenant controller cannot disable a tenant while an active individual organization remains hosted by it.
@@ -32,6 +33,7 @@ import type { IHostRuntime } from '../../../managers/IHostRuntime';
 import { GatewayClaim } from '../../../shared/gateway-claim-contract';
 
 const uuidMock = {
+  ...uuid,
   v4: jest.fn(),
   validate: jest.fn(),
 };

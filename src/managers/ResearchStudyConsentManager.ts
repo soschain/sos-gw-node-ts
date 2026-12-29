@@ -29,6 +29,7 @@ import {
 import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
 import { parseProfessionalDidIdentity } from '../utils/professional-did-identity';
 import { hasActiveProfessionalIdentityAndLicense } from '../utils/professional-license';
+import { resolveEmergencyResponderOccupation } from '../utils/emergency-responder-workforce';
 import type { IJobProcessor } from './registry';
 import { buildGroupMemberProjectionId, buildGroupMemberSectionId } from './GroupManager';
 import {
@@ -47,7 +48,7 @@ type TenantRegistry = {
   tenantExists(vaultId: string): Promise<boolean>;
   getCollectionName(vaultId: string): Promise<string | undefined>;
   getTenantJurisdiction(vaultId: string): Promise<string | undefined>;
-  getDidDocument(vaultId: string): Promise<{ controller?: unknown } | undefined>;
+  getDidDocument(vaultId: string): Promise<{ id?: string; controller?: unknown } | undefined>;
 };
 
 type ConsentEntry = {
@@ -305,8 +306,10 @@ export class ResearchStudyConsentManager implements IJobProcessor {
     const action = singleClaim(claims, ClaimConsent.action);
     if (action !== ENCOUNTER_WORKFLOW_ACTION
       && action !== SCHEDULING_WORKFLOW_ACTION
+      && action !== OrganizationWorkflowCapabilities.AppointmentReadSearch
       && action !== SUBJECT_COMPOSITION_CONTRIBUTION_ACTION
       && action !== OrganizationWorkflowCapabilities.CommunicationRequestCreate
+      && action !== OrganizationWorkflowCapabilities.EmergencyPanelRead
       && !isOrganizationSubjectRegistrationAction(action, organizationReference)) {
       throw new ManagerError('Organization workflow Consent contains an unsupported capability set.', IssueType.Invalid);
     }
@@ -350,7 +353,19 @@ export class ResearchStudyConsentManager implements IJobProcessor {
       throw new ManagerError('The PractitionerRole is not a member of the governed workflow Group.', IssueType.Forbidden);
     }
 
-    await this.requireActiveProfessional(practitionerRoleReference, actorRole, vaultId, collectionName, 'Organization workflow Consent');
+    if (action === OrganizationWorkflowCapabilities.EmergencyPanelRead) {
+      const organizationDid = (await this.deps.tenantManager.getDidDocument(vaultId))?.id;
+      const occupation = organizationDid && await resolveEmergencyResponderOccupation({
+        tenantVaultId: vaultId, employeeCollectionName: collectionName, organizationDid, role: actorRole,
+        vaultRepository: this.deps.vaultRepository, kmsService: this.deps.kmsService,
+        selection: { occupationId: practitionerRoleReference.slice('PractitionerRole/'.length) },
+      });
+      if (!occupation || canonicalPractitionerRoleFromAuthor(occupation) !== practitionerRoleReference) {
+        throw new ManagerError('Emergency panel workflow requires an active registered responder.', IssueType.Forbidden);
+      }
+    } else {
+      await this.requireActiveProfessional(practitionerRoleReference, actorRole, vaultId, collectionName, 'Organization workflow Consent');
+    }
     await this.persist(id, claims, 0, vaultId, collectionName, ORGANIZATION_WORKFLOW_CONSENT_SECTION);
     return successEntry(id, claims, HttpStatusCodes.Created);
   }

@@ -1,4 +1,5 @@
-import { getFirestore } from 'firebase-admin/firestore';
+import { readOpenBaoWalletSigner, type OpenBaoWalletSigner } from '../services/openbao-wallet-signer';
+import { getGatewayFirestore } from '../utils/firebase';
 import { ReplayProtectionStoreFirestore } from '../adapters/replay-protection-store-firestore';
 import type { IReplayProtectionStore } from '../adapters/replay-protection-store';
 import type { IServerConfig } from '../config';
@@ -38,6 +39,7 @@ export async function buildInfrastructure(options: {
   /** Server bootstrap defers this until Fabric ledger protection is verified. */
   initializeKms?: boolean;
   es256CredentialTenantVaultId?: string;
+  walletProfile?: { credentialSigningAlgorithm?: string };
 }): Promise<{
   vaultRepository: IVaultRepository;
   patientDeviceRecords?: (collection: string, section?: string) => PatientDeviceAssociationRecords;
@@ -48,8 +50,10 @@ export async function buildInfrastructure(options: {
   kmsService: IKmsService;
   asyncJobPayloadProtection: AsyncJobPayloadProtection;
   infrastructureReplayProtectionStore?: IReplayProtectionStore;
+  walletIssuerSigner?: OpenBaoWalletSigner;
 }> {
   const { config, hostCollectionName } = options;
+  const walletIssuerSigner = readOpenBaoWalletSigner(process.env, config.networkMode, options.walletProfile);
   const useFirestoreReplay = String(process.env.REPLAY_PROTECTION_PROVIDER || '').trim().toLowerCase() === 'firestore';
   if (useFirestoreReplay && config.dbProvider !== 'firestore') {
     throw new Error('Firestore replay requires DB_PROVIDER=firestore and the existing vault database.');
@@ -103,7 +107,7 @@ export async function buildInfrastructure(options: {
   let vaultRepository: IVaultRepository;
   let patientDeviceRecords: ((collection: string, section?: string) => PatientDeviceAssociationRecords) | undefined;
   if (config.dbProvider === 'firestore') {
-    const db = getFirestore();
+    const db = getGatewayFirestore();
     if (useFirestoreReplay) {
       const collectionName = process.env.REPLAY_FIRESTORE_COLLECTION === undefined
         ? `${hostCollectionName}_replay` : process.env.REPLAY_FIRESTORE_COLLECTION.trim();
@@ -149,5 +153,5 @@ export async function buildInfrastructure(options: {
     await kmsService.init();
   }
 
-  return { vaultRepository, patientDeviceRecords, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore };
+  return { vaultRepository, patientDeviceRecords, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore, walletIssuerSigner };
 }

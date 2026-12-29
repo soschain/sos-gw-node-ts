@@ -108,3 +108,46 @@ terms document URL and its SHA-256 digest together using `HOST_TERMS_URL` and
 `/host/cds-{coverage}/v1/{network}/.well-known/service-offering-hosting.json`.
 The host's `/dsp/catalog/dcat.json` under the same base advertises that URL.
 Use that host catalogue URL as a configured source for ICA discovery.
+
+## Institutional notice subscription profile
+
+The Gateway checks the publishing employee's registered signing device,
+current licence and membership in the organization’s publishing group. An
+active organization workflow Consent must grant the exact public publication
+capability. The requester on the public CommunicationRequest must identify
+the employee's registered PractitionerRole. The same checks apply to a
+replacement of a previously public request, including one that removes its
+dataset claim. A management search for a public dataset uses one exact
+dataset and the registered publisher's PractitionerRole. To withdraw a
+notice, replace its full claims using the current weak ETag and change only
+the status to `revoked`. The Gateway keeps the original audience and payload.
+The notice leaves the public feed, and matching rest hooks receive an
+identifier-only signal to refresh the source.
+
+The publishing tenant can register an entity-scoped R5 `SubscriptionTopic`
+for `CommunicationRequest` and an HTTPS rest-hook `Subscription` with
+`content` set to `id-only`. For public notices, the topic allows the
+`CommunicationRequest.public-dataset` filter. The subscription supplies one
+exact dataset value from its own jurisdiction and sector. The Gateway signals
+successful writes of currently active public orders bound to the tenant. The
+payload contains the resource reference only. The receiver authenticates the
+configured subscription, rereads the source and verifies the current
+recipient's opt-in and audience. No subscriber data enters the Gateway for
+this profile.
+
+
+Whole-blood and plasma discovery joins the publishing tenant’s active coded
+HealthcareService to its published Service and its current Place in the
+jurisdiction. The same check applies before storing a new public donation
+request. A plasma-only listing cannot publish or deliver whole-blood alerts. Taking
+the collection service offline or withdrawing its directory listing removes
+its notice from public discovery. The portal uses that discovery response
+when it verifies the publisher after a rest-hook signal. Replaying a successful,
+unchanged POST does not create another institutional signal.
+
+To show centres before they publish an appeal, send the public donation
+`datasetNames` and `view: "publishers"` to
+`POST /api/public-notifications/search`. The response lists each verified
+centre's DID, name and requested topics supported by its active published
+services under `publishers`. The consuming portal keeps card identities and
+subscriptions private.

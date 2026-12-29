@@ -4,6 +4,15 @@
 import stripe from 'stripe';
 import { v4 as uuidv4 } from 'uuid';
 import { SchemaOrgOfferClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import {
+  PAYMENT_METHOD_STRIPE,
+  PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF,
+  PAYMENT_VERIFICATION_MODE_LIVE,
+  resolvePaymentOrchestrationMode,
+  resolvePaymentVerificationMode,
+} from './payment-confirmation';
 
 interface PaymentContext {
   offerId: string;
@@ -99,6 +108,66 @@ async function createStripeCheckoutUrl(
   });
 
   return session.url || '';
+}
+
+/** Applies only to additional-seat Offers on an explicit Test Network profile. */
+export async function prepareStripeSandboxLicenseOffer<T extends Record<string, unknown>>(
+  claims: T,
+  tenantId: string,
+  quantity: number,
+  portal: 'personal' | 'professional',
+): Promise<T> {
+  if (process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED !== 'true') return claims;
+
+  const key = process.env.STRIPE_SECRET_KEY || '';
+  const env = `STRIPE_TEST_LICENSE_${portal.toUpperCase()}`;
+  const successUrl = process.env[`${env}_SUCCESS_URL`]?.trim() || '';
+  const cancelUrl = process.env[`${env}_CANCEL_URL`]?.trim() || '';
+  const success = URL.canParse(successUrl) ? new URL(successUrl) : undefined;
+  const cancel = URL.canParse(cancelUrl) ? new URL(cancelUrl) : undefined;
+  const sessionParam = 'stripe_checkout_session';
+  if (process.env.NETWORK_MODE !== 'test-network' || process.env.DEPLOYMENT_ENV === 'production'
+    || resolvePaymentOrchestrationMode() !== PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF
+    || resolvePaymentVerificationMode() !== PAYMENT_VERIFICATION_MODE_LIVE
+    || !/^(sk|rk)_test_/.test(key) || !success || !cancel
+    || success.protocol !== 'https:' || cancel.origin !== success.origin
+    || success.username || success.password || cancel.username || cancel.password
+    || !success.search.slice(1).split('&').includes(`${sessionParam}={CHECKOUT_SESSION_ID}`)
+    || success.searchParams.getAll(sessionParam).length !== 1 || cancel.searchParams.has(sessionParam)
+    || claims[SchemaOrgOfferClaim.AcceptedPaymentMethod] !== PAYMENT_METHOD_STRIPE) {
+    throw new ManagerError(`Stripe sandbox licence Checkout is not configured for the ${portal} portal.`, IssueType.Required);
+  }
+
+  const offerId = claims[SchemaOrgOfferClaim.Identifier];
+  if (typeof offerId !== 'string' || !offerId.trim() || !tenantId.trim()
+    || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) {
+    throw new ManagerError('Stripe sandbox Checkout requires a tenant, Offer and seat quantity.', IssueType.Invalid);
+  }
+
+  const stripeClient = new stripe.Stripe(key, { apiVersion: '2026-02-25.clover' });
+  const session = await stripeClient.checkout.sessions.create({
+    mode: 'payment',
+    success_url: successUrl,
+    cancel_url: cancelUrl,
+    client_reference_id: tenantId,
+    metadata: { offerId, quantity: String(quantity) },
+    line_items: [{
+      quantity,
+      price_data: { currency: 'eur', unit_amount: 0, product_data: { name: 'License purchase' } },
+    }],
+  }, { idempotencyKey: `licence-checkout:${offerId}` });
+
+  if (session.livemode !== false || !session.url || !URL.canParse(session.url)
+    || new URL(session.url).origin !== 'https://checkout.stripe.com') {
+    throw new ManagerError('Stripe did not return an approved sandbox Checkout URL.', IssueType.Conflict);
+  }
+  return {
+    ...claims,
+    [SchemaOrgOfferClaim.Price]: '0.00',
+    [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
+    [SchemaOrgOfferClaim.EligibleQuantityValue]: quantity,
+    [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: session.url,
+  };
 }
 
 async function createStripeInvoice(

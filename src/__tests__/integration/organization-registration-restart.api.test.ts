@@ -7,8 +7,8 @@
  *    the same durable repository.
  * 3. Replay the same reviewed transaction with its verified public keys and
  *    require the exact original Offer, never a replacement Offer.
- * 4. Confirm that Offer through Order and require the activation licence that
- *    precedes exchange and DCR.
+ * 4. Read and cache the pending tenant through discovery, confirm that Offer
+ *    through Order, and require the activation licence and newly discoverable DID.
  * 5. Submit separate applications for two sectors under one legal identifier
  *    and read each protected pending Offer back from its own tenant record.
  * Authorization invariant: only keys from the reverified transaction may fill
@@ -21,6 +21,7 @@ import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderCla
 import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import { VaultMemRepository } from '../../database/repositories/vault/vault.mem.repository';
 import { getEnvSectionId } from '../../utils/section-env';
+import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import { getTenantVaultId } from '../../utils/tenant';
 import { ORGANIZATION_ORDER_REQUEST, ORGANIZATION_VERIFICATION_TRANSACTION_REQUEST } from '../data/example-payloads';
 import { testAnimalResearchRegistrationClaims } from '../data/organization-registration-replay.data';
@@ -108,6 +109,9 @@ describe('organization registration continuation across local GW restart', () =>
     expect(resumedPending.registrationKeys?.signerJwk?.kid).toBe(replayTransaction.meta.jws.protected.kid);
     expect(resumedPending.registrationKeys?.encrypterJwk?.kid).toBe(replayTransaction.meta.jwe.header.skid);
 
+    expect((await restarted.tenantManager.getTenant(vaultId))?.status).toBe('pending');
+    expect(await restarted.tenantManager.getDidDocument(vaultId)).toBeUndefined();
+
     const order = structuredClone(ORGANIZATION_ORDER_REQUEST) as any;
     order.body.data[0].meta = {};
     order.body.data[0].resource = { meta: { claims: {
@@ -127,6 +131,9 @@ describe('organization registration continuation across local GW restart', () =>
     expect(orderPoll.body.data[0].response.status).toBe('201');
     expect(orderPoll.body.data[0].resource.meta.claims[SchemaOrgOrderClaim.AcceptedOfferIdentifier]).toBe(offerId);
     expect(orderPoll.body.data[0].resource.meta.claims[SchemaOrgIndividualProductClaim.SerialNumber]).toBeTruthy();
+    const activeDid = orderPoll.body.data[0].resource.meta.claims[GatewayClaim.OrganizationDid];
+    expect(typeof activeDid).toBe('string');
+    expect((await restarted.tenantManager.getDidDocument(vaultId))?.id).toBe(activeDid);
   });
 
   it('stores independent onboarding Offers for two sectors of the same organization', async () => {

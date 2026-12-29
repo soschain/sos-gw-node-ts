@@ -28,6 +28,7 @@ import {
   requireClaimsOnlyResourceShape,
   type FlatClaims,
 } from '../utils/fhir-flat-claims';
+import { donationServiceTypeForDataset, publishedDonationServiceTypes } from '../services/PublishedDonationServiceAuthority';
 import { createOperationOutcome } from '../utils/outcome';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IJobProcessor } from './registry';
@@ -38,6 +39,7 @@ type TenantRegistry = Readonly<{
   tenantExists(vaultId: string): Promise<boolean>;
   getCollectionName(vaultId: string): Promise<string | undefined>;
   getTenantJurisdiction(vaultId: string): Promise<string | undefined>;
+  getDidDocument(vaultId: string): Promise<Readonly<{id: string}> | undefined>;
 }>;
 
 export type CareCoordinationManagerDependencies = Readonly<{
@@ -45,6 +47,7 @@ export type CareCoordinationManagerDependencies = Readonly<{
   repository: IVaultRepository;
   kms: IKmsService;
   tenantManager: TenantRegistry;
+  authorizePublicPublisher?: (job: JobRequest) => Promise<string>;
 }>;
 
 const format = 'org.hl7.fhir.r5';
@@ -139,7 +142,24 @@ export class CareCoordinationManager implements IJobProcessor {
       throw new ManagerError(`Unsupported ${this.deps.resourceType} method.`, IssueType.NotSupported);
     }
     const normalized = this.normalize(entry?.resource);
-    if (this.deps.resourceType === 'CommunicationRequest') validatePublicDatasetRoute(job, normalized.claims);
+    const isCommunicationRequest = this.deps.resourceType === 'CommunicationRequest';
+    const publicDataset = isCommunicationRequest ? normalized.claims[PublicAlertOperationalClaim.DatasetName]?.[0] : undefined;
+    const withdrawal = Boolean(publicDataset && method === 'PUT'
+      && normalized.claims[CommunicationRequestClaim.Status]?.[0] === 'revoked');
+    const publisher = publicDataset ? await this.requirePublicPublisher(job, normalized.claims) : undefined;
+    if (publicDataset) {
+      validatePublicDatasetRoute(job, normalized.claims, withdrawal);
+      const serviceType = withdrawal ? undefined : donationServiceTypeForDataset(publicDataset);
+      if (serviceType) {
+        const issuerDid = (await this.deps.tenantManager.getDidDocument(storage.vaultId))?.id;
+        const verifiedTypes = issuerDid ? await publishedDonationServiceTypes(this.deps.repository, this.deps.kms, {
+          ...storage, issuerDid, jurisdiction: String(job.jurisdiction),
+        }) : undefined;
+        if (!verifiedTypes?.has(serviceType)) {
+          throw new ManagerError('A current published collection service is required for this donation dataset.', IssueType.Forbidden);
+        }
+      }
+    }
     if (entry?.request?.url && entry.request.url !== `${this.deps.resourceType}/${normalized.id}`) {
       throw new ManagerError(`${this.deps.resourceType} request URL does not match its resource.`, IssueType.Invalid);
     }
@@ -155,6 +175,10 @@ export class CareCoordinationManager implements IJobProcessor {
       : undefined;
     if (current && !currentClaims) {
       throw new ManagerError(`Historical ${this.deps.resourceType} requires an explicit recoverable migration.`, IssueType.Invalid);
+    }
+    if (isCommunicationRequest && currentClaims?.[PublicAlertOperationalClaim.DatasetName]?.length) {
+      // Replacing a publication cannot bypass the grant by omitting the routing claim.
+      this.assertPublicRequester(currentClaims, publisher ?? await this.requirePublicPublisher(job, normalized.claims));
     }
     if (current && method === 'POST') {
       if (!flatClaimsEqual(currentClaims!, versionedClaims)) {
@@ -173,6 +197,23 @@ export class CareCoordinationManager implements IJobProcessor {
       if (currentClaims[versionClaim]?.[0] !== expectedVersion) {
         return errorEntry(this.deps.resourceType, new Error(`${this.deps.resourceType} version does not match request.ifMatch.`), '412', IssueType.Conflict);
       }
+      if (isCommunicationRequest && (publicDataset || currentClaims[PublicAlertOperationalClaim.DatasetName]?.length)) {
+        const previousDataset = currentClaims[PublicAlertOperationalClaim.DatasetName]?.[0];
+        if (previousDataset && currentClaims[CommunicationRequestClaim.Status]?.[0] === 'revoked') {
+          throw new ManagerError('A withdrawn public notice cannot be changed.', IssueType.Conflict);
+        }
+        if (previousDataset && previousDataset !== publicDataset) {
+          throw new ManagerError('The dataset of a public notice cannot be changed.', IssueType.Invalid);
+        }
+        if (withdrawal) {
+          const { [versionClaim]: _previousVersion, ...previousClaims } = currentClaims;
+          const expectedClaims = { ...previousClaims, [CommunicationRequestClaim.Status]: ['revoked'] };
+          if (!previousDataset || currentClaims[CommunicationRequestClaim.Status]?.[0] !== 'active'
+            || !flatClaimsEqual(expectedClaims, contentClaims)) {
+            throw new ManagerError('Withdrawal must preserve the currently active public notice and change only its status.', IssueType.Invalid);
+          }
+        }
+      }
     }
     const indexableClaims = 'indexed' in resourceConfig ? resourceConfig.indexed : resourceConfig.claims;
     const attributes = flatClaimsToIndexedAttributes(versionedClaims, indexableClaims, resourceConfig.identifier);
@@ -186,7 +227,21 @@ export class CareCoordinationManager implements IJobProcessor {
       audit: { updated: new Date().toISOString() } as any,
     };
     const encrypted = await this.deps.kms.protectConfidentialData(document, storage.vaultId);
-    if (!(await this.deps.repository.put(storage.collectionName, [encrypted], resourceConfig.section))) {
+    if (isCommunicationRequest) {
+      const address = { sectionId: resourceConfig.section, documentId: normalized.id };
+      const persisted = await this.deps.repository.transactVaultDocuments<ConfidentialStorageDoc, boolean>(
+        storage.collectionName, [address], async transaction => {
+          const latest = transaction.read(address);
+          if (latest?.sequence !== current?.sequence) return false;
+          transaction.write(address, encrypted);
+          return true;
+        },
+      );
+      if (!persisted) {
+        return errorEntry(this.deps.resourceType, new Error('The request changed during the write.'),
+          method === 'PUT' ? '412' : '409', IssueType.Conflict);
+      }
+    } else if (!(await this.deps.repository.put(storage.collectionName, [encrypted], resourceConfig.section))) {
       throw new ManagerError(`${this.deps.resourceType} could not be persisted.`, IssueType.NoStore);
     }
     return successEntry(
@@ -199,9 +254,30 @@ export class CareCoordinationManager implements IJobProcessor {
     );
   }
 
+  private async requirePublicPublisher(job: JobRequest, claims: FlatClaims): Promise<string> {
+    const publisher = await this.deps.authorizePublicPublisher?.(job);
+    if (!publisher) {
+      throw new ManagerError('Current organization public notification publishing authority is required.', IssueType.Forbidden);
+    }
+    this.assertPublicRequester(claims, publisher);
+    return publisher;
+  }
+
+  private assertPublicRequester(claims: FlatClaims, publisher: string): void {
+    const requester = claims[CommunicationRequestClaim.Requester];
+    if (requester?.length !== 1 || requester[0] !== publisher) {
+      throw new ManagerError('Public publication requester must match the authorized PractitionerRole.', IssueType.Forbidden);
+    }
+  }
+
   private async search(job: JobRequest, storage: Readonly<{ vaultId: string; collectionName: string }>) {
     const searchEntry = entries(job)[0];
     const normalized = this.normalize(searchEntry?.resource, false);
+    if (this.deps.resourceType === 'CommunicationRequest'
+      && normalized.claims[PublicAlertOperationalClaim.DatasetName]?.length) {
+      requirePublicDatasetInScope(job, normalized.claims);
+      await this.requirePublicPublisher(job, normalized.claims);
+    }
     const resourceConfig = config[this.deps.resourceType];
     const requested = flatClaimsToIndexedAttributes(normalized.claims, resourceConfig.claims);
     const protectedFilters = await this.deps.kms.protectAttributesNameAndValue(requested as any, storage.vaultId);
@@ -241,14 +317,20 @@ export class CareCoordinationManager implements IJobProcessor {
   }
 }
 
-function validatePublicDatasetRoute(job: JobRequest, claims: FlatClaims): void {
-  const datasetName = claims[PublicAlertOperationalClaim.DatasetName]?.[0];
-  if (!datasetName) return;
-  assertPublicNotificationDatasetName(datasetName);
+function requirePublicDatasetInScope(job: JobRequest, claims: FlatClaims): void {
+  const datasets = claims[PublicAlertOperationalClaim.DatasetName];
+  if (datasets?.length !== 1) throw new ManagerError('One public dataset is required.', IssueType.Invalid);
+  const datasetName = assertPublicNotificationDatasetName(datasets[0]!);
   const sector = String(job.sector || '');
   const expectedPrefix = `${String(job.jurisdiction || '').toLowerCase()}_${sector}${sector === 'public-health' ? '_' : '_public_'}`;
   if (!datasetName.startsWith(expectedPrefix)) throw new ManagerError('Public dataset route does not match the tenant sector and jurisdiction.', IssueType.Forbidden);
-  if (claims[CommunicationRequestClaim.Status]?.[0] !== 'active' || claims[CommunicationRequestClaim.Intent]?.[0] !== 'order') {
+}
+
+function validatePublicDatasetRoute(job: JobRequest, claims: FlatClaims, withdrawal: boolean): void {
+  requirePublicDatasetInScope(job, claims);
+  const status = claims[CommunicationRequestClaim.Status];
+  if (status?.length !== 1
+    || status[0] !== (withdrawal ? 'revoked' : 'active') || claims[CommunicationRequestClaim.Intent]?.[0] !== 'order') {
     throw new ManagerError('Direct public publication requires an active order.', IssueType.Invalid);
   }
   if (claims[CommunicationRequestClaim.InformationProvider]?.[0] !== `Organization/${String(job.tenantId)}`) {

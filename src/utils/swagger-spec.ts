@@ -1,5 +1,6 @@
 import swaggerJSDoc from 'swagger-jsdoc';
 import { appointmentOpenApiExamples } from '../shared/appointment-reservation-contract';
+import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../shared/individual-member-seat-offer-example';
 
 export type SwaggerSpec = Record<string, any>;
 
@@ -28,6 +29,10 @@ export async function generateSwaggerSpec(): Promise<SwaggerSpec> {
   swaggerDefinition.components.schemas.AsyncPollSecureResponse.example = examples.ASYNC_POLL_SECURE_RESPONSE_FORM;
 
   Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
+  swaggerDefinition.components.examples.IndividualMemberSeatOfferRequest = {
+    summary: 'Quote additional member seats for an individual organization',
+    value: INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST,
+  };
   swaggerDefinition.components.examples.OrganizationRegistrationPlaintextMessage.value =
     examples.ORGANIZATION_REGISTRATION_REQUEST;
   swaggerDefinition.components.examples.OfferingCatalogPublication.value = examples.OFFERING_CATALOG_PUBLICATION_EXAMPLE;
@@ -96,8 +101,6 @@ export async function generateSwaggerSpec(): Promise<SwaggerSpec> {
     examples.CONSENT_CREATION_MESSAGE;
   swaggerDefinition.components.examples.CommunicationCreationPlaintextMessage.value =
     apiExamples.COMMUNICATION_INGESTION_MESSAGE_EXAMPLE;
-  swaggerDefinition.components.examples.CompositionUpdatePlaintextMessage.value =
-    examples.COMPOSITION_UPDATE_MESSAGE;
   swaggerDefinition.components.examples.ResearchCompositionIngestionPlaintextMessage.value =
     examples.RESEARCH_COMPOSITION_INGESTION_MESSAGE;
   swaggerDefinition.components.examples.ResearchCompositionSearchPlaintextMessage.value =

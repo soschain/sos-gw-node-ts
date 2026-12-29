@@ -255,7 +255,8 @@ export class Worker {
 
       // 2. Delegate to the manager to get the plaintext response.
       const payloadResponse = await manager.process(job);
-      if (resourceType !== 'Subscription' && resourceType !== 'SubscriptionTopic') {
+      const isRegisteredEhrSummary = resourceType === 'Communication' && job.content && Object.hasOwn(job.content, 'ehrLaunch');
+      if (!isRegisteredEhrSummary && resourceType !== 'Subscription' && resourceType !== 'SubscriptionTopic') {
         await this.managers.subscriptionManager?.captureEvents(job, payloadResponse);
       }
       logOperationOutcomeErrors(payloadResponse, {

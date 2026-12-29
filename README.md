@@ -193,7 +193,7 @@ lifecycle and its catalogue record. A generic external `Dataset` or
 `catalog/request` operation reads the public catalogue.
 
 SOSCHAIN is part of an integrated ecosystem that shares HL7 FHIR
-interoperability components, SDKs, terminology contracts, identity and trust
+interoperability components, SDKs, identity and trust
 services, and emergency-response capabilities. This repository contains the
 SOSCHAIN-specific gateway; it does not duplicate GW CORE documentation or
 claim ownership of the upstream Global Data Care data-space infrastructure.
@@ -220,6 +220,10 @@ owned by this service. The exact installed dependency graph is authoritative in
 [`package-lock.json`](package-lock.json).
 
 ## What the gateway provides
+
+The Gateway validates canonical inputs and enforces the configured authorization
+and persistence rules. Integrators supply context through the published
+interfaces. Deployment configuration stays with the operator.
 
 - multi-tenant SOS data ingestion, indexing, search and retrieval;
 - claims-first FHIR R4/R5 interoperability and generated OpenAPI contracts;

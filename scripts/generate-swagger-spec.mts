@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { appointmentOpenApiExamples } from '../src/shared/appointment-reservation-contract.ts';
+import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../src/shared/individual-member-seat-offer-example.ts';
 
 const require = createRequire(import.meta.url);
 const { options, swaggerDefinition } = require('../swagger.config.cjs');
@@ -10,8 +11,14 @@ const { options, swaggerDefinition } = require('../swagger.config.cjs');
 // Dynamic examples from the same TS source of truth used in tests and docs.
 const examples = await import('../src/__tests__/data/example-payloads.ts');
 const apiExamples = await import('../src/api-examples/index.ts');
+swaggerDefinition.components.examples.DemoEmergencyPanel = { value: apiExamples.DEMO_EMERGENCY_PANEL_EXAMPLE };
 swaggerDefinition.components.examples.SubjectIndexMatch = { value: apiExamples.SUBJECT_INDEX_MATCH_EXAMPLE };
+swaggerDefinition.components.examples.SubjectScopedDelete = { value: apiExamples.SUBJECT_SCOPED_DELETE_EXAMPLE };
 Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
+swaggerDefinition.components.examples.IndividualMemberSeatOfferRequest = {
+  summary: 'Quote additional member seats for an individual organization',
+  value: INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST,
+};
 const incidentDeviceExamples = await import('sos-data-utils-ts/gateway-resource-flow-examples');
 swaggerDefinition.components.examples.IncidentDeviceCapture = { value: incidentDeviceExamples.INCIDENT_DEVICE_CAPTURE_EXAMPLE };
 swaggerDefinition.components.examples.IncidentDeviceWithdraw = { value: incidentDeviceExamples.INCIDENT_DEVICE_WITHDRAW_EXAMPLE };
@@ -99,8 +106,6 @@ swaggerDefinition.components.examples.ConsentCreationPlaintextMessage.value =
   examples.CONSENT_CREATION_MESSAGE;
 swaggerDefinition.components.examples.CommunicationCreationPlaintextMessage.value =
   apiExamples.COMMUNICATION_INGESTION_MESSAGE_EXAMPLE;
-swaggerDefinition.components.examples.CompositionUpdatePlaintextMessage.value =
-  examples.COMPOSITION_UPDATE_MESSAGE;
 swaggerDefinition.components.examples.ResearchCompositionIngestionPlaintextMessage.value =
   examples.RESEARCH_COMPOSITION_INGESTION_MESSAGE;
 swaggerDefinition.components.examples.FamilyMemberRelationshipPlaintextMessage.value =

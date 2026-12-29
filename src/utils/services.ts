@@ -21,7 +21,7 @@ import {
   ContinuityServiceCapability,
   isContinuityProviderCapability,
 } from 'sos-data-utils-ts/continuity-service-capabilities';
-import { isFhirSector, isResearchSector } from './sector';
+import { isEmergencyResponseOnlySector, isFhirSector, isResearchSector } from './sector';
 import {
   ACTION_DISABLE,
   ACTION_ENABLE,
@@ -135,7 +135,7 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
   const entityResources = ['Employee', 'EmployeeRole', 'Place', 'Organization', 'Bundle'];
   // NOTE: `Organization`/`Order` under `individual/org.schema` is used for the Family onboarding flow
   // (the "family" is modelled as an Organization representing a household).
-  const individualResources = ['Person', 'Organization', 'Order', 'Composition', 'Communication', 'RelatedPerson', 'Bundle'];
+  const individualResources = ['Person', 'Organization', 'Order', 'Communication', 'RelatedPerson', 'Bundle'];
 
   services.push(createDidEndpointConfigFromSelector(
     { sector, section: 'organization', format: 'org.schema' },
@@ -219,6 +219,12 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
     ['_search']
   ));
 
+  services.push(createDidEndpointConfigFromSelector(
+    { sector, section: SUBJECT_SECTION_INDIVIDUAL, format: 'org.schema' },
+    ['Offer'],
+    ['_create'],
+  ));
+
   /**
    * Individual-organization member licensing.
    *
@@ -240,11 +246,24 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
 
   // FHIR endpoints are exposed under explicit FHIR formats (as documented in API_INTEGRATORS_GUIDE and Swagger).
   // Keep them separate from `org.schema` so request validation matches the URL path format segment.
+  if (isEmergencyResponseOnlySector(sector)) {
+    services.push(
+      createDidEndpointConfigFromSelector(
+        { sector, section: 'organization', format: 'org.hl7.fhir.api' },
+        ['Communication'],
+        ['_batch'],
+      ),
+      createDidEndpointConfigFromSelector(
+        { sector, section: 'organization', format: 'org.hl7.fhir.r5' },
+        ['Group', 'Consent'],
+        ['_batch'],
+      ),
+    );
+  }
   if (isFhir) {
     const fhirR4CoreBatchResources = [
       'Consent',
       'Communication',
-      'Composition',
       'DocumentReference',
       'Patient',
       'AllergyIntolerance',
@@ -265,7 +284,6 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
     const fhirApiCoreBatchResources = [
       'Consent',
       'Communication',
-      'Composition',
       'DocumentReference',
       'Patient',
       'AllergyIntolerance',
@@ -325,6 +343,11 @@ function generateDefaultBusinessServices(sector: GatewaySector): DidService[] {
         ['_batch', '_search'],
       ),
     );
+    services.push(createDidEndpointConfigFromSelector(
+      { sector, section: 'organization', format: 'org.hl7.fhir.r5' },
+      ['DocumentReference'],
+      ['_batch'],
+    ));
     services.push(
       createDidEndpointConfigFromSelector(
         { sector, section: 'organization', format: 'org.hl7.fhir.api' },

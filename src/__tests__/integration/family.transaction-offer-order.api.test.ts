@@ -1,14 +1,7 @@
 // Flow contract: organization onboarding creates inventory through Offer -> Order and search readers accept both rollout envelopes.
-import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { extractBundleSearchResources } from "sos-sdk-core-ts/gateway-response-reader";
 import type { StoryHarness } from './helpers/story-flow';
-import {
-  installBasicJsonFetchMock,
-  onboardTenantViaActivateAndOrder,
-  pollJsonBody,
-  startStoryServer,
-  stopStoryServer,
-} from './helpers/story-flow';
 import { invokeExpress } from './helpers/invokeExpress';
 import { configureAuthenticatedTestActor } from './helpers/authenticated-test-actor';
 import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim, SchemaOrgOrganizationClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
@@ -24,6 +17,17 @@ import {
   EXAMPLE_PRIVATE_INDIVIDUAL_UUID,
 } from 'sos-data-utils-ts/gateway-flow-examples';
 import { EXAMPLE_FAMILY_ORGANIZATION_SEARCH_RESPONSE_BODY } from 'sos-data-utils-ts/gateway-resource-flow-examples';
+
+import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../../shared/individual-member-seat-offer-example';
+
+const createStripeCheckout = jest.fn<(parameters: object, options: object) => Promise<object>>();
+class StripeFixture {
+  static Stripe = StripeFixture;
+  checkout = { sessions: { create: createStripeCheckout } };
+}
+jest.unstable_mockModule('stripe', () => ({ default: StripeFixture }));
+const { installBasicJsonFetchMock, onboardTenantViaActivateAndOrder, pollJsonBody, startStoryServer, stopStoryServer } =
+  await import('./helpers/story-flow');
 
 describe('Family transaction Offer/Order route story', () => {
   let harness: StoryHarness;
@@ -52,7 +56,7 @@ describe('Family transaction Offer/Order route story', () => {
       ...(registrationPayload.body.data[0].resource?.meta?.claims || {}),
       [SchemaOrgOrganizationClaim.AlternateName]: 'ana-story',
       [SchemaOrgOrganizationClaim.IdentifierReference]: `urn:uuid:${EXAMPLE_KYC_CONTROLLER_UUID}`,
-      [SchemaOrgOrganizationClaim.IdentifierValue]: EXAMPLE_KYC_CONTROLLER_UUID,
+      [SchemaOrgOrganizationClaim.IdentifierValue]: EXAMPLE_PRIVATE_INDIVIDUAL_UUID,
       [SchemaOrgOrganizationClaim.OwnerEmail]: 'adult1@example.com',
       [SchemaOrgOrganizationClaim.OwnerIdentifierValue]: EXAMPLE_KYC_CONTROLLER_UUID,
       [SchemaOrgServiceClaim.Category]: 'health-care',
@@ -179,5 +183,45 @@ describe('Family transaction Offer/Order route story', () => {
     const sharedFamilySearchClaims = EXAMPLE_FAMILY_ORGANIZATION_SEARCH_RESPONSE_BODY.body.data[0].resource.meta.claims;
     expect(Object.values(repeatedClaims)).toContain(Object.values(sharedFamilySearchClaims)[0]);
     expect(repeatedClaims[SchemaOrgOfferClaim.Identifier]).toBe(offerId);
+
+    const sandboxEnv = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NETWORK_MODE: 'test-network',
+      DEPLOYMENT_ENV: 'staging',
+      PAYMENT_ORCHESTRATION_MODE: 'portal-bff',
+      PAYMENT_VERIFICATION_MODE: 'live',
+      STRIPE_SECRET_KEY: 'sk_test_local_fixture',
+      STRIPE_TEST_LICENSE_CHECKOUT_ENABLED: 'true',
+      STRIPE_TEST_LICENSE_PERSONAL_SUCCESS_URL: 'https://personal.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}',
+      STRIPE_TEST_LICENSE_PERSONAL_CANCEL_URL: 'https://personal.example/en',
+    });
+    try {
+      const offerRequest = structuredClone(INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST);
+      offerRequest.iss = authenticatedActor.actorDid;
+      offerRequest.aud = registrationPayload.aud;
+      createStripeCheckout.mockResolvedValue({
+        url: 'https://checkout.stripe.com/c/pay/cs_test_family_story', livemode: false,
+      });
+      const licenseOfferSubmit = await invokeExpress(harness.app, {
+        method: 'POST',
+        url: `/${tenantId}/cds-es/v1/health-care/individual/org.schema/Offer/_create`,
+        headers: { 'content-type': 'application/json', authorization: authenticatedActor.authorizationHeader },
+        body: offerRequest,
+      });
+      expect(licenseOfferSubmit.status).toBe(202);
+      await harness.queueAdapter.waitForEmptyQueue();
+      const quote = await pollJsonBody(harness.app, licenseOfferSubmit.headers.location, offerRequest.thid);
+      expect(quote.status).toBe(200);
+      expect(quote.body.data[0].response.status).toBe('201');
+      expect(quote.body.data[0].resource.meta.claims).toMatchObject({
+        [SchemaOrgOfferClaim.Price]: '0.00',
+        [SchemaOrgOfferClaim.PriceCurrency]: 'EUR',
+        [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: 'https://checkout.stripe.com/c/pay/cs_test_family_story',
+      });
+      expect(createStripeCheckout).toHaveBeenCalledTimes(1);
+    } finally {
+      sandboxEnv.restore();
+    }
+
   });
 });

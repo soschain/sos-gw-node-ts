@@ -350,9 +350,15 @@ describe('Test Network transaction routing', () => {
   it.each([
     ['network route', 'network', 'test-network', undefined],
     ['network runtime', 'test-network', 'network', undefined],
+    ['Local Network route and runtime', 'local-network', 'local-network', 'strict'],
+    ['Test Network route on a Local Network runtime', 'test-network', 'local-network', 'strict'],
     ['non-demo test runtime', 'test', 'test', 'strict'],
   ])('rejects the Test Network admission credential on a %s', async (_label, sector, networkMode, securityMode) => {
     const organizationTestNetworkCredential = credential();
+    const createPendingTenantRegistrationFromClaims = jest.fn();
+    const forwardOrganizationVerificationTransactionToIca = jest.fn();
+    const verifyIcaAdmission = jest.fn();
+    const verifyTestNetworkAdmissionCredential = jest.fn();
     await expect(processOrganizationVerificationTransaction({
       job: {
         action: 'Organization/_transaction', tenantId: 'host', sector,
@@ -367,12 +373,17 @@ describe('Test Network transaction routing', () => {
       issuerDid: 'did:web:host.example',
       config: { namespace: 'example', sectorsAllowed: [], networkMode, securityMode },
       normalizeClaims: value => value,
-      createPendingTenantRegistrationFromClaims: jest.fn(),
+      createPendingTenantRegistrationFromClaims,
       createOrganizationIssueClaimsFromClaims: jest.fn(),
-      forwardOrganizationVerificationTransactionToIca: jest.fn(),
+      forwardOrganizationVerificationTransactionToIca,
       extractCredentialResourcesFromIcaPayload: jest.fn(),
-      verifyTestNetworkAdmissionCredential: jest.fn(),
+      verifyIcaAdmission,
+      verifyTestNetworkAdmissionCredential,
     })).rejects.toThrow('Test Network or its explicit in-memory demo simulation');
+    expect(verifyTestNetworkAdmissionCredential).not.toHaveBeenCalled();
+    expect(verifyIcaAdmission).not.toHaveBeenCalled();
+    expect(forwardOrganizationVerificationTransactionToIca).not.toHaveBeenCalled();
+    expect(createPendingTenantRegistrationFromClaims).not.toHaveBeenCalled();
   });
 });
 

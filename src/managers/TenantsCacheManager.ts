@@ -266,9 +266,7 @@ export class TenantsCacheManager implements ITenantsManager, IPrivilegedTenantRe
       return undefined;
     }
 
-    const nextRuntimeView = this.toRuntimeView(tenantConfig);
-    this.tenantRuntimeCacheByVaultId.set(vaultId, nextRuntimeView);
-    return nextRuntimeView;
+    return this.cacheDiscoverableRuntime(vaultId, tenantConfig);
   }
 
   /**
@@ -287,12 +285,24 @@ export class TenantsCacheManager implements ITenantsManager, IPrivilegedTenantRe
     if (!tenantConfig) {
       return undefined;
     }
-    this.tenantRuntimeCacheByVaultId.set(vaultId, this.toRuntimeView(tenantConfig));
+    this.cacheDiscoverableRuntime(vaultId, tenantConfig);
     return tenantConfig;
   }
 
   public async tenantExists(vaultId: string): Promise<boolean> {
     return (await this._ensureTenantIsInCache(vaultId)) !== undefined;
+  }
+
+  private cacheDiscoverableRuntime(vaultId: string, tenantConfig: unknown): TenantRuntimeView {
+    const runtime = this.toRuntimeView(tenantConfig);
+    // A pending Offer has no DID document. Leave it out of the runtime cache
+    // so a subsequent read sees activation even if a different pod commits it.
+    if (runtime.didDocument) {
+      this.tenantRuntimeCacheByVaultId.set(vaultId, runtime);
+    } else {
+      this.tenantRuntimeCacheByVaultId.delete(vaultId);
+    }
+    return runtime;
   }
 
   /**

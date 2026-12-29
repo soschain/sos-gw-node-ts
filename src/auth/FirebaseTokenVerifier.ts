@@ -11,7 +11,7 @@ import {
 export { allowedFirebaseProjectIds, firebaseTokenAudience } from './firebase-token-policy';
 
 export type FirebaseIdTokenVerifier = {
-  verifyIdToken(token: string): Promise<unknown>;
+  verifyIdToken(token: string, checkRevoked: boolean): Promise<unknown>;
 };
 
 export type FirebaseAuthProvider = {
@@ -43,7 +43,7 @@ export class FirebaseTokenVerifier implements ITokenVerifier {
       }
       const primaryProjectId = String(this.env.FIREBASE_PROJECT_ID || '').trim();
       const auth = await (await this.authProvider()).forProject(audience, primaryProjectId);
-      const decoded = await auth.verifyIdToken(token);
+      const decoded = await auth.verifyIdToken(token, true);
       return { valid: true, payload: decoded };
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);

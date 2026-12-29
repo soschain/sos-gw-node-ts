@@ -10,6 +10,8 @@ import { ICryptography } from 'antifraud-data-utils-ts/cryptography';
 import { verifyPinnedJwt } from 'antifraud-data-utils-ts/clearing-house';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
+import { HealthcareConsentPurposes } from 'fhir-data-utils-ts';
+import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import { DeviceLicense } from 'sos-data-utils-ts/device-license-contract';
 import { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { getTenantVaultId } from '../utils/tenant';
@@ -23,6 +25,7 @@ import { EntityConfig } from '../gdc-backend-utils-node/models/entity';
 import { normalizeUuid } from 'antifraud-data-utils-ts/organization-identity';
 import { normalizeCodeSystemAndValue } from '../utils/normalize-codeAndSystem';
 import { parseDelegatedDeviceReadScope } from '../services/clinical-device-assignment-scope';
+import { hasCurrentBreakGlassConsent } from '../security/break-glass';
 import { randomBytes } from 'node:crypto';
 import {
   LICENSE_STATUS_ACTIVE,
@@ -297,6 +300,26 @@ export class AppAuthorizationManager {
     }
     if (expiration <= now) {
       throw new ManagerError('SMART access token has expired.', IssueType.Security);
+    }
+    if (payload.emergency === true) {
+      const vaultId = registrationContext.vaultId;
+      const sector = [DataspaceSectors.HealthCare, DataspaceSectors.AnimalCare]
+        .find(candidate => vaultId.startsWith(`${candidate}_`));
+      const tenantId = sector && vaultId.slice(sector.length + 1);
+      const [capability, query, extra] = scope.split('?');
+      const selectors = new URLSearchParams(query);
+      const subjectDid = selectors.get('subject');
+      const { break_glass_incident_id: incidentId, emergency_consent_id: consentId } = payload;
+      if (!sector || !tenantId || !/^organization\/Composition\.rs?$/u.test(capability)
+        || extra !== undefined || /\s/u.test(scope)
+        || selectors.size !== 2 || !selectors.get('section') || !subjectDid?.startsWith('did:web:')
+        || payload.purpose !== HealthcareConsentPurposes.EmergencyTreatment
+        || typeof incidentId !== 'string' || !incidentId.trim() || typeof consentId !== 'string' || !consentId.trim()
+        || !await hasCurrentBreakGlassConsent(this.vaultRepository, {
+          vaultId, tenantId, sector, scope, subjectDid, actorDid: subject, incidentId, consentId,
+        })) {
+        throw new ManagerError('No current emergency consent covers the responder, patient and incident.', IssueType.Forbidden);
+      }
     }
     return { valid: true, payload };
   }
