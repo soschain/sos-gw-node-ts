@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Advertise verified centres’ eligible regional donation topics in tenant DCAT catalogues and link them to the public notice search service.
+
 - Document the donation pilot Test Network cutover against the active portal revisions, approved publisher configuration and authoritative fourth-seat Stripe sandbox readback.
 
 - Record the paired Local Network donation proof with reviewed ICA admission, three seats, delegated publishing, anonymous version readback, notice withdrawal and subscriber opt-out.
