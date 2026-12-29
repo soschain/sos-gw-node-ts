@@ -1,0 +1,46 @@
+{
+  "result": "DONATION_SIGNED_PUBLICATION_HTTPS_LOCAL_OK",
+  "network": "local-network",
+  "publisherGrantDenied": true,
+  "signedPublicationAndWithdrawal": true,
+  "signatureAlgorithm": "ML-DSA-44",
+  "authorityReadbacks": 16,
+  "personalAcknowledgements": [
+    204,
+    204,
+    401,
+    204,
+    401
+  ],
+  "sourceReadbacks": [
+    200,
+    200,
+    200,
+    404
+  ],
+  "revocationNoDelivery": true,
+  "subscriptionOptOutNoDelivery": true,
+  "versionRemoved": true,
+  "withdrawnHistoryRetained": true,
+  "privateFieldsExcluded": true,
+  "revisions": {
+    "gateway": "bec1ff5bceb1d994eb5c00d48f911b9597f52adc",
+    "ica": "05bfc7989b752ee7fb544c42c71b3efaa023211a",
+    "personal": "1366fdfedb247f1b1a5eea429567dc7509023239"
+  },
+  "node": "v26.15.1",
+  "command": "npm run test:donation-publication:https -- <ICA checkout> <Personal checkout>",
+  "harnessSha256": "fdb474b60418388cd0e18ac884e12973e88d2f988fc645f3aeb7f872551299ec",
+  "boundaries": {
+    "publisher": "Gateway publication manager with an explicit synthetic publisher grant",
+    "vault": "Encrypted in-memory IVaultRepository backed by process-local fixture keys",
+    "authority": "ICA Local Network HTTPS admission endpoint with synthetic verified origin, DID, DCAT and current legal registry evidence",
+    "readback": "Production Gateway public discovery route over loopback HTTPS",
+    "recipient": "Personal route handler over loopback HTTPS"
+  },
+  "separateAcceptance": [
+    "paired Local Network Fabric evidence",
+    "deployed Test Network identity and lifecycle",
+    "paid sandbox checkout"
+  ]
+}

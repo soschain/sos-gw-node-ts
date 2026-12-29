@@ -263,3 +263,28 @@ An exact link remains public while the selected revision, the current head
 and the publisher's eligible offering remain public and valid. Withdrawal
 removes the exact links while preserving staff history and the previously
 retained Markdown.
+
+
+### Run the local signed publication journey
+
+Build this Gateway checkout and the Antifraud ICA checkout. Install the
+declared dependencies in the Personal checkout. Run the proof from the
+Gateway checkout with Node 26 and OpenSSL.
+
+```sh
+npm run test:donation-publication:https -- /path/to/antifraud-ica-node-ts /path/to/connect-health-personal-next
+```
+
+The harness starts the Gateway discovery route, the ICA Local Network service
+and the Personal route handler over loopback HTTPS. It uses synthetic legal
+registry evidence, an encrypted memory vault and a temporary TLS certificate.
+ICA checks both service approvals. The Gateway commits a whole-blood notice and
+sends a signed event. Personal verifies the signature and retrieves the exact
+version over HTTPS. The journey also checks withdrawal, modified bytes,
+receiver revocation and subscription opt-out. The run removes the temporary
+TLS files when it exits.
+
+See [the retained execution evidence](evidence/donation-signed-publication-https-local-2026-12-29.json)
+for the exact component revisions. This run exercises the service protocol
+with synthetic evidence. The paired Fabric and deployed Test Network
+acceptance gates provide separate environment evidence.
