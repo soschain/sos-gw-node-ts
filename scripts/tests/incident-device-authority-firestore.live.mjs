@@ -23,11 +23,12 @@ import { buildVitalSignObservation, ObservationClaim } from 'fhir-data-utils-ts/
 
 const root = resolve(process.env.GW_INCIDENT_DEVICE_BUILD_ROOT || 'build');
 const buildImport = name => import(pathToFileURL(resolve(root, name)).href);
-const [{ IncidentDeviceAuthorityFirestore }, { KmsService }, { VaultMemRepository }, { TenantsCacheManager },
+const [{ IncidentDeviceAuthorityFirestore }, { KmsService }, { VaultMemRepository }, { FirestoreVaultRepository }, { TenantsCacheManager },
   { AdapterCryptoSdkNode }, { getTenantVaultId }] = await Promise.all([
   buildImport('adapters/incident-device-authority-firestore.js'),
   buildImport('services/KmsService.js'),
   buildImport('database/repositories/vault/vault.mem.repository.js'),
+  buildImport('database/repositories/firestore/firestore.vault.repository.js'),
   buildImport('managers/TenantsCacheManager.js'),
   buildImport('gdc-backend-utils-node/adapters/node/crypto.js'),
   buildImport('utils/tenant.js'),
@@ -57,8 +58,10 @@ test('fences disclosures against durable grant revisions and encrypts the record
   await kms.provisionKeys(vaultId);
   let tokenCalls = 0;
   const getCustodianAccessToken = async () => { tokenCalls++; return 'synthetic-ephemeral-bearer'; };
-  const a = new IncidentDeviceAuthorityFirestore(first, { namespace, kms, getCustodianAccessToken });
-  const b = new IncidentDeviceAuthorityFirestore(second, { namespace, kms, getCustodianAccessToken });
+  const options = { namespace, kms, getCustodianAccessToken };
+  const resolveCollection = async candidate => candidate === vaultId ? `${namespace}-vault` : undefined;
+  const a = new IncidentDeviceAuthorityFirestore(first, options, new FirestoreVaultRepository(first, safe.tenantId), resolveCollection);
+  const b = new IncidentDeviceAuthorityFirestore(second, options, new FirestoreVaultRepository(second, safe.tenantId), resolveCollection);
   const instant = Date.now();
   const grant = { sourceId: 'synthetic-vendor', patientId: 'synthetic-patient', deviceId: 'synthetic-device',
     measuredSince: new Date(instant - 1_000).toISOString(), validUntil: new Date(instant + 60_000).toISOString() };
@@ -114,11 +117,10 @@ test('shares captured observations between durable Gateway connections and stops
   assert.match(process.env.FIRESTORE_EMULATOR_HOST ?? '', /^(?:127\.0\.0\.1|localhost):[1-9][0-9]+$/u);
   const projectId = process.env.INCIDENT_DEVICE_EMULATOR_PROJECT;
   assert.match(projectId ?? '', /^demo-[a-z0-9-]+$/u);
-  const [{ FirestoreVaultRepository }, { createRegionalIncidentDeviceRuntime, regionalIncidentDeviceSourceId, bindIncidentDeviceTenantCollections },
+  const [{ createRegionalIncidentDeviceRuntime, regionalIncidentDeviceSourceId, bindIncidentDeviceTenantCollections },
     { createRegionalWearableSharingTrust }, { IncidentWearableLinkDirectory }, { createIncidentDeviceRouter }, { AppAuthorizationManager },
     { createIncidentDeviceSmartAuthentication }, { ReplayProtectionStoreFirestore }, { getEnvSectionId },
     { LICENSE_USER_CLASS_INDIVIDUAL }, { getClinicalCreatorBindingsSectionId }, { careCoordinationTriageStorageSection }, { GatewayClaim }] = await Promise.all([
-    buildImport('database/repositories/firestore/firestore.vault.repository.js'),
     buildImport('bootstrap/incident-device-runtime.js'),
     buildImport('bootstrap/incident-wearable-trust.js'),
     buildImport('services/IncidentWearableLinkDirectory.js'),
@@ -169,8 +171,8 @@ test('shares captured observations between durable Gateway connections and stops
   const writerRepository = bindIncidentDeviceTenantCollections(writerVault, registeredCollection);
   const readerRepository = bindIncidentDeviceTenantCollections(readerVault, registeredCollection);
   const options = { namespace, kms, getCustodianAccessToken: async () => null };
-  const management = new IncidentDeviceAuthorityFirestore(first, options);
-  const authority = new IncidentDeviceAuthorityFirestore(second, options);
+  const management = new IncidentDeviceAuthorityFirestore(first, options, writerVault, registeredCollection);
+  const authority = new IncidentDeviceAuthorityFirestore(second, options, readerVault, registeredCollection);
   const publishScope = {
     tenantId: scope.tenantId, jurisdiction: scope.jurisdiction, sector: scope.sector,
     subjectDid: scope.subjectDid, deviceId: binding.deviceId,

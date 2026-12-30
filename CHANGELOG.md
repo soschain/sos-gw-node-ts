@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Check the exact incident sharing revision in the transaction that stores a wearable reading. A capture delayed past a committed withdrawal can no longer write a sample.
+
 - Read the most recent incident wearable sample through `Observation/_patient-device` with the exact patient and incident. Recheck the assigned responder, active grant and sample window, and retain the existing incident alias during client migration.
 
 - Keep natural-person identity on `identity-global` under governed Test Network and Network routing even if the host retains a legacy regional identity override.

@@ -1,6 +1,6 @@
 import { ObservationClaim, type VitalSignObservationGraph } from 'fhir-data-utils-ts/vital-sign-observations';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
-import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
+import type { IVaultRepository, VaultDocumentAddress } from '../database/repositories/vault/vault.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import { getEnvSectionId } from '../utils/section-env';
@@ -17,6 +17,16 @@ const minute = 60_000;
 const readingWindow = 2 * minute;
 const section = 'incident-device-readings';
 
+export type PreparedIncidentDeviceReading = Readonly<{
+  address: VaultDocumentAddress;
+  document: ConfidentialStorageDoc;
+  measuredAt: number;
+}>;
+
+export function isCurrentIncidentDeviceReading(measuredAt: number, now: number): boolean {
+  return measuredAt >= now - readingWindow && measuredAt <= now;
+}
+
 /** A source bound to the verified tenant vault. Callers authorize the exact device association. */
 export class IncidentDeviceVaultSource {
   private readonly clock: () => Date;
@@ -26,10 +36,18 @@ export class IncidentDeviceVaultSource {
   }
 
   async record(binding: IncidentDeviceBinding, reading: VitalSignObservationGraph): Promise<void> {
-    const { repository, vaultId, kms } = this.options;
+    const { address, document } = await this.prepareRecord(binding, reading);
+    if (!await this.options.repository.put(this.options.vaultId, [document], address.sectionId)) {
+      throw new Error('The incident device reading could not be stored.');
+    }
+  }
+
+  async prepareRecord(binding: IncidentDeviceBinding, reading: VitalSignObservationGraph): Promise<PreparedIncidentDeviceReading> {
+    const { vaultId, kms } = this.options;
     const now = this.clock().getTime();
     const { claims } = checkedIncidentHeartRate(reading, binding, now - readingWindow, now).primary;
-    const bucket = Math.floor(Date.parse(claims[ObservationClaim.EffectiveDateTime]) / minute);
+    const measuredAt = Date.parse(claims[ObservationClaim.EffectiveDateTime]);
+    const bucket = Math.floor(measuredAt / minute);
     const [sectionId, id] = await Promise.all([
       this.sectionId(binding, bucket),
       kms.getHmacBase64Url(JSON.stringify([section, 'reading', claims]), vaultId),
@@ -37,9 +55,7 @@ export class IncidentDeviceVaultSource {
     const document = await kms.protectConfidentialData({
       id, status: EntityLifecycleStatus.Active, sequence: 0, content: { claims },
     }, vaultId);
-    if (!await repository.put(vaultId, [document], sectionId)) {
-      throw new Error('The incident device reading could not be stored.');
-    }
+    return { address: { sectionId, documentId: id }, document, measuredAt };
   }
 
   async readLatest(access: IncidentDeviceBinding & { measuredSince: string }): Promise<VitalSignObservationGraph | undefined> {

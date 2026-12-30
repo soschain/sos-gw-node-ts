@@ -174,16 +174,36 @@ export class FirestoreVaultRepository extends IVaultRepository {
     addresses: readonly VaultDocumentAddress[],
     apply: (transaction: VaultDocumentTransaction<T>) => Promise<R>,
   ): Promise<R> {
+    return this.transactWithGuard(collectionName, addresses, apply);
+  }
+
+  /** Reads an existing authority document even when it predates the tenant vault layout. */
+  async transactVaultDocumentsWithGuard<T extends RecordBase, R>(
+    collectionName: string,
+    addresses: readonly VaultDocumentAddress[],
+    guard: DocumentReference,
+    apply: (transaction: VaultDocumentTransaction<T>, currentGuard: T | undefined) => Promise<R>,
+  ): Promise<R> {
+    return this.transactWithGuard(collectionName, addresses, apply, guard);
+  }
+
+  private async transactWithGuard<T extends RecordBase, R>(
+    collectionName: string,
+    addresses: readonly VaultDocumentAddress[],
+    apply: (transaction: VaultDocumentTransaction<T>, currentGuard: T | undefined) => Promise<R>,
+    guard?: DocumentReference,
+  ): Promise<R> {
     const declared = declaredVaultDocuments(addresses);
-    if (!declared.length) return (await collectVaultDocumentWrites(declared, [], apply)).result;
+    if (!declared.length && !guard) return (await collectVaultDocumentWrites<T, R>(declared, [], tx => apply(tx, undefined))).result;
     const references = declared.map(({ sectionId, documentId }) => this.documentsCollectionRef(collectionName, sectionId).doc(documentId));
     return this.db.runTransaction(async transaction => {
-      const snapshots = await transaction.getAll(...references);
+      const snapshots = await transaction.getAll(...references, ...(guard ? [guard] : []));
+      const currentGuard = guard ? (snapshots.pop()?.data() as T | undefined) : undefined;
       const documents = await Promise.all(snapshots.map(async snapshot => {
         const record = snapshot.data() as T | undefined;
         return record ? hydrateConfidentialStorageDocFromPersistence(record, this.blobStore) : undefined;
       }));
-      const { result, sections } = await collectVaultDocumentWrites(declared, documents, apply);
+      const { result, sections } = await collectVaultDocumentWrites<T, R>(declared, documents, tx => apply(tx, currentGuard));
       for (const [sectionId, records] of sections) {
         const section = this.sectionDocRef(collectionName, sectionId);
         transaction.set(section, { id: sectionId, updatedAt: new Date().toISOString() }, { merge: true });
