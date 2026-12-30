@@ -40,9 +40,15 @@ export function isStripeSandboxCurrency(currency: string): boolean {
   return stripeSandboxCurrencies.has(currency);
 }
 
+export function isLocalProfessionalStripeSandboxRuntime(): boolean {
+  const { NETWORK_MODE, DEPLOYMENT_ENV, STRIPE_TEST_LICENSE_CHECKOUT_ENABLED } = process.env;
+  return DEPLOYMENT_ENV === 'test' && STRIPE_TEST_LICENSE_CHECKOUT_ENABLED === 'true'
+    && (NETWORK_MODE === 'test' || NETWORK_MODE === 'local-network');
+}
+
 export function isStripeSandboxPaymentRuntime(key: string): boolean {
-  return process.env.NETWORK_MODE === 'test-network' && process.env.DEPLOYMENT_ENV !== 'production'
-    && /^(sk|rk)_test_/u.test(key);
+  const hostedSandbox = process.env.NETWORK_MODE === 'test-network' && process.env.DEPLOYMENT_ENV !== 'production';
+  return (hostedSandbox || isLocalProfessionalStripeSandboxRuntime()) && /^(sk|rk)_test_/u.test(key);
 }
 
 export function stripeSandboxCheckoutId(paymentUrl: string): string | undefined {
@@ -126,7 +132,7 @@ async function verifyStripePaymentLive(
     throw new ManagerError('Stripe sandbox Checkout requires a Checkout Session ID.', IssueType.Required);
   }
   if (sandboxOfferId && (refs.checkoutSessionId !== sandboxOfferId || !isStripeSandboxPaymentRuntime(key))) {
-    throw new ManagerError('Stripe sandbox Checkout did not match the authorized Test Network Offer.', IssueType.Conflict);
+    throw new ManagerError('Stripe sandbox Checkout did not match the authorized sandbox Offer.', IssueType.Conflict);
   }
   const stripeClient = new Stripe(key, { apiVersion: '2026-02-25.clover' });
   if (refs.invoiceId) {
@@ -154,7 +160,7 @@ async function verifyStripePaymentLive(
         || session.amount_total !== amountTotalMinor || session.currency !== currency.toLowerCase()
         || session.client_reference_id !== tenantId || session.metadata?.offerId !== offerId
         || session.metadata?.quantity !== String(quantity)) {
-        throw new ManagerError('Stripe sandbox Checkout did not match the authorized Test Network Offer.', IssueType.Conflict);
+        throw new ManagerError('Stripe sandbox Checkout did not match the authorized sandbox Offer.', IssueType.Conflict);
       }
       return { sandboxCheckoutSessionId: session.id, sandboxCheckoutPayment: { amountTotalMinor, currency } };
     }
