@@ -48,6 +48,7 @@ import { readBootstrapControllerContact } from './controller-entity-config';
 type ProcessHostOrderEntryDeps = Readonly<{
   entry: BundleEntry;
   environment?: string;
+  actorDid?: string;
   vaultRepository: IVaultRepository;
   kmsService: IKmsService;
   logger: ILogger;
@@ -134,7 +135,7 @@ export async function processHostOrderEntry(deps: ProcessHostOrderEntryDeps): Pr
   });
 
   if (results.length === 0) {
-    return deps.offerOrderService.processLicenseOrderEntry(claims, offerId);
+    return deps.offerOrderService.processLicenseOrderEntry(claims, offerId, deps.actorDid);
   }
   if (results.length > 1) {
     deps.logger.error(`CRITICAL: Multiple pending registrations found for the same offerId: '${offerId}'`);

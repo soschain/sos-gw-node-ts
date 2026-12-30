@@ -81,7 +81,7 @@ export function isVerifiedBearerBoundToActorDid(
  * Verified SMART `sub` is authoritative; signed DIDComm `iss` is the fallback.
  * Plain request claims are never read as authentication evidence here.
  */
-export function getAuthenticatedJobActorDid(job: JobRequest): string | undefined {
+export function getAuthenticatedJobActorDid(job: Pick<JobRequest, 'content'>): string | undefined {
   const bearerSubject = String((job.content as any)?.meta?.bearer?.jwt?.payload?.sub || '').trim();
   if (bearerSubject.startsWith('did:web:')) return bearerSubject;
   const signedIssuer = String(job.content?.iss || '').trim();

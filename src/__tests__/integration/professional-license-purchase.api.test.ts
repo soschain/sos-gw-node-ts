@@ -1,9 +1,12 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: host Orders materialize offered seats only after verification. An authenticated actor outside the buyer organization receives no invoice and cannot trigger Stripe reconciliation.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { extractBundleSearchResources } from "sos-sdk-core-ts/gateway-response-reader";
-import { SchemaOrgOfferClaim, SchemaOrgOrderClaim } from 'antifraud-data-utils-ts/schema-org-claims';
+import { SchemaOrgOfferClaim, SchemaOrgOrderClaim, SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { EXAMPLE_LICENSE_PAYMENT_METHOD_INVOICE, EXAMPLE_LICENSE_PURCHASE_INPUT } from 'sos-data-utils-ts/gateway-resource-flow-examples';
+import { resolveHostPhysicalCollectionName } from '../../config/storage-layout';
+import { getEnvSectionId } from '../../utils/section-env';
+import { buildOfferOrderIndexedAttributes } from '../../utils/offer-order-read-model';
 import { EXAMPLE_LICENSE_INVOICE_ID } from 'sos-data-utils-ts/gateway-flow-examples';
 import type { StoryHarness } from './helpers/story-flow';
 import {
@@ -135,4 +138,48 @@ describe('Professional license Offer/Order route story', () => {
     const inventoryAfter = extractBundleSearchResources(inventoryAfterPoll.body).length;
     expect(inventoryAfter - inventoryBefore).toBe(EXAMPLE_LICENSE_PURCHASE_INPUT.quantity);
   });
+  it('rejects a foreign actor on the host-routed professional Sandbox Order before reconciliation', async () => {
+    const offerId = randomUUID();
+    const session = 'cs_test_professional_route_contract';
+    const storedOffer = {
+      [SchemaOrgOfferClaim.Identifier]: offerId,
+      [SchemaOrgOfferClaim.Price]: '2.50',
+      [SchemaOrgOfferClaim.PriceCurrency]: 'CAD',
+      [SchemaOrgOfferClaim.Category]: 'health-care',
+      [SchemaOrgOfferClaim.EligibleQuantityValue]: '2',
+      [SchemaOrgOfferClaim.AcceptedPaymentMethod]: 'Stripe',
+      [SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: 'https://checkout.stripe.com/c/pay/' + session,
+      [SchemaOrgOrganizationClaim.AlternateName]: tenantId,
+    };
+    await harness.vaultRepository.put(resolveHostPhysicalCollectionName(), [{
+      id: randomUUID(), status: 'pending', sequence: 0, content: {claims: storedOffer},
+      indexed: {attributes: buildOfferOrderIndexedAttributes(storedOffer), hmac: {id: 'urn:unsupported', type: 'Sha256HmacKey2019'}},
+    }], getEnvSectionId('communications'));
+
+    const foreign = await configureAuthenticatedTestActor({actorDid: 'did:web:foreign-buyer.example:controller'});
+    const payload = structuredClone(ORGANIZATION_ORDER_REQUEST) as any;
+    payload.jti = payload.thid = randomUUID();
+    payload.iss = foreign.actorDid;
+    payload.aud = tenantId;
+    payload.body.data[0].resource.meta.claims = {
+      ...payload.body.data[0].resource.meta.claims,
+      [SchemaOrgOrderClaim.AcceptedOfferIdentifier]: offerId,
+      [SchemaOrgOrderClaim.PaymentMethod]: 'Stripe',
+      [SchemaOrgOrderClaim.PartOfInvoice]: session,
+    };
+    const response = await invokeExpress(harness.app, {
+      method: 'POST',
+      url: '/host/cds-es/v1/test/registry/org.schema/Order/_batch',
+      headers: {'content-type': 'application/json', authorization: foreign.authorizationHeader},
+      body: payload,
+    });
+    expect(response.status).toBe(202);
+    await harness.queueAdapter.waitForEmptyQueue();
+    const poll = await pollJsonBody(harness.app, response.headers.location, payload.thid);
+    expect(poll.status).toBe(200);
+    expect(poll.body.data[0].response.status).toBe('403');
+    expect(JSON.stringify(poll.body.data[0])).toMatch(/current organization controller/i);
+    expect(JSON.stringify(poll.body.data[0])).not.toContain(session);
+  });
+
 });

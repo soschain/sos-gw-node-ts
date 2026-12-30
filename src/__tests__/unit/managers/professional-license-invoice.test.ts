@@ -1,5 +1,5 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
-// The pilot checkout preserves the three existing professional seats and allocates one extra seat only after payment, including on replay.
+// The pilot checkout preserves the three existing professional seats and allocates one extra seat only after payment, including on replay. Its exact current controller authorizes the Offer and Order before provider lookup or receipt disclosure.
 // A matched test Checkout can confirm one professional Offer repeatedly, with one seat allocation and byte-identical PDF and UBL in a valid FHIR projection. An exact payment receipt is separately attached and linked to the issued invoice without exposing the Checkout Session identifier. The issued UBL carries the trusted supplier and item identifiers and an exact unit price.
 import { randomUUID } from 'node:crypto';
 import { expect, it, jest } from '@jest/globals';
@@ -15,10 +15,13 @@ import { getTenantVaultId } from '../../../utils/tenant';
 
 const sessionId = 'cs_test_professional_invoice';
 const checkoutUrl = `https://checkout.stripe.com/c/pay/${sessionId}`;
+const controllerDid = 'did:web:buyer.example.test:controller'
+const otherDid = 'did:web:other.example.test:controller'
+const createSession = jest.fn(async () => ({ url: checkoutUrl, livemode: false }))
 const retrieveSession = jest.fn<() => Promise<object>>();
 class StripeFixture {
   static Stripe = StripeFixture;
-  checkout = { sessions: { create: async () => ({ url: checkoutUrl, livemode: false }), retrieve: retrieveSession } };
+  checkout = { sessions: { create: createSession, retrieve: retrieveSession } };
 }
 jest.unstable_mockModule('stripe', () => ({ default: StripeFixture }));
 const { HostingOfferOrderService } = await import('../../../managers/hosting/HostingOfferOrderService');
@@ -47,10 +50,16 @@ it.each([
   try {
     const repository = new VaultMemRepository();
     const hostVault = 'host-collection';
+    let currentControllers = [controllerDid];
+    createSession.mockClear();
+    retrieveSession.mockReset();
     const service = new HostingOfferOrderService(repository, {
       protectConfidentialData: async (doc: ConfidentialStorageDoc) => doc,
       unprotectConfidentialData: async (doc: ConfidentialStorageDoc) => doc.content,
-    } as unknown as ServiceDependencies[1], { isTenantOperational: async () => true } as unknown as ServiceDependencies[2], {
+    } as unknown as ServiceDependencies[1], {
+      isTenantOperational: async () => true,
+      getTenant: async () => ({didDocument: {controller: currentControllers}}),
+    } as unknown as ServiceDependencies[2], {
       apiBaseUrl: 'https://gw.example.test', hostExternalDomain: 'gw.example.test',
       host: { jurisdiction: 'CA-BC' }, allowedPaymentMethods: [EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE],
     } as ServiceDependencies[3], { hostCollectionName: hostVault } as ServiceDependencies[4]);
@@ -68,23 +77,34 @@ it.each([
     });
     if (initialLicenses.length) await repository.put(tenantVault, initialLicenses, licenseSection);
     const seats = () => repository.getContainersInSection<ConfidentialStorageDoc>(tenantVault, licenseSection);
-    const offer = await service.processEmployeeLicenseOfferCreateEntry({ tenantId: EXAMPLE_TENANT_IDENTIFIER, sector: EXAMPLE_SECTOR }, {
+    const offerEntry = {
       type: 'License:Purchase', resource: { resourceType: 'Offer', meta: { claims: {
         '@context': 'org.schema',
         [SchemaOrgIndividualProductClaim.Category]: LICENSE_CATEGORY_PROFESSIONAL,
         [SchemaOrgOfferClaim.EligibleQuantityValue]: quantity,
       } } },
-    });
+    };
+    const createOffer = (iss: string) => service.processEmployeeLicenseOfferCreateEntry({
+      tenantId: EXAMPLE_TENANT_IDENTIFIER, sector: EXAMPLE_SECTOR,
+      content: {iss, aud: EXAMPLE_TENANT_IDENTIFIER, thid: 'invoice-offer', jti: randomUUID(),
+        type: 'organization-license-offer', body: {data: [offerEntry]}},
+    }, offerEntry);
+    await expect(createOffer(otherDid)).rejects.toThrow(/current organization controller/i);
+    expect(createSession).not.toHaveBeenCalled();
+    const offer = await createOffer(controllerDid);
     const offerId = String(offer.resource?.meta?.claims?.[SchemaOrgOfferClaim.Identifier]);
     const session = {
       id: sessionId, livemode: false, mode: 'payment', status: 'complete',
       payment_status: paymentStatus, amount_total: amountMinor, currency: currency.toLowerCase(),
       client_reference_id: EXAMPLE_TENANT_IDENTIFIER, metadata: { offerId, quantity: String(quantity) },
     };
-    const confirm = () => service.processLicenseOrderEntry({
-      [SchemaOrgOrderClaim.PaymentMethod]: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE,
-      [SchemaOrgOrderClaim.PartOfInvoice]: sessionId,
-    }, offerId);
+    const confirm = (actorDid = controllerDid, checkoutId = sessionId) =>
+      service.processLicenseOrderEntry({
+        [SchemaOrgOrderClaim.PaymentMethod]: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE,
+        [SchemaOrgOrderClaim.PartOfInvoice]: checkoutId,
+      }, offerId, actorDid);
+    await expect(confirm(otherDid)).rejects.toThrow(/current organization controller/i);
+    expect(retrieveSession).not.toHaveBeenCalled();
     expect(await seats()).toHaveLength(initialSeats);
     retrieveSession.mockResolvedValueOnce({ ...session, status: 'open', payment_status: 'unpaid' });
     await expect(confirm()).rejects.toThrow(/did not match/);
@@ -98,15 +118,25 @@ it.each([
     await expect(confirm()).rejects.toThrow(/did not match/);
     expect(await seats()).toHaveLength(initialSeats);
 
+    // Reassign control while Stripe is returning its answer. The paid session may
+    // still be recovered by the organization's current controller.
+    retrieveSession.mockReset().mockImplementationOnce(async () => {
+      currentControllers = [otherDid];
+      return session;
+    });
+    await expect(confirm()).rejects.toThrow(/current organization controller/i);
+    expect(await seats()).toHaveLength(initialSeats);
+    currentControllers = [controllerDid];
     retrieveSession.mockResolvedValue(session);
     const [first, concurrent] = await Promise.all([confirm(), confirm()]);
     retrieveSession.mockClear().mockRejectedValue(new Error('Stripe is unavailable'));
+    await expect(confirm(otherDid)).rejects.toThrow(/current organization controller/i);
+    currentControllers = [otherDid];
+    await expect(confirm()).rejects.toThrow(/current organization controller/i);
+    currentControllers = [controllerDid];
     const repeated = await confirm();
     expect(retrieveSession).not.toHaveBeenCalled();
-    await expect(service.processLicenseOrderEntry({
-      [SchemaOrgOrderClaim.PaymentMethod]: EXAMPLE_LICENSE_PAYMENT_METHOD_STRIPE,
-      [SchemaOrgOrderClaim.PartOfInvoice]: 'cs_test_other_offer',
-    }, offerId)).rejects.toThrow(/did not match/);
+    await expect(confirm(controllerDid, 'cs_test_other_offer')).rejects.toThrow(/did not match/);
     expect(retrieveSession).not.toHaveBeenCalled();
     expect(first.response?.status).toBe('201');
     expect(concurrent.resource).toEqual(first.resource);

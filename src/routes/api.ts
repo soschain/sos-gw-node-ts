@@ -4150,6 +4150,9 @@ export function createApiRouter(
    *       Legacy onboarding builds the representative controller before tenant finalization so its DID is present from version one.
    *       The final polled result typically contains payment/checkout claims and the first controller
    *       activation code (`org.schema.IndividualProduct.serialNumber`).
+   *       For a professional Stripe Sandbox Order the verified sender must be in the current
+   *       controller set of the operational organization that owns the stored Offer.
+   *       The async result returns a forbidden entry if that authority is absent, including on replay.
    *     parameters:
    *       - $ref: '#/components/parameters/AppId'
    *       - $ref: '#/components/parameters/AppVersion'

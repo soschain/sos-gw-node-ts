@@ -364,7 +364,12 @@ in cents and `STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY` to `CAD`, `USD` or
 seats. Both values are server configuration and never come from the buyer.
 The stored Offer carries the total and currency for later reconciliation.
 The exact Stripe session, amount, currency and tenant must match before seats
-are issued. Personal retains the zero-EUR Checkout.
+are issued. Professional Checkout requires a current controller of the
+operational buyer organization to open the Offer. The host-routed Order
+uses the organization on that stored Offer to check the authenticated actor
+before provider reconciliation, seat issuance and receipt disclosure. The same
+restriction applies to retrying a previously paid Order. Personal retains the zero-EUR Checkout.
+[OWASP ASVS 5.0 authorization controls](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
 The hosted Sandbox can return Checkout paths under `/c/pay/` or `/g/pay/`.
 Both require the exact Stripe Checkout origin and a `cs_test_` identifier.
