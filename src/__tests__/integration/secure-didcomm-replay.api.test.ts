@@ -1,4 +1,5 @@
 // Wearable linking: a registered controller submits one signed Communication, verifies the terminal receipt and reads the protected link. A mixed batch writes neither entry. Routine Communication still persists, a new transport for the same command keeps the first effective time, and another card cannot acquire a link.
+// Wearable sharing: the signed controller opens sharing for the exact triage assignment, receives the operation receipt, and can revoke it. An assigned responder installation can see the regional sample while the grant is current. A foreign installation, unassigned incident, other card or replay cannot gain access. The sample stays outside routine observations.
 // Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence. Signed centre decisions and their polling receipts remain bound to the organization route. A donor reservation requires signed admission and polling with the original bearer and route. Replacement availability is protected on the original donor route. Marketplace discovery uses the same protected donor polling route. Attendance confirmation preserves the same registered submission and polling requirements.
 // Scheduling: accept an encrypted registered donor reply envelope on the individual provider route and reject plaintext before queueing.
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
@@ -25,7 +26,7 @@ import {REPOSITORY_SAFE_EXAMPLES as e} from 'sos-data-utils-ts/repository-privac
 import {DataspaceSectors} from 'sos-data-utils-ts/dataspace-sectors';
 import {BundleTypes} from 'sos-data-utils-ts/bundle-contract';
 import {DataCollectionIds} from 'sos-data-utils-ts/gateway-data-collections';
-import {IncidentWearableCommunicationReference} from 'sos-data-utils-ts/incident-device-observation';
+import {buildIncidentDeviceCapture,IncidentWearableCommunicationReference} from 'sos-data-utils-ts/incident-device-observation';
 import type {ConfidentialStorageDoc} from 'sos-data-utils-ts/confidential-storage';
 import {HealthcareCoreSections} from 'sos-data-utils-ts/healthcare-sections';
 import {HealthcareActorRoleCodes,HealthcareActorRoles} from 'sos-data-utils-ts/healthcare-roles';
@@ -33,7 +34,8 @@ import {createPatientDeviceAssociationClient} from 'sos-sdk-core-ts/patient-devi
 import {buildIndividualDidWeb,buildIndividualMemberDidWeb,buildSecureIdValueIndividual,buildSecureIdValueMember} from 'sos-data-utils-ts/hosted-did';
 import {SecureIdTypesIndividual} from 'sos-data-utils-ts/identity-identifiers';
 import {HealthcareConsentPurposes,ResourceTypesFhirR4} from 'fhir-data-utils-ts';
-import {CommunicationClaim,DeviceClaim,DocumentReferenceClaim} from 'fhir-data-utils-ts/claims';
+import {CommunicationClaim,DeviceClaim,DocumentReferenceClaim,TaskClaim} from 'fhir-data-utils-ts/claims';
+import {buildServiceRequestTriageTaskFlatEntry} from 'fhir-data-utils-ts/care-emergency-alert';
 import {buildVitalSignObservation,ObservationClaim,projectVitalSignObservationR4,VitalSignCode} from 'fhir-data-utils-ts/vital-sign-observations';
 import {AdapterCryptoSdkNode} from '../../gdc-backend-utils-node/adapters/node/crypto';
 import {KmsService} from '../../services/KmsService';
@@ -42,11 +44,11 @@ import {VaultMemRepository} from '../../database/repositories/vault/vault.mem.re
 import {AsyncResponseStoreMem} from '../../adapters/async-response-store.mem';
 import {IncidentDeviceAuthorityMem} from '../../adapters/incident-device-authority-mem';
 import {createRegionalIncidentDeviceRuntime} from '../../bootstrap/incident-device-runtime';
+import {createRegionalWearableSharingTrust} from '../../bootstrap/incident-wearable-trust';
 import {createIncidentDeviceSmartAuthentication} from '../../services/IncidentDeviceSmartAuthentication';
 import {IncidentWearableLinkDirectory} from '../../services/IncidentWearableLinkDirectory';
 import {ReplayProtectionStoreMem} from '../../adapters/replay-protection-store';
 import {createApiRouter} from '../../routes/api';
-import {createPatientDeviceAssociationRouter} from '../../routes/patient-device-association';
 import {getTenantVaultId} from '../../utils/tenant';
 import {getEnvSectionId} from '../../utils/section-env';
 import {buildDeterministicSignedJwt,deriveDeterministicEcJwkPair} from '../utils/deterministic-jwt-fixtures';
@@ -57,12 +59,14 @@ import {createPatientDeviceAssociationRuntime} from '../../bootstrap/patient-dev
 import {createPatientDeviceAssociationSubjectResolver} from '../../bootstrap/patient-device-association-subject';
 import {createPatientDeviceCommunicationImport} from '../../bootstrap/patient-device-communication-import';
 import {CommunicationManager} from '../../managers/CommunicationManager';
+import {careCoordinationTriageStorageSection} from '../../managers/CareCoordinationManager';
 import {patientDeviceObservationSection,readPatientDeviceObservations} from '../../services/PatientDeviceObservationVault';
 import {configurePatientDeviceAssociationCatalog} from '../../bootstrap/patient-device-association-catalog';
 import {individualMemberAssurance,registeredIndividualControllerMethods} from '../../services/registered-individual-member-authority';
 import {professionalAssurance} from '../../services/LedgerPresentationVerifier';
 import {BreakGlassService,hasCurrentBreakGlassConsent} from '../../security/break-glass';
 import {getIndividualSectionId} from '../../utils/individual-sections';
+import {getClinicalCreatorBindingsSectionId} from '../../utils/clinical-creator-binding';
 import {Worker} from '../../worker';
 import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import { initializeTenantServicesConfig } from '../../utils/services';
@@ -139,10 +143,12 @@ it.each([
   const reference = `urn:uuid:${e.wearableUuid}`;
   const time = new Date(e.organizationScopedResources.slotStart);
   let clock = time;
+  const controllerUpload = measurement === pulse;
   const protection = { kms, vaultId };
   const registeredPatient = await kms.protectConfidentialData({
     id: e.resourceUuid, status: 'active', sequence: 0, content: { claims: {
       [GatewayClaim.OrganizationDid]: subjectDid,
+      ...(controllerUpload && { [SchemaOrgOrganizationClaim.SameAs]: e.subjectCardProviders.humanIndexDid }),
       ...(kind === AnimalIndividualRegistration.SubjectKind && { [SchemaOrgOrganizationClaim.AdditionalType]: kind }),
     } },
   }, vaultId);
@@ -151,7 +157,6 @@ it.each([
     resolveProvider: async id => id === vaultId ? { collection: vaultId, issuer: providerDid } : undefined,
   });
   const controllerDid = `${providerDid}:controller`;
-  const controllerUpload = measurement === pulse;
   const wearableScope = `organization/Composition.cu?${new URLSearchParams({
     subject: subjectDid, section: HealthcareCoreSections.VitalSigns.attributeValue,
   })}`;
@@ -263,10 +268,16 @@ it.each([
   });
   const incidentClock = () => new Date(clock);
   const wearableLinks = new IncidentWearableLinkDirectory({ repository: vault, kms, clock: incidentClock });
+  const incidentAuthority = new IncidentDeviceAuthorityMem(vault, {
+    namespace: 'incident-link-receipt-fixture', kms, now: () => clock.getTime(), getCustodianAccessToken: async () => null,
+  });
   const incidentRuntime = createRegionalIncidentDeviceRuntime({
     repository: vault, kms, clock: incidentClock,
-    authority: new IncidentDeviceAuthorityMem(vault, {
-      namespace: 'incident-link-receipt-fixture', kms, now: () => clock.getTime(), getCustodianAccessToken: async () => null,
+    authority: incidentAuthority,
+    sharing: createRegionalWearableSharingTrust({
+      repository: vault, kms, replay: new ReplayProtectionStoreMem(),
+      tenantCollection: async id => id === vaultId ? vaultId : undefined,
+      tenantProviderDid: async id => id === vaultId ? providerDid : undefined,
     }),
   });
   const authenticateWearable = createIncidentDeviceSmartAuthentication({
@@ -284,12 +295,14 @@ it.each([
       job, tenantManager: tenants, kmsService: kms, vaultRepository: vault,
       resolveSubject: async input => (await resolvePatient(input))?.target,
     });
+  const incidentWearableCommands = {
+    authenticate: authenticateWearable, link: incidentRuntime.link,
+    share: incidentRuntime.share, withdraw: incidentRuntime.withdraw, authorizeController,
+  };
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenants as unknown as TenantsCacheManager, kmsService: kms, vaultRepository: vault,
     importDeviceCollection: createPatientDeviceCommunicationImport(runtime),
-    ...(controllerUpload && { incidentWearableCommands: {
-      authenticate: authenticateWearable, link: incidentRuntime.link, authorizeController,
-    } }),
+    ...(controllerUpload && { incidentWearableCommands }),
   });
   const responseStore = new AsyncResponseStoreMem();
   const worker = new Worker({
@@ -300,8 +313,6 @@ it.each([
   const server = express();
   server.use(express.urlencoded({ extended: true }));
   server.use(express.json());
-  server.use(createPatientDeviceAssociationRouter(runtime, runtime.listDeviceObservations, runtime.withdrawDeviceObservations,
-    runtime.listObservationSources, runtime.listMonitoringNotices));
   const registeredAuth = { async verifyBearerToken(value: string) {
     return uploadGrant && value === uploadGrant
       ? { valid: true, payload: (await jwtVerify(value, grantKey, { issuer: providerDid, audience: providerDid, algorithms: ['ES384'] })).payload }
@@ -309,7 +320,7 @@ it.each([
   } };
   server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
     e.httpsBaseUrl, registeredAuth as any, new ReplayProtectionStoreMem(),
-    undefined, undefined, false, undefined, undefined, [], controllerUpload ? incidentDevices : undefined));
+    undefined, undefined, false, undefined, undefined, [], controllerUpload ? incidentDevices : undefined, runtime));
   const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
   const endpoint = `${base}/Communication/_batch`;
   const associationEndpoint = `${base}/DeviceUseStatement/_association`;
@@ -417,16 +428,20 @@ it.each([
         request: { method: 'POST', url: ResourceTypesFhirR4.Communication },
         resource: { resourceType: ResourceTypesFhirR4.Communication, meta: { claims } },
       });
-      const linkCommand = (operationId: string, selectedSubject: string) => communication({
+      type WearableCommand =
+        | { operation: 'link'; deviceId: string; label: string }
+        | { operation: 'start'; deviceId: string; incidentId: string; requestId: string }
+        | { operation: 'stop'; deviceId: string };
+      const wearableCommand = (operationId: string, selectedSubject: string, command: WearableCommand) => communication({
         [CommunicationClaim.Identifier]: operationId,
         [CommunicationClaim.Status]: 'completed',
         [CommunicationClaim.Subject]: selectedSubject,
         [CommunicationClaim.ContentReference]: IncidentWearableCommunicationReference,
         [CommunicationClaim.ContentAttachmentType]: 'application/json',
-        [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify({
-          operation: 'link', deviceId: linkDeviceId, label: linkLabel,
-        }), 'utf8').toString('base64'),
+        [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify(command), 'utf8').toString('base64'),
       });
+      const linkCommand = (operationId: string, selectedSubject: string) =>
+        wearableCommand(operationId, selectedSubject, { operation: 'link', deviceId: linkDeviceId, label: linkLabel });
       const submitCommunications = async (...data: ReturnType<typeof communication>[]) => {
         const thid = randomUUID();
         const envelope = async (body?: Record<string, unknown>) => {
@@ -499,6 +514,86 @@ it.each([
       const denied = await submitCommunications(linkCommand(randomUUID(), otherSubjectDid));
       expect(denied).toMatchObject({ data: [{ response: { status: '403' } }] });
       await expect(wearableLinks.resolve({ ...linkScope, subjectDid: otherSubjectDid }, linkDeviceId)).resolves.toBeUndefined();
+
+      const incidentId = 'fixture-wearable-incident';
+      const unassignedIncidentId = 'fixture-incident-unassigned';
+      const assignmentId = e.organizationScopedResources.departmentUuid;
+      const responderInstallation = e.demoOrganizationUuids.animalCare;
+      const storeTriageTask = async (entryId: string, ownerId: string) => {
+        const task = buildServiceRequestTriageTaskFlatEntry({
+          identifier: `urn:uuid:${ownerId}`, entryId, serviceRequestReference: 'ServiceRequest/synthetic-wearable-incident',
+          subjectReference: patientReference, requesterReference: patientReference,
+          ownerReference: `PractitionerRole/${ownerId}`, authoredAt: clock.toISOString(),
+        });
+        const claims = Object.fromEntries(Object.entries({ ...task.claims, [TaskClaim.Status]: 'accepted' })
+          .map(([name, value]) => [name, [value]]));
+        await vault.put(vaultId, [await kms.protectConfidentialData({
+          id: entryId, status: 'active', sequence: 0, content: { claims },
+        }, vaultId)], careCoordinationTriageStorageSection);
+      };
+      await storeTriageTask(incidentId, assignmentId);
+      await storeTriageTask(unassignedIncidentId, e.organizationScopedResources.serviceUuid);
+      await vault.put(vaultId, [{
+        id: assignmentId, kind: 'professional', authorIdentifier: `urn:uuid:${assignmentId}`,
+        actorDids: [responderDid], dcrClientIds: [responderInstallation],
+      }], getClinicalCreatorBindingsSectionId());
+      const readScope = { ...linkScope, incidentId, responderDid };
+      const responderGrant = (installationId: string) => issueGrant(
+        `organization/Composition.r?${new URLSearchParams({ subject: subjectDid, section: HealthcareCoreSections.VitalSigns.attributeValue })}`,
+        {
+          sub: responderDid, client_id: installationId, acr: professionalAssurance,
+          ledger_verified: true, emergency: true, break_glass_incident_id: incidentId,
+        },
+      );
+      const professionalBearer = await responderGrant(responderInstallation);
+      const readIncident = (grant = professionalBearer) => request(server).get(observationEndpoint)
+        .set('Authorization', `Bearer ${grant}`).query({ subjectDid, incidentId });
+      await readIncident().expect(403);
+      await expect(incidentAuthority.resolveAuthorization(readScope)).resolves.toBeUndefined();
+
+      const startId = randomUUID();
+      const start: WearableCommand = { operation: 'start', deviceId: linkDeviceId, incidentId, requestId: randomUUID() };
+      await expect(submitCommunications(wearableCommand(startId, subjectDid, start))).resolves.toMatchObject({
+        data: [{ id: startId, response: { status: '200' } }],
+      });
+      const activeSharing = await incidentAuthority.resolveAuthorization(readScope);
+      expect(activeSharing).toMatchObject({ sourceId: 'regional-vault', access: { patientId: e.resourceUuid, deviceId: linkDeviceId } });
+      await readIncident().expect(204);
+
+      await expect(submitCommunications(wearableCommand(randomUUID(), subjectDid, start))).resolves.toMatchObject({
+        data: [{ response: { status: '409' } }],
+      });
+      await expect(submitCommunications(wearableCommand(randomUUID(), subjectDid, {
+        ...start, incidentId: unassignedIncidentId, requestId: randomUUID(),
+      }))).resolves.toMatchObject({ data: [{ response: { status: '403' } }] });
+      await expect(submitCommunications(wearableCommand(randomUUID(), otherSubjectDid, {
+        ...start, requestId: randomUUID(),
+      }))).resolves.toMatchObject({ data: [{ response: { status: '403' } }] });
+      await expect(incidentAuthority.resolveAuthorization(readScope)).resolves.toMatchObject({ revision: activeSharing!.revision });
+
+      const incidentCapture = buildIncidentDeviceCapture({
+        subjectDid, patientId: e.resourceUuid, deviceId: linkDeviceId, readingId: 'fixture-incident-pulse',
+        measuredAt: clock.toISOString(), heartRate: pulse.value,
+      });
+      const sendIncidentCapture = () => request(server).post(`${base}/Observation/_incident-capture`)
+        .set('Authorization', `Bearer ${uploadGrant}`).send(incidentCapture);
+      await sendIncidentCapture().expect(204);
+      expect((await readIncident().expect(200)).body).toMatchObject({
+        sourceId: 'regional-vault', resource: { id: incidentCapture.resource.id, meta: { claims: {
+          [ObservationClaim.ValueQuantityNumber]: String(pulse.value),
+        } } },
+      });
+      await readIncident(await responderGrant('foreign-responder-installation')).expect(403);
+      await expect(vault.listContainersInSection(vaultId, getIndividualSectionId(subjectDid, patientDeviceObservationSection)))
+        .resolves.toEqual([]);
+
+      const stopId = randomUUID();
+      await expect(submitCommunications(wearableCommand(stopId, subjectDid, {
+        operation: 'stop', deviceId: linkDeviceId,
+      }))).resolves.toMatchObject({ data: [{ id: stopId, response: { status: '200' } }] });
+      await expect(incidentAuthority.resolveAuthorization(readScope)).resolves.toBeUndefined();
+      await readIncident().expect(403);
+      await sendIncidentCapture().expect(403);
 
       await deliver(collection, '200', true);
       const controllerReadback = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)

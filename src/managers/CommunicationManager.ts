@@ -21,7 +21,7 @@ import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorizat
 import { BundleType } from '../utils/bundle';
 import { buildTransactionResponse } from '../utils/didcomm-response';
 import { emergencyPanelBatchReference, type processEmergencyPanelCommunication } from './EmergencyPanelCommunication';
-import { processIncidentWearableLink, type IncidentWearableCommunicationRuntime } from './IncidentWearableCommunication';
+import { processIncidentWearableCommand, type IncidentWearableCommunicationRuntime } from './IncidentWearableCommunication';
 import { IncidentWearableCommunicationReference } from 'sos-data-utils-ts/incident-device-observation';
 import { isEmergencyResponseOnlySector } from '../utils/sector';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
@@ -407,7 +407,7 @@ export class CommunicationManager implements IJobProcessor {
       if (!this.incidentWearableCommands) {
         throw new ManagerError('Incident wearable commands are unavailable.', IssueType.NoStore);
       }
-      const id = await processIncidentWearableLink(job, claims, this.incidentWearableCommands);
+      const id = await processIncidentWearableCommand(job, claims, this.incidentWearableCommands);
       const data: BundleEntryResponse[] = [{
         type: ResourceTypesFhirR4.Communication,
         id,

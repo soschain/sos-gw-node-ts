@@ -168,7 +168,7 @@ export function buildManagers(options: {
   cryptographyService: CryptographyService;
   replayProtectionStore?: IReplayProtectionStore;
   importDeviceCollection?: DeviceCollectionImport;
-  incidentWearableCommands?: Pick<IncidentWearableCommunicationRuntime, 'authenticate' | 'link'>;
+  incidentWearableCommands?: Omit<IncidentWearableCommunicationRuntime, 'authorizeController'>;
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
   hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>;
   resolveAppointmentRecipient?: AppointmentRecipientResolver;

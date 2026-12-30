@@ -3,17 +3,17 @@ import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import {
   IncidentWearableCommunicationReference,
-  readIncidentWearableLinkCommand,
+  readIncidentWearableCommand,
 } from 'sos-data-utils-ts/incident-device-observation';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IncidentDeviceHttpRuntime } from '../routes/incident-device';
 import type { requireRegisteredIndividualController } from '../utils/appointment-scheduling-authority';
 
-export type IncidentWearableCommunicationRuntime = Pick<IncidentDeviceHttpRuntime, 'authenticate' | 'link'> & {
+export type IncidentWearableCommunicationRuntime = Pick<IncidentDeviceHttpRuntime, 'authenticate' | 'link' | 'share' | 'withdraw'> & {
   authorizeController(job: JobRequest): ReturnType<typeof requireRegisteredIndividualController>;
 };
 
-export async function processIncidentWearableLink(
+export async function processIncidentWearableCommand(
   job: JobRequest,
   claims: Readonly<Record<string, string>>,
   runtime: IncidentWearableCommunicationRuntime,
@@ -26,19 +26,19 @@ export async function processIncidentWearableLink(
     || claims[CommunicationClaim.Status] !== 'completed'
     || claims[CommunicationClaim.ContentReference] !== IncidentWearableCommunicationReference
     || claims[CommunicationClaim.ContentAttachmentType] !== 'application/json') {
-    throw new ManagerError('Invalid incident wearable link claims.', IssueType.Invalid);
+    throw new ManagerError('Invalid incident wearable command claims.', IssueType.Invalid);
   }
-  let unit: ReturnType<typeof readIncidentWearableLinkCommand>;
+  let unit: ReturnType<typeof readIncidentWearableCommand>;
   try {
     const bytes = Buffer.from(encoded, 'base64');
     if (bytes.toString('base64') !== encoded) throw new TypeError('Invalid base64.');
     const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    unit = readIncidentWearableLinkCommand(JSON.parse(json));
+    unit = readIncidentWearableCommand(JSON.parse(json));
   } catch {
-    throw new ManagerError('Invalid incident wearable link attachment.', IssueType.Invalid);
+    throw new ManagerError('Invalid incident wearable command attachment.', IssueType.Invalid);
   }
 
-  const denied = () => new ManagerError('The incident wearable link is not authorized.', IssueType.Forbidden);
+  const denied = () => new ManagerError('The incident wearable command is not authorized.', IssueType.Forbidden);
   const { tenantId, jurisdiction, sector, content } = job;
   const bearerEvidence = content?.meta?.bearer;
   const authorization = bearerEvidence && 'token' in bearerEvidence ? bearerEvidence.token : undefined;
@@ -48,10 +48,23 @@ export async function processIncidentWearableLink(
   const controller = await runtime.authorizeController(job);
   if (controller.subjectReference !== subjectDid) throw denied();
   const scope = { tenantId, jurisdiction, sector, subjectDid };
-  const identity = await runtime.authenticate({ ...scope, bearer, operation: 'link' });
+  const identity = unit.operation === 'start'
+    ? await runtime.authenticate({ ...scope, bearer, operation: 'share', incidentId: unit.incidentId })
+    : await runtime.authenticate({ ...scope, bearer, operation: unit.operation === 'stop' ? 'capture' : 'link' });
   if (!identity || identity.actorDid !== content.iss || identity.clientId !== content.client_id) throw denied();
 
-  const { deviceId, label } = unit;
-  await runtime.link({ ...scope, ...identity }, { deviceId, label });
+  const installation = { ...scope, ...identity };
+  const { deviceId } = unit;
+  switch (unit.operation) {
+    case 'link':
+      await runtime.link(installation, { deviceId, label: unit.label });
+      break;
+    case 'start':
+      await runtime.share({ ...installation, deviceId }, unit.incidentId, unit.requestId);
+      break;
+    case 'stop':
+      await runtime.withdraw({ ...installation, deviceId });
+      break;
+  }
   return operationId;
 }

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Start and stop incident wearable sharing through signed `Communication/_batch`. Reuse the incident assignment, replay and installation checks, and acknowledge the command only after the sharing state is committed.
+
 - Link an incident wearable through signed `Communication/_batch` and return the signed command receipt after storage. Require the registered controller and the existing SMART vital-signs write scope for the exact card.
 
 - Read the most recent incident wearable sample through `Observation/_patient-device` with the exact patient and incident. Recheck the assigned responder, active grant and sample window, and retain the existing incident alias during client migration.
