@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Keep natural-person identity on `identity-global` under governed Test Network and Network routing even if the host retains a legacy regional identity override.
+
 - Require a current controller of the buyer organization to create a Professional Stripe Sandbox Offer, confirm its host-routed Order and recover the original invoice on retry.
 
 - Enable opted-in Professional Stripe sandbox Offers in the local test profiles with HTTPS loopback returns and exact provider confirmation.
