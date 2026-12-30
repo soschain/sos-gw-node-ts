@@ -193,6 +193,10 @@ and [Professional use cases](https://github.com/Fundacion-UNID/connect-health-pr
 For rollout and evidence, see [the portal API inventory](PORTAL_API_TO_GW_CORE.md#consumer-migrations-and-gateway-compatibility)
 and [the OWASP verification evidence](security-and-deployment.md#owasp-verification-for-portal-and-vitals-migrations).
 
+## Read the latest sample for an assigned incident
+
+Pass `subjectDid` and `incidentId` to `GET Observation/_patient-device` with the assigned responder installation’s incident-specific authorization. The Gateway rechecks the current assignment and grant, returns the latest sample within the short disclosure window, and records the disclosure. HTTP 204 means the active grant has no current sample. Requests for this operation use those two query fields. The same route uses `deviceReference` for ordinary history and `sources` for source discovery.
+
 ## Monitoring notices and access to readings
 
 When a clinic or hospital starts or stops monitoring with external equipment, the Gateway commits a protected Communication with the assignment update in the patient index. The event identifies the equipment owner, the device, the assignment and the event time. A retry preserves one notice per transition. The notice carries no readings, alarms or inferred outcomes. The registered Personal inbox reads these events through `Communication/_patient-device-monitoring` with the exact patient’s medical-device read grant. The Personal Demo inbox projects the same two notices from its protected assignment history. Hosted acceptance remains open.

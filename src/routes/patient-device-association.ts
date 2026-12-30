@@ -18,7 +18,7 @@ type ListObservationSources = ReturnType<typeof createPatientDeviceAssociationRu
 type ListMonitoringNotices = ReturnType<typeof createPatientDeviceAssociationRuntime>['listMonitoringNotices'];
 type WithdrawObservations = ReturnType<typeof createPatientDeviceAssociationRuntime>['withdrawDeviceObservations'];
 type WithdrawalCommand = Parameters<WithdrawObservations>[1] & { subjectDid: string; deviceReference: string };
-const observationPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Observation}/_patient-device`;
+export const observationPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Observation}/_patient-device`;
 const monitoringPath = `/:tenantId/cds-:jurisdiction/v1/:sector/${GatewayRouteSections.Individual}/${GatewayRouteFormats.FhirApi}/${ResourceTypesFhirR4.Communication}/_patient-device-monitoring`;
 
 const subjectPattern = /^did:web:[^\s/?#]{1,1015}$/u;
@@ -199,7 +199,7 @@ export function createPatientDeviceAssociationRouter(
    * @openapi
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device:
    *   get:
-   *     summary: Read stored device observations or discover monitoring sources for the authorized patient
+   *     summary: Read stored device observations, discover monitoring sources or read the latest incident sample
    *     description: Requires current read authority for the requested patient and device. A treatment-scoped clinical DeviceUseStatement read grant returns only the requesting professional organization's readings for that patient and device. An active break-glass grant covering vital signs, medical devices or all clinical sections can also read organization-owned telemetry. Follow the Bundle next link until absent, including when an emergency page has no matching readings. Each Observation exposes its revision in meta.versionId.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
@@ -213,7 +213,7 @@ export function createPatientDeviceAssociationRouter(
    *           patient: { $ref: '#/components/examples/PatientDeviceObservationSubject' }
    *       - name: deviceReference
    *         in: query
-   *         description: Required to read observations. Omit it when requesting sources.
+   *         description: Required to read historical observations. Omit it for source discovery or an incident sample.
    *         schema: { type: string, format: uri }
    *         examples:
    *           device: { $ref: '#/components/examples/PatientDeviceObservationDevice' }
@@ -222,13 +222,18 @@ export function createPatientDeviceAssociationRouter(
    *         description: Return devices with retained readings. Controller and clinical treatment discovery also include active assignments with declared observation codes before the first reading, within their authorized patient and equipment ownership. Active patient-wide Break Glass can discover retained monitoring across equipment owners, including devices removed from the catalogue. An emergency grant scoped to specific Observation devices allows only direct reads of those devices.
    *         schema: { type: string, enum: ['true'] }
    *       - { name: after, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }, description: Cursor from the previous response }
+   *       - name: incidentId
+   *         in: query
+   *         schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$' }
+   *         description: Read the latest sample under the exact incident and responder installation grant. Use with subjectDid only.
    *     responses:
    *       '200':
-   *         description: Claims-first searchset Bundle with up to 100 Observation or Device entries
+   *         description: Claims-first searchset Bundle with up to 100 Observation or Device entries, or the incident sample with sourceId and resource.
    *         headers:
    *           Link:
    *             description: Optional describedby relation to a public FHIR capability description for an active assignment in the caller's routine reading scope.
    *             schema: { type: string }
+   *       '204': { description: No sample within the currently authorized incident window }
    *       '400': { description: Invalid query }
    *       '401': { description: Authentication required }
    *       '403': { description: Patient or device access denied }
