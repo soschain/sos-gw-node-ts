@@ -3,6 +3,7 @@
  * organizations and organization-scoped employee records route to an explicit
  * regional identity plane and fail closed when none is configured. A governed
  * tenant route cannot use a host default or cross the mainland China boundary.
+ * A governed network also ignores a legacy host override for personal identity.
  */
 import {
   resolveIdentityChannel,
@@ -77,6 +78,16 @@ describe('resolveIdentityChannel', () => {
   it('keeps natural persons on identity-global', () => {
     process.env.NETWORK_MODE = 'test-network';
     expect(resolveSubjectIdentityChannel('person', 'ES')).toBe('identity-global');
+  });
+
+  it.each(['test-network', 'network'])('keeps personal identity global on governed %s despite a legacy regional override', (mode) => {
+    process.env.NETWORK_MODE = mode;
+    process.env.LEDGER_IDENTITY_CHANNEL_DEFAULT = 'identity-eu';
+    process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON = JSON.stringify({ ES: 'eu', CA: 'na', CN: 'cn' });
+
+    expect(resolveSubjectIdentityChannel('person', 'ES')).toBe('identity-global');
+    expect(resolveSubjectIdentityChannel('person', 'CN')).toBe('identity-global');
+    expect(resolveSubjectIdentityChannel('employee', 'CA-BC')).toBe('identity-na');
   });
 
   it('fails closed for an unconfigured non-EU organization region', () => {

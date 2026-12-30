@@ -326,8 +326,9 @@ policy still enforces the deployment's provisioned genesis bindings.
 Host organization registration uses its approved legal country even when
 its service area has worldwide coverage. Registered professional key checks
 use the tenant's recorded jurisdiction. Signed issuer credentials use the
-status channel in the trusted issuer
-configuration. Natural-person identity keeps its separate channel policy.
+status channel in the trusted issuer configuration. When the governed map is
+configured in Test Network or Network, natural-person identity always uses
+`identity-global`, including on hosts with a legacy regional identity override.
 
 On 2026-12-29, an isolated Fabric devnet ran the Gateway's organization
 channel resolver and Fabric adapter from SOS Gateway revision `180cf33e`

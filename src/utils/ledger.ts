@@ -70,10 +70,14 @@ export function resolveDataChannel(): string {
 }
 
 export function resolveIdentityChannel(jurisdiction?: string): string {
+  const networkMode = String(process.env.NETWORK_MODE || '').trim().toLowerCase();
+  if (hasGovernedOrganizationIdentityRoutes() && (networkMode === 'test-network' || networkMode === 'network')) {
+    return GLOBAL_HUMAN_IDENTITY_CHANNEL;
+  }
+
   const explicitDefault = String(process.env.LEDGER_IDENTITY_CHANNEL_DEFAULT || '').trim();
   if (explicitDefault) return explicitDefault;
 
-  const networkMode = String(process.env.NETWORK_MODE || '').trim().toLowerCase();
   if (networkMode === 'local-network') return 'identity-local';
 
   // Jurisdiction intentionally does not scope human identity. A person may
