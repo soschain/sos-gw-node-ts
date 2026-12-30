@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-30T07:23:36.586Z",
+    "x-profile-generated-at": "2026-12-30T07:34:51.651Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2415,6 +2415,34 @@
                     "Communication.content-reference": "urn:soschain:operation:incident-wearable",
                     "Communication.content-attachment-type": "application/json",
                     "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJzdG9wIiwiZGV2aWNlSWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTQifQ=="
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "IncidentWearableSignedRecord": {
+        "value": {
+          "resourceType": "Bundle",
+          "type": "batch",
+          "data": [
+            {
+              "type": "Communication-v5.0.0",
+              "request": {
+                "method": "POST",
+                "url": "Communication"
+              },
+              "resource": {
+                "resourceType": "Communication",
+                "meta": {
+                  "claims": {
+                    "Communication.identifier": "00000000-0000-4000-8000-000000000010",
+                    "Communication.status": "completed",
+                    "Communication.subject": "did:web:example.invalid:example-tenant",
+                    "Communication.content-reference": "urn:soschain:operation:incident-wearable",
+                    "Communication.content-attachment-type": "application/json",
+                    "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJyZWNvcmQiLCJkZXZpY2VJZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxNCIsInJlc291cmNlIjp7InJlc291cmNlVHlwZSI6Ik9ic2VydmF0aW9uIiwiaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTMiLCJtZXRhIjp7ImNsYWltcyI6eyJPYnNlcnZhdGlvbi5pZGVudGlmaWVyIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDEzIiwiT2JzZXJ2YXRpb24uc3ViamVjdCI6IlBhdGllbnQvMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiT2JzZXJ2YXRpb24uc3RhdHVzIjoicHJlbGltaW5hcnkiLCJPYnNlcnZhdGlvbi5jYXRlZ29yeSI6Imh0dHA6Ly90ZXJtaW5vbG9neS5obDcub3JnL0NvZGVTeXN0ZW0vb2JzZXJ2YXRpb24tY2F0ZWdvcnl8dml0YWwtc2lnbnMiLCJPYnNlcnZhdGlvbi5lZmZlY3RpdmUtZGF0ZXRpbWUiOiIyMDI2LTAxLTAxVDEyOjAwOjAwLjAwMFoiLCJPYnNlcnZhdGlvbi5kZXZpY2UiOiJEZXZpY2UvMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDE0IiwiT2JzZXJ2YXRpb24uY29kZSI6Imh0dHA6Ly9sb2luYy5vcmd8ODg2Ny00IiwiT2JzZXJ2YXRpb24uY29kZS1kaXNwbGF5IjoiSGVhcnQgcmF0ZSIsIk9ic2VydmF0aW9uLnZhbHVlLXF1YW50aXR5LW51bWJlciI6IjgyIiwiT2JzZXJ2YXRpb24udmFsdWUtcXVhbnRpdHktdW5pdCI6Imh0dHA6Ly91bml0c29mbWVhc3VyZS5vcmd8L21pbiJ9fX19"
                   }
                 }
               }
@@ -7391,7 +7419,7 @@
           "6. Communication"
         ],
         "summary": "Submit a claims-first Communication",
-        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\nA registered card controller can link a Bluetooth wearable and start or stop incident\nsharing using a signed claims-first Communication with the incident wearable reference\nand one JSON command attachment. The bearer must authorize a vital-signs write for the\nexact card and match the controller and client that signed the request. Starting sharing\nrequires a current incident assignment and an independent replay identifier. Stopping\nwithdraws only that installation's sharing for the specified device. The signed terminal\nreceipt identifies the completed command.\n",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\nA registered card controller can link a Bluetooth wearable and start or stop incident\nsharing, or record one wearable Observation, using a signed claims-first Communication with the incident wearable reference\nand one JSON command attachment. The bearer must authorize a vital-signs write for the\nexact card and match the controller and client that signed the request. Starting sharing\nrequires a current incident assignment and an independent replay identifier. Stopping\nwithdraws only that installation's sharing for the specified device. Recording requires\nthe current publication revision for the same patient, device and installation. The signed\nterminal receipt identifies the completed command.\n",
         "security": [
           {
             "BearerAuth": []
@@ -7435,6 +7463,9 @@
         },
         "x-signed-wearable-stop-example": {
           "$ref": "#/components/examples/IncidentWearableSignedStop"
+        },
+        "x-signed-wearable-record-example": {
+          "$ref": "#/components/examples/IncidentWearableSignedRecord"
         }
       }
     },

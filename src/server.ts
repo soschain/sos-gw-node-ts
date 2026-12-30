@@ -436,6 +436,10 @@ async function startServer(options?: StartServerOptions) {
         if (!incidentDevices) throw new ManagerError('Incident wearable commands are unavailable.', IssueType.NoStore);
         await incidentDevices.withdraw(scope);
       },
+      async capture(scope, resource) {
+        if (!incidentDevices) throw new ManagerError('Incident wearable commands are unavailable.', IssueType.NoStore);
+        await incidentDevices.capture(scope, resource);
+      },
     },
   });
 

@@ -2,6 +2,7 @@ import swaggerJSDoc from 'swagger-jsdoc';
 import { INCIDENT_WEARABLE_LINK_EXAMPLE } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import {
   INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE,
+  INCIDENT_WEARABLE_RECORD_SIGNED_BODY_EXAMPLE,
   INCIDENT_WEARABLE_START_SIGNED_BODY_EXAMPLE,
   INCIDENT_WEARABLE_STOP_SIGNED_BODY_EXAMPLE,
 } from 'sos-data-utils-ts/incident-device-observation';
@@ -128,6 +129,7 @@ export async function generateSwaggerSpec(): Promise<SwaggerSpec> {
   swaggerDefinition.components.examples.RegisteredDeviceRevocation = { value: apiExamples.REGISTERED_DEVICE_REVOCATION_EXAMPLE };
   swaggerDefinition.components.examples.IncidentWearableLink = { value: INCIDENT_WEARABLE_LINK_EXAMPLE };
   swaggerDefinition.components.examples.IncidentWearableSignedLink = { value: INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE };
+  swaggerDefinition.components.examples.IncidentWearableSignedRecord = { value: INCIDENT_WEARABLE_RECORD_SIGNED_BODY_EXAMPLE };
   swaggerDefinition.components.examples.IncidentWearableSignedStart = { value: INCIDENT_WEARABLE_START_SIGNED_BODY_EXAMPLE };
   swaggerDefinition.components.examples.IncidentWearableSignedStop = { value: INCIDENT_WEARABLE_STOP_SIGNED_BODY_EXAMPLE };
 

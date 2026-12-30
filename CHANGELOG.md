@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Record one incident wearable Observation through signed `Communication/_batch` using the existing publication and transactional revocation checks.
+
 - Start and stop incident wearable sharing through signed `Communication/_batch`. Reuse the incident assignment, replay and installation checks, and acknowledge the command only after the sharing state is committed.
 
 - Link an incident wearable through signed `Communication/_batch` and return the signed command receipt after storage. Require the registered controller and the existing SMART vital-signs write scope for the exact card.

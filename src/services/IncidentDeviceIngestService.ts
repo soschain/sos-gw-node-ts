@@ -1,5 +1,6 @@
-import { IssueType, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
-import { ObservationClaim, type VitalSignObservationGraph } from 'fhir-data-utils-ts/vital-sign-observations';
+import { IssueType } from 'fhir-data-utils-ts';
+import type { VitalSignObservationGraph } from 'fhir-data-utils-ts/vital-sign-observations';
+import { readIncidentWearableObservation } from 'sos-data-utils-ts/incident-device-observation';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { normalizeIncidentHeartRateClaims, type IncidentDeviceBinding } from './incident-device-heart-rate';
 
@@ -30,21 +31,12 @@ type Dependencies = Readonly<{
 
 const uploadScopeFields = ['tenantId', 'jurisdiction', 'sector', 'actorDid', 'clientId', 'subjectDid', 'deviceId'] as const;
 
-function object(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
 export function readIncidentDeviceObservationClaims(input: unknown): Record<string, unknown> {
-  const resource = object(input);
-  const meta = object(resource?.meta);
-  const claims = object(meta?.claims);
-  if (resource?.resourceType !== ResourceTypesFhirR4.Observation || !meta || !claims
-    || Object.keys(resource).some(field => !['resourceType', 'meta', 'id'].includes(field))
-    || Object.keys(meta).some(field => field !== 'claims')
-    || (resource.id !== undefined && resource.id !== claims[ObservationClaim.Identifier])) {
+  try {
+    return readIncidentWearableObservation(input).meta.claims;
+  } catch {
     throw new ManagerError('Invalid incident device observation.', IssueType.Invalid);
   }
-  return claims;
 }
 
 function denied(): ManagerError {

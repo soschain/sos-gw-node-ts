@@ -2,6 +2,7 @@ import { CommunicationClaim } from 'fhir-data-utils-ts';
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import type { JobRequest } from 'sos-data-utils-ts/confidential-job';
 import {
+  IncidentWearableCommandMaxEncodedLength,
   IncidentWearableCommunicationReference,
   readIncidentWearableCommand,
 } from 'sos-data-utils-ts/incident-device-observation';
@@ -9,7 +10,7 @@ import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IncidentDeviceHttpRuntime } from '../routes/incident-device';
 import type { requireRegisteredIndividualController } from '../utils/appointment-scheduling-authority';
 
-export type IncidentWearableCommunicationRuntime = Pick<IncidentDeviceHttpRuntime, 'authenticate' | 'link' | 'share' | 'withdraw'> & {
+export type IncidentWearableCommunicationRuntime = Pick<IncidentDeviceHttpRuntime, 'authenticate' | 'link' | 'share' | 'withdraw' | 'capture'> & {
   authorizeController(job: JobRequest): ReturnType<typeof requireRegisteredIndividualController>;
 };
 
@@ -22,7 +23,7 @@ export async function processIncidentWearableCommand(
   const subjectDid = claims[CommunicationClaim.Subject];
   const encoded = claims[CommunicationClaim.ContentAttachmentData];
   if (!operationId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(operationId)
-    || !subjectDid || !encoded || encoded.length > 2048
+    || !subjectDid || !encoded || encoded.length > IncidentWearableCommandMaxEncodedLength
     || claims[CommunicationClaim.Status] !== 'completed'
     || claims[CommunicationClaim.ContentReference] !== IncidentWearableCommunicationReference
     || claims[CommunicationClaim.ContentAttachmentType] !== 'application/json') {
@@ -50,7 +51,7 @@ export async function processIncidentWearableCommand(
   const scope = { tenantId, jurisdiction, sector, subjectDid };
   const identity = unit.operation === 'start'
     ? await runtime.authenticate({ ...scope, bearer, operation: 'share', incidentId: unit.incidentId })
-    : await runtime.authenticate({ ...scope, bearer, operation: unit.operation === 'stop' ? 'capture' : 'link' });
+    : await runtime.authenticate({ ...scope, bearer, operation: unit.operation === 'link' ? 'link' : 'capture' });
   if (!identity || identity.actorDid !== content.iss || identity.clientId !== content.client_id) throw denied();
 
   const installation = { ...scope, ...identity };
@@ -64,6 +65,9 @@ export async function processIncidentWearableCommand(
       break;
     case 'stop':
       await runtime.withdraw({ ...installation, deviceId });
+      break;
+    case 'record':
+      await runtime.capture({ ...installation, deviceId }, unit.resource);
       break;
   }
   return operationId;

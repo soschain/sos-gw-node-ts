@@ -2465,15 +2465,17 @@ export function createApiRouter(
    *       or withdraws that audience's permission. The draft-edit category instead grants or withdraws
    *       editing permission for one registered professional and the selected panel.
    *       A registered card controller can link a Bluetooth wearable and start or stop incident
-   *       sharing using a signed claims-first Communication with the incident wearable reference
+   *       sharing, or record one wearable Observation, using a signed claims-first Communication with the incident wearable reference
    *       and one JSON command attachment. The bearer must authorize a vital-signs write for the
    *       exact card and match the controller and client that signed the request. Starting sharing
    *       requires a current incident assignment and an independent replay identifier. Stopping
-   *       withdraws only that installation's sharing for the specified device. The signed terminal
-   *       receipt identifies the completed command.
+   *       withdraws only that installation's sharing for the specified device. Recording requires
+   *       the current publication revision for the same patient, device and installation. The signed
+   *       terminal receipt identifies the completed command.
    *     x-signed-wearable-link-example: { $ref: '#/components/examples/IncidentWearableSignedLink' }
    *     x-signed-wearable-start-example: { $ref: '#/components/examples/IncidentWearableSignedStart' }
    *     x-signed-wearable-stop-example: { $ref: '#/components/examples/IncidentWearableSignedStop' }
+   *     x-signed-wearable-record-example: { $ref: '#/components/examples/IncidentWearableSignedRecord' }
    *     security:
    *       - BearerAuth: []
    *     parameters:

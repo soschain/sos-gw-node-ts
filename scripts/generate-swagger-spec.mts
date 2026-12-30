@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
   INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE,
+  INCIDENT_WEARABLE_RECORD_SIGNED_BODY_EXAMPLE,
   INCIDENT_WEARABLE_START_SIGNED_BODY_EXAMPLE,
   INCIDENT_WEARABLE_STOP_SIGNED_BODY_EXAMPLE,
 } from 'sos-data-utils-ts/incident-device-observation';
@@ -31,6 +32,7 @@ swaggerDefinition.components.examples.IncidentDeviceCapture = { value: incidentD
 swaggerDefinition.components.examples.IncidentDeviceWithdraw = { value: incidentDeviceExamples.INCIDENT_DEVICE_WITHDRAW_EXAMPLE };
 swaggerDefinition.components.examples.IncidentWearableLink = { value: incidentDeviceExamples.INCIDENT_WEARABLE_LINK_EXAMPLE };
 swaggerDefinition.components.examples.IncidentWearableSignedLink = { value: INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE };
+swaggerDefinition.components.examples.IncidentWearableSignedRecord = { value: INCIDENT_WEARABLE_RECORD_SIGNED_BODY_EXAMPLE };
 swaggerDefinition.components.examples.IncidentWearableSignedStart = { value: INCIDENT_WEARABLE_START_SIGNED_BODY_EXAMPLE };
 swaggerDefinition.components.examples.IncidentWearableSignedStop = { value: INCIDENT_WEARABLE_STOP_SIGNED_BODY_EXAMPLE };
 swaggerDefinition.components.examples.IncidentWearableShare = { value: incidentDeviceExamples.INCIDENT_WEARABLE_SHARE_EXAMPLE };

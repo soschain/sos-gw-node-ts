@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-30T07:23:36.572Z",
+    "x-profile-generated-at": "2026-12-30T07:34:51.639Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2327,6 +2327,34 @@
                     "Communication.content-reference": "urn:soschain:operation:incident-wearable",
                     "Communication.content-attachment-type": "application/json",
                     "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJzdG9wIiwiZGV2aWNlSWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTQifQ=="
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "IncidentWearableSignedRecord": {
+        "value": {
+          "resourceType": "Bundle",
+          "type": "batch",
+          "data": [
+            {
+              "type": "Communication-v5.0.0",
+              "request": {
+                "method": "POST",
+                "url": "Communication"
+              },
+              "resource": {
+                "resourceType": "Communication",
+                "meta": {
+                  "claims": {
+                    "Communication.identifier": "00000000-0000-4000-8000-000000000010",
+                    "Communication.status": "completed",
+                    "Communication.subject": "did:web:example.invalid:example-tenant",
+                    "Communication.content-reference": "urn:soschain:operation:incident-wearable",
+                    "Communication.content-attachment-type": "application/json",
+                    "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJyZWNvcmQiLCJkZXZpY2VJZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxNCIsInJlc291cmNlIjp7InJlc291cmNlVHlwZSI6Ik9ic2VydmF0aW9uIiwiaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTMiLCJtZXRhIjp7ImNsYWltcyI6eyJPYnNlcnZhdGlvbi5pZGVudGlmaWVyIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDEzIiwiT2JzZXJ2YXRpb24uc3ViamVjdCI6IlBhdGllbnQvMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiT2JzZXJ2YXRpb24uc3RhdHVzIjoicHJlbGltaW5hcnkiLCJPYnNlcnZhdGlvbi5jYXRlZ29yeSI6Imh0dHA6Ly90ZXJtaW5vbG9neS5obDcub3JnL0NvZGVTeXN0ZW0vb2JzZXJ2YXRpb24tY2F0ZWdvcnl8dml0YWwtc2lnbnMiLCJPYnNlcnZhdGlvbi5lZmZlY3RpdmUtZGF0ZXRpbWUiOiIyMDI2LTAxLTAxVDEyOjAwOjAwLjAwMFoiLCJPYnNlcnZhdGlvbi5kZXZpY2UiOiJEZXZpY2UvMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDE0IiwiT2JzZXJ2YXRpb24uY29kZSI6Imh0dHA6Ly9sb2luYy5vcmd8ODg2Ny00IiwiT2JzZXJ2YXRpb24uY29kZS1kaXNwbGF5IjoiSGVhcnQgcmF0ZSIsIk9ic2VydmF0aW9uLnZhbHVlLXF1YW50aXR5LW51bWJlciI6IjgyIiwiT2JzZXJ2YXRpb24udmFsdWUtcXVhbnRpdHktdW5pdCI6Imh0dHA6Ly91bml0c29mbWVhc3VyZS5vcmd8L21pbiJ9fX19"
                   }
                 }
               }
