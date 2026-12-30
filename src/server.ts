@@ -644,8 +644,10 @@ async function startServer(options?: StartServerOptions) {
   if (incidentDeviceNamespace?.trim() && options?.incidentDevices) {
     throw new Error('Incident device authorization has more than one source.');
   }
+  const resolveIncidentCollectionName = (vaultId: string) => tenantManager.getCollectionName(vaultId);
   const configuredIncidentAuthority = configureRegionalIncidentDeviceAuthority({
     namespace: incidentDeviceNamespace, repository: vaultRepository, kms: kmsService,
+    resolveCollectionName: resolveIncidentCollectionName,
     getFirestore: getGatewayFirestore, networkMode: config.networkMode, dbProvider: config.dbProvider,
   });
   const incidentDeviceAuthorization = options?.incidentDevices?.({ vaultRepository, kmsService })
@@ -663,7 +665,7 @@ async function startServer(options?: StartServerOptions) {
   incidentDevices = incidentDeviceAuthorization && {
     ...createRegionalIncidentDeviceRuntime({
       ...incidentDeviceAuthorization,
-      repository: bindIncidentDeviceTenantCollections(vaultRepository, vaultId => tenantManager.getCollectionName(vaultId)),
+      repository: bindIncidentDeviceTenantCollections(vaultRepository, resolveIncidentCollectionName),
       kms: kmsService,
       sharing: createRegionalWearableSharingTrust({
         repository: vaultRepository, kms: kmsService, replay: replayProtectionStore,

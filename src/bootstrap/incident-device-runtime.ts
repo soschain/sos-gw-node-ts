@@ -7,6 +7,7 @@ import { IssueType } from 'fhir-data-utils-ts';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import type { IServerConfig } from '../config';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
+import { FirestoreVaultRepository } from '../database/repositories/firestore/firestore.vault.repository';
 import { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { IncidentDeviceHttpRuntime } from '../routes/incident-device';
@@ -51,7 +52,8 @@ export function bindIncidentDeviceTenantCollections(
 }
 
 export type RegionalIncidentDeviceAuthorization = Readonly<{
-  authority: Pick<IncidentDeviceAuthority, 'resolveAuthorization' | 'authorizeAndRecordDisclosure' | 'revokeGrant' | 'replaceGrant' | 'currentRevision'>;
+  authority: Pick<IncidentDeviceAuthority,
+    'resolveAuthorization' | 'authorizeAndRecordDisclosure' | 'revokeGrant' | 'replaceGrant' | 'currentRevision' | 'recordAuthorizedReading'>;
 }>;
 
 export type RegionalWearableSharingTrust = Readonly<{
@@ -66,17 +68,23 @@ export function configureRegionalIncidentDeviceAuthority(options: Readonly<{
   repository: IVaultRepository;
   kms: RegionalIncidentDeviceStorage['kms'];
   getFirestore(): Firestore;
+  resolveCollectionName?: (vaultId: string) => Promise<string | undefined>;
   now?: () => number;
 }> & Pick<IServerConfig, 'networkMode' | 'dbProvider'>): IncidentDeviceAuthority | undefined {
   const namespace = options.namespace?.trim();
   if (!namespace) return undefined;
   const connection = { namespace, kms: options.kms, now: options.now, getCustodianAccessToken: async () => null };
   if (options.dbProvider === 'firestore') {
-    return new IncidentDeviceAuthorityFirestore(options.getFirestore(), connection);
+    if (!(options.repository instanceof FirestoreVaultRepository) || !options.resolveCollectionName) {
+      throw new Error('Hosted incident device authority requires the tenant vault repository and collection binding.');
+    }
+    return new IncidentDeviceAuthorityFirestore(
+      options.getFirestore(), connection, options.repository, options.resolveCollectionName,
+    );
   }
   if ((options.networkMode === 'test' || options.networkMode === 'local-network')
     && options.repository instanceof VaultMemRepository) {
-    return new IncidentDeviceAuthorityMem(options.repository, connection);
+    return new IncidentDeviceAuthorityMem(options.repository, connection, options.resolveCollectionName);
   }
   throw new Error('Hosted incident device authority requires Firestore.');
 }
@@ -108,7 +116,15 @@ export function createRegionalIncidentDeviceRuntime(
       const publication = await publishers.resolve(scope);
       if (!publication) return undefined;
       const source = openSource(scope);
-      return { ...publication, record: (binding, reading) => source.record(binding, reading) };
+      return {
+        ...publication,
+        async record(binding, reading) {
+          const prepared = await source.prepareRecord(binding, reading);
+          if (!await authority.recordAuthorizedReading(publication.grant, publication.startsAt, prepared)) {
+            throw new ManagerError('Incident device upload is not authorized.', IssueType.Forbidden);
+          }
+        },
+      };
     },
   });
   return {

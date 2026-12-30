@@ -6,6 +6,7 @@ import type {
   IncidentDeviceReadAudit, IncidentDeviceReadGrant, IncidentDeviceReadScope,
 } from './IncidentDeviceReadService';
 import { getTenantVaultId } from '../utils/tenant';
+import { isCurrentIncidentDeviceReading, type PreparedIncidentDeviceReading } from './IncidentDeviceVaultSource';
 
 type DeviceGrant = Readonly<{
   sourceId: string;
@@ -38,7 +39,13 @@ export interface IncidentDeviceAuthorityStore {
   transact<T>(
     key: IncidentDeviceAuthorityKey,
     operation: (current: ConfidentialStorageDoc | undefined, write: AuthorityWrite) => Promise<T>,
+    auditId?: string,
   ): Promise<T>;
+  storeAuthorizedReading(
+    key: IncidentDeviceAuthorityKey,
+    reading: PreparedIncidentDeviceReading,
+    authorize: (current: ConfidentialStorageDoc | undefined) => Promise<boolean>,
+  ): Promise<boolean>;
 }
 
 function binding(scope: IncidentDeviceReadScope): string {
@@ -122,6 +129,25 @@ export class IncidentDeviceAuthority {
       access: { ...(accessToken !== null && { accessToken }), patientId, deviceId, measuredSince } };
   }
 
+  async recordAuthorizedReading(
+    expected: IncidentDeviceReadGrant,
+    startsAt: string,
+    reading: PreparedIncidentDeviceReading,
+  ): Promise<boolean> {
+    const context = await this.context(expected.request);
+    if (context.grantId !== expected.grantId) return false;
+    return this.store.storeAuthorizedReading(context, reading, async document => {
+      if (document?.versionId !== expected.revision) return false;
+      const current = await this.currentGrant(document, context);
+      if (!current || current.grant.sourceId !== expected.sourceId || current.grant.validUntil !== expected.validUntil
+        || current.grant.patientId !== expected.access.patientId || current.grant.deviceId !== expected.access.deviceId) return false;
+      const now = this.now();
+      return Date.parse(current.grant.validUntil) > now
+        && reading.measuredAt >= Math.max(Date.parse(startsAt), Date.parse(current.grant.measuredSince))
+        && isCurrentIncidentDeviceReading(reading.measuredAt, now);
+    });
+  }
+
   async authorizeAndRecordDisclosure(input: IncidentDeviceReadAudit): Promise<boolean> {
     const { grantId, revision, sourceId, observationId } = input;
     const context = await this.context(input.request);
@@ -140,7 +166,7 @@ export class IncidentDeviceAuthority {
       if (Date.parse(current.grant.validUntil) <= this.now()) return false;
       await write('audit', encrypted);
       return true;
-    });
+    }, auditId);
   }
 
   private async context(input: IncidentDeviceReadScope) {
