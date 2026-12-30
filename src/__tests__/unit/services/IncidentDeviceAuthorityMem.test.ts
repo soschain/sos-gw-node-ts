@@ -1,12 +1,15 @@
-// Flow contract: all-local device sharing uses the same revision checks as the deployed authority and commits a disclosure only for the still-current grant.
+// Flow contract: device sharing uses the exact grant revision for disclosures and capture. A sample already committed before withdrawal remains in the source, and a capture delayed until after withdrawal is denied without writing its sample.
 import { createHmac } from 'node:crypto';
 import { jest } from '@jest/globals';
 import { encodeMultibaseSha3, normalizeUuid } from 'antifraud-data-utils-ts';
 import { SchemaOrgOrganizationClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { TaskClaim } from 'fhir-data-utils-ts/claims';
 import { buildServiceRequestTriageTaskFlatEntry } from 'fhir-data-utils-ts/care-emergency-alert';
+import { IssueType, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
+import { buildVitalSignObservation, ObservationClaim } from 'fhir-data-utils-ts/vital-sign-observations';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
+import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
 import { IncidentDeviceAuthorityMem } from '../../../adapters/incident-device-authority-mem';
 import { bindIncidentDeviceTenantCollections, configureRegionalIncidentDeviceAuthority, createRegionalIncidentDeviceRuntime } from '../../../bootstrap/incident-device-runtime';
@@ -19,6 +22,8 @@ import { getEnvSectionId } from '../../../utils/section-env';
 import { getTenantVaultId } from '../../../utils/tenant';
 import { ReplayProtectionStoreMem } from '../../../adapters/replay-protection-store';
 import { IncidentDevicePublisherDirectory } from '../../../services/IncidentDevicePublisherDirectory';
+import { IncidentDeviceVaultSource } from '../../../services/IncidentDeviceVaultSource';
+import { IncidentWearableLinkDirectory } from '../../../services/IncidentWearableLinkDirectory';
 import { openIncidentWearableSharing } from '../../../services/IncidentWearableSharing';
 
 const scope = {
@@ -116,6 +121,84 @@ it('opens a publication only after the exact controller and assigned incident ar
   await publishers.withdraw(publisher);
   await expect(authority.resolveAuthorization(scope)).resolves.toBeUndefined();
   await expect(openIncidentWearableSharing(publisher, scope.incidentId, deps)).resolves.toBe(true);
+});
+
+it('does not persist an authorized capture delayed until after its controller stops sharing', async () => {
+  const { vault, options } = fixture();
+  const deviceId = example.wearableUuid;
+  const publication = {
+    tenantId: scope.tenantId, jurisdiction: scope.jurisdiction, sector: scope.sector, subjectDid: scope.subjectDid,
+    deviceId, actorDid: 'did:web:example.invalid:controller', clientId: 'synthetic-controller-client',
+  };
+  const binding = { patientId: grant.patientId, deviceId };
+  const vaultId = getTenantVaultId(scope.sector, scope.tenantId);
+  const collection = async (id: string) => id === vaultId ? 'capture-stop-fixture' : undefined;
+  const repository = bindIncidentDeviceTenantCollections(vault, collection);
+  let now = options.now();
+  const clock = () => new Date(now);
+  const authority = new IncidentDeviceAuthorityMem(vault, { ...options, now: () => now }, collection);
+  const delayedId = 'capture-paused-before-storage';
+  let markPrepared!: () => void;
+  let resumeCapture!: () => void;
+  const samplePrepared = new Promise<void>(resolve => { markPrepared = resolve; });
+  const waitForStop = new Promise<void>(resolve => { resumeCapture = resolve; });
+  const kms = {
+    ...options.kms,
+    async protectConfidentialData(document: ConfidentialStorageDoc, namespace: string) {
+      const claims = document.content?.claims as Record<string, unknown> | undefined;
+      if (claims?.[ObservationClaim.Identifier] === delayedId) {
+        markPrepared();
+        await waitForStop;
+      }
+      return options.kms.protectConfidentialData(document, namespace);
+    },
+  };
+  const links = new IncidentWearableLinkDirectory({ repository, kms, clock });
+  const publishers = new IncidentDevicePublisherDirectory({ repository, kms, authority, links, sourceId: grant.sourceId });
+  const runtime = createRegionalIncidentDeviceRuntime({ repository, kms, clock, authority });
+  await runtime.link(publication, { deviceId, label: 'Synthetic monitor' });
+  await expect(openIncidentWearableSharing(publication, scope.incidentId, {
+    authority, links, publishers, sourceId: grant.sourceId, now: () => now,
+    resolveControllerPatient: async () => binding.patientId,
+    resolveAssignedCase: async () => ({ responderDid: scope.responderDid }),
+  })).resolves.toBe(true);
+  const current = await authority.resolveAuthorization(scope);
+  expect(current).toMatchObject({ access: binding });
+
+  const sample = (entryId: string, value: number) => ({
+    resourceType: ResourceTypesFhirR4.Observation,
+    id: entryId,
+    meta: { claims: buildVitalSignObservation({
+      entryId, kind: 'heart-rate', status: 'final', value, measuredAt: clock().toISOString(),
+      subjectReference: `Patient/${binding.patientId}`, deviceReference: `Device/${deviceId}`,
+    }).primary.claims },
+  });
+  const prior = sample('capture-before-stop', 75);
+  await runtime.capture(publication, prior);
+  now += 1_000;
+  const capture = runtime.capture(publication, sample(delayedId, 76)).then(
+    () => ({ result: 'stored' }),
+    (error: unknown) => ({ result: 'rejected', code: error instanceof ManagerError ? error.code : String(error) }),
+  );
+  try {
+    await expect(Promise.race([
+      samplePrepared.then(() => 'prepared'),
+      capture.then(({ result }) => result),
+    ])).resolves.toBe('prepared');
+    await runtime.withdraw(publication);
+    await expect(authority.resolveAuthorization(scope)).resolves.toBeUndefined();
+    await expect(authority.currentRevision(scope)).resolves.not.toBe(current?.revision);
+  } finally {
+    resumeCapture();
+    await capture;
+  }
+
+  const source = new IncidentDeviceVaultSource({ repository, kms, vaultId, clock });
+  const latest = await source.readLatest({ ...binding, measuredSince: grant.measuredSince });
+  expect({ outcome: await capture, latest: latest?.primary.claims[ObservationClaim.Identifier] }).toEqual({
+    outcome: { result: 'rejected', code: IssueType.Forbidden },
+    latest: prior.id,
+  });
 });
 
 it('checks the canonical grant when Professional reads using the verified card alias', async () => {

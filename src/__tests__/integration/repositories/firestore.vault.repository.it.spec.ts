@@ -1,9 +1,12 @@
-// Flow contract: Firestore stores canonical protected documents inline until a configured size boundary requires blob externalization.
+// Flow contract: Firestore stores canonical protected documents inline until a configured size boundary requires blob externalization. A wearable sample in the tenant vault is conditional on the current revision of the original root authority document.
+import { createHmac } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { RulesTestEnvironment, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { buildExampleConfidentialStorageDoc, buildExampleConfidentialJwe } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { FirestoreVaultRepository } from '../../../database/repositories/firestore/firestore.vault.repository';
+import { IncidentDeviceAuthorityFirestore } from '../../../adapters/incident-device-authority-firestore';
+import { mockKmsService } from '../../mocks/kms.mock';
 import { getEnvSectionId } from '../../../utils/section-env';
 import type { IConfidentialBlobStore } from '../../../database/storage/IConfidentialBlobStore';
 import {
@@ -67,6 +70,47 @@ describe('FirestoreVaultRepository (Integration)', () => {
     await testEnv.cleanup();
     // Unset the emulator host to avoid affecting other tests
     delete process.env.FIRESTORE_EMULATOR_HOST;
+  });
+
+  it('fences the tenant sample against withdrawal at the original Firestore grant address', async () => {
+    const firestore = getFirestore();
+    const namespace = 'incident-firestore-fixture';
+    const now = Date.parse('2026-12-03T08:00:05Z');
+    const measuredSince = '2026-12-03T08:00:00Z';
+    const authority = new IncidentDeviceAuthorityFirestore(firestore, {
+      namespace, now: () => now, getCustodianAccessToken: async () => null,
+      kms: { ...mockKmsService, getHmacBase64Url: async (value, tenant) =>
+        createHmac('sha256', tenant).update(value).digest('base64url') },
+    }, repository, async () => vaultId);
+    const scope = {
+      tenantId: 'synthetic-tenant', jurisdiction: 'CA-BC', sector: 'health-care', incidentId: 'synthetic-incident',
+      responderDid: 'did:web:example.invalid:responder', subjectDid: 'did:web:example.invalid:individual:subject',
+    };
+    const revision = await authority.replaceGrant(scope, null, {
+      sourceId: 'regional-vault', patientId: 'fixture-patient', deviceId: 'fixture-device',
+      measuredSince, validUntil: '2026-12-03T08:10:00Z',
+    });
+    const grant = await authority.resolveAuthorization(scope);
+    expect(grant).toMatchObject({ revision });
+    const rootGrant = firestore.collection(`${namespace}-grants`).doc(grant!.grantId);
+    expect((await rootGrant.get()).data()).toMatchObject({ versionId: revision, status: 'active' });
+
+    const sectionId = 'fixture-incident-readings';
+    const reading = (id: string) => ({
+      address: { sectionId, documentId: id },
+      document: { ...testConfidentialDoc, id },
+      measuredAt: now,
+    });
+    const prior = reading('capture-before-stop');
+    await expect(authority.recordAuthorizedReading(grant!, measuredSince, prior)).resolves.toBe(true);
+    await expect(repository.get(vaultId, prior.document.id, sectionId)).resolves.toEqual(prior.document);
+
+    const withdrawn = await authority.revokeGrant(scope, grant!.revision);
+    expect(withdrawn).toBeTruthy();
+    expect((await rootGrant.get()).data()).toMatchObject({ versionId: withdrawn, status: 'inactive' });
+    const delayed = reading('capture-after-stop');
+    await expect(authority.recordAuthorizedReading(grant!, measuredSince, delayed)).resolves.toBe(false);
+    await expect(repository.get(vaultId, delayed.document.id, sectionId)).resolves.toBeUndefined();
   });
 
   describe('put and get operations', () => {

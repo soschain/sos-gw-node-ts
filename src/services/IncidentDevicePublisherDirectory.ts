@@ -5,7 +5,7 @@ import { EntityLifecycleStatus } from '../gdc-backend-utils-node/models/enums';
 import { getEnvSectionId } from '../utils/section-env';
 import { getTenantVaultId } from '../utils/tenant';
 import type { IncidentDeviceAuthority } from './IncidentDeviceAuthority';
-import type { IncidentDeviceUploadGrant, IncidentDeviceUploadScope } from './IncidentDeviceIngestService';
+import type { IncidentDeviceUploadScope } from './IncidentDeviceIngestService';
 import type { IncidentDeviceReadScope } from './IncidentDeviceReadService';
 import type { IncidentWearableLinkDirectory } from './IncidentWearableLinkDirectory';
 
@@ -47,7 +47,7 @@ export class IncidentDevicePublisherDirectory {
     return repository.put(context.vaultId, [protectedRecord], context.sectionId);
   }
 
-  async resolve(scope: IncidentDeviceUploadScope): Promise<Omit<IncidentDeviceUploadGrant, 'record'> | undefined> {
+  async resolve(scope: IncidentDeviceUploadScope) {
     for await (const { disclosure, revision } of this.registrations(scope)) {
       const permission = await this.resolveRegistration(scope, disclosure, revision);
       if (permission) return permission;
@@ -83,7 +83,7 @@ export class IncidentDevicePublisherDirectory {
     const { patientId, deviceId, measuredSince } = current.access;
     if (this.options.isCurrentCase && !await this.options.isCurrentCase(disclosure, patientId)) return undefined;
     const startsAt = Date.parse(link.effectiveFrom) > Date.parse(measuredSince) ? link.effectiveFrom : measuredSince;
-    return { scope, binding: { patientId, deviceId }, startsAt, validUntil: current.validUntil };
+    return { scope, binding: { patientId, deviceId }, startsAt, validUntil: current.validUntil, grant: current };
   }
 
   private async context(scope: IncidentDeviceUploadScope) {
