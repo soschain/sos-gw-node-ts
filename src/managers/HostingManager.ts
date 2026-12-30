@@ -25,6 +25,7 @@ import { ClaimsRecord } from 'sos-data-utils-ts/confidential-storage';
 import { SchemaOrgIndividualProductClaim, SchemaOrgOfferClaim, SchemaOrgOrderClaim, SchemaOrgOrganizationClaim, SchemaOrgPersonClaim, SchemaOrgServiceClaim } from 'antifraud-data-utils-ts/schema-org-claims';
 import { GatewaySector } from 'sos-data-utils-ts/gateway-sector-contract';
 import type { PostalActivationCodeBinding } from 'sos-data-utils-ts/postal-activation-binding';
+import { getAuthenticatedJobActorDid } from '../utils/authenticated-job-actor';
 import { getBundleResponseTypeForAction } from '../utils/bundle';
 import { getClaimValue, normalizeContextualizedClaims } from '../utils/claims';
 import { validateNewOrganizationClaims } from '../utils/claims-validator';
@@ -1846,10 +1847,11 @@ export class HostingManager {
   private async processOrder(job: JobRequest, environment?: string): Promise<IDecodedDidcommPayload> {
     const jobEntries = job?.content?.body?.data || [];
     const responseEntries: (BundleEntry | ErrorEntry)[] = [];
+    const actorDid = getAuthenticatedJobActorDid(job);
 
     for (const entry of jobEntries) {
       try {
-        const resultEntry = await this.processOrderEntry(entry, environment);
+        const resultEntry = await this.processOrderEntry(entry, environment, actorDid);
         responseEntries.push(resultEntry);
       } catch (error) {
         const errorEntry = this.handleError(error, entry.type, entry.meta);
@@ -1883,10 +1885,11 @@ export class HostingManager {
    * Minimum gateway-enforced input claims:
    * - `HOST_ORDER_REQUIRED_INPUT_CLAIMS`
    */
-  private async processOrderEntry(entry: BundleEntry, environment?: string): Promise<BundleEntry | ErrorEntry> {
+  private async processOrderEntry(entry: BundleEntry, environment?: string, actorDid?: string): Promise<BundleEntry | ErrorEntry> {
     return processHostOrderEntry({
       entry,
       environment,
+      actorDid,
       vaultRepository: this.vaultRepository,
       kmsService: this.kmsService,
       logger: this.logger,

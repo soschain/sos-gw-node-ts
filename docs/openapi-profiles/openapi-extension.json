@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-29T17:06:35.178Z",
+    "x-profile-generated-at": "2026-12-30T03:46:25.910Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -11665,7 +11665,7 @@
           "1.2 Organization Order"
         ],
         "summary": "Confirm the organization registration order (host)",
-        "description": "Step 2 of onboarding. Submits an Order that accepts a prior Offer from Step 1 (tenant registration).\nThe Offer ID is supplied in the request body as Order.acceptedOffer.identifier and must match the\nOffer returned by the Organization activation `_activate-response`.\nThis step is always required (including `0` amount offers).\nLegacy onboarding builds the representative controller before tenant finalization so its DID is present from version one.\nThe final polled result typically contains payment/checkout claims and the first controller\nactivation code (`org.schema.IndividualProduct.serialNumber`).\n",
+        "description": "Step 2 of onboarding. Submits an Order that accepts a prior Offer from Step 1 (tenant registration).\nThe Offer ID is supplied in the request body as Order.acceptedOffer.identifier and must match the\nOffer returned by the Organization activation `_activate-response`.\nThis step is always required (including `0` amount offers).\nLegacy onboarding builds the representative controller before tenant finalization so its DID is present from version one.\nThe final polled result typically contains payment/checkout claims and the first controller\nactivation code (`org.schema.IndividualProduct.serialNumber`).\nFor a professional Stripe Sandbox Order the verified sender must be in the current\ncontroller set of the operational organization that owns the stored Offer.\nThe async result returns a forbidden entry if that authority is absent, including on replay.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/AppId"

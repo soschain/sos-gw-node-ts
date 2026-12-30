@@ -34,6 +34,7 @@ import {
 } from '../../utils/payment-confirmation';
 import { persistStripeLicenseFulfillment, stripeLicenseFulfillmentId } from '../../utils/stripe-license-fulfillment';
 import { generateLicenseOffer } from '../../utils/offer';
+import { getAuthenticatedJobActorDid } from '../../utils/authenticated-job-actor';
 import { getClaimValue, normalizeContextualizedClaims } from '../../utils/claims';
 import { LICENSE_CATEGORY_PROFESSIONAL } from '../../constants/domain';
 import { buildSearchResponseEntries } from '../../utils/didcomm-response';
@@ -108,7 +109,7 @@ export class HostingOfferOrderService {
    * moving tenant keys or trusting browser-authored commercial evidence.
    */
   async processEmployeeLicenseOfferCreateEntry(
-    job: Pick<import('sos-data-utils-ts/confidential-job').JobRequest, 'tenantId' | 'sector'>,
+    job: Pick<import('sos-data-utils-ts/confidential-job').JobRequest, 'tenantId' | 'sector' | 'content'>,
     entry: BundleEntry,
   ): Promise<BundleEntry> {
     const tenantId = String(job.tenantId || '').trim();
@@ -136,6 +137,10 @@ export class HostingOfferOrderService {
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
       throw new ManagerError('Professional-seat Offer quantity must be an integer from 1 to 100.', IssueType.Value);
     }
+
+    const sandboxEnabled = process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED === 'true';
+    const actorDid = getAuthenticatedJobActorDid(job);
+    if (sandboxEnabled) await this.assertCurrentSandboxBuyer(tenantVaultId, actorDid);
 
     const paymentMethods = this.config.allowedPaymentMethods;
     const virtual = paymentMethods.length === 1 && paymentMethods[0] === PAYMENT_METHOD_TEST_NETWORK_VIRTUAL
@@ -166,6 +171,7 @@ export class HostingOfferOrderService {
       content: { claims },
     };
     const protectedDocument = await this.kmsService.protectConfidentialData(document, 'host');
+    if (sandboxEnabled) await this.assertCurrentSandboxBuyer(tenantVaultId, actorDid);
     await this.vaultRepository.put(
       this.hostRuntime.hostCollectionName,
       [protectedDocument],
@@ -249,7 +255,17 @@ export class HostingOfferOrderService {
     return buildSearchResponseEntries(GatewayResponseEntryTypes.OrderSearch, matches);
   }
 
-  async processLicenseOrderEntry(orderClaims: ClaimsRecord, offerId: string): Promise<BundleEntry> {
+  private async assertCurrentSandboxBuyer(vaultId: string, actorDid: string | undefined): Promise<void> {
+    // getTenant reads the authoritative registration and refreshes lifecycle state.
+    const tenant = actorDid ? await this.tenantsCacheManager.getTenant(vaultId) : undefined;
+    const controller = tenant?.didDocument?.controller;
+    const controllers = Array.isArray(controller) ? controller : [controller];
+    if (!actorDid || !controllers.includes(actorDid) || !await this.tenantsCacheManager.isTenantOperational(vaultId)) {
+      throw new ManagerError('Only a current organization controller may manage its professional Sandbox checkout.', IssueType.Forbidden);
+    }
+  }
+
+  async processLicenseOrderEntry(orderClaims: ClaimsRecord, offerId: string, actorDid?: string): Promise<BundleEntry> {
     const hostCollectionName = this.hostRuntime.hostCollectionName;
 
     const communicationRecords = await this.vaultRepository.query(
@@ -279,6 +295,7 @@ export class HostingOfferOrderService {
     const tenantVaultId = getTenantVaultId(sector as GatewaySector, tenantId);
     const checkoutUrl = matchedOfferClaims[SchemaOrgOfferClaim.CheckoutPageUrlTemplate];
     const approvedSession = typeof checkoutUrl === 'string' ? stripeSandboxCheckoutId(checkoutUrl) : undefined;
+    if (approvedSession) await this.assertCurrentSandboxBuyer(tenantVaultId, actorDid);
     if (approvedSession && orderClaims[SchemaOrgOrderClaim.PartOfInvoice] === approvedSession
       && orderClaims[SchemaOrgOrderClaim.PaymentMethod] === PAYMENT_METHOD_STRIPE
       && matchedOfferClaims[SchemaOrgOfferClaim.AcceptedPaymentMethod] === PAYMENT_METHOD_STRIPE
@@ -294,6 +311,7 @@ export class HostingOfferOrderService {
           && stored.paymentReceipt.paymentMethod === PAYMENT_METHOD_STRIPE
           && stored.claims[SchemaOrgOrderClaim.AcceptedOfferIdentifier] === offerId
           && stored.claims[SchemaOrgOrganizationClaim.AlternateName] === tenantId) {
+          await this.assertCurrentSandboxBuyer(tenantVaultId, actorDid);
           return confirmedOrderResponse(stored);
         }
       }
@@ -380,6 +398,7 @@ export class HostingOfferOrderService {
       },
     };
     if (checkoutSessionId) {
+      await this.assertCurrentSandboxBuyer(tenantVaultId, actorDid);
       const receipt = await persistStripeLicenseFulfillment({
         repository: this.vaultRepository,
         offerId,
@@ -390,6 +409,7 @@ export class HostingOfferOrderService {
         licenseDocs,
       }, id => this.kmsService.protectConfidentialData({ ...communicationDoc, id }, 'host'));
       const stored = await this.kmsService.unprotectConfidentialData<StoredProfessionalOrder>(receipt, 'host');
+      await this.assertCurrentSandboxBuyer(tenantVaultId, actorDid);
       return confirmedOrderResponse(stored);
     }
 
