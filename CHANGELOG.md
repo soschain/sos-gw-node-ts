@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Keep a suspended tenant inactive when its governed organization ledger route or hosting binding cannot be restored. Resolve governed lifecycle writes from the registered legal jurisdiction.
+
 - Document the registered incident wearable journey and the verified adoption required before removing the previous routes.
 
 - Check the exact incident sharing revision in the transaction that stores a wearable reading. A capture delayed past a committed withdrawal can no longer write a sample.

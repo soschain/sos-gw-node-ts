@@ -38,6 +38,7 @@ import { GatewayClaim } from '../../shared/gateway-claim-contract';
 import { shouldUseFabricLedger } from '../../adapters/credential-ledger-resolver';
 import { hasGovernedOrganizationIdentityRoutes, resolveOrganizationIdentityChannel } from '../../utils/ledger';
 import { upsertOrganizationSectorHostingBindingOnLedger } from '../../utils/ledger-organization-registration';
+import { resolveOrganizationRouteJurisdiction } from '../../utils/tenant';
 import { resolveLedgerOrganizationId } from '../../utils/ledger-organization-registration-helpers';
 
 type TenantLifecycleAction =
@@ -241,12 +242,15 @@ export class HostingLifecycleService {
       content: updatedConfig,
     };
     const secureDoc = await this.kmsService.protectConfidentialData(updatedDoc, 'host');
-    await this.vaultRepository.put(hostCollectionName, [secureDoc], getEnvSectionId('tenants'));
-    if (!isHostLifecycle) {
-      await this.updateTenantSectorHostingBinding(
-        updatedConfig,
-        action === ACTION_DISABLE ? 'revoked' : 'validated',
-      );
+    if (!isHostLifecycle && action === ACTION_ENABLE) {
+      await this.updateTenantSectorHostingBinding(updatedConfig, 'validated');
+    }
+    const stored = await this.vaultRepository.put(hostCollectionName, [secureDoc], getEnvSectionId('tenants'));
+    if (!stored) {
+      throw new ManagerError(`Tenant registry update failed for '${vaultId}'.`, IssueType.Exception);
+    }
+    if (!isHostLifecycle && action === ACTION_DISABLE) {
+      await this.updateTenantSectorHostingBinding(updatedConfig, 'revoked');
     }
     await this.tenantsCacheManager.refreshTenant(vaultId);
 
@@ -282,11 +286,9 @@ export class HostingLifecycleService {
       throw new ManagerError('Ledger MSP ID is missing. Set LEDGER_MSP_ID.', IssueType.Exception);
     }
     const claims = (tenantConfig.claims || {}) as Record<string, unknown>;
-    const jurisdiction = String(
-      claims[SchemaOrgOrganizationClaim.AddressCountry]
-        || (!hasGovernedOrganizationIdentityRoutes() ? this.config.host.jurisdiction : undefined)
-        || '',
-    );
+    const jurisdiction = hasGovernedOrganizationIdentityRoutes()
+      ? resolveOrganizationRouteJurisdiction(claims)
+      : String(claims[SchemaOrgOrganizationClaim.AddressCountry] || this.config.host.jurisdiction || '');
     await upsertOrganizationSectorHostingBindingOnLedger({
       mspId,
       channelName: resolveOrganizationIdentityChannel(jurisdiction, this.config.ledger?.channelName),
