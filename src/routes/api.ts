@@ -2464,6 +2464,12 @@ export function createApiRouter(
    *       A Consent attachment shares an approved revision with one organization, role and jurisdiction,
    *       or withdraws that audience's permission. The draft-edit category instead grants or withdraws
    *       editing permission for one registered professional and the selected panel.
+   *       A registered card controller can link a Bluetooth wearable to the exact card using a
+   *       signed claims-first Communication with the incident wearable reference and one JSON link
+   *       attachment. The bearer must authorize a vital-signs write for that subject and match the
+   *       card controller and client that signed the request. The signed terminal receipt identifies
+   *       the command after the protected link has been recorded. Incident sharing uses a separate grant.
+   *     x-signed-wearable-link-example: { $ref: '#/components/examples/IncidentWearableSignedLink' }
    *     security:
    *       - BearerAuth: []
    *     parameters:
@@ -2483,7 +2489,7 @@ export function createApiRouter(
    *   post:
    *     tags: [6. Communication]
    *     summary: Poll a claims-first Communication
-   *     description: The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.
+   *     description: The registered result requires the submitting bearer and an encrypted envelope with the original thread.
    *     security:
    *       - BearerAuth: []
    *     parameters:
@@ -2497,7 +2503,7 @@ export function createApiRouter(
    *           schema: { $ref: '#/components/schemas/SecureRequest' }
    *     responses:
    *       '200':
-   *         description: Encrypted and signed summary or OperationOutcome.
+   *         description: Encrypted and signed summary, wearable link receipt or OperationOutcome.
    *         content:
    *           application/x-www-form-urlencoded:
    *             schema: { $ref: '#/components/schemas/AsyncPollSecureResponse' }

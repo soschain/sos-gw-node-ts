@@ -39,6 +39,7 @@ import { Worker } from './worker';
 import { configureDemoEmergencyPanelRouter } from './routes/demo-emergency-panel';
 import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
+import type { IncidentDeviceHttpRuntime } from './routes/incident-device';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
 import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-device-association-runtime';
 import { configurePatientDeviceAssociationCatalog } from './bootstrap/patient-device-association-catalog';
@@ -322,6 +323,7 @@ async function startServer(options?: StartServerOptions) {
     await kmsService.init();
   }
   let importDeviceCollection: DeviceCollectionImport | undefined;
+  let incidentDevices: IncidentDeviceHttpRuntime | undefined;
   const resolvePatient = createPatientDeviceAssociationSubjectResolver({
     repository: vaultRepository,
     kms: kmsService,
@@ -416,6 +418,16 @@ async function startServer(options?: StartServerOptions) {
     async importDeviceCollection(input) {
       if (!importDeviceCollection) throw new ManagerError('Device collection imports are unavailable.', IssueType.NoStore);
       await importDeviceCollection(input);
+    },
+    incidentWearableCommands: {
+      async authenticate(input) {
+        if (!incidentDevices) throw new ManagerError('Incident wearable commands are unavailable.', IssueType.NoStore);
+        return incidentDevices.authenticate(input);
+      },
+      async link(scope, unit) {
+        if (!incidentDevices) throw new ManagerError('Incident wearable commands are unavailable.', IssueType.NoStore);
+        await incidentDevices.link(scope, unit);
+      },
     },
   });
 
@@ -640,7 +652,7 @@ async function startServer(options?: StartServerOptions) {
   };
   const verifySmartAccess = async (bearer: string, vaultId: string) =>
     (await appAuthManager.verifySmartAccessToken(bearer, { vaultId })).payload ?? {};
-  const incidentDevices = incidentDeviceAuthorization && {
+  incidentDevices = incidentDeviceAuthorization && {
     ...createRegionalIncidentDeviceRuntime({
       ...incidentDeviceAuthorization,
       repository: bindIncidentDeviceTenantCollections(vaultRepository, vaultId => tenantManager.getCollectionName(vaultId)),

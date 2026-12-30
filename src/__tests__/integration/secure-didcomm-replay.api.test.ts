@@ -1,3 +1,4 @@
+// Wearable linking: a registered controller submits one signed Communication, verifies the terminal receipt and reads the protected link. A mixed batch writes neither entry. Routine Communication still persists, a new transport for the same command keeps the first effective time, and another card cannot acquire a link.
 // Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence. Signed centre decisions and their polling receipts remain bound to the organization route. A donor reservation requires signed admission and polling with the original bearer and route. Replacement availability is protected on the original donor route. Marketplace discovery uses the same protected donor polling route. Attendance confirmation preserves the same registered submission and polling requirements.
 // Scheduling: accept an encrypted registered donor reply envelope on the individual provider route and reject plaintext before queueing.
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
@@ -23,6 +24,8 @@ import {buildOrganizationEmployeeDidWeb} from 'antifraud-data-utils-ts/organizat
 import {REPOSITORY_SAFE_EXAMPLES as e} from 'sos-data-utils-ts/repository-privacy';
 import {DataspaceSectors} from 'sos-data-utils-ts/dataspace-sectors';
 import {BundleTypes} from 'sos-data-utils-ts/bundle-contract';
+import {DataCollectionIds} from 'sos-data-utils-ts/gateway-data-collections';
+import {IncidentWearableCommunicationReference} from 'sos-data-utils-ts/incident-device-observation';
 import type {ConfidentialStorageDoc} from 'sos-data-utils-ts/confidential-storage';
 import {HealthcareCoreSections} from 'sos-data-utils-ts/healthcare-sections';
 import {HealthcareActorRoleCodes,HealthcareActorRoles} from 'sos-data-utils-ts/healthcare-roles';
@@ -37,6 +40,10 @@ import {KmsService} from '../../services/KmsService';
 import {TenantsCacheManager} from '../../managers/TenantsCacheManager';
 import {VaultMemRepository} from '../../database/repositories/vault/vault.mem.repository';
 import {AsyncResponseStoreMem} from '../../adapters/async-response-store.mem';
+import {IncidentDeviceAuthorityMem} from '../../adapters/incident-device-authority-mem';
+import {createRegionalIncidentDeviceRuntime} from '../../bootstrap/incident-device-runtime';
+import {createIncidentDeviceSmartAuthentication} from '../../services/IncidentDeviceSmartAuthentication';
+import {IncidentWearableLinkDirectory} from '../../services/IncidentWearableLinkDirectory';
 import {ReplayProtectionStoreMem} from '../../adapters/replay-protection-store';
 import {createApiRouter} from '../../routes/api';
 import {createPatientDeviceAssociationRouter} from '../../routes/patient-device-association';
@@ -145,6 +152,9 @@ it.each([
   });
   const controllerDid = `${providerDid}:controller`;
   const controllerUpload = measurement === pulse;
+  const wearableScope = `organization/Composition.cu?${new URLSearchParams({
+    subject: subjectDid, section: HealthcareCoreSections.VitalSigns.attributeValue,
+  })}`;
   const uploadClientId = e.wearableUuid;
   const uploadLicenceId = e.organizationScopedResources.serviceUuid;
   const uploadActor = buildIndividualMemberDidWeb({
@@ -161,7 +171,7 @@ it.each([
     }, vaultId)], getEnvSectionId('device-profiles'));
     const grant = await buildDeterministicSignedJwt({ seed: e.resourceUuid, purpose: e.tenantId, payload: {
       iss: providerDid, aud: providerDid, sub: uploadActor, client_id: uploadClientId, acr: individualMemberAssurance,
-      amr: [...registeredIndividualControllerMethods], exp: Math.floor(Date.now() / 1000) + 300,
+      amr: [...registeredIndividualControllerMethods], scope: wearableScope, exp: Math.floor(Date.now() / 1000) + 300,
     } });
     return grant.compactToken;
   })();
@@ -207,6 +217,7 @@ it.each([
   const tenants = {
     tenantExists: async () => true, getTenantDid: async () => providerDid, getTenantJurisdiction: async () => jurisdiction,
     isTenantOperational: async () => true, findTenantVaultIdByDid: async () => vaultId,
+    getDidDocument: async () => ({ id: providerDid }),
     getCollectionName: async () => vaultId, getDidServiceConfig: async () => services,
     getTenant: async () => ({ status: 'active', authorizationStatus: 'active', didConfig: { service: services } }),
   };
@@ -250,9 +261,35 @@ it.each([
       },
     },
   });
+  const incidentClock = () => new Date(clock);
+  const wearableLinks = new IncidentWearableLinkDirectory({ repository: vault, kms, clock: incidentClock });
+  const incidentRuntime = createRegionalIncidentDeviceRuntime({
+    repository: vault, kms, clock: incidentClock,
+    authority: new IncidentDeviceAuthorityMem(vault, {
+      namespace: 'incident-link-receipt-fixture', kms, now: () => clock.getTime(), getCustodianAccessToken: async () => null,
+    }),
+  });
+  const authenticateWearable = createIncidentDeviceSmartAuthentication({
+    requireLedgerVerification: true,
+    resolveTenant: async input => input.tenantId === e.tenantId && input.jurisdiction === jurisdiction && input.sector === sector
+      ? { vaultId, issuer: providerDid } : undefined,
+    verify: async (token, requestedVaultId) => {
+      if (requestedVaultId !== vaultId) return {};
+      return (await jwtVerify(token, grantKey, { issuer: providerDid, audience: providerDid, algorithms: ['ES384'] })).payload;
+    },
+  });
+  const incidentDevices = { ...incidentRuntime, authenticate: authenticateWearable };
+  const authorizeController = (job: Parameters<typeof requireRegisteredIndividualController>[0]['job']) =>
+    requireRegisteredIndividualController({
+      job, tenantManager: tenants, kmsService: kms, vaultRepository: vault,
+      resolveSubject: async input => (await resolvePatient(input))?.target,
+    });
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenants as unknown as TenantsCacheManager, kmsService: kms, vaultRepository: vault,
     importDeviceCollection: createPatientDeviceCommunicationImport(runtime),
+    ...(controllerUpload && { incidentWearableCommands: {
+      authenticate: authenticateWearable, link: incidentRuntime.link, authorizeController,
+    } }),
   });
   const responseStore = new AsyncResponseStoreMem();
   const worker = new Worker({
@@ -271,7 +308,8 @@ it.each([
       : auth.verifyBearerToken(value);
   } };
   server.use(createApiRouter(transportQueue, tenants as any, kms, responseStore, vault, crypto,
-    e.httpsBaseUrl, registeredAuth as any, new ReplayProtectionStoreMem()));
+    e.httpsBaseUrl, registeredAuth as any, new ReplayProtectionStoreMem(),
+    undefined, undefined, false, undefined, undefined, [], controllerUpload ? incidentDevices : undefined));
   const base = `/${e.tenantId}/cds-${jurisdiction}/v1/${sector}/${section}/${format}`;
   const endpoint = `${base}/Communication/_batch`;
   const associationEndpoint = `${base}/DeviceUseStatement/_association`;
@@ -370,6 +408,98 @@ it.each([
           exp: Math.floor(Date.now() / 1000) + 300, issuedToRole: HealthcareActorRoles.Controller, issuedToPhone: e.phoneE164,
           subjectId: e.resourceUuid, authorizedSubjectDid: subjectDid, deviceBindings: [{ clientId: uploadClientId, status: 'active' }] },
       }, vaultId)], getEnvSectionId('device-licenses'));
+      const linkDeviceId = e.organizationScopedResources.departmentUuid;
+      const linkScope = { tenantId: e.tenantId, jurisdiction, sector, subjectDid };
+      const linkLabel = 'Registered Bluetooth monitor';
+      const sessionKey = await importJWK(wallet.privateJwk as any, 'ES384');
+      const communication = (claims: Record<string, string>) => ({
+        type: 'Communication-v5.0.0',
+        request: { method: 'POST', url: ResourceTypesFhirR4.Communication },
+        resource: { resourceType: ResourceTypesFhirR4.Communication, meta: { claims } },
+      });
+      const linkCommand = (operationId: string, selectedSubject: string) => communication({
+        [CommunicationClaim.Identifier]: operationId,
+        [CommunicationClaim.Status]: 'completed',
+        [CommunicationClaim.Subject]: selectedSubject,
+        [CommunicationClaim.ContentReference]: IncidentWearableCommunicationReference,
+        [CommunicationClaim.ContentAttachmentType]: 'application/json',
+        [CommunicationClaim.ContentAttachmentData]: Buffer.from(JSON.stringify({
+          operation: 'link', deviceId: linkDeviceId, label: linkLabel,
+        }), 'utf8').toString('base64'),
+      });
+      const submitCommunications = async (...data: ReturnType<typeof communication>[]) => {
+        const thid = randomUUID();
+        const envelope = async (body?: Record<string, unknown>) => {
+          const signed = await new SignJWT({
+            iss: uploadActor, aud: providerDid, thid, client_id: uploadClientId,
+            ...(body && { jti: randomUUID(), type: 'application/didcomm-plain+json', body }),
+          }).setProtectedHeader({ kid: wallet.publicJwk.kid!, alg: 'ES384' }).sign(sessionKey);
+          return crypto.encryptJweToCompact(signed, {
+            cty: 'JWS', skid: senderEncryptionKey.kid, jwk: senderEncryptionKeyPublic(),
+          }, senderEncryptionKey, encryptionKey);
+        };
+        await request(server).post(endpoint).set('Authorization', `Bearer ${uploadGrant}`)
+          .type('form').send({ request: await envelope({
+            resourceType: ResourceTypesFhirR4.Bundle, type: BundleTypes.batch, data,
+          }) }).expect(202);
+        await transportQueue.waitForEmptyQueue();
+        const polled = await request(server).post(`${endpoint}-response`).set('Authorization', `Bearer ${uploadGrant}`)
+          .type('form').send({ request: await envelope() }).expect(200);
+        const result = new URLSearchParams(polled.text).get('response');
+        expect(result).toBeTruthy();
+        const { decryptedBytes } = await crypto.decryptJwe(result!, senderEncryptionKey);
+        const signedReply = Buffer.from(decryptedBytes).toString('utf8');
+        await expect(crypto.verifyJws(signedReply, communicationKey)).resolves.toBe(true);
+        const reply = decodeJwt(signedReply);
+        expect(reply).toMatchObject({ thid, iss: providerDid, aud: uploadActor });
+        return reply.body;
+      };
+
+      const channel = getIndividualSectionId(subjectDid, DataCollectionIds.communications);
+      const noteId = randomUUID();
+      const noteIdentifier = `urn:uuid:${noteId}`;
+      const noteClaims = {
+        [CommunicationClaim.Identifier]: noteIdentifier,
+        [CommunicationClaim.Status]: 'completed',
+        [CommunicationClaim.Subject]: subjectDid,
+        [CommunicationClaim.NoteText]: 'Ordinary controller communication',
+      };
+      const note = communication(noteClaims);
+      const operationId = randomUUID();
+      const command = linkCommand(operationId, subjectDid);
+      await expect(submitCommunications(note, command)).resolves.toMatchObject({ data: [{ response: { status: '400' } }] });
+      await expect(wearableLinks.resolve(linkScope, linkDeviceId)).resolves.toBeUndefined();
+      expect(await vault.get(vaultId, noteIdentifier, channel)).toBeFalsy();
+      expect(await vault.get(vaultId, operationId, channel)).toBeFalsy();
+
+      await expect(submitCommunications(note)).resolves.toMatchObject({
+        data: [{ id: noteId, type: 'CommMsgExtended', response: { status: '200' } }],
+      });
+      const storedNote = await vault.get<ConfidentialStorageDoc>(vaultId, noteIdentifier, channel);
+      expect(storedNote).toMatchObject({ jwe: expect.anything() });
+      expect(storedNote?.content).toBeUndefined();
+      await expect(kms.unprotectConfidentialData(storedNote!, vaultId)).resolves.toMatchObject({ claims: noteClaims });
+
+      const linked = await submitCommunications(command);
+      const effectiveFrom = clock.toISOString();
+      await expect(wearableLinks.resolve(linkScope, linkDeviceId)).resolves.toMatchObject({
+        deviceReference: `urn:uuid:${linkDeviceId}`, target: { kind: 'person', reference: subjectDid }, effectiveFrom,
+      });
+      expect(linked).toMatchObject({ data: [{ id: operationId, response: { status: '200' } }] });
+      expect(await vault.get(vaultId, operationId, channel)).toBeFalsy();
+      const initialClock = clock;
+      clock = new Date(clock.getTime() + 1_000);
+      try {
+        await expect(submitCommunications(command)).resolves.toEqual(linked);
+        await expect(wearableLinks.resolve(linkScope, linkDeviceId)).resolves.toMatchObject({ effectiveFrom });
+      } finally {
+        clock = initialClock;
+      }
+      const otherSubjectDid = `${subjectDid}-foreign`;
+      const denied = await submitCommunications(linkCommand(randomUUID(), otherSubjectDid));
+      expect(denied).toMatchObject({ data: [{ response: { status: '403' } }] });
+      await expect(wearableLinks.resolve({ ...linkScope, subjectDid: otherSubjectDid }, linkDeviceId)).resolves.toBeUndefined();
+
       await deliver(collection, '200', true);
       const controllerReadback = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
         .query({ subjectDid, deviceReference: reference }).expect(200);

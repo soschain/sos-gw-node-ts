@@ -4,7 +4,7 @@
     "title": "Gateway API - COMPAT",
     "version": "1.0.3",
     "description": "Compatibility profile including legacy and alias routes on top of the core flow.",
-    "x-profile-generated-at": "2026-12-30T03:46:25.896Z",
+    "x-profile-generated-at": "2026-12-30T06:34:05.303Z",
     "x-profile-name": "compat"
   },
   "servers": [],
@@ -2334,6 +2334,34 @@
             {
               "id": "00000000-0000-4000-8000-000000000001",
               "revision": 0
+            }
+          ]
+        }
+      },
+      "IncidentWearableSignedLink": {
+        "value": {
+          "resourceType": "Bundle",
+          "type": "batch",
+          "data": [
+            {
+              "type": "Communication-v5.0.0",
+              "request": {
+                "method": "POST",
+                "url": "Communication"
+              },
+              "resource": {
+                "resourceType": "Communication",
+                "meta": {
+                  "claims": {
+                    "Communication.identifier": "00000000-0000-4000-8000-000000000001",
+                    "Communication.status": "completed",
+                    "Communication.subject": "did:web:example.invalid:example-tenant",
+                    "Communication.content-reference": "urn:soschain:operation:incident-wearable",
+                    "Communication.content-attachment-type": "application/json",
+                    "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJsaW5rIiwiZGV2aWNlSWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTQiLCJsYWJlbCI6IkV4YW1wbGUgQmx1ZXRvb3RoIGhlYXJ0LXJhdGUgc2Vuc29yIn0="
+                  }
+                }
+              }
             }
           ]
         }
@@ -7307,7 +7335,7 @@
           "6. Communication"
         ],
         "summary": "Submit a claims-first Communication",
-        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\n",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\nA registered card controller can link a Bluetooth wearable to the exact card using a\nsigned claims-first Communication with the incident wearable reference and one JSON link\nattachment. The bearer must authorize a vital-signs write for that subject and match the\ncard controller and client that signed the request. The signed terminal receipt identifies\nthe command after the protected link has been recorded. Incident sharing uses a separate grant.\n",
         "security": [
           {
             "BearerAuth": []
@@ -7342,7 +7370,10 @@
             "description": "Unauthorized registered transport."
           }
         },
-        "x-profile": "core"
+        "x-profile": "core",
+        "x-signed-wearable-link-example": {
+          "$ref": "#/components/examples/IncidentWearableSignedLink"
+        }
       }
     },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Communication/_batch-response": {
@@ -7351,7 +7382,7 @@
           "6. Communication"
         ],
         "summary": "Poll a claims-first Communication",
-        "description": "The registered EHR result requires the submitting bearer and an encrypted envelope with the original thread.",
+        "description": "The registered result requires the submitting bearer and an encrypted envelope with the original thread.",
         "security": [
           {
             "BearerAuth": []
@@ -7380,7 +7411,7 @@
         },
         "responses": {
           "200": {
-            "description": "Encrypted and signed summary or OperationOutcome.",
+            "description": "Encrypted and signed summary, wearable link receipt or OperationOutcome.",
             "content": {
               "application/x-www-form-urlencoded": {
                 "schema": {

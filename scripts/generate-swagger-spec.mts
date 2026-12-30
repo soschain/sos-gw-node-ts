@@ -2,6 +2,7 @@ import swaggerJSDoc from 'swagger-jsdoc';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE } from 'sos-data-utils-ts/incident-device-observation';
 import { appointmentOpenApiExamples } from '../src/shared/appointment-reservation-contract.ts';
 import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../src/shared/individual-member-seat-offer-example.ts';
 import { addIdentityAuthCompatibilityAliases } from '../src/utils/swagger-identity-auth.ts';
@@ -25,6 +26,7 @@ const incidentDeviceExamples = await import('sos-data-utils-ts/gateway-resource-
 swaggerDefinition.components.examples.IncidentDeviceCapture = { value: incidentDeviceExamples.INCIDENT_DEVICE_CAPTURE_EXAMPLE };
 swaggerDefinition.components.examples.IncidentDeviceWithdraw = { value: incidentDeviceExamples.INCIDENT_DEVICE_WITHDRAW_EXAMPLE };
 swaggerDefinition.components.examples.IncidentWearableLink = { value: incidentDeviceExamples.INCIDENT_WEARABLE_LINK_EXAMPLE };
+swaggerDefinition.components.examples.IncidentWearableSignedLink = { value: INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE };
 swaggerDefinition.components.examples.IncidentWearableShare = { value: incidentDeviceExamples.INCIDENT_WEARABLE_SHARE_EXAMPLE };
 swaggerDefinition.components.examples.IncidentDeviceRead = { value: incidentDeviceExamples.INCIDENT_DEVICE_READ_EXAMPLE };
 

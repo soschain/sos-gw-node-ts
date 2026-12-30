@@ -43,6 +43,7 @@ import { CompositionManager } from '../managers/CompositionManager';
 import { TwinCompositionManager } from '../managers/TwinCompositionManager';
 import { DocumentReferenceManager } from '../managers/DocumentReferenceManager';
 import { CommunicationManager, type DeviceCollectionImport } from '../managers/CommunicationManager';
+import type { IncidentWearableCommunicationRuntime } from '../managers/IncidentWearableCommunication';
 import { EmergencyPanelManager } from '../managers/EmergencyPanelManager';
 import { EmergencyPanelDisclosureManager } from '../managers/EmergencyPanelDisclosureManager';
 import { processEmergencyPanelCommunication } from '../managers/EmergencyPanelCommunication';
@@ -167,6 +168,7 @@ export function buildManagers(options: {
   cryptographyService: CryptographyService;
   replayProtectionStore?: IReplayProtectionStore;
   importDeviceCollection?: DeviceCollectionImport;
+  incidentWearableCommands?: Pick<IncidentWearableCommunicationRuntime, 'authenticate' | 'link'>;
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
   hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>;
   resolveAppointmentRecipient?: AppointmentRecipientResolver;
@@ -332,6 +334,7 @@ export function buildManagers(options: {
   };
   const authorizeEmergencyResponder = emergencyAuthority && openEmergencyPanelResponderAuthority(emergencyAuthority);
   const authorizeEmergencyEditor = emergencyAuthority && openEmergencyPanelEditorAuthority(emergencyAuthority);
+  const wearableCommands = options.incidentWearableCommands;
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -341,6 +344,12 @@ export function buildManagers(options: {
     taskManager,
     blockchainAdapter,
     importDeviceCollection: options.importDeviceCollection,
+    ...(resolveSubject && wearableCommands && { incidentWearableCommands: {
+      ...wearableCommands,
+      authorizeController: job => requireRegisteredIndividualController({
+        job, resolveSubject, vaultRepository, kmsService, tenantManager,
+      }),
+    } }),
     ...(resolveSubject && { processEmergencyPanel: (job, claims) => processEmergencyPanelCommunication(
       job, claims, emergencyPanels, async (job, panelCode) => {
         if (job.sector !== DataspaceSectors.HealthCare) return undefined;

@@ -21,6 +21,8 @@ import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorizat
 import { BundleType } from '../utils/bundle';
 import { buildTransactionResponse } from '../utils/didcomm-response';
 import { emergencyPanelBatchReference, type processEmergencyPanelCommunication } from './EmergencyPanelCommunication';
+import { processIncidentWearableLink, type IncidentWearableCommunicationRuntime } from './IncidentWearableCommunication';
+import { IncidentWearableCommunicationReference } from 'sos-data-utils-ts/incident-device-observation';
 import { isEmergencyResponseOnlySector } from '../utils/sector';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { buildOperationalClaimsContentCid } from '../utils/operational-claims-content-cid';
@@ -292,6 +294,7 @@ interface CommunicationManagerOptions {
   readAppointmentNotices?: AppointmentNoticeReader;
   readRegisteredEhrSummary?: (input: RegisteredEhrPatientRequest, subject: string) => Promise<Record<string, unknown>>;
   processEmergencyPanel?: (job: JobRequest, claims: Readonly<Record<string, string>>) => ReturnType<typeof processEmergencyPanelCommunication>;
+  incidentWearableCommands?: IncidentWearableCommunicationRuntime;
 }
 
 const COMMUNICATION_RESOURCE_TYPE = 'Communication' as const;
@@ -350,8 +353,9 @@ export class CommunicationManager implements IJobProcessor {
 
   private readonly readRegisteredEhrSummary?: CommunicationManagerOptions['readRegisteredEhrSummary'];
   private readonly processEmergencyPanel?: CommunicationManagerOptions['processEmergencyPanel'];
+  private readonly incidentWearableCommands?: IncidentWearableCommunicationRuntime;
 
-  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary, processEmergencyPanel }: CommunicationManagerOptions) {
+  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary, processEmergencyPanel, incidentWearableCommands }: CommunicationManagerOptions) {
     this.tenantsCacheManager = tenantsCacheManager;
     this.vaultRepository = vaultRepository;
     this.kmsService = kmsService;
@@ -363,6 +367,7 @@ export class CommunicationManager implements IJobProcessor {
     this.readAppointmentNotices = readAppointmentNotices;
     this.readRegisteredEhrSummary = readRegisteredEhrSummary;
     this.processEmergencyPanel = processEmergencyPanel;
+    this.incidentWearableCommands = incidentWearableCommands;
   }
 
   /**
@@ -372,24 +377,54 @@ export class CommunicationManager implements IJobProcessor {
    * @returns A promise that resolves to a payload response containing the converted messages.
    */
   public async process(job: JobRequest): Promise<IDecodedDidcommPayload> {
-    const emergencyOnly = job.section === 'organization' && isEmergencyResponseOnlySector(job.sector);
-    if (!emergencyOnly && job.content && Object.hasOwn(job.content, 'ehrLaunch')) return this.processRegisteredEhrSummary(job);
-    if (!emergencyOnly && job.action === '_search') {
-      return this.processSearch(job);
-    }
-
-    const bundleEntries: (BundleEntryResponse | ErrorEntry)[] = [];
-    const now = Math.floor(Date.now() / 1000);
-
-    if (!job.content) {
-      throw new Error('Job content is missing');
-    }
-
-    const body = job.content.body as any;
+    const body = job.content?.body as any;
     const entries: any[] =
       (Array.isArray(body?.data) && body.data) ||
       (Array.isArray(body?.entry) && body.entry) ||
       [body];
+
+    const wearableEntry = entries.find(entry => {
+      const claims = this.resolveCommunicationResource(entry)?.meta?.claims;
+      return claims && Object.entries(claims).some(([name, value]) =>
+        stripKnownFhirClaimContextPrefix(name) === CommunicationClaim.ContentReference
+        && typeof value === 'string' && value.trim() === IncidentWearableCommunicationReference);
+    });
+    if (wearableEntry) {
+      if (job.section !== SUBJECT_SECTION_INDIVIDUAL || job.format !== Format.FHIR_API
+        || job.resourceType !== ResourceTypesFhirR4.Communication || job.action !== '_batch'
+        || (job.content && Object.hasOwn(job.content, 'ehrLaunch'))) {
+        throw new ManagerError('This route does not authorize incident wearable commands.', IssueType.Forbidden);
+      }
+      if (body.resourceType !== ResourceTypesFhirR4.Bundle || body.type !== BundleTypes.batch
+        || !Array.isArray(body.data) || Object.hasOwn(body, 'entry') || entries.length !== 1
+        || wearableEntry.request?.method !== HttpRequestMethods.Post
+        || wearableEntry.request?.url !== ResourceTypesFhirR4.Communication) {
+        throw new ManagerError('A single incident wearable Communication batch request is required.', IssueType.Invalid);
+      }
+      const resource = wearableEntry.resource;
+      requireClaimsOnlyResourceShape(resource, ResourceTypesFhirR4.Communication, 'Incident wearable Communication');
+      const claims = normalizeCommunicationStorageClaims(resource.meta.claims);
+      if (!this.incidentWearableCommands) {
+        throw new ManagerError('Incident wearable commands are unavailable.', IssueType.NoStore);
+      }
+      const id = await processIncidentWearableLink(job, claims, this.incidentWearableCommands);
+      const data: BundleEntryResponse[] = [{
+        type: ResourceTypesFhirR4.Communication,
+        id,
+        response: { status: String(HttpStatusCodes.Ok) },
+      }];
+      return buildTransactionResponse(job, {
+        resourceType: ResourceTypesFhirR4.Bundle, type: BundleType.BatchResponse, data, total: data.length,
+      });
+    }
+
+    const emergencyOnly = job.section === 'organization' && isEmergencyResponseOnlySector(job.sector);
+    if (!emergencyOnly && job.content && Object.hasOwn(job.content, 'ehrLaunch')) return this.processRegisteredEhrSummary(job);
+    if (!emergencyOnly && job.action === '_search') return this.processSearch(job);
+    if (!job.content) throw new Error('Job content is missing');
+
+    const bundleEntries: (BundleEntryResponse | ErrorEntry)[] = [];
+    const now = Math.floor(Date.now() / 1000);
 
     const emergencyEntry = entries.find(entry => {
       const claims = this.resolveCommunicationResource(entry)?.meta?.claims;

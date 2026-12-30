@@ -1,4 +1,6 @@
 import swaggerJSDoc from 'swagger-jsdoc';
+import { INCIDENT_WEARABLE_LINK_EXAMPLE } from 'sos-data-utils-ts/gateway-resource-flow-examples';
+import { INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE } from 'sos-data-utils-ts/incident-device-observation';
 import { appointmentOpenApiExamples } from '../shared/appointment-reservation-contract';
 import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../shared/individual-member-seat-offer-example';
 import { addIdentityAuthCompatibilityAliases } from './swagger-identity-auth';
@@ -120,6 +122,8 @@ export async function generateSwaggerSpec(): Promise<SwaggerSpec> {
   swaggerDefinition.components.examples.PatientDeviceObservationSubject = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.subjectDid };
   swaggerDefinition.components.examples.PatientDeviceObservationDevice = { value: apiExamples.PATIENT_DEVICE_ASSOCIATION_REQUEST_EXAMPLE.deviceReference };
   swaggerDefinition.components.examples.RegisteredDeviceRevocation = { value: apiExamples.REGISTERED_DEVICE_REVOCATION_EXAMPLE };
+  swaggerDefinition.components.examples.IncidentWearableLink = { value: INCIDENT_WEARABLE_LINK_EXAMPLE };
+  swaggerDefinition.components.examples.IncidentWearableSignedLink = { value: INCIDENT_WEARABLE_LINK_SIGNED_BODY_EXAMPLE };
 
   return addIdentityAuthCompatibilityAliases(swaggerJSDoc({
     swaggerDefinition,
