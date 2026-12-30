@@ -1,5 +1,6 @@
 // Wearable linking: a registered controller submits one signed Communication, verifies the terminal receipt and reads the protected link. A mixed batch writes neither entry. Routine Communication still persists, a new transport for the same command keeps the first effective time, and another card cannot acquire a link.
 // Wearable sharing: the signed controller opens sharing for the exact triage assignment, receives the operation receipt, and can revoke it. An assigned responder installation can see the regional sample while the grant is current. A foreign installation, unassigned incident, other card or replay cannot gain access. The sample stays outside routine observations.
+// Wearable capture: the current controller submits one bounded signed Communication with one flat Observation. Verify the exact receipt and readback for the assigned responder through the canonical Observation route. Reject another card, device or patient, and deny publication after withdrawal. Keep the legacy producer covered during migration.
 // Flow contract: 1) provision real local KMS keys and an encrypted current registered profile; 2) authenticate a genuinely signed fixture bearer; 3) decrypt a real KEM/AES envelope and verify its registered ML-DSA-44 or supported EC signature; 4) reject missing inner signatures or a missing signed operational jti before queue/store writes; 5) admit a valid jti once and deny replay. Plain bearer bootstrap and polling do not acquire a wallet nonce requirement. This is local route admission, not Fabric or clinical authorization evidence. Signed centre decisions and their polling receipts remain bound to the organization route. A donor reservation requires signed admission and polling with the original bearer and route. Replacement availability is protected on the original donor route. Marketplace discovery uses the same protected donor polling route. Attendance confirmation preserves the same registered submission and polling requirements.
 // Scheduling: accept an encrypted registered donor reply envelope on the individual provider route and reject plaintext before queueing.
 // Device delivery: 1) associate a device through the authenticated HTTP route; 2) sign and encrypt a collection to the Gateway; 3) verify its receipt and idempotent delivery; 4) close the assignment through HTTP; 5) deny a reading at closure and read the retained history; 6) withdraw a reading through a distinct exact-device grant and verify it stays hidden after a sender retries delivery.
@@ -296,7 +297,7 @@ it.each([
       resolveSubject: async input => (await resolvePatient(input))?.target,
     });
   const incidentWearableCommands = {
-    authenticate: authenticateWearable, link: incidentRuntime.link,
+    authenticate: authenticateWearable, link: incidentRuntime.link, capture: incidentRuntime.capture,
     share: incidentRuntime.share, withdraw: incidentRuntime.withdraw, authorizeController,
   };
   const communicationManager = new CommunicationManager({
@@ -431,7 +432,8 @@ it.each([
       type WearableCommand =
         | { operation: 'link'; deviceId: string; label: string }
         | { operation: 'start'; deviceId: string; incidentId: string; requestId: string }
-        | { operation: 'stop'; deviceId: string };
+        | { operation: 'stop'; deviceId: string }
+        | { operation: 'record'; deviceId: string; resource: ReturnType<typeof buildIncidentDeviceCapture>['resource'] };
       const wearableCommand = (operationId: string, selectedSubject: string, command: WearableCommand) => communication({
         [CommunicationClaim.Identifier]: operationId,
         [CommunicationClaim.Status]: 'completed',
@@ -583,6 +585,36 @@ it.each([
           [ObservationClaim.ValueQuantityNumber]: String(pulse.value),
         } } },
       });
+      clock = new Date(clock.getTime() + 1_000);
+      const captureSigned = (readingId: string, heartRate: number = pulse.value) => buildIncidentDeviceCapture({
+        subjectDid, patientId: e.resourceUuid, deviceId: linkDeviceId, readingId,
+        measuredAt: clock.toISOString(), heartRate,
+      }).resource;
+      const recorded = captureSigned('fixture-signed-incident-pulse', pulse.value + 1);
+      const record = { operation: 'record', deviceId: linkDeviceId, resource: recorded } as const;
+      const recordId = randomUUID();
+      await expect(submitCommunications(wearableCommand(recordId, subjectDid, record))).resolves.toEqual({
+        resourceType: ResourceTypesFhirR4.Bundle, type: 'batch-response', total: 1,
+        data: [{ type: ResourceTypesFhirR4.Communication, id: recordId, response: { status: '200' } }],
+      });
+      await readIncident().expect(200, { sourceId: 'regional-vault', resource: recorded });
+      expect(await vault.get(vaultId, recordId, channel)).toBeFalsy();
+      await expect(submitCommunications(wearableCommand(randomUUID(), otherSubjectDid, record))).resolves.toMatchObject({
+        data: [{ response: { status: '403' } }],
+      });
+      await expect(submitCommunications(wearableCommand(randomUUID(), subjectDid, {
+        ...record, deviceId: e.wearableUuid,
+      }))).resolves.toMatchObject({ data: [{ response: { status: '403' } }] });
+      await expect(submitCommunications(wearableCommand(randomUUID(), subjectDid, {
+        ...record, resource: { ...recorded, meta: { claims: {
+          ...recorded.meta.claims, [ObservationClaim.Subject]: `Patient/${e.wearableUuid}`,
+        } } },
+      }))).resolves.toMatchObject({ data: [{ response: { status: '400' } }] });
+      const oversized = { ...recorded, note: 'x'.repeat(2048) };
+      await expect(submitCommunications(wearableCommand(randomUUID(), subjectDid, {
+        ...record, resource: oversized,
+      }))).resolves.toMatchObject({ data: [{ response: { status: '400' } }] });
+      await readIncident().expect(200, { sourceId: 'regional-vault', resource: recorded });
       await readIncident(await responderGrant('foreign-responder-installation')).expect(403);
       await expect(vault.listContainersInSection(vaultId, getIndividualSectionId(subjectDid, patientDeviceObservationSection)))
         .resolves.toEqual([]);
@@ -594,6 +626,10 @@ it.each([
       await expect(incidentAuthority.resolveAuthorization(readScope)).resolves.toBeUndefined();
       await readIncident().expect(403);
       await sendIncidentCapture().expect(403);
+      await expect(submitCommunications(wearableCommand(randomUUID(), subjectDid, {
+        ...record, resource: captureSigned('fixture-incident-capture-after-withdrawal'),
+      }))).resolves.toMatchObject({ data: [{ response: { status: '403' } }] });
+      clock = initialClock;
 
       await deliver(collection, '200', true);
       const controllerReadback = await request(server).get(observationEndpoint).set('Authorization', `Bearer ${controllerGrant}`)
