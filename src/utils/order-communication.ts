@@ -10,6 +10,7 @@ import {
   PAYMENT_METHOD_STRIPE,
   PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF,
   PAYMENT_VERIFICATION_MODE_LIVE,
+  isLocalProfessionalStripeSandboxRuntime,
   isStripeSandboxCurrency,
   isStripeSandboxPaymentRuntime,
   stripeSandboxCheckoutId,
@@ -130,9 +131,13 @@ export async function prepareStripeSandboxLicenseOffer<T extends Record<string, 
   const success = URL.canParse(successUrl) ? new URL(successUrl) : undefined;
   const cancel = URL.canParse(cancelUrl) ? new URL(cancelUrl) : undefined;
   const sessionParam = 'stripe_checkout_session';
+  const localCheckout = isLocalProfessionalStripeSandboxRuntime();
+  const returnsToLocalProfessional = portal === 'professional'
+    && !!success && ['localhost', '127.0.0.1', '[::1]'].includes(success.hostname);
   if (!isStripeSandboxPaymentRuntime(key)
     || resolvePaymentOrchestrationMode() !== PAYMENT_ORCHESTRATION_MODE_PORTAL_BFF
     || resolvePaymentVerificationMode() !== PAYMENT_VERIFICATION_MODE_LIVE
+    || (localCheckout && !returnsToLocalProfessional)
     || !success || !cancel
     || success.protocol !== 'https:' || cancel.origin !== success.origin
     || success.username || success.password || cancel.username || cancel.password

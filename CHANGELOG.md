@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Enable opted-in Professional Stripe sandbox Offers in the local test profiles with HTTPS loopback returns and exact provider confirmation.
+
 - Record hosted Personal and Professional Demo acceptance for a licensed plasma notice, private donor subscription and withdrawal.
 
 - Initialize Stripe Checkout and invoice creation with the installed SDK's ESM constructor so sandbox licence Offers can open a real Checkout session.

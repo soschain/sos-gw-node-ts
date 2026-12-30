@@ -26,19 +26,21 @@ const { HostingOfferOrderService } = await import('../../../managers/hosting/Hos
 type ServiceDependencies = ConstructorParameters<typeof HostingOfferOrderService>;
 
 it.each([
-  { unitAmount: '0', amount: '0.00', currency: 'EUR', amountMinor: 0, quantity: 2, initialSeats: 0, paymentStatus: 'no_payment_required' },
-  { unitAmount: '125', amount: '2.50', currency: 'CAD', amountMinor: 250, quantity: 2, initialSeats: 0, paymentStatus: 'paid' },
-  { unitAmount: '125', amount: '1.25', currency: 'CAD', amountMinor: 125, quantity: 1, initialSeats: 3, paymentStatus: 'paid' },
-])('persists one professional invoice for a $currency $amount Checkout with $initialSeats existing seats', async ({
-  unitAmount, amount, currency, amountMinor, quantity, initialSeats, paymentStatus,
+  { unitAmount: '0', amount: '0.00', currency: 'EUR', amountMinor: 0, quantity: 2, initialSeats: 0, paymentStatus: 'no_payment_required', local: false },
+  { unitAmount: '125', amount: '2.50', currency: 'CAD', amountMinor: 250, quantity: 2, initialSeats: 0, paymentStatus: 'paid', local: false },
+  { unitAmount: '125', amount: '1.25', currency: 'CAD', amountMinor: 125, quantity: 1, initialSeats: 3, paymentStatus: 'paid', local: false },
+  { unitAmount: '125', amount: '1.25', currency: 'CAD', amountMinor: 125, quantity: 1, initialSeats: 3, paymentStatus: 'paid', local: true },
+])('persists one professional invoice for a $currency $amount Checkout with $initialSeats existing seats (local: $local)', async ({
+  unitAmount, amount, currency, amountMinor, quantity, initialSeats, paymentStatus, local = false,
 }) => {
+  const portal = local ? 'https://127.0.0.1:4443' : 'https://professional.example';
   const env = jest.replaceProperty(process, 'env', {
     ...process.env,
-    NETWORK_MODE: 'test-network', DEPLOYMENT_ENV: 'staging',
+    NETWORK_MODE: local ? 'test' : 'test-network', DEPLOYMENT_ENV: local ? 'test' : 'staging',
     PAYMENT_ORCHESTRATION_MODE: 'portal-bff', PAYMENT_VERIFICATION_MODE: 'live',
     STRIPE_SECRET_KEY: 'sk_test_fixture', STRIPE_TEST_LICENSE_CHECKOUT_ENABLED: 'true',
-    STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: 'https://professional.example/en?stripe_checkout_session={CHECKOUT_SESSION_ID}',
-    STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL: 'https://professional.example/en',
+    STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL: `${portal}/en?stripe_checkout_session={CHECKOUT_SESSION_ID}`,
+    STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL: `${portal}/en`,
     STRIPE_TEST_LICENSE_PROFESSIONAL_UNIT_AMOUNT_MINOR: unitAmount,
     STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY: currency,
   });

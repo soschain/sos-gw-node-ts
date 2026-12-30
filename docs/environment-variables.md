@@ -371,6 +371,15 @@ Both require the exact Stripe Checkout origin and a `cs_test_` identifier.
 The local adapter probe against Stripe reopened the same CAD 2.50 session
 on retry and rejected an unpaid session. It used a synthetic tenant.
 
+For a local Professional browser run, set `DEPLOYMENT_ENV=test` and use
+`NETWORK_MODE=test` or `NETWORK_MODE=local-network`. Enable
+`STRIPE_TEST_LICENSE_CHECKOUT_ENABLED` explicitly in both Professional and
+the local Gateway. The Professional return URLs must share one HTTPS
+loopback origin. Use the same registered controller, live Sandbox
+verification and exact Offer and tenant binding as in Test Network. Keep the
+paid invoice delivery worker enabled in Professional.
+[Stripe sandbox testing](https://docs.stripe.com/testing)
+
 Set the enablement flag on a dedicated `test-network` host using `portal-bff` payment
 orchestration, `live` payment verification against Stripe's sandbox,
 `ALLOWED_PAYMENT_METHODS=Stripe` and a sandbox Stripe API key.

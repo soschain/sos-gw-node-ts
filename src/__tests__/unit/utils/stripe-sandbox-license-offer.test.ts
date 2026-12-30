@@ -81,6 +81,30 @@ describe('Stripe sandbox licence Offer', () => {
     expect(offer).toMatchObject({[SchemaOrgOfferClaim.CheckoutPageUrlTemplate]: hosted});
   });
 
+  it.each(['test', 'local-network'])('uses the same paid Professional Checkout on %s with HTTPS loopback returns', async network => {
+    process.env.NETWORK_MODE = network;
+    process.env.DEPLOYMENT_ENV = 'test';
+    process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_UNIT_AMOUNT_MINOR = '125';
+    process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_CURRENCY = 'CAD';
+    const success = 'https://127.0.0.1:4443/en?stripe_checkout_session={CHECKOUT_SESSION_ID}';
+    const cancel = 'https://127.0.0.1:4443/en';
+    process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_SUCCESS_URL = success;
+    process.env.STRIPE_TEST_LICENSE_PROFESSIONAL_CANCEL_URL = cancel;
+    const offer = await prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional');
+    expect(offer[SchemaOrgOfferClaim.Price]).toBe('2.50');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ success_url: success, cancel_url: cancel }), expect.any(Object));
+  });
+
+  it('keeps public returns and Personal out of the Professional local opt-in', async () => {
+    process.env.NETWORK_MODE = 'local-network';
+    process.env.DEPLOYMENT_ENV = 'test';
+    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional')).rejects.toThrow();
+    process.env.STRIPE_TEST_LICENSE_PERSONAL_SUCCESS_URL = 'https://localhost/en?stripe_checkout_session={CHECKOUT_SESSION_ID}';
+    process.env.STRIPE_TEST_LICENSE_PERSONAL_CANCEL_URL = 'https://localhost/en';
+    await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'personal')).rejects.toThrow();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('preserves ordinary pricing while the sandbox feature is disabled', async () => {
     delete process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED;
     await expect(prepareStripeSandboxLicenseOffer(claims, 'test-tenant', 2, 'professional')).resolves.toBe(claims);

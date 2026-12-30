@@ -57,6 +57,22 @@ describe('Stripe zero-EUR checkout', () => {
     expect(retrieve).toHaveBeenCalledWith(session.id);
   });
 
+  it('checks exact paid sandbox evidence in the opted-in local test runtime', async () => {
+    process.env.NETWORK_MODE = 'local-network';
+    process.env.DEPLOYMENT_ENV = 'test';
+    process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED = 'true';
+    const paid = {...order, offerClaims: {...order.offerClaims,
+      [SchemaOrgOfferClaim.Price]: '2.50', [SchemaOrgOfferClaim.PriceCurrency]: 'CAD',
+    }};
+    retrieve.mockResolvedValue({...session, amount_total: 250, currency: 'cad', payment_status: 'paid'});
+    await expect(verifyOrderPaymentConfirmation(paid)).resolves.toMatchObject({
+      sandboxCheckoutSessionId: session.id, sandboxCheckoutPayment: {amountTotalMinor: 250, currency: 'CAD'},
+    });
+    delete process.env.STRIPE_TEST_LICENSE_CHECKOUT_ENABLED;
+    await expect(verifyOrderPaymentConfirmation(paid)).rejects.toThrow('Stripe sandbox Checkout did not match');
+    expect(retrieve).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     { status: 'open' },
     { payment_status: 'paid' },
