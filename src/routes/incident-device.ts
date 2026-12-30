@@ -10,6 +10,7 @@ import { GatewayRouteFormats, GatewayRouteSections } from 'sos-data-utils-ts/gat
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import { readIncidentDeviceObservationClaims, type IncidentDeviceUploadScope } from '../services/IncidentDeviceIngestService';
 import type { IncidentDeviceReadScope } from '../services/IncidentDeviceReadService';
+import { observationPath } from './patient-device-association';
 
 type TenantScope = Pick<IncidentDeviceReadScope, 'tenantId' | 'jurisdiction' | 'sector'>;
 type Operation = 'capture' | 'latest' | 'link' | 'share';
@@ -65,11 +66,11 @@ export function createIncidentDeviceRouter(runtime: IncidentDeviceHttpRuntime): 
       res.set('Cache-Control', 'no-store');
       const match = /^Bearer (\S+)$/iu.exec(String(req.headers.authorization || ''));
       if (!match) return replyError(res, 401, IssueType.Security, outcomes.unauthorized);
-      if (!req.is('application/json')) {
+      if (req.method !== 'GET' && !req.is('application/json')) {
         return replyError(res, 415, IssueType.Invalid, outcomes.invalid);
       }
 
-      const body: unknown = req.body;
+      const body: unknown = req.method === 'GET' ? req.query : req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return replyError(res, 400, IssueType.Invalid, outcomes.invalid);
       }
@@ -322,5 +323,10 @@ export function createIncidentDeviceRouter(runtime: IncidentDeviceHttpRuntime): 
    *       '503': { description: Device service unavailable }
    */
   router.post(`${route}/${IncidentDeviceObservationActions.Latest}`, handle('latest'));
+  const readLatest = handle('latest');
+  router.get(observationPath, (req, res, next) => {
+    if (!Object.hasOwn(req.query, 'incidentId')) return next();
+    return readLatest(req, res);
+  });
   return router;
 }
