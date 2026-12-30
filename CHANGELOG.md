@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Document the registered incident wearable journey and the verified adoption required before removing the previous routes.
+
 - Check the exact incident sharing revision in the transaction that stores a wearable reading. A capture delayed past a committed withdrawal can no longer write a sample.
 
 - Read the most recent incident wearable sample through `Observation/_patient-device` with the exact patient and incident. Recheck the assigned responder, active grant and sample window, and retain the existing incident alias during client migration.
