@@ -5,7 +5,7 @@ import * as uuid from 'uuid';
 import { REPOSITORY_SAFE_EXAMPLES as SAFE } from 'sos-data-utils-ts/repository-privacy';
 import { resolveHostPhysicalCollectionName } from '../../../config/storage-layout';
 // Authorization invariant: a tenant controller cannot disable a tenant while an active individual organization remains hosted by it.
-// Persistence invariant: rejected lifecycle transitions leave tenant and descendant records active and unchanged.
+// Persistence invariant: rejected lifecycle transitions leave tenant and descendant records unchanged. Re-enabling a tenant with an unavailable governed identity channel cannot make the registry or cache active.
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { toJwkThumbprintSha256Urn } from 'antifraud-data-utils-ts/jwk-thumbprints';
 import { buildOrganizationDidWeb, buildProfessionalDidWeb } from 'sos-data-utils-ts/hosted-did';
@@ -1272,6 +1272,41 @@ describe('HostingManager activation flow', () => {
     const enabledLifecycle = getTenantAuthorizationLifecycle(enabledDoc.content);
     expect(enableResponse.body.data[0].resource.meta.claims[GatewayClaim.TenantAuthorizationStatus])
       .toBe(enabledLifecycle?.status);
+  });
+
+  it('keeps a disabled tenant inactive when its governed identity channel cannot be resolved', async () => {
+    const activationJob = buildActivationJob();
+    expect((await hostingManager.process(activationJob)).body.data[0].response.status).toBe('201');
+    expect((await hostingManager.process(buildLifecycleJob('_disable'))).body.data[0].response.status).toBe('200');
+
+    const claims = activationJob.content!.body!.data[0]!.resource!.meta!.claims;
+    const tenantVaultId = tenantUtils.getTenantVaultId(
+      claims[SchemaOrgServiceClaim.Category] as GatewaySector,
+      claims[SchemaOrgOrganizationClaim.AlternateName],
+    );
+    const previousRoutes = process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON;
+    const previousProviderMap = process.env.LEDGER_PROVIDER_MAP;
+    process.env.LEDGER_PROVIDER_MAP = JSON.stringify({ 'test-network': 'fabric' });
+    // A nonempty approved map without the fixture's country must fail closed.
+    process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON = JSON.stringify({ CN: 'cn' });
+    mockConfig.ledger = { enabled: true, mspId: 'Host1MSP', channelName: 'identity-cn' };
+
+    try {
+      const result = await hostingManager.process(buildLifecycleJob('_enable'));
+      expect(result.body.data[0].response.status).toBe('500');
+      const registry = await vaultRepository.get<ConfidentialStorageDoc>(
+        hostCollectionName, tenantVaultId, getEnvSectionId('tenants'),
+      );
+      expect(getTenantAuthorizationLifecycle(registry?.content)?.status).toBe('suspended');
+      await mockTenantsCacheManager.refreshTenant(tenantVaultId);
+      expect(getTenantAuthorizationLifecycle(await mockTenantsCacheManager.getTenant(tenantVaultId))?.status)
+        .toBe('suspended');
+    } finally {
+      if (previousRoutes === undefined) delete process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON;
+      else process.env.LEDGER_ORGANIZATION_IDENTITY_ROUTES_JSON = previousRoutes;
+      if (previousProviderMap === undefined) delete process.env.LEDGER_PROVIDER_MAP;
+      else process.env.LEDGER_PROVIDER_MAP = previousProviderMap;
+    }
   });
 
   it('should require the exact hosted tenant DID when a legal identifier has sibling sectors', async () => {
