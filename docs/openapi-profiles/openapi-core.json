@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-30T06:34:05.289Z",
+    "x-profile-generated-at": "2026-12-30T07:23:36.572Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2271,6 +2271,62 @@
                     "Communication.content-reference": "urn:soschain:operation:incident-wearable",
                     "Communication.content-attachment-type": "application/json",
                     "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJsaW5rIiwiZGV2aWNlSWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTQiLCJsYWJlbCI6IkV4YW1wbGUgQmx1ZXRvb3RoIGhlYXJ0LXJhdGUgc2Vuc29yIn0="
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "IncidentWearableSignedStart": {
+        "value": {
+          "resourceType": "Bundle",
+          "type": "batch",
+          "data": [
+            {
+              "type": "Communication-v5.0.0",
+              "request": {
+                "method": "POST",
+                "url": "Communication"
+              },
+              "resource": {
+                "resourceType": "Communication",
+                "meta": {
+                  "claims": {
+                    "Communication.identifier": "00000000-0000-4000-8000-000000000013",
+                    "Communication.status": "completed",
+                    "Communication.subject": "did:web:example.invalid:example-tenant",
+                    "Communication.content-reference": "urn:soschain:operation:incident-wearable",
+                    "Communication.content-attachment-type": "application/json",
+                    "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJzdGFydCIsImRldmljZUlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDE0IiwiaW5jaWRlbnRJZCI6InN5bnRoZXRpYy1pbmNpZGVudCIsInJlcXVlc3RJZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSJ9"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "IncidentWearableSignedStop": {
+        "value": {
+          "resourceType": "Bundle",
+          "type": "batch",
+          "data": [
+            {
+              "type": "Communication-v5.0.0",
+              "request": {
+                "method": "POST",
+                "url": "Communication"
+              },
+              "resource": {
+                "resourceType": "Communication",
+                "meta": {
+                  "claims": {
+                    "Communication.identifier": "00000000-0000-4000-8000-000000000010",
+                    "Communication.status": "completed",
+                    "Communication.subject": "did:web:example.invalid:example-tenant",
+                    "Communication.content-reference": "urn:soschain:operation:incident-wearable",
+                    "Communication.content-attachment-type": "application/json",
+                    "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJzdG9wIiwiZGV2aWNlSWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTQifQ=="
                   }
                 }
               }

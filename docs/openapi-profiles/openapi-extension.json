@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-30T06:34:05.316Z",
+    "x-profile-generated-at": "2026-12-30T07:23:36.602Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2580,6 +2580,62 @@
                     "Communication.content-reference": "urn:soschain:operation:incident-wearable",
                     "Communication.content-attachment-type": "application/json",
                     "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJsaW5rIiwiZGV2aWNlSWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTQiLCJsYWJlbCI6IkV4YW1wbGUgQmx1ZXRvb3RoIGhlYXJ0LXJhdGUgc2Vuc29yIn0="
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "IncidentWearableSignedStart": {
+        "value": {
+          "resourceType": "Bundle",
+          "type": "batch",
+          "data": [
+            {
+              "type": "Communication-v5.0.0",
+              "request": {
+                "method": "POST",
+                "url": "Communication"
+              },
+              "resource": {
+                "resourceType": "Communication",
+                "meta": {
+                  "claims": {
+                    "Communication.identifier": "00000000-0000-4000-8000-000000000013",
+                    "Communication.status": "completed",
+                    "Communication.subject": "did:web:example.invalid:example-tenant",
+                    "Communication.content-reference": "urn:soschain:operation:incident-wearable",
+                    "Communication.content-attachment-type": "application/json",
+                    "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJzdGFydCIsImRldmljZUlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDE0IiwiaW5jaWRlbnRJZCI6InN5bnRoZXRpYy1pbmNpZGVudCIsInJlcXVlc3RJZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSJ9"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "IncidentWearableSignedStop": {
+        "value": {
+          "resourceType": "Bundle",
+          "type": "batch",
+          "data": [
+            {
+              "type": "Communication-v5.0.0",
+              "request": {
+                "method": "POST",
+                "url": "Communication"
+              },
+              "resource": {
+                "resourceType": "Communication",
+                "meta": {
+                  "claims": {
+                    "Communication.identifier": "00000000-0000-4000-8000-000000000010",
+                    "Communication.status": "completed",
+                    "Communication.subject": "did:web:example.invalid:example-tenant",
+                    "Communication.content-reference": "urn:soschain:operation:incident-wearable",
+                    "Communication.content-attachment-type": "application/json",
+                    "Communication.content-attachment-data": "eyJvcGVyYXRpb24iOiJzdG9wIiwiZGV2aWNlSWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTQifQ=="
                   }
                 }
               }
@@ -8433,7 +8489,7 @@
           "6. Communication"
         ],
         "summary": "Submit a claims-first Communication",
-        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\nA registered card controller can link a Bluetooth wearable to the exact card using a\nsigned claims-first Communication with the incident wearable reference and one JSON link\nattachment. The bearer must authorize a vital-signs write for that subject and match the\ncard controller and client that signed the request. The signed terminal receipt identifies\nthe command after the protected link has been recorded. Incident sharing uses a separate grant.\n",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\nA registered card controller can link a Bluetooth wearable and start or stop incident\nsharing using a signed claims-first Communication with the incident wearable reference\nand one JSON command attachment. The bearer must authorize a vital-signs write for the\nexact card and match the controller and client that signed the request. Starting sharing\nrequires a current incident assignment and an independent replay identifier. Stopping\nwithdraws only that installation's sharing for the specified device. The signed terminal\nreceipt identifies the completed command.\n",
         "security": [
           {
             "BearerAuth": []
@@ -8471,6 +8527,12 @@
         "x-profile": "core",
         "x-signed-wearable-link-example": {
           "$ref": "#/components/examples/IncidentWearableSignedLink"
+        },
+        "x-signed-wearable-start-example": {
+          "$ref": "#/components/examples/IncidentWearableSignedStart"
+        },
+        "x-signed-wearable-stop-example": {
+          "$ref": "#/components/examples/IncidentWearableSignedStop"
         }
       }
     },
@@ -8509,7 +8571,7 @@
         },
         "responses": {
           "200": {
-            "description": "Encrypted and signed summary, wearable link receipt or OperationOutcome.",
+            "description": "Encrypted and signed summary, wearable command receipt or OperationOutcome.",
             "content": {
               "application/x-www-form-urlencoded": {
                 "schema": {
