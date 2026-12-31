@@ -30,6 +30,21 @@ function parseBooleanEnv(value: string | undefined, fallback = false): boolean {
   return fallback;
 }
 
+export function readOperationalPostgresConfig(environment: NodeJS.ProcessEnv = process.env): NonNullable<IServerConfig['postgres']> {
+  return {
+    host: environment.POSTGRES_HOST,
+    port: environment.POSTGRES_PORT ? parseInt(environment.POSTGRES_PORT, 10) : undefined,
+    database: environment.POSTGRES_DB,
+    user: environment.POSTGRES_USER,
+    password: environment.POSTGRES_PASSWORD,
+    passwordFile: environment.POSTGRES_PASSWORD_FILE || undefined,
+    ssl: parseBooleanEnv(environment.POSTGRES_SSL, false),
+    sslCaFile: environment.POSTGRES_SSL_CA_FILE || undefined,
+    schema: environment.POSTGRES_SCHEMA,
+    maxPoolSize: environment.POSTGRES_MAX_POOL_SIZE ? parseInt(environment.POSTGRES_MAX_POOL_SIZE, 10) : undefined,
+  };
+}
+
 function hasAnyConfiguredValue(values: Array<string | number | boolean | undefined>): boolean {
   return values.some((value) => {
     if (value === undefined) return false;
@@ -326,16 +341,7 @@ export function getConfig(): IServerConfig {
       dbProvider: process.env.DB_PROVIDER || 'mem',
       storageProvider: process.env.STORAGE_PROVIDER || 'mem',
       queueProvider: process.env.QUEUE_PROVIDER || 'mem',
-      postgres: {
-        host: process.env.POSTGRES_HOST,
-        port: process.env.POSTGRES_PORT ? parseInt(process.env.POSTGRES_PORT, 10) : undefined,
-        database: process.env.POSTGRES_DB,
-        user: process.env.POSTGRES_USER,
-        password: process.env.POSTGRES_PASSWORD,
-        ssl: parseBooleanEnv(process.env.POSTGRES_SSL, false),
-        schema: process.env.POSTGRES_SCHEMA,
-        maxPoolSize: process.env.POSTGRES_MAX_POOL_SIZE ? parseInt(process.env.POSTGRES_MAX_POOL_SIZE, 10) : undefined,
-      },
+      postgres: readOperationalPostgresConfig(),
       researchStore: {
         enabled: researchStoreEnabled,
         provider: researchStoreProvider,

@@ -256,10 +256,20 @@ Use `DB_PROVIDER` to select the supported vault backend.
 
 `PATIENT_DEVICE_CATALOG_JSON`, `PAYMENT_ORCHESTRATION_MODE`, `PAYMENT_PROVIDER`,
 `PAYMENT_VERIFICATION_MODE`, `PORT`, `POSTGRES_DB`, `POSTGRES_HOST`, `POSTGRES_MAX_POOL_SIZE`,
-`POSTGRES_PASSWORD`, `POSTGRES_PORT`, `POSTGRES_SCHEMA`, `POSTGRES_SSL`, `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `POSTGRES_PASSWORD_FILE`, `POSTGRES_PORT`, `POSTGRES_SCHEMA`, `POSTGRES_SSL`,
+`POSTGRES_SSL_CA_FILE`, `POSTGRES_USER`,
 `PROFESSIONAL_WALLET_AUTHORIZATION_PROVIDER_PATH`,
 `PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN`, `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL`,
 `PUBLIC_HEALTH_STATISTICS_COUNTRY_ZONES_JSON`, `PUBLIC_HEALTH_STATISTICS_HUMAN_COLLECTION`
+
+For an operational PostgreSQL Vault using private TLS, set
+`POSTGRES_SSL=true` and mount the trusted CA at the absolute path in
+`POSTGRES_SSL_CA_FILE`. Set `POSTGRES_HOST` to the certificate's service
+hostname. The PostgreSQL pool checks both the chain and the hostname.
+Mount a runtime role password via the absolute `POSTGRES_PASSWORD_FILE`
+path and omit `POSTGRES_PASSWORD` when using it. The pool opens the files
+at startup and withholds the connection when the configuration is
+ambiguous or the mounted trust or password is unavailable.
 
 ### Q
 
