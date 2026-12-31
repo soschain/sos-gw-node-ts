@@ -5,9 +5,7 @@ import type { IReplayProtectionStore } from '../adapters/replay-protection-store
 import type { IServerConfig } from '../config';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { FirestoreVaultRepository } from '../database/repositories/firestore/firestore.vault.repository';
-import { createPostgresPool } from '../database/repositories/postgres/postgres.client';
-import { ensurePostgresVaultSchema } from '../database/repositories/postgres/postgres.schema';
-import { PostgresVaultRepository } from '../database/repositories/postgres/postgres.vault.repository';
+import { openPostgresVault } from '../database/repositories/postgres/open-postgres-vault';
 import { SupabaseStorageAdapter } from '../database/storage/supabase.storage.adapter';
 import { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
 import type { IStorageAdapter } from '../database/storage/IStorageAdapter';
@@ -42,6 +40,7 @@ export async function buildInfrastructure(options: {
   walletProfile?: { credentialSigningAlgorithm?: string };
 }): Promise<{
   vaultRepository: IVaultRepository;
+  closeVault?: () => Promise<void>;
   patientDeviceRecords?: (collection: string, section?: string) => PatientDeviceAssociationRecords;
   storageAdapter: IStorageAdapter;
   cryptographyService: CryptographyService;
@@ -105,6 +104,7 @@ export async function buildInfrastructure(options: {
   const confidentialBlobStore = new StorageAdapterConfidentialBlobStore(storageAdapter, config.storageProvider);
 
   let vaultRepository: IVaultRepository;
+  let closeVault: (() => Promise<void>) | undefined;
   let patientDeviceRecords: ((collection: string, section?: string) => PatientDeviceAssociationRecords) | undefined;
   if (config.dbProvider === 'firestore') {
     const db = getGatewayFirestore();
@@ -118,11 +118,10 @@ export async function buildInfrastructure(options: {
     patientDeviceRecords = (collection, section) => createPatientDeviceAssociationFirestoreRecords(db, collection, section);
     console.log('[GW-API] Using Firestore Vault Repository.');
   } else if (config.dbProvider === 'postgres') {
-    const pool = createPostgresPool(config.postgres);
-    await ensurePostgresVaultSchema(pool, config.postgres?.schema);
-    const postgres = new PostgresVaultRepository(pool, hostCollectionName, config.postgres?.schema, confidentialBlobStore);
-    vaultRepository = postgres;
-    patientDeviceRecords = (collection, section) => createPatientDeviceAssociationPostgresRecords(postgres, collection, section);
+    const postgres = await openPostgresVault(hostCollectionName, config.postgres, confidentialBlobStore);
+    vaultRepository = postgres.repository;
+    closeVault = postgres.close;
+    patientDeviceRecords = (collection, section) => createPatientDeviceAssociationPostgresRecords(postgres.repository, collection, section);
     console.log('[GW-API] Using PostgreSQL Vault Repository.');
   } else {
     const memory = new VaultMemRepository();
@@ -153,5 +152,5 @@ export async function buildInfrastructure(options: {
     await kmsService.init();
   }
 
-  return { vaultRepository, patientDeviceRecords, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore, walletIssuerSigner };
+  return { vaultRepository, closeVault, patientDeviceRecords, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore, walletIssuerSigner };
 }

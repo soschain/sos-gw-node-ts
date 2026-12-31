@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Share PostgreSQL Vault initialization and pool ownership with document authority consumers. Close the Vault pool at gateway shutdown.
+
 - Open the operational PostgreSQL Vault with a mounted role password and private CA, verifying the database certificate and configured hostname.
 
 - Add bounded PostgreSQL Vault cleanup for opted-in inline expiry groups within one explicit section.
