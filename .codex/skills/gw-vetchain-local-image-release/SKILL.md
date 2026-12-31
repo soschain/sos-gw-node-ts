@@ -252,3 +252,5 @@ Follow the canonical contract in
 
 - Treat GW CORE v1 (`gwtemplate-node-ts`) and every `gdc-*` repository or package as frozen for new functionality. Only make a narrowly necessary bug, security, or compatibility fix there, backed by a regression test and without product-behavior expansion.
 - Implement new VetChain, UHC/UNID, or SOSChain behavior in the corresponding `vet-*`, `uhc-*`, or `sos-*` repository. Keep product roadmaps, feature documentation, examples, and skills in those product repositories; do not add them to GW CORE or `gdc-*`.
+
+For registry digest and image ID verification, see the [local-first release contract](../../../docs/LOCAL_FIRST_RELEASE_CONTRACT.md#promote-the-locally-verified-container).
