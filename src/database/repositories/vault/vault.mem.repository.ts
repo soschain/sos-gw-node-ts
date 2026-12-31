@@ -1,7 +1,7 @@
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 // File: src/database/repositories/vault/vault.mem.repository.ts
 
-import { IVaultRepository, type VaultDocumentAddress, type VaultDocumentTransaction } from './vault.repository';
+import { IVaultRepository, validateVaultQueryPage, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from './vault.repository';
 import { collectVaultDocumentWrites, declaredVaultDocuments } from './vault-document-transaction';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
 import { InMemoryVault } from '../../../gdc-backend-utils-node/models/repository';
@@ -181,17 +181,24 @@ export class VaultMemRepository implements IVaultRepository {
   public async query<T extends RecordBase>(
     collectionName: string,
     query: { sectionId: string; where: { name: string; value: string }[] },
-    _options?: { hydrate?: boolean },
+    options?: VaultQueryOptions,
     ): Promise<T[]> {
+      const page = options?.page;
+      if (page) validateVaultQueryPage(page);
       const section = this.dataVaults.get(collectionName)?.sections.get(query.sectionId);
       if (!section) { return []; }
       const allDocs = Array.from(section.values()) as any[];
-      return allDocs.filter((doc) => {
+      const matches = allDocs.filter((doc) => {
         if (!doc.indexed?.attributes) { return false; }
         return query.where.every((condition) => 
           (doc.indexed.attributes as any[]).some(attr => attr.name === condition.name && attr.value === condition.value)
         );
       }) as T[];
+      if (!page) return matches;
+      const after = page.after === undefined ? undefined : Buffer.from(page.after);
+      return matches.filter(row => !after || Buffer.compare(Buffer.from(row.id), after) > 0)
+        .sort((left, right) => Buffer.compare(Buffer.from(left.id), Buffer.from(right.id)))
+        .slice(0, page.limit);
     }
     
   // ===================================================================================

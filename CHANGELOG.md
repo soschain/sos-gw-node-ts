@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Apply the shared Vault page limit and document ID cursor in Firestore and memory. Firestore keeps attribute matching and only hydrates selected records.
+
 - Share PostgreSQL Vault initialization and pool ownership with document authority consumers. Close the Vault pool at gateway shutdown.
 
 - Open the operational PostgreSQL Vault with a mounted role password and private CA, verifying the database certificate and configured hostname.

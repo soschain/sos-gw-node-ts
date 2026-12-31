@@ -1,5 +1,5 @@
 import type { CollectionReference, DocumentReference, Firestore } from 'firebase-admin/firestore';
-import { IVaultRepository, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../../../database/repositories/vault/vault.repository';
+import { IVaultRepository, validateVaultQueryPage, type VaultQueryPage, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../../../database/repositories/vault/vault.repository';
 import { collectVaultDocumentWrites, declaredVaultDocuments } from '../vault/vault-document-transaction';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
 import { stripUndefinedDeep } from 'sos-data-utils-ts/json-projection';
@@ -296,61 +296,62 @@ export class FirestoreVaultRepository extends IVaultRepository {
     const startedAt = nowMs();
     const sectionId = q.sectionId || q.section || DEFAULT_SECTION;
     const hydrate = options?.hydrate !== false;
+    const conditions = Array.isArray(q.where) && q.where.length > 0 ? q.where : undefined;
+    const attribute = q.equals?.['indexed.attributes'];
+    if (!conditions && !attribute) throw new Error('Query type not supported by FirestoreVaultRepository.');
+
+    const collection = this.documentsCollectionRef(collectionName, sectionId);
+    const matches = (doc: T) => {
+      const attributes = (doc as T & { indexed?: { attributes?: unknown } }).indexed?.attributes;
+      if (!Array.isArray(attributes)) return false;
+      return conditions ? conditions.every((condition: { name: string; value: string }) =>
+        attributes.some((value: { name?: string; value?: string }) =>
+          value?.name === condition.name && value?.value === condition.value))
+        : attributes.some(value => JSON.stringify(value) === JSON.stringify(attribute));
+    };
     const firestoreStartedAt = nowMs();
-    const snapshot = await this.documentsCollectionRef(collectionName, sectionId).get();
+    const matched = options?.page
+      ? await this.readMatchingPage(collection, matches, options.page)
+      : (await collection.get()).docs.map(snapshot => snapshot.data() as T).filter(matches);
     const firestoreDurationMs = nowMs() - firestoreStartedAt;
-    const docs = snapshot.docs.map((doc) => doc.data() as any);
+    const hydrationStartedAt = nowMs();
+    const hydrated = await this.maybeHydrateRecords(matched, hydrate);
+    this.trace('query', {
+      collectionName,
+      sectionId,
+      queryType: conditions ? 'where' : 'equals[indexed.attributes]',
+      hydrate,
+      paged: options?.page !== undefined,
+      matchedDocs: matched.length,
+      blobBackedMatchedDocs: countBlobBackedDocs(matched),
+      firestoreDurationMs,
+      hydrationDurationMs: nowMs() - hydrationStartedAt,
+      durationMs: nowMs() - startedAt,
+    });
+    return hydrated;
+  }
 
-    if (Array.isArray(q.where) && q.where.length > 0) {
-      const matched = docs.filter((doc) => {
-        const attributes = Array.isArray(doc?.indexed?.attributes) ? doc.indexed.attributes : [];
-        return q.where.every((condition: { name: string; value: string }) =>
-          attributes.some((attr: { name?: string; value?: string }) =>
-            attr?.name === condition.name && attr?.value === condition.value
-          )
-        );
-      });
-      const hydrationStartedAt = nowMs();
-      const hydrated = await this.maybeHydrateRecords(matched as T[], hydrate);
-      this.trace('query', {
-        collectionName,
-        sectionId,
-        queryType: 'where',
-        hydrate,
-        scannedDocs: docs.length,
-        matchedDocs: matched.length,
-        blobBackedMatchedDocs: countBlobBackedDocs(matched),
-        firestoreDurationMs,
-        hydrationDurationMs: nowMs() - hydrationStartedAt,
-        durationMs: nowMs() - startedAt,
-      });
-      return hydrated;
+  private async readMatchingPage<T extends RecordBase>(
+    collection: CollectionReference, matches: (record: T) => boolean, page: VaultQueryPage,
+  ): Promise<T[]> {
+    validateVaultQueryPage(page);
+    // Read ordered windows so optional fields in historical indexed attributes retain their matching semantics.
+    const windowSize = 64;
+    // Let the supplied Firestore client construct its own document ID field path.
+    const ordered = collection.orderBy('__name__');
+    const result: T[] = [];
+    let after = page.after;
+    while (result.length < page.limit) {
+      const window = await (after === undefined ? ordered : ordered.startAfter(after)).limit(windowSize).get();
+      for (const snapshot of window.docs) {
+        const record = snapshot.data() as T;
+        if (matches(record)) result.push(record);
+        if (result.length === page.limit) return result;
+      }
+      if (window.size < windowSize) break;
+      after = window.docs[window.docs.length - 1].id;
     }
-
-    if (q.equals && q.equals['indexed.attributes']) {
-      const attributeToFind = q.equals['indexed.attributes'];
-      const matched = docs.filter((doc) => {
-        const attributes = Array.isArray(doc?.indexed?.attributes) ? doc.indexed.attributes : [];
-        return attributes.some((attr: unknown) => JSON.stringify(attr) === JSON.stringify(attributeToFind));
-      });
-      const hydrationStartedAt = nowMs();
-      const hydrated = await this.maybeHydrateRecords(matched as T[], hydrate);
-      this.trace('query', {
-        collectionName,
-        sectionId,
-        queryType: 'equals[indexed.attributes]',
-        hydrate,
-        scannedDocs: docs.length,
-        matchedDocs: matched.length,
-        blobBackedMatchedDocs: countBlobBackedDocs(matched),
-        firestoreDurationMs,
-        hydrationDurationMs: nowMs() - hydrationStartedAt,
-        durationMs: nowMs() - startedAt,
-      });
-      return hydrated;
-    }
-
-    throw new Error(`Query type not supported by FirestoreVaultRepository: ${JSON.stringify(q)}`);
+    return result;
   }
 
   async getVaultConfig(vaultId: string): Promise<VaultConfig | undefined> {

@@ -1,6 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
-import { IVaultRepository, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../vault/vault.repository';
+import { IVaultRepository, validateVaultQueryPage, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../vault/vault.repository';
 import { collectVaultDocumentWrites, declaredVaultDocuments } from '../vault/vault-document-transaction';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { resolvePostgresSchema } from './postgres.schema';
@@ -354,9 +354,8 @@ export class PostgresVaultRepository extends IVaultRepository {
     return [];
   }
 
-  async query<T extends RecordBase>(collectionName: string, query: LegacyVaultQuery, options?: VaultQueryOptions & {
-    page?: Readonly<{ limit: number; after?: string }>;
-  }): Promise<T[]> {
+  async query<T extends RecordBase>(collectionName: string, query: LegacyVaultQuery, options?: VaultQueryOptions): Promise<T[]> {
+    if (options?.page) validateVaultQueryPage(options.page);
     const normalized = normalizeQuery(query);
     if (normalized.conditions.length === 0) {
       return [];

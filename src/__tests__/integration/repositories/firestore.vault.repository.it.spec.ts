@@ -1,4 +1,4 @@
-// Flow contract: Firestore stores canonical protected documents inline until a configured size boundary requires blob externalization. A wearable sample in the tenant vault is conditional on the current revision of the original root authority document.
+// Flow contract: Firestore stores canonical protected documents inline until a configured size boundary requires blob externalization. A wearable sample in the tenant vault is conditional on the current revision of the original root authority document. An ordered Vault query pages only the matching protected entries and keeps the cursor valid after the previous document is deleted.
 import { createHmac } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -205,6 +205,43 @@ describe('FirestoreVaultRepository (Integration)', () => {
   });
 
   describe('query operations', () => {
+    it('pages matching protected rows by document ID without hydrating originals', async () => {
+      process.env[CONFIDENTIAL_JWE_INLINE_MAX_BYTES_ENV] = SMALL_INLINE_THRESHOLD_BYTES;
+      const section = 'invoice_documents';
+      const scope = { name: 'protected_scope', value: 'buyer_scope' };
+      const invoice = { name: 'protected_kind', value: 'invoice' };
+      const row = (id: string, matchesScope: boolean, matchesKind = true) => buildExampleConfidentialStorageDoc({
+        id,
+        jwe: { ...buildExampleConfidentialJwe(), ciphertext: LARGE_CIPHERTEXT },
+        indexed: { attributes: [
+          matchesScope ? { ...scope, type: 'opaque', unique: false } : { ...scope, value: 'other_scope' },
+          matchesKind ? invoice : { ...invoice, value: 'different_kind' },
+        ] },
+      });
+      const rows = [row('0000', true), row('0100', true), row('0200', true), row('0300', true, false),
+        ...Array.from({ length: 70 }, (_, i) => row(String(i + 1).padStart(4, '0'), false))];
+      expect(await repository.put(vaultId, rows, section)).toBe(true);
+      expect(await repository.put(vaultId, [row('0050', true)], 'other_section')).toBe(true);
+      expect(await repository.put('other_vault', [row('0050', true)], section)).toBe(true);
+
+      const query = { sectionId: section, where: [scope, invoice] };
+      const firstPage = { hydrate: false, page: { limit: 2 } };
+      const first = await repository.query(vaultId, query, firstPage);
+      expect(first.map(({ id }) => id)).toEqual(['0000', '0100']);
+      expect(first[0]).toHaveProperty('blob');
+      expect(first[0]).not.toHaveProperty('jwe');
+      const hydrated = await repository.query(vaultId, query, { page: { limit: 1 } });
+      expect(hydrated[0]).toHaveProperty('jwe.ciphertext', LARGE_CIPHERTEXT);
+      expect(await repository.delete(vaultId, '0100', section)).toBe(true);
+      const followingPage = { hydrate: false, page: { limit: 2, after: '0100' } };
+      expect((await repository.query(vaultId, query, followingPage)).map(({ id }) => id)).toEqual(['0200']);
+      const finalPage = { hydrate: false, page: { limit: 2, after: '0200' } };
+      expect(await repository.query(vaultId, query, finalPage)).toEqual([]);
+      await expect(repository.query(vaultId, query, { page: { limit: 0 } })).rejects.toThrow(/Vault page limit/);
+      await expect(repository.query(vaultId, query, { page: { limit: 1, after: 'other_vault/0100' } })).rejects.toThrow(/document ID cursor/);
+    });
+
+
     it('should find a document by a unique indexed attribute using the query method', async () => {
       const sectionId = getEnvSectionId('employees');
       await repository.put(vaultId, [testConfidentialDoc], sectionId);
