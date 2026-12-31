@@ -11,9 +11,20 @@ export interface VaultDocumentTransaction<T extends RecordBase> {
     write(address: VaultDocumentAddress, document: T): void;
 }
 
+export type VaultQueryPage = Readonly<{ limit: number; after?: string }>;
+
 export type VaultQueryOptions = {
     hydrate?: boolean;
+    /** Order matching rows by document ID and continue strictly after this ID, even if it has been deleted. */
+    page?: VaultQueryPage;
 };
+
+export function validateVaultQueryPage(page: VaultQueryPage): void {
+    if (!Number.isSafeInteger(page.limit) || page.limit < 1
+        || (page.after !== undefined && (typeof page.after !== 'string' || !page.after || page.after.includes('/')))) {
+        throw new TypeError('A positive Vault page limit and an optional document ID cursor are required.');
+    }
+}
 
 /**
  * Defines the contract for a Vault Repository, an abstraction layer over the physical

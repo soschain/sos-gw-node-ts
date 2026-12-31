@@ -1,4 +1,4 @@
-// Flow contract: vault records retain separate sections; a bounded transaction commits a slot and its appointment together, competing offers cannot both acquire the slot, and failed or out-of-scope writes leave all sections intact.
+// Flow contract: vault records retain separate sections; a bounded transaction commits a slot and its appointment together, competing offers cannot both acquire the slot, and failed or out-of-scope writes leave all sections intact. An ordered query returns only matching rows after its document ID cursor.
 // src/__tests__/unit/database/repositories/vault/VaultMemRepository.test.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
@@ -12,6 +12,20 @@ describe('VaultMemRepository', () => {
   beforeEach(() => {
     // We instantiate the actual class we want to test.
     repository = new VaultMemRepository();
+  });
+
+  it('orders matching pages independently of insertion order and an absent cursor', async () => {
+    const collection = 'document-vault';
+    const sectionId = 'invoice-index';
+    const attribute = { name: 'protected-scope', value: 'selected-owner' };
+    const row = (id: string, scope: typeof attribute = attribute) => ({ id, indexed: { attributes: [scope] } });
+    await repository.put(collection, [row('0003'), row('0001'), row('0002', { ...attribute, value: 'other-owner' })], sectionId);
+    const query = { sectionId, where: [attribute] };
+    const first = await repository.query(collection, query, { hydrate: false, page: { limit: 1 } });
+    expect(first.map(({ id }) => id)).toEqual(['0001']);
+    await repository.delete(collection, '0001', sectionId);
+    const next = await repository.query(collection, query, { hydrate: false, page: { limit: 1, after: '0001' } });
+    expect(next.map(({ id }) => id)).toEqual(['0003']);
   });
 
   it('commits only one of two concurrent attempts to reserve the same slot across sections', async () => {
