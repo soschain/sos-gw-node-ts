@@ -1,5 +1,5 @@
-import type { CollectionReference, DocumentReference, Firestore } from 'firebase-admin/firestore';
-import { IVaultRepository, validateVaultQueryPage, type VaultQueryPage, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../../../database/repositories/vault/vault.repository';
+import type { CollectionReference, DocumentReference, Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { IVaultRepository, validateVaultExpiryCleanup, validateVaultQueryPage, type VaultQueryPage, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../../../database/repositories/vault/vault.repository';
 import { collectVaultDocumentWrites, declaredVaultDocuments } from '../vault/vault-document-transaction';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
 import { stripUndefinedDeep } from 'sos-data-utils-ts/json-projection';
@@ -436,6 +436,48 @@ export class FirestoreVaultRepository extends IVaultRepository {
       console.error(`[FirestoreVaultRepository] delete failed for '${collectionName}/${sectionId}/${containerId}':`, error);
       return false;
     }
+  }
+
+  /** Permanently remove bounded, opt-in groups of expired inline records from one section. */
+  async purgeExpiredDocumentGroups(collectionName: string, sectionId: string, atSeconds: number, groupLimit: number): Promise<number> {
+    validateVaultExpiryCleanup(collectionName, sectionId, atSeconds, groupLimit);
+    const cutoff = Math.min(atSeconds, Math.floor(Date.now() / 1000));
+    const collection = this.documentsCollectionRef(collectionName, sectionId);
+    const due = collection.where('retentionExpiresAtSeconds', '<=', cutoff).orderBy('retentionExpiresAtSeconds')
+      .select('retentionGroup', 'retentionExpiresAtSeconds', 'blob');
+    const windowSize = 128;
+    const groups = new Set<string>();
+    let cursor: QueryDocumentSnapshot | undefined;
+    while (groups.size < groupLimit) {
+      const candidates = await (cursor ? due.startAfter(cursor) : due).limit(windowSize).get();
+      for (const document of candidates.docs) {
+        const group: unknown = document.get('retentionGroup');
+        if (typeof group === 'string' && group && this.isExpiredInlineRecord(document, cutoff)) groups.add(group);
+        if (groups.size === groupLimit) break;
+      }
+      if (candidates.size < windowSize) break;
+      cursor = candidates.docs.at(-1);
+    }
+    let deleted = 0;
+    for (const group of groups) {
+      deleted += await this.deleteExpiredInlineGroup(collection, group, cutoff);
+    }
+    return deleted;
+  }
+
+  private isExpiredInlineRecord(document: QueryDocumentSnapshot, cutoff: number): boolean {
+    const expiry: unknown = document.get('retentionExpiresAtSeconds');
+    return typeof expiry === 'number' && Number.isFinite(expiry) && expiry <= cutoff && document.get('blob') === undefined;
+  }
+
+  private async deleteExpiredInlineGroup(collection: CollectionReference, group: string, cutoff: number): Promise<number> {
+    return this.db.runTransaction(async transaction => {
+      const groupRows = await transaction.get(collection.where('retentionGroup', '==', group)
+        .select('retentionExpiresAtSeconds', 'blob'));
+      const expired = groupRows.docs.filter(document => this.isExpiredInlineRecord(document, cutoff));
+      for (const document of expired) transaction.delete(document.ref);
+      return expired.length;
+    });
   }
 
   async purge(collectionName: string): Promise<boolean> {

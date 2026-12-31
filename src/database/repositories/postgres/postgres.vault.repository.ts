@@ -1,6 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { RecordBase, VaultConfig } from 'sos-data-utils-ts/confidential-storage';
-import { IVaultRepository, validateVaultQueryPage, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../vault/vault.repository';
+import { IVaultRepository, validateVaultExpiryCleanup, validateVaultQueryPage, type VaultQueryOptions, type VaultDocumentAddress, type VaultDocumentTransaction } from '../vault/vault.repository';
 import { collectVaultDocumentWrites, declaredVaultDocuments } from '../vault/vault-document-transaction';
 import { getEnvSectionId } from '../../../utils/section-env';
 import { resolvePostgresSchema } from './postgres.schema';
@@ -425,10 +425,7 @@ export class PostgresVaultRepository extends IVaultRepository {
 
   /** Permanently remove bounded, opt-in groups of expired inline records from one section. */
   async purgeExpiredDocumentGroups(collectionName: string, sectionId: string, atSeconds: number, groupLimit: number): Promise<number> {
-    if (![collectionName, sectionId].every(value => value.trim() && value === value.trim() && !value.includes('/'))
-      || !Number.isSafeInteger(atSeconds) || atSeconds < 0 || !Number.isSafeInteger(groupLimit) || groupLimit < 1 || groupLimit > 100) {
-      throw new TypeError('A scoped Vault section, expiry cutoff and bounded group limit are required.');
-    }
+    validateVaultExpiryCleanup(collectionName, sectionId, atSeconds, groupLimit);
     return this.inVaultTransaction(collectionName, async client => {
       const result = await client.query(
         `
