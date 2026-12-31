@@ -424,6 +424,42 @@ export class PostgresVaultRepository extends IVaultRepository {
     return true;
   }
 
+  /** Permanently remove bounded, opt-in groups of expired inline records from one section. */
+  async purgeExpiredDocumentGroups(collectionName: string, sectionId: string, atSeconds: number, groupLimit: number): Promise<number> {
+    if (![collectionName, sectionId].every(value => value.trim() && value === value.trim() && !value.includes('/'))
+      || !Number.isSafeInteger(atSeconds) || atSeconds < 0 || !Number.isSafeInteger(groupLimit) || groupLimit < 1 || groupLimit > 100) {
+      throw new TypeError('A scoped Vault section, expiry cutoff and bounded group limit are required.');
+    }
+    return this.inVaultTransaction(collectionName, async client => {
+      const result = await client.query(
+        `
+          WITH due AS (
+            SELECT document_id, payload_json ->> 'retentionGroup' AS group_id
+            FROM ${this.tables.documents}
+            WHERE collection_name = $1
+              AND section_id = $2
+              AND jsonb_typeof(payload_json -> 'retentionGroup') = 'string'
+              AND payload_json ->> 'retentionGroup' <> ''
+              AND NOT (payload_json ? 'blob')
+              AND (payload_json -> 'retentionExpiresAtSeconds') IS NOT NULL
+              AND jsonb_typeof(payload_json -> 'retentionExpiresAtSeconds') = 'number'
+              AND payload_json -> 'retentionExpiresAtSeconds' <= to_jsonb(LEAST($3::bigint, FLOOR(EXTRACT(EPOCH FROM now()))::bigint))
+          ), batch AS (
+            SELECT DISTINCT group_id FROM due ORDER BY group_id LIMIT $4
+          )
+          DELETE FROM ${this.tables.documents} AS target
+          USING due, batch
+          WHERE target.collection_name = $1
+            AND target.section_id = $2
+            AND target.document_id = due.document_id
+            AND due.group_id = batch.group_id
+        `,
+        [collectionName, sectionId, atSeconds, groupLimit],
+      );
+      return result.rowCount ?? 0;
+    });
+  }
+
   private async ensureVaultExists(collectionName: string, client?: PoolClient): Promise<void> {
     const executor = client ?? this.pool;
     await executor.query(
