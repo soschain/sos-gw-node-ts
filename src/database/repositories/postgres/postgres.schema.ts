@@ -68,6 +68,11 @@ export async function ensurePostgresVaultSchema(pool: Pool, schema?: string): Pr
       ON ${qualifiedSchema}.vault_documents (collection_name, section_id)
   `);
   await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_vault_documents_retention
+      ON ${qualifiedSchema}.vault_documents (collection_name, section_id, (payload_json -> 'retentionExpiresAtSeconds'))
+      WHERE (payload_json -> 'retentionExpiresAtSeconds') IS NOT NULL
+  `);
+  await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_vault_indexes_lookup
       ON ${qualifiedSchema}.vault_document_indexes (collection_name, section_id, attr_name, attr_value)
   `);

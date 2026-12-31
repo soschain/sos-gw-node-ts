@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add bounded PostgreSQL Vault cleanup for opted-in inline expiry groups within one explicit section.
+
 - Keep a suspended tenant inactive when its governed organization ledger route or hosting binding cannot be restored. Resolve governed lifecycle writes from the registered legal jurisdiction.
 
 - Document the registered incident wearable journey and the verified adoption required before removing the previous routes.
