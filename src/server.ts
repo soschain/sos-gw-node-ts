@@ -39,6 +39,10 @@ import { Worker } from './worker';
 import { configureDemoEmergencyPanelRouter } from './routes/demo-emergency-panel';
 import { configureSubjectIndexMatchRouter } from './routes/subject-index-match';
 import { createApiRouter } from './routes/api';
+import { createPersonalImagingStudyRouter } from './routes/personal-imaging-study';
+import { createPersonalImagingStudyAuthorization } from './services/personal-imaging-study-authorization';
+import { ImagingStudyImportManager } from './managers/ImagingStudyImportManager';
+import { ImagingStudyInstanceVault } from './services/ImagingStudyInstanceVault';
 import { createIncidentDeviceSmartAuthentication } from './services/IncidentDeviceSmartAuthentication';
 import { createPatientDeviceAssociationRuntime } from './bootstrap/patient-device-association-runtime';
 import { configurePatientDeviceAssociationCatalog } from './bootstrap/patient-device-association-catalog';
@@ -295,6 +299,7 @@ async function startServer(options?: StartServerOptions) {
     vaultRepository,
     patientDeviceRecords,
     storageAdapter,
+    confidentialBlobStore,
     cryptographyService,
     logger,
     tenantManager,
@@ -643,6 +648,20 @@ async function startServer(options?: StartServerOptions) {
   };
   const verifySmartAccess = async (bearer: string, vaultId: string) =>
     (await appAuthManager.verifySmartAccessToken(bearer, { vaultId })).payload ?? {};
+  const authenticatePersonalImaging = createPersonalImagingStudyAuthorization({
+    async resolveTenant(route) {
+      const tenant = await resolveSmartTenant(route);
+      if (!tenant) return undefined;
+      const collection = await tenantManager.getCollectionName(tenant.vaultId);
+      return collection ? { ...tenant, collection } : undefined;
+    },
+    verify: verifySmartAccess,
+    async verifyCurrentController(input) {
+      if (!await openIdAuthManager.verifyCurrentPersonalImagingController(input)) return false;
+      const patient = await resolvePatient(input);
+      return patient?.target.reference === input.subjectDid;
+    },
+  });
   const incidentDevices = incidentDeviceAuthorization && {
     ...createRegionalIncidentDeviceRuntime({
       ...incidentDeviceAuthorization,
@@ -839,6 +858,12 @@ async function startServer(options?: StartServerOptions) {
   if (subjectIndexMatchRouter) app.use('/', subjectIndexMatchRouter);
   const demoEmergencyPanels = configureDemoEmergencyPanelRouter({ repository: vaultRepository, kms: kmsService }, config.networkMode);
   if (demoEmergencyPanels) app.use('/', demoEmergencyPanels);
+  app.use('/', createPersonalImagingStudyRouter({
+    authenticate: authenticatePersonalImaging,
+    manager: new ImagingStudyImportManager({
+      repository: vaultRepository, kms: asyncJobPayloadProtection, instances: new ImagingStudyInstanceVault(confidentialBlobStore),
+    }),
+  }));
   registerCoreRouters({
     app,
     discoveryRouter,

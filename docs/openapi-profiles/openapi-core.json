@@ -4,7 +4,7 @@
     "title": "Gateway API - CORE",
     "version": "1.0.3",
     "description": "CORE API documentation for the secure gateway canonical flow.",
-    "x-profile-generated-at": "2026-12-30T03:46:25.881Z",
+    "x-profile-generated-at": "2026-12-31T21:37:39.085Z",
     "x-profile-name": "core"
   },
   "servers": [],
@@ -2112,6 +2112,25 @@
             "license_id": "00000000-0000-4000-8000-000000000001",
             "client_id": "00000000-0000-4000-8000-000000000014"
           }
+        }
+      },
+      "PersonalImagingStudyImport": {
+        "value": {
+          "resource": {
+            "resourceType": "ImagingStudy",
+            "meta": {
+              "claims": {
+                "ImagingStudy.identifier": "urn:dicom:uid|urn:oid:2.25.2026"
+              }
+            }
+          },
+          "manifest": [
+            {
+              "studyUid": "2.25.2026",
+              "seriesUid": "2.25.202601",
+              "instanceUid": "2.25.20260101"
+            }
+          ]
         }
       },
       "AppointmentNoticeSearch": {

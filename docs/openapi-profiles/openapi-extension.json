@@ -4,7 +4,7 @@
     "title": "Gateway API - EXTENSIONS",
     "version": "1.0.3",
     "description": "Extension profile including non-core and vertical-specific capabilities on top of core and compat.",
-    "x-profile-generated-at": "2026-12-30T03:46:25.910Z",
+    "x-profile-generated-at": "2026-12-31T21:37:39.118Z",
     "x-profile-name": "extension"
   },
   "servers": [],
@@ -2341,6 +2341,25 @@
             "license_id": "00000000-0000-4000-8000-000000000001",
             "client_id": "00000000-0000-4000-8000-000000000014"
           }
+        }
+      },
+      "PersonalImagingStudyImport": {
+        "value": {
+          "resource": {
+            "resourceType": "ImagingStudy",
+            "meta": {
+              "claims": {
+                "ImagingStudy.identifier": "urn:dicom:uid|urn:oid:2.25.2026"
+              }
+            }
+          },
+          "manifest": [
+            {
+              "studyUid": "2.25.2026",
+              "seriesUid": "2.25.202601",
+              "instanceUid": "2.25.20260101"
+            }
+          ]
         }
       },
       "AppointmentNoticeSearch": {
@@ -14439,6 +14458,472 @@
         "deprecated": true,
         "x-canonical-path": "/host/cds-{jurisdiction}/v1/{sector}/{tenantId}/identity/auth/_revoke-response",
         "x-profile": "compat"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/_import": {
+      "post": {
+        "summary": "Open or resume a personal DICOM study import",
+        "description": "The registered controller needs an exact subject-pinned ImagingStudy scope. The manifest declares the instances that must be stored before registration.",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "resource",
+                  "manifest"
+                ]
+              },
+              "examples": {
+                "imagingStudy": {
+                  "$ref": "#/components/examples/PersonalImagingStudyImport"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import identifier and verified receipt status"
+          },
+          "400": {
+            "description": "Invalid ImagingStudy claims or manifest"
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "409": {
+            "description": "A different manifest already owns the import"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/_import/{id}": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read receipt status for a personal DICOM import",
+        "responses": {
+          "200": {
+            "description": "Import status with the verified received instance identifiers"
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "404": {
+            "description": "Import not found"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/_import/{id}/series/{seriesUid}/instances/{instanceUid}": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "seriesUid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "instanceUid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "summary": "Persist one original DICOM instance for an open import",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/dicom": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Verified instance stored or identical receipt already committed"
+          },
+          "400": {
+            "description": "DICOM instance absent from or inconsistent with the manifest"
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "409": {
+            "description": "Instance identifier already used for different content"
+          },
+          "415": {
+            "description": "Unsupported request media type"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/_import/{id}/_complete": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Register a personal ImagingStudy after all declared instances are stored",
+        "responses": {
+          "200": {
+            "description": "Registered claims-first ImagingStudy"
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "409": {
+            "description": "One or more declared instances are missing"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "List registered personal ImagingStudies for the exact subject",
+        "responses": {
+          "200": {
+            "description": "Page of claims-first ImagingStudy records and optional continuation cursor"
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/{id}": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read a registered personal ImagingStudy and its instance manifest",
+        "responses": {
+          "200": {
+            "description": "Claims-first ImagingStudy with the protected series and instance identifiers"
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "404": {
+            "description": "Registered study not found"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/{id}/instances/{instanceUid}": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "instanceUid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Retrieve one authorized original instance from a registered personal ImagingStudy",
+        "responses": {
+          "200": {
+            "description": "Authenticated original instance",
+            "content": {
+              "application/dicom": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "404": {
+            "description": "Registered instance not found"
+          }
+        },
+        "x-profile": "core"
       }
     }
   }

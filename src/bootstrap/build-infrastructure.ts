@@ -9,6 +9,7 @@ import { openPostgresVault } from '../database/repositories/postgres/open-postgr
 import { SupabaseStorageAdapter } from '../database/storage/supabase.storage.adapter';
 import { VaultMemRepository } from '../database/repositories/vault/vault.mem.repository';
 import type { IStorageAdapter } from '../database/storage/IStorageAdapter';
+import type { IConfidentialBlobStore } from '../database/storage/IConfidentialBlobStore';
 import { GcsStorageAdapter } from '../database/storage/gcs.storage.adapter';
 import { IpfsStorageAdapter } from '../database/storage/ipfs.storage.adapter';
 import { StorageMemAdapter } from '../database/storage/mem.storage.adapter';
@@ -18,7 +19,6 @@ import { AdapterCryptoSdkNode } from '../gdc-backend-utils-node/adapters/node/cr
 import type { ILogger } from '../loggers/ILogger';
 import { ConsoleLogger } from '../loggers/ConsoleLogger';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
-import type { AsyncJobPayloadProtection } from '../adapters/async-job-payload-store';
 import { KmsService } from '../services/KmsService';
 import { DemoKmsService } from '../services/DemoKmsService';
 import { TenantsCacheManager } from '../managers/TenantsCacheManager';
@@ -43,11 +43,12 @@ export async function buildInfrastructure(options: {
   closeVault?: () => Promise<void>;
   patientDeviceRecords?: (collection: string, section?: string) => PatientDeviceAssociationRecords;
   storageAdapter: IStorageAdapter;
+  confidentialBlobStore: IConfidentialBlobStore;
   cryptographyService: CryptographyService;
   logger: ILogger;
   tenantManager: TenantsCacheManager;
   kmsService: IKmsService;
-  asyncJobPayloadProtection: AsyncJobPayloadProtection;
+  asyncJobPayloadProtection: KmsService;
   infrastructureReplayProtectionStore?: IReplayProtectionStore;
   walletIssuerSigner?: OpenBaoWalletSigner;
 }> {
@@ -152,5 +153,5 @@ export async function buildInfrastructure(options: {
     await kmsService.init();
   }
 
-  return { vaultRepository, closeVault, patientDeviceRecords, storageAdapter, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore, walletIssuerSigner };
+  return { vaultRepository, closeVault, patientDeviceRecords, storageAdapter, confidentialBlobStore, cryptographyService, logger, tenantManager, kmsService, asyncJobPayloadProtection, infrastructureReplayProtectionStore, walletIssuerSigner };
 }

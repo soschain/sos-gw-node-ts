@@ -1,6 +1,7 @@
 import swaggerJSDoc from 'swagger-jsdoc';
 import { appointmentOpenApiExamples } from '../shared/appointment-reservation-contract';
 import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../shared/individual-member-seat-offer-example';
+import { PERSONAL_IMAGING_STUDY_IMPORT_EXAMPLE } from 'sos-data-utils-ts/personal-imaging-study-contract';
 import { addIdentityAuthCompatibilityAliases } from './swagger-identity-auth';
 
 export type SwaggerSpec = Record<string, any>;
@@ -30,6 +31,7 @@ export async function generateSwaggerSpec(): Promise<SwaggerSpec> {
   swaggerDefinition.components.schemas.AsyncPollSecureResponse.example = examples.ASYNC_POLL_SECURE_RESPONSE_FORM;
 
   Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
+  swaggerDefinition.components.examples.PersonalImagingStudyImport = { value: PERSONAL_IMAGING_STUDY_IMPORT_EXAMPLE };
   swaggerDefinition.components.examples.IndividualMemberSeatOfferRequest = {
     summary: 'Quote additional member seats for an individual organization',
     value: INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST,

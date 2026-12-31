@@ -98,6 +98,36 @@ reuse one validation and persistence implementation. Remove an old interface
 only at its agreed retirement point. Verify rejection at runtime and remove
 the old operation from the advertised profiles and examples.
 
+## Personal DICOM studies
+
+The registered controller opens a short-lived SMART grant pinned to the
+selected subject and provider. Every operation checks the current controller
+and active subject in that provider. Personal sends the exact subject as
+`subject` and an ImagingStudy flat identifier with an instance manifest.
+The [shared contract](https://github.com/soschain/sos-data-utils-ts/blob/main/src/personal-imaging-study-contract.ts)
+provides the scope builder, route and synthetic example.
+
+1. `POST ImagingStudy/_import` opens or resumes an import and returns the
+   verified instance receipts. A different manifest for the same subject and
+   Study Instance UID returns a conflict.
+2. `PUT ImagingStudy/_import/{id}/series/{seriesUid}/instances/{instanceUid}`
+   accepts one original `application/dicom` file. The Gateway compares its
+   Study, Series and SOP Instance UIDs with the manifest before sealing it.
+3. `POST ImagingStudy/_import/{id}/_complete` records the ImagingStudy only
+   after all declared receipts exist and the DICOM patient identifiers agree
+   where provided. Repeating an identical import reuses its committed receipts.
+4. `GET ImagingStudy` lists registered studies for the exact subject.
+   `GET ImagingStudy/{id}` returns claims and the series and instance manifest.
+   `GET ImagingStudy/{id}/instances/{instanceUid}` returns one authorized
+   original as `application/dicom`.
+
+Each study key is protected by the selected Gateway vault. The blob adapter
+receives AES-256-GCM ciphertext bound to the vault, study and instance.
+Completed claims and their searchable index are protected independently.
+Versioned metadata remains separate from the original DICOM bytes. Personal
+records are controller imports; professional authorship requires its own
+authorized workflow.
+
 ## SDK and data repositories
 
 - [antifraud-data-utils-ts](https://github.com/antifraudservices/antifraud-data-utils-ts)
