@@ -26,6 +26,13 @@ export function validateVaultQueryPage(page: VaultQueryPage): void {
     }
 }
 
+export function validateVaultExpiryCleanup(vaultName: string, sectionId: string, cutoff: number, groupLimit: number): void {
+    if (![vaultName, sectionId].every(value => typeof value === 'string' && value.trim() && value === value.trim() && !value.includes('/'))
+        || !Number.isSafeInteger(cutoff) || cutoff < 0 || !Number.isSafeInteger(groupLimit) || groupLimit < 1 || groupLimit > 100) {
+        throw new TypeError('A scoped Vault section, expiry cutoff and bounded group limit are required.');
+    }
+}
+
 /**
  * Defines the contract for a Vault Repository, an abstraction layer over the physical
  * storage mechanism for tenant data.

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Delete opted-in expired inline Vault groups in Firestore through section-scoped transactions that leave live records and blob-backed originals in place.
+
 - Apply the shared Vault page limit and document ID cursor in Firestore and memory. Firestore keeps attribute matching and only hydrates selected records.
 
 - Share PostgreSQL Vault initialization and pool ownership with document authority consumers. Close the Vault pool at gateway shutdown.

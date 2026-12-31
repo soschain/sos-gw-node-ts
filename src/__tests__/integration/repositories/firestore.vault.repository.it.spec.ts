@@ -1,4 +1,4 @@
-// Flow contract: Firestore stores canonical protected documents inline until a configured size boundary requires blob externalization. A wearable sample in the tenant vault is conditional on the current revision of the original root authority document. An ordered Vault query pages only the matching protected entries and keeps the cursor valid after the previous document is deleted.
+// Flow contract: Firestore stores canonical protected documents inline until a configured size boundary requires blob externalization. A wearable sample in the tenant vault is conditional on the current revision of the original root authority document. Ordered queries keep their cursor after a delete. Expiry removes only opted-in, expired inline records in the declared section, with each group deleted once under concurrent cleanup.
 import { createHmac } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -70,6 +70,39 @@ describe('FirestoreVaultRepository (Integration)', () => {
     await testEnv.cleanup();
     // Unset the emulator host to avoid affecting other tests
     delete process.env.FIRESTORE_EMULATOR_HOST;
+  });
+
+  it('removes bounded expired inline groups once and preserves other sections, live rows and blobs', async () => {
+    const section = 'expiring-jobs';
+    const now = Math.floor(Date.now() / 1000);
+    const grouped = (id: string, group: string, expiry: number) => ({
+      id, retentionGroup: group, retentionExpiresAtSeconds: expiry,
+    });
+    const expired = [
+      grouped('job-a', 'group-a', now - 120),
+      grouped('job-a-part', 'group-a', now - 120),
+      grouped('job-b', 'group-b', now - 60),
+    ];
+    const kept = [
+      { id: 'ordinary' },
+      grouped('next', 'group-next', now + 3600),
+      { ...grouped('blob-backed', 'group-a', now - 120), blob: { blobRef: 'external-fixture' } },
+    ];
+    expect(await repository.put(vaultId, [...expired, ...kept], section)).toBe(true);
+    expect(await repository.put(vaultId, [expired[0]], 'another-section')).toBe(true);
+    expect(await repository.put('another-vault', [expired[0]], section)).toBe(true);
+
+    await expect(repository.purgeExpiredDocumentGroups(vaultId, section, now, 1)).resolves.toBe(2);
+    const removed = await Promise.all([
+      repository.purgeExpiredDocumentGroups(vaultId, section, now + 7200, 2),
+      repository.purgeExpiredDocumentGroups(vaultId, section, now + 7200, 2),
+    ]);
+    expect(removed.sort()).toEqual([0, 1]);
+    const physical = await getFirestore().collection(vaultId).doc(section).collection('documents').get();
+    expect(physical.docs.map(doc => doc.id).sort()).toEqual(kept.map(doc => doc.id).sort());
+    await expect(repository.get(vaultId, expired[0].id, 'another-section')).resolves.toEqual(expired[0]);
+    await expect(repository.get('another-vault', expired[0].id, section)).resolves.toEqual(expired[0]);
+    await expect(repository.purgeExpiredDocumentGroups(vaultId, section, now, 101)).rejects.toThrow(TypeError);
   });
 
   it('fences the tenant sample against withdrawal at the original Firestore grant address', async () => {
