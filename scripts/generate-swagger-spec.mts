@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { appointmentOpenApiExamples } from '../src/shared/appointment-reservation-contract.ts';
 import { INDIVIDUAL_MEMBER_SEAT_OFFER_REQUEST } from '../src/shared/individual-member-seat-offer-example.ts';
 import { addIdentityAuthCompatibilityAliases } from '../src/utils/swagger-identity-auth.ts';
+import { PERSONAL_IMAGING_STUDY_IMPORT_EXAMPLE } from 'sos-data-utils-ts/personal-imaging-study-contract';
 
 const require = createRequire(import.meta.url);
 const { options, swaggerDefinition } = require('../swagger.config.cjs');
@@ -16,6 +17,7 @@ swaggerDefinition.components.examples.DemoEmergencyPanel = { value: apiExamples.
 swaggerDefinition.components.examples.SubjectIndexMatch = { value: apiExamples.SUBJECT_INDEX_MATCH_EXAMPLE };
 swaggerDefinition.components.examples.SubjectScopedDelete = { value: apiExamples.SUBJECT_SCOPED_DELETE_EXAMPLE };
 swaggerDefinition.components.examples.RegisteredDeviceRevocation = { value: apiExamples.REGISTERED_DEVICE_REVOCATION_EXAMPLE };
+swaggerDefinition.components.examples.PersonalImagingStudyImport = { value: PERSONAL_IMAGING_STUDY_IMPORT_EXAMPLE };
 Object.assign(swaggerDefinition.components.examples, appointmentOpenApiExamples);
 swaggerDefinition.components.examples.IndividualMemberSeatOfferRequest = {
   summary: 'Quote additional member seats for an individual organization',

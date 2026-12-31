@@ -8,6 +8,8 @@ import { getOrganizationDidFromIndividualDid } from 'sos-data-utils-ts/individua
 import { parseAnimalCardDidWeb } from 'sos-data-utils-ts/animal-card-interoperability';
 import { DataspaceSectors } from 'sos-data-utils-ts/dataspace-sectors';
 import { parsePrintedHumanCardLocator } from 'sos-data-utils-ts/printed-card-identity';
+import { parsePersonalImagingStudyScope } from 'sos-data-utils-ts/personal-imaging-study-contract';
+import { supportsPersonalImagingStudySector } from '../services/personal-imaging-study-authorization';
 // src/managers/OpenIdAuthManager.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
@@ -204,11 +206,15 @@ export class OpenIdAuthManager implements IJobProcessor {
     //   organization/Composition.<cruds>?subject=<did:web:...:individual:<id>>[&section=*|<code>[,<code>...]]
     // An omitted section means the backend's default permitted set for that subject.
     const clinicalDevice = parseClinicalDeviceAssignmentScope(scope);
+    const personalImagingSubject = parsePersonalImagingStudyScope(scope);
     if (!clinicalDevice && requestsClinicalDeviceAssignment(scope)) {
       throw new ManagerError('Invalid standalone clinical device assignment scope.', IssueType.Forbidden);
     }
     const requestedPermissions = clinicalDevice ? [] : this.parseRequestedScopePermissions(scope);
-    const requestedTarget = clinicalDevice ? { subject: clinicalDevice.subject, study: undefined } : this.extractPinnedSubjectAndSections(scope);
+    const standaloneSubject = clinicalDevice?.subject ?? personalImagingSubject;
+    const requestedTarget = standaloneSubject
+      ? { subject: standaloneSubject, study: undefined }
+      : this.extractPinnedSubjectAndSections(scope);
     let { subject } = requestedTarget;
     const { study } = requestedTarget;
     const tenantVaultId = getTenantVaultId(job.sector, job.tenantId);
@@ -353,6 +359,15 @@ export class OpenIdAuthManager implements IJobProcessor {
       authenticatedActorIdentifiers: getAuthenticatedJobActorIdentifiers(job),
       clinicalDeviceScope: clinicalDevice ? scope : undefined,
     });
+    if (personalImagingSubject && (
+      accessProof.mode !== 'registered_individual_controller'
+      || (registeredDeviceProfile?.registeredAtVaultId ?? tenantVaultId) !== tenantVaultId
+      || !supportsPersonalImagingStudySector(job.sector)
+      || body.break_glass
+      || (await this.tenantsCacheManager.getTenantJurisdiction(tenantVaultId))?.toLowerCase() !== job.jurisdiction.toLowerCase()
+    )) {
+      throw new ManagerError('Personal ImagingStudy requires a current controller at the exact subject provider.', IssueType.Forbidden);
+    }
     if (printedDevicePatient) {
       if (accessProof.mode !== 'vp_token' || accessProof.acr !== professionalAssurance || !accessProof.ledgerVerified) {
         throw new ManagerError('Printed device reads require current professional workforce proof.', IssueType.Forbidden);
@@ -669,7 +684,7 @@ export class OpenIdAuthManager implements IJobProcessor {
     }
 
     const requestedLifetimeSeconds = breakGlassAuthorization?.lifetimeSeconds
-      ?? Math.max(1, Math.min(clinicalDevice ? 300 : 3600, body.expires_in || 300));
+      ?? Math.max(1, Math.min(clinicalDevice || personalImagingSubject ? 300 : 3600, body.expires_in || 300));
     const tokenType = body.token_type || 'Bearer';
 
     const issuerVaultId = job.tenantId === 'host' ? 'host' : getTenantVaultId(job.sector, job.tenantId);
@@ -1165,6 +1180,18 @@ export class OpenIdAuthManager implements IJobProcessor {
     }
 
     return seatOwnsRequestedSubject(license);
+  }
+
+  async verifyCurrentPersonalImagingController({ vaultId, actorDid, clientId, subjectDid }: {
+    vaultId: string; actorDid: string; clientId: string; subjectDid: string;
+  }): Promise<boolean> {
+    const { profile, role, stableActorIdentifier } = await loadRegisteredIndividualMemberAuthority({
+      holder: clientId, vaultId, kmsService: this.kmsService, vaultRepository: this.vaultRepository,
+    });
+    if (profile.actorDid !== actorDid || role !== normalizeConsentActorRole(HealthcareActorRoles.Controller, 'family')) return false;
+    return this.isRegisteredControllerSubjectAuthorized({
+      tenantVaultId: vaultId, profile, requestedSubjectDid: subjectDid, authenticatedActorIdentifiers: [stableActorIdentifier],
+    });
   }
 
   /**

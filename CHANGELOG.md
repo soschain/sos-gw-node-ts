@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Accept subject-pinned personal ImagingStudy imports for current registered controllers. Verify DICOM instance identity, store each original under a protected study key, resume committed receipts, and publish searchable claims only once every declared instance is stored. Authorized controllers can reopen the study and retrieve one original instance at a time.
+
 - Document promotion of the locally verified container by digest without rebuilding.
 
 - Delete opted-in expired inline Vault groups in Firestore through section-scoped transactions that leave live records and blob-backed originals in place.
