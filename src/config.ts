@@ -51,7 +51,9 @@ export interface IServerConfig {
     database?: string;
     user?: string;
     password?: string;
+    passwordFile?: string;
     ssl?: boolean;
+    sslCaFile?: string;
     schema?: string;
     maxPoolSize?: number;
   };

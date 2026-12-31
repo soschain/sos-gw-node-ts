@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Open the operational PostgreSQL Vault with a mounted role password and private CA, verifying the database certificate and configured hostname.
+
 - Add bounded PostgreSQL Vault cleanup for opted-in inline expiry groups within one explicit section.
 
 - Keep a suspended tenant inactive when its governed organization ledger route or hosting binding cannot be restored. Resolve governed lifecycle writes from the registered legal jurisdiction.
