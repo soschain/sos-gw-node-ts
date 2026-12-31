@@ -302,6 +302,7 @@ async function startServer(options?: StartServerOptions) {
     asyncJobPayloadProtection,
     infrastructureReplayProtectionStore,
     walletIssuerSigner,
+    closeVault,
   } = await buildInfrastructure({
     config, hostCollectionName, initializeKms: false, walletProfile: walletProfile?.profile,
     es256CredentialTenantVaultId: resolveProfessionalWalletEs256TenantVaultId(
@@ -977,7 +978,11 @@ async function startServer(options?: StartServerOptions) {
         try {
           await replayProtectionStore.close?.();
         } finally {
-          kmsService.destroy?.();
+          try {
+            await closeVault?.();
+          } finally {
+            kmsService.destroy?.();
+          }
         }
       }
     })();

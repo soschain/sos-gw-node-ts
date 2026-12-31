@@ -271,6 +271,12 @@ path and omit `POSTGRES_PASSWORD` when using it. The pool opens the files
 at startup and withholds the connection when the configuration is
 ambiguous or the mounted trust or password is unavailable.
 
+Use the same `openPostgresVault` entry point in a separately governed
+document authority. It opens the configured connection, initializes its
+Vault schema and returns the repository with its pool close callback.
+The SOS Gateway uses the same entry point during bootstrap and closes
+the pool on shutdown.
+
 ### Q
 
 `QUEUE_PROVIDER`, `QUEUE_STARTUP_FALLBACK`

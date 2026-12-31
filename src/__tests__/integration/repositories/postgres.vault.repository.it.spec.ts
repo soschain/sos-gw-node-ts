@@ -1,8 +1,9 @@
-// Flow contract: PostgreSQL preserves confidential vault records, indexed lookup, and patient-device transactions across repository instances.
+// Flow contract: PostgreSQL preserves confidential vault records, indexed lookup, and patient-device transactions across repository instances. The shared Vault opener initializes the schema, uses that same repository and closes its pool exactly once.
 import { newDb } from 'pg-mem';
 import type { Pool } from 'pg';
 import { buildExampleConfidentialJwe, buildExampleConfidentialStorageDoc } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { PostgresVaultRepository } from '../../../database/repositories/postgres/postgres.vault.repository';
+import { openPostgresVault } from '../../../database/repositories/postgres/open-postgres-vault';
 import { ensurePostgresVaultSchema } from '../../../database/repositories/postgres/postgres.schema';
 import { getEnvSectionId } from '../../../utils/section-env';
 import type { IConfidentialBlobStore } from '../../../database/storage/IConfidentialBlobStore';
@@ -82,6 +83,21 @@ describe('PostgresVaultRepository (Integration)', () => {
     expect(await readback.read(document.id)).toEqual(document);
     expect(await readback.find(attribute, { limit: 1 })).toEqual([document]);
     expect(await readback.find(attribute, { limit: 1, after: document.id })).toEqual([]);
+  });
+
+  it('opens the shared repository over the supplied pool and closes it once', async () => {
+    const sharedPool = createPool();
+    const originalClose = sharedPool.end.bind(sharedPool);
+    let closes = 0;
+    sharedPool.end = async () => { closes++; await originalClose(); };
+    const vault = await openPostgresVault(HOST_COLLECTION, {schema: 'shared_vault'}, undefined, () => sharedPool);
+    try {
+      expect(await vault.repository.put(TENANT_VAULT_ID, [{id: 'shared-record'}])).toBe(true);
+      await expect(vault.repository.get(TENANT_VAULT_ID, 'shared-record')).resolves.toEqual({id: 'shared-record'});
+    } finally {
+      await Promise.all([vault.close(), vault.close()]);
+    }
+    expect(closes).toBe(1);
   });
 
   it('indexes a repeated attribute once and keeps the strongest uniqueness requirement', async () => {
