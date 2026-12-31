@@ -316,3 +316,5 @@ stage. Resume the smallest failed gate without repeating a green gate unless
 its boundary or required state changed. Publication follows the blocking
 local-first release order above, after the complete local matrix and integrated
 `main`. Do not publish or deploy while a required gate is incomplete.
+
+For registry digest and image ID verification, see the [local-first release contract](../../../docs/LOCAL_FIRST_RELEASE_CONTRACT.md#promote-the-locally-verified-container).
