@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { IssueType, ObservationStatuses, ResourceTypesFhirR4, buildFlatClaimResourceEntry, type ObservationStatus } from 'fhir-data-utils-ts';
 import {
-  ObservationClaim, parseObservationComponents, projectVitalSignObservationR4, type VitalSignObservationGraph,
+  ObservationClaim, projectVitalSignObservationR4, type VitalSignObservationGraph,
 } from 'fhir-data-utils-ts/vital-sign-observations';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
 import {
@@ -34,22 +34,17 @@ async function observationIndexes({ kms, vaultId }: Protection, subject: string,
   return attributes;
 }
 
-/** A composite measurement occupies one encrypted record, including all component quantities. */
-function observationClaims(observation: VitalSignObservationGraph) {
-  const { primary } = observation;
-  const claims = { ...primary.claims };
-  if (observation.components.length) {
-    const components = parseObservationComponents(observation);
-    const displays = components.map(({ display }) => display ?? '');
-    delete claims[ObservationClaim.HasMember];
-    claims[ObservationClaim.ComponentCode] = JSON.stringify(components.map(({ code }) => code));
-    claims[ObservationClaim.ComponentValueQuantityNumber] = JSON.stringify(components.map(({ value }) => value));
-    claims[ObservationClaim.ComponentValueQuantityUnit] = JSON.stringify(components.map(({ unit }) => unit));
-    if (displays.every(Boolean)) claims[ObservationClaim.ComponentCodeDisplay] = JSON.stringify(displays);
-  }
-  const entry = buildFlatClaimResourceEntry({ entryId: primary.entryId, resourceType: primary.resourceType, claims });
-  projectVitalSignObservationR4(entry);
-  return entry.claims;
+function componentStorageId({ kms, vaultId }: Protection, parentId: string, reference: string) {
+  return kms.getHmacBase64Url(JSON.stringify([patientDeviceObservationSection, parentId, reference]), vaultId);
+}
+
+type FlatObservationClaims = Readonly<Record<string, string>>;
+
+async function decryptObservationClaims(protection: Protection, row: ConfidentialStorageDoc) {
+  if (!row.jwe || row.content !== undefined) throw new Error('Invalid protected patient device observation.');
+  return (await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(
+    row, protection.vaultId,
+  )).claims;
 }
 
 export function recordPatientDeviceObservation(
@@ -69,42 +64,59 @@ export async function recordPatientDeviceObservationCollection(
 ): Promise<void> {
   const { vaultId, kms } = protection;
   const captures = await Promise.all(observations.map(async ({ observation, ownerOrganizationDid }) => {
-    const claims = observationClaims(observation);
-    const device = claims[ObservationClaim.Device];
+    projectVitalSignObservationR4(observation);
+    const { primary } = observation;
+    const device = primary.claims[ObservationClaim.Device];
     if (!device) throw new ManagerError('An attributed device is required.', IssueType.Invalid);
     const id = await kms.getHmacBase64Url(JSON.stringify([
-      patientDeviceObservationSection, device, claims[ObservationClaim.Identifier],
+      patientDeviceObservationSection, device, primary.claims[ObservationClaim.Identifier],
     ]), vaultId);
-    return { id, claims, device, ownerOrganizationDid };
+    const components = await Promise.all(observation.components.map(async entry => ({
+      id: await componentStorageId(protection, id, entry.reference), claims: entry.claims,
+    })));
+    return { id, claims: primary.claims, device, ownerOrganizationDid, components };
   }));
-  const ids = captures.map(({ id }) => id);
+  const ids = captures.flatMap(capture => [capture.id, ...capture.components.map(component => component.id)]);
   if (new Set(ids).size !== ids.length) {
     throw new ManagerError('The collection repeats a device reading identifier.', IssueType.Invalid);
   }
 
   await records.transactRecords(ids, async transaction => {
     const pending: ConfidentialStorageDoc[] = [];
-    for (const { id, claims, device, ownerOrganizationDid } of captures) {
-      const current = await transaction.read(id);
-      if (current) {
-        if (!current.jwe || current.content !== undefined
-          || (current.status !== EntityLifecycleStatus.Active && current.status !== EntityLifecycleStatus.EnteredInError)) {
-          throw new Error('Invalid protected patient device observation.');
-        }
-        const stored = await kms.unprotectConfidentialData<{ claims: Record<string, string> }>(current, vaultId);
-        if (!isDeepStrictEqual(stored.claims, claims)) {
-          throw new ManagerError('The device reading identifier has already been used.', IssueType.Conflict);
-        }
-        continue;
-      }
-      const attributes = await observationIndexes(protection, claims[ObservationClaim.Subject], device, ownerOrganizationDid);
+    async function addRecord(id: string, claims: FlatObservationClaims, indexed?: ConfidentialStorageDoc['indexed']) {
       const protectedRecord = await kms.protectConfidentialData({
-        id, status: EntityLifecycleStatus.Active, sequence: 0, content: { claims }, indexed: { attributes },
+        id, status: EntityLifecycleStatus.Active, sequence: 0, content: { claims }, ...(indexed && { indexed }),
       }, vaultId);
       if (!protectedRecord.jwe || protectedRecord.content !== undefined) {
         throw new Error('The patient device observation could not be protected.');
       }
       pending.push(protectedRecord);
+    }
+
+    for (const { id, claims, device, ownerOrganizationDid, components } of captures) {
+      const current = await transaction.read(id);
+      if (current) {
+        if (current.status !== EntityLifecycleStatus.Active && current.status !== EntityLifecycleStatus.EnteredInError) {
+          throw new Error('Invalid protected patient device observation.');
+        }
+        if (!isDeepStrictEqual(await decryptObservationClaims(protection, current), claims)) {
+          throw new ManagerError('The device reading identifier has already been used.', IssueType.Conflict);
+        }
+        for (const component of components) {
+          const stored = await transaction.read(component.id);
+          if (!stored || stored.status !== EntityLifecycleStatus.Active) throw new Error('Missing protected observation component.');
+          if (!isDeepStrictEqual(await decryptObservationClaims(protection, stored), component.claims)) {
+            throw new ManagerError('The device reading identifier has already been used.', IssueType.Conflict);
+          }
+        }
+        continue;
+      }
+      const attributes = await observationIndexes(protection, claims[ObservationClaim.Subject], device, ownerOrganizationDid);
+      await addRecord(id, claims, { attributes });
+      for (const component of components) {
+        if (await transaction.read(component.id)) throw new Error('Unexpected protected observation component.');
+        await addRecord(component.id, component.claims);
+      }
     }
     if (pending.length) await transaction.commit(pending);
   });
@@ -178,10 +190,8 @@ export async function withdrawPatientDeviceObservations(
 }
 
 async function readActiveObservationClaims(protection: Protection, row: ConfidentialStorageDoc) {
-  if (!row.jwe || row.content !== undefined || row.status !== EntityLifecycleStatus.Active) {
-    throw new Error('Invalid protected patient device observation.');
-  }
-  return (await protection.kms.unprotectConfidentialData<{ claims: Record<string, string> }>(row, protection.vaultId)).claims;
+  if (row.status !== EntityLifecycleStatus.Active) throw new Error('Invalid protected patient device observation.');
+  return decryptObservationClaims(protection, row);
 }
 
 /** Discover a known device only if its authorized owner partition has a retained reading. */
@@ -243,7 +253,7 @@ export async function readPatientDeviceObservations(
   const [subjectIndex, deviceIndex] = await observationIndexes(protection, subject, device, ownerOrganizationDid);
   const rows = await records.find(emergencyRead ? subjectIndex : deviceIndex, { limit: observationPageSize + 1, after });
   const page = rows.slice(0, observationPageSize);
-  const observations = await Promise.all(page.map(async record => {
+  const panels = await Promise.all(page.map(async record => {
     const claims = await readActiveObservationClaims(protection, record);
     if (claims?.[ObservationClaim.Subject] !== subject || (!emergencyRead && claims[ObservationClaim.Device] !== device)) {
       throw new Error('Patient device observation does not match its protected index.');
@@ -251,9 +261,35 @@ export async function readPatientDeviceObservations(
     if (claims[ObservationClaim.Device] !== device) return undefined;
     const id = record.id.replaceAll('_', '.');
     const resourceType = ResourceTypesFhirR4.Observation;
-    projectVitalSignObservationR4(buildFlatClaimResourceEntry({ entryId: id, resourceType, claims }));
-    return { id, resourceType, meta: { versionId: String(record.sequence), claims } };
+    const primary = buildFlatClaimResourceEntry({ entryId: id, resourceType, claims });
+    const membership = claims[ObservationClaim.HasMember];
+    const references = membership?.split(',').map(reference => reference.trim()) ?? [];
+    if (membership !== undefined && (references.length !== 2 || new Set(references).size !== references.length)) {
+      throw new Error('Invalid protected observation component references.');
+    }
+    const components = await Promise.all(references.map(async reference => {
+      const componentId = await componentStorageId(protection, record.id, reference);
+      const component = await records.read(componentId);
+      if (!component || component.id !== componentId) throw new Error('Missing protected observation component.');
+      const componentClaims = await readActiveObservationClaims(protection, component);
+      const entryId = componentClaims[ObservationClaim.Identifier];
+      if (`Observation/${entryId}` !== reference || componentClaims[ObservationClaim.Status] !== undefined
+        || componentClaims[ObservationClaim.Device] !== device || componentClaims[ObservationClaim.Subject] !== subject
+        || componentClaims[ObservationClaim.EffectiveDateTime] !== claims[ObservationClaim.EffectiveDateTime]) {
+        throw new Error('Invalid protected observation component.');
+      }
+      return buildFlatClaimResourceEntry({ entryId, resourceType, claims: componentClaims });
+    }));
+    projectVitalSignObservationR4({ primary, components, entries: [primary, ...components] });
+    return {
+      observation: { id, resourceType, meta: { versionId: String(record.sequence), claims } },
+      components: components.map(entry => ({ id: entry.entryId, resourceType, meta: { claims: entry.claims } })),
+    };
   }));
-  return { observations: observations.filter(record => record !== undefined),
-    next: rows.length > observationPageSize ? page.at(-1)?.id : undefined };
+  const components = panels.flatMap(panel => panel?.components ?? []);
+  return {
+    observations: panels.flatMap(panel => panel ? [panel.observation] : []),
+    ...(components.length > 0 ? { components } : {}),
+    next: rows.length > observationPageSize ? page.at(-1)?.id : undefined,
+  };
 }

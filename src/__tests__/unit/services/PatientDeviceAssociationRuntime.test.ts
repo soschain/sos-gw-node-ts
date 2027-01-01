@@ -5,16 +5,20 @@
 // An authenticated collection commits together, and a conflict on a later reading leaves all earlier readings in that request uncommitted.
 // A currently registered card controller can publish only to an opted-in personal device, for that exact card and its declared metrics.
 import { createHmac, randomUUID } from 'node:crypto';
+import express from 'express';
+import request from 'supertest';
 import { buildOrganizationEmployeeDidWeb } from 'antifraud-data-utils-ts/organization-identity';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareActorRoles } from 'sos-data-utils-ts/healthcare-roles';
 import { REPOSITORY_SAFE_EXAMPLES as example } from 'sos-data-utils-ts/repository-privacy';
+import { createPatientDeviceAssociationClient } from 'sos-sdk-core-ts/patient-device-association-client';
 import type { ConfidentialStorageDoc } from 'sos-data-utils-ts/confidential-storage';
 import { buildVitalSignObservation, ObservationClaim, projectVitalSignObservationR4 } from 'fhir-data-utils-ts/vital-sign-observations';
 import { BundleTypes } from 'sos-data-utils-ts/bundle-contract';
 import { JobStatus, type JobRequest } from 'sos-data-utils-ts/confidential-job';
 import { HealthcareConsentPurposes, ResourceTypesFhirR4 } from 'fhir-data-utils-ts';
 import { createPatientDeviceAssociationRuntime } from '../../../bootstrap/patient-device-association-runtime';
+import { createPatientDeviceAssociationRouter, observationPath } from '../../../routes/patient-device-association';
 import { createPatientDeviceCommunicationImport } from '../../../bootstrap/patient-device-communication-import';
 import { createPatientDeviceAssociationMemoryRecords } from '../../../adapters/patient-device-association-records';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
@@ -277,9 +281,41 @@ it.each([
   const imported = await start().listDeviceObservations({ ...query, bearer: 'personal-readings' });
   expect(imported.observations).toHaveLength(3);
   expect(imported.observations.filter(({ meta }) => meta.claims[ObservationClaim.Status] === 'final')).toHaveLength(2);
-  expect(imported.observations.find(({ meta }) => meta.claims[ObservationClaim.Identifier] === readings[1].entryId)
-    ?.meta.claims[ObservationClaim.ComponentValueQuantityNumber]).toBe(JSON.stringify([120, 80]));
+  const panel = imported.observations.find(({ meta }) => meta.claims[ObservationClaim.Identifier] === readings[1].entryId);
+  expect(panel?.meta.claims[ObservationClaim.ComponentValueQuantityNumber]).toBeUndefined();
+  expect(panel?.meta.claims[ObservationClaim.HasMember]?.split(',')).toEqual(
+    imported.components?.map(component => `Observation/${component.id}`),
+  );
+  expect(imported.components?.map(component => component.meta.claims[ObservationClaim.ValueQuantityNumber])).toEqual(['120', '80']);
+  expect(imported.components?.every(component => component.meta.claims[ObservationClaim.Status] === undefined)).toBe(true);
   expect(imported.observations.every(({ meta }) => meta.claims[ObservationClaim.Subject] === patientReference)).toBe(true);
+
+  const reader = start();
+  const app = express().use(createPatientDeviceAssociationRouter(reader, reader.listDeviceObservations));
+  const url = observationPath.replace(':tenantId', provider.tenantId)
+    .replace(':jurisdiction', provider.jurisdiction).replace(':sector', provider.sector);
+  const filters = { subjectDid: target.reference, deviceReference: reference };
+  await request(app).get(url).query(filters).expect(401);
+  const response = await request(app).get(url).set('Authorization', 'Bearer personal-readings').query(filters).expect(200);
+  expect(response.body.entry.filter((entry: { search?: { mode: string } }) => entry.search?.mode === 'include'))
+    .toEqual(imported.components?.map(resource => ({ resource, search: { mode: 'include' } })));
+  const client = createPatientDeviceAssociationClient({ ...provider, subjectDid: target.reference }, async path => {
+    const result = await request(app).get(path).set('Authorization', 'Bearer personal-readings');
+    return Response.json(result.body, { status: result.status });
+  });
+  const { observations: native } = await client.readObservationPage({ deviceReference: reference });
+  expect(native).toHaveLength(imported.observations.length);
+  expect(native.find(entry => entry.id === panel?.id)?.component?.map(component => component.valueQuantity.value))
+    .toEqual([120, 80]);
+
+  const currentRows = await vaultRepository.listContainersInSection<ConfidentialStorageDoc>(
+    physicalCollection, getIndividualSectionId(target.reference, 'patient-device-observations'),
+  );
+  const reduced = currentRows.filter(row => !row.indexed?.attributes.length);
+  expect(reduced).toHaveLength(2);
+  expect(reduced.map(row => encrypted.get(String(row.jwe?.ciphertext))))
+    .toEqual(expect.arrayContaining(imported.components?.map(({ meta }) => ({ claims: meta.claims })) ?? []));
+
 
   const selection = {
     operationId: example.organizationScopedResources.serviceUuid,

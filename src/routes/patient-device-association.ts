@@ -200,7 +200,7 @@ export function createPatientDeviceAssociationRouter(
    * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/Observation/_patient-device:
    *   get:
    *     summary: Read stored device observations, discover monitoring sources or read the latest incident sample
-   *     description: Requires current read authority for the requested patient and device. A treatment-scoped clinical DeviceUseStatement read grant returns only the requesting professional organization's readings for that patient and device. An active break-glass grant covering vital signs, medical devices or all clinical sections can also read organization-owned telemetry. Follow the Bundle next link until absent, including when an emergency page has no matching readings. Each Observation exposes its revision in meta.versionId.
+   *     description: Requires current read authority for the requested patient and device. A treatment-scoped clinical DeviceUseStatement read grant returns only the requesting professional organization's readings for that patient and device. An active break-glass grant covering vital signs, medical devices or all clinical sections can also read organization-owned telemetry. Follow the Bundle next link until absent, including when an emergency page has no matching readings. Each primary Observation exposes its revision in meta.versionId. A composite Observation links its reduced Observation entries through Observation.has-member. The linked entries are marked search.mode include and have no clinical status.
    *     parameters:
    *       - { name: tenantId, in: path, required: true, schema: { type: string } }
    *       - { name: jurisdiction, in: path, required: true, schema: { type: string } }
@@ -228,7 +228,7 @@ export function createPatientDeviceAssociationRouter(
    *         description: Read the latest sample under the exact incident and responder installation grant. Use with subjectDid only.
    *     responses:
    *       '200':
-   *         description: Claims-first searchset Bundle with up to 100 Observation or Device entries, or the incident sample with sourceId and resource.
+   *         description: Claims-first searchset Bundle with up to 100 primary Observation or Device entries plus any linked Observation components, or the incident sample with sourceId and resource.
    *         headers:
    *           Link:
    *             description: Optional describedby relation to a public FHIR capability description for an active assignment in the caller's routine reading scope.
@@ -357,11 +357,14 @@ export function createPatientDeviceAssociationRouter(
       if (sources !== undefined || !isPatientDeviceReference(deviceReference)) {
         return error(res, 400, IssueType.Invalid, 'Invalid patient device observation query.');
       }
-      const { observations, next, observationDefinitionUrl } = await readObservations({ tenantId, sector, jurisdiction, subjectDid, deviceReference, bearer, after });
+      const { observations, components, next, observationDefinitionUrl } = await readObservations({ tenantId, sector, jurisdiction, subjectDid, deviceReference, bearer, after });
       if (observationDefinitionUrl) res.links({ describedby: observationDefinitionUrl });
       const link = next ? [{ relation: 'next', url: `${route}?${new URLSearchParams({ subjectDid, deviceReference, after: next })}` }] : undefined;
       return res.json({
-        resourceType: ResourceTypesFhirR4.Bundle, type: 'searchset', entry: observations.map(resource => ({ resource })),
+        resourceType: ResourceTypesFhirR4.Bundle, type: 'searchset', entry: [
+          ...observations.map(resource => ({ resource })),
+          ...(components ?? []).map(resource => ({ resource, search: { mode: 'include' } })),
+        ],
         ...(link && { link }),
       });
     } catch (reason) {
