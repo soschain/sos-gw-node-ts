@@ -1,5 +1,5 @@
 // Flow contract: PostgreSQL preserves confidential vault records, indexed lookup, and patient-device transactions across repository instances. The shared Vault opener initializes the schema, uses that same repository and closes its pool exactly once.
-import { newDb } from 'pg-mem';
+import { DataType, newDb } from 'pg-mem';
 import type { Pool } from 'pg';
 import { buildExampleConfidentialJwe, buildExampleConfidentialStorageDoc } from 'sos-data-utils-ts/gateway-resource-flow-examples';
 import { PostgresVaultRepository } from '../../../database/repositories/postgres/postgres.vault.repository';
@@ -46,6 +46,14 @@ function createPool(): Pool {
   db.public.registerFunction({
     name: 'current_database',
     implementation: () => 'pg_mem',
+  });
+  db.public.registerFunction({
+    name: 'pg_advisory_xact_lock',
+    args: [DataType.bigint],
+    returns: DataType.integer,
+    impure: true,
+    // PostgreSQL itself exercises lock contention in the real bootstrap proof.
+    implementation: () => 0,
   });
   const adapter = db.adapters.createPg();
   return new adapter.Pool();

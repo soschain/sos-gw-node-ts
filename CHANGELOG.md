@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Serialize shared PostgreSQL Vault bootstrap per schema and roll back partial DDL when startup fails.
+
 - Support ML-DSA-65 issuer certificates for reviewed professional SD-JWT issuance and presentation with the configured HTTPS issuer, trust anchor and tenant signing key.
 
 - Accept subject-pinned personal ImagingStudy imports for current registered controllers. Verify DICOM instance identity, store each original under a protected study key, resume committed receipts, and publish searchable claims only once every declared instance is stored. Authorized controllers can reopen the study and retrieve one original instance at a time.
