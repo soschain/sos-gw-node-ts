@@ -120,9 +120,11 @@ work supports OWASP ASVS 5.0.0 13.3.3 and is tracked in
 For OpenID4VP, configure `PROFESSIONAL_WALLET_PRESENTATION_VERIFIER_URL` with
 the protected HTTPS verifier API. If the wallet fetches request objects from
 a separate origin, set `PROFESSIONAL_WALLET_PRESENTATION_REQUEST_ORIGIN` to
-that HTTPS origin. Enable an ES256 or ES384 reviewed credential with a matching issuer
-certificate chain. The verifier must have the authorized relying-party
-certificate and the tenant issuer's trust chain.
+that HTTPS origin. Enable a reviewed credential with a matching issuer
+certificate chain. SOS supports ES256, ES384 and ML-DSA-65 issuer keys.
+The verifier must have the authorized relying-party certificate and the
+tenant issuer's trust chain. Enable ML-DSA-65 only for a wallet and verifier
+that accept the configured issuer and holder algorithms.
 
 The application's backend posts a fresh registered-profile proof to the
 tenant wallet `_present` route with the reviewed credential configuration
@@ -137,7 +139,7 @@ The application receives the status and does not receive the external
 presentation or its disclosures. See the shared wallet examples in
 `docs/openapi-examples/core-flow-examples.json`.
 
-For certificate-backed ES256 SD-JWT issuance, set
+For certificate-backed SD-JWT issuance, set
 `PROFESSIONAL_WALLET_ISSUER_CERTIFICATES_JSON` with a leaf-first
 `certificateChain` array and a separate `trustAnchor`. Supply each certificate
 as standard base64 DER. Have the approved issuer authority certify the public
@@ -148,7 +150,9 @@ uses the advertised HTTPS issuer URL and carries the leaf and intermediate
 certificates in `x5c`. Its expiry cannot outlast the chain. Keep the tenant
 private signing key in the existing Gateway key custody and configure verifier
 trust independently. When the HTTPS issuer identity changes, obtain a new
-offer. [OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0-final.html#name-issuer-identification-and-k)
+offer. [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html) defines the ML-DSA
+certificate algorithms. Record external wallet and verifier acceptance for each
+profile before deployment. [OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0-final.html#name-issuer-identification-and-k)
 
 When the host supplies reviewed employer identity, issuer discovery advertises
 a separate configuration. The backend selects its exact
