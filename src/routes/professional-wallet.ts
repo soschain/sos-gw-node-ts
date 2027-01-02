@@ -149,7 +149,7 @@ export function createProfessionalWalletRouter(options: {
   const certificateMatches = (selected: EmployerWalletProfile) =>
     issuerCertificate?.algorithm === (selected.credentialSigningAlgorithm ?? 'ES256');
   if (issuerCertificate && !profiles.some(certificateMatches)) {
-    throw new Error('Professional wallet issuer certificates require a matching ECDSA credential configuration.');
+    throw new Error('Professional wallet issuer certificates require a matching credential signing algorithm.');
   }
   if (options.presentation && (!issuerCertificate || !reviewedProfiles.some(certificateMatches))) throw new Error('Professional wallet presentations require a certificate-backed reviewed credential.');
   async function tenant(configurationId: string): Promise<ProfessionalWalletTenant | undefined> {

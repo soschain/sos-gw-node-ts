@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Support ML-DSA-65 issuer certificates for reviewed professional SD-JWT issuance and presentation with the configured HTTPS issuer, trust anchor and tenant signing key.
+
 - Accept subject-pinned personal ImagingStudy imports for current registered controllers. Verify DICOM instance identity, store each original under a protected study key, resume committed receipts, and publish searchable claims only once every declared instance is stored. Authorized controllers can reopen the study and retrieve one original instance at a time.
 
 - Document promotion of the locally verified container by digest without rebuilding.

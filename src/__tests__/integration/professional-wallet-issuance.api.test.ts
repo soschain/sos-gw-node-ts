@@ -13,6 +13,9 @@
 // finishes only for the initiating client. A verifier token or a repeated result stays private.
 // 7. Advertise opt-in proof algorithms, redeem a P-384 or ML-DSA wallet proof, and verify the exact tenant signature.
 // 8. With the remote signer selected, verify that the route returns a credential signed by its pinned issuer key.
+// 9. Redeem a certificate-backed ML-DSA-65 training credential. Bind it to the exact tenant key,
+// preserve its HTTPS issuer and reject redemption under a certificate for a different ML-DSA-65 key.
+// Present the issued credential with the enrolled key. Reject a different challenge and a withdrawn review.
 import { jest } from '@jest/globals';
 import { createOpenBaoWalletSigner } from '../../services/openbao-wallet-signer';
 import { execFileSync } from 'node:child_process';
@@ -225,6 +228,7 @@ it.each([
   { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-44' },
   { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-65' },
   { kind: 'identity', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-65', openBao: true },
+  { kind: 'qualification', issuerAlgorithm: 'ML-DSA-65', holderAlgorithm: 'ML-DSA-65', certificate: true },
 ] as const)('redeems reviewed employer $kind with $holderAlgorithm and issues $issuerAlgorithm', async scenario => {
   const { kind, issuerAlgorithm, holderAlgorithm } = scenario;
   const labFile = 'openBao' in scenario ? process.env.SOS_OPENBAO_WALLET_ROUTE_LAB : undefined;
@@ -281,10 +285,51 @@ it.each([
   try {
     await kms.init();
     await kms.provisionKeys(tenantVaultId);
+    const signingKey = remotePublic ?? await kms.getPublicVerificationKey(tenantVaultId, issuerAlgorithm, 'vc_sign');
+    if (!signingKey) throw new Error('Missing tenant wallet signing key');
+    const issuerKey = createPublicKey({ key: signingKey as JsonWebKey, format: 'jwk' });
+    const [issuerCertificates, unrelatedCertificates] = 'certificate' in scenario
+      ? issueTestWalletCertificates(new URL(e.httpsBaseUrl).hostname, signingKey as JsonWebKey, wallet)
+      : [];
+    const verifierClient = 'x509_hash:training-verifier';
+    let verifierNonce = '';
+    let presentationResult: string | undefined;
+    const presentationVerifier = issuerCertificates && new walletSdk.EudiVerifierClient({
+      baseUrl: e.httpsBaseUrl,
+      fetch: async (url, init) => {
+        if (String(url) === e.httpsBaseUrl + '/ui/presentations' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body));
+          verifierNonce = body.nonce;
+          expect(body.dcql_query).toEqual({ credentials: [{
+            id: expectedProfile.configurationId, format: 'dc+sd-jwt',
+            meta: { vct_values: [expectedProfile.vct] }, require_cryptographic_holder_binding: true,
+          }] });
+          presentationResult = undefined;
+          return Response.json({ transaction_id: e.resourceUuid, client_id: verifierClient,
+            request_uri: e.httpsBaseUrl + '/wallet/request.jwt', request_uri_method: 'get' });
+        }
+        expect(String(url)).toBe(e.httpsBaseUrl + '/ui/presentations/' + e.resourceUuid);
+        if (!presentationResult) return Response.json({ error: 'PresentationNotSubmitted' }, { status: 400 });
+        const [issued, disclosure] = presentationResult.split('~');
+        const [header, payload, signature] = issued.split('.');
+        const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        const issuerHeader = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+        const digest = createHash('sha256').update(disclosure, 'ascii').digest('base64url');
+        if (issuerHeader.alg !== 'ML-DSA-65' || issuerHeader.typ !== 'dc+sd-jwt'
+          || issuerHeader.x5c?.[0] !== issuerCertificates.certificateChain[0]
+          || claims.iss !== e.httpsBaseUrl + path || claims.vct !== expectedProfile.vct
+          || claims.exp <= Math.floor(Date.now() / 1000) || !claims._sd.includes(digest)
+          || !verify(null, Buffer.from(header + '.' + payload, 'ascii'), issuerKey, Buffer.from(signature, 'base64url'))) {
+          return Response.json({ error: 'access_denied' });
+        }
+        return Response.json({ vp_token: { [expectedProfile.configurationId]: [presentationResult] } });
+      },
+    });
+    let expectedAudience = e.httpsBaseUrl + path + '/_authorize';
     const manager = new ProfessionalWalletIssuanceManager({
-      repository: vault, kms, replay: new ReplayProtectionStoreMem(), issuerSigner,
+      repository: vault, kms, replay: new ReplayProtectionStoreMem(), issuerSigner, presentationVerifier,
       verify: async input => {
-        expect(input).toMatchObject({ tenantVaultId, tenantDid: e.didWeb, authorizationAudience: e.httpsBaseUrl + path + '/_authorize' });
+        expect(input).toMatchObject({ tenantVaultId, tenantDid: e.didWeb, authorizationAudience: expectedAudience });
         return { actorDid, employeeId: e.resourceUuid, role: HealthcareActorRoles.GeneralistMedicalPractitioner,
           clientId: input.clientId, expiresAt: now + 60, presentationId: input.presentation };
       },
@@ -300,7 +345,11 @@ it.each([
       },
     });
     const options = { profile, apiBase: e.httpsBaseUrl, secret: randomBytes(32), store: createMemoryWalletOfferStore(),
-      tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb }, manager, reviewedIdentity, reviewedQualification };
+      tenants: { isTenantOperational: async () => true, getTenantDid: async () => e.didWeb }, manager,
+      reviewedIdentity, reviewedQualification, issuerCertificates,
+      ...(presentationVerifier && { presentation: {
+        start: manager.startPresentation.bind(manager), check: manager.checkPresentation.bind(manager),
+      } }) };
     const app = express().use(express.json()).use(express.urlencoded({ extended: false }))
       .use(createProfessionalWalletRouter(options));
     const input = { client_id: e.resourceUuid, vp_token: 'registered-employee-proof',
@@ -342,7 +391,7 @@ it.each([
         : sign(holderAlgorithm === 'ES384' ? 'sha384' : 'sha256', signingInput,
           { key: walletKeys.privateKey, dsaEncoding: 'ieee-p1363' });
       const walletProof = signingInput.toString('ascii') + '.' + signature.toString('base64url');
-      return () => request(app).post(path + '/credential').set('Authorization', `Bearer ${token.access_token}`)
+      return (credentialApp = app) => request(credentialApp).post(path + '/credential').set('Authorization', `Bearer ${token.access_token}`)
         .send({ credential_configuration_id: expectedProfile.configurationId, proofs: { jwt: [walletProof] } });
     };
     if (kind === 'qualification') {
@@ -351,22 +400,29 @@ it.each([
       await redeemStale().expect(400, { error: 'credential_request_denied' });
       currentQualification = qualification;
     }
+    if (unrelatedCertificates) {
+      const wrongIssuer = express().use(express.json()).use(express.urlencoded({ extended: false }))
+        .use(createProfessionalWalletRouter({ ...options, issuerCertificates: unrelatedCertificates }));
+      const redeemWithWrongIssuer = await prepareRedemption(input.vp_token + '-wrong-issuer-key');
+      await redeemWithWrongIssuer(wrongIssuer).expect(400, { error: 'credential_request_denied' });
+    }
     const redeem = await prepareRedemption(input.vp_token);
     const { body: issued } = await redeem().expect(200);
     const [credential, disclosure] = issued.credentials[0].credential.split('~');
     const [headerPart, payloadPart, signaturePart] = credential.split('.');
     const header = JSON.parse(Buffer.from(headerPart, 'base64url').toString('utf8'));
     const payload = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
-    const signingKey = remotePublic ?? await kms.getPublicVerificationKey(tenantVaultId, issuerAlgorithm, 'vc_sign');
     if (signRequest) expect(signRequest).toHaveBeenCalledTimes(1);
     expect(header).toMatchObject({ alg: issuerAlgorithm, typ: 'dc+sd-jwt', kid: signingKey?.kid });
     const signature = Buffer.from(signaturePart, 'base64url');
     const signed = Buffer.from(headerPart + '.' + payloadPart, 'ascii');
-    const issuerKey = createPublicKey({ key: signingKey as JsonWebKey, format: 'jwk' });
     expect(issuerAlgorithm === 'ML-DSA-65' ? verify(null, signed, issuerKey, signature)
       : verify(issuerAlgorithm === 'ES384' ? 'sha384' : 'sha256', signed,
         { key: issuerKey, dsaEncoding: 'ieee-p1363' }, signature)).toBe(true);
-    expect(payload).toMatchObject({ iss: e.didWeb, vct: expectedProfile.vct, cnf: { jwk: wallet } });
+    if (issuerCertificates) expect(header.x5c).toEqual(issuerCertificates.certificateChain);
+    expect(payload).toMatchObject({
+      iss: issuerCertificates ? e.httpsBaseUrl + path : e.didWeb, vct: expectedProfile.vct, cnf: { jwk: wallet },
+    });
     const disclosed = JSON.parse(Buffer.from(disclosure, 'base64url').toString()).slice(1);
     if (kind === 'qualification') {
       expect(payload.exp).toBe(qualificationExpiry);
@@ -379,6 +435,34 @@ it.each([
       expect(payload).not.toHaveProperty('hasCredential');
     } else {
       expect(disclosed).toEqual(['givenName', givenName]);
+    }
+    if (presentationVerifier) {
+      expectedAudience = e.httpsBaseUrl + path + '/_present';
+      const present = (proof: string, reference?: string) => request(app).post(path + '/_present').send({
+        ...input, vp_token: proof, ...(reference && { reference }),
+      });
+      const bind = (nonce: string) => {
+        const sdJwt = issued.credentials[0].credential;
+        const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+        const binding = encode({ alg: holderAlgorithm, typ: 'kb+jwt' }) + '.' + encode({
+          nonce, aud: verifierClient, iat: now, sd_hash: createHash('sha256').update(sdJwt, 'ascii').digest('base64url'),
+        });
+        presentationResult = sdJwt + binding + '.' + sign(null, Buffer.from(binding, 'ascii'), walletKeys.privateKey).toString('base64url');
+      };
+      const { body: wrongChallenge } = await present('wrong-challenge-start').expect(201);
+      bind(randomUUID());
+      await present('wrong-challenge-result', wrongChallenge.reference).expect(200, { outcome: 'denied' });
+
+      const { body: current } = await present('current-qualification-start').expect(201);
+      await present('pending-qualification', current.reference).expect(200, { outcome: 'pending' });
+      bind(verifierNonce);
+      await present('current-qualification-result', current.reference).expect(200, { outcome: 'verified' });
+      await present('replayed-qualification-result', current.reference).expect(403);
+
+      const { body: withdrawal } = await present('review-withdrawal-start').expect(201);
+      bind(verifierNonce);
+      currentQualification = { ...qualification, lifecycleStatus: QualificationLifecycleStatus.Revoked };
+      await present('withdrawn-review-result', withdrawal.reference).expect(403);
     }
   } finally { signRequest?.mockRestore(); kms.destroy(); vault.clear(); }
 });
