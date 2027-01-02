@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Pin FHIR Data Utils 0.8.10 and SOS Data Utils 0.8.20 for the published DICOM projection and registration contracts.
+
 - Store a device panel and its reduced Observations as linked claims-first records in one transaction. Include the referenced components on the authorized `Observation/_patient-device` history page.
 
 - Register completed personal imaging imports only through the authenticated, signed and encrypted Communication batch. Add subject-scoped DICOMweb STOW and WADO instance operations, a verified FHIR R4 series projection and resumable confidential receipts.
