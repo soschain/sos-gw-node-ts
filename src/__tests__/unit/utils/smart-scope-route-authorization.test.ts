@@ -11,8 +11,19 @@ import {
 import { LoincSubjectMatterDomain } from 'fhir-data-utils-ts';
 import { getHealthcarePermissionSectionByCode } from 'sos-data-utils-ts/healthcare-sections';
 import { HealthcareCoreSections } from 'sos-data-utils-ts/healthcare-sections';
+import { buildPersonalImagingStudyScope } from 'sos-data-utils-ts/personal-imaging-study-contract';
 
 describe('smart scope route authorization', () => {
+  it('admits an exact imaging grant only to the signed Communication batch and its result', () => {
+    const route = { section: 'individual', format: 'org.hl7.fhir.api', resourceType: 'Communication',
+      secureForm: true, bearerPayload: { scope: buildPersonalImagingStudyScope(EXAMPLE_SUBJECT_DID) } };
+    for (const action of ['_batch', '_batch-response']) {
+      expect(() => enforceSmartScopeRouteCompatibility({ ...route, action })).not.toThrow();
+      expect(() => enforceSmartScopeRouteCompatibility({ ...route, action, secureForm: false })).toThrow();
+    }
+    expect(() => enforceSmartScopeRouteCompatibility({ ...route, action: '_search' })).toThrow();
+    expect(() => enforceSmartScopeRouteCompatibility({ ...route, action: '_batch', resourceType: 'Observation' })).toThrow();
+  });
   it('allows individual routes when one organization/Composition root scope is present', () => {
     expect(() => enforceSmartScopeRouteCompatibility({
       section: 'individual',

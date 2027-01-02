@@ -110,16 +110,21 @@ provides the scope builder, route and synthetic example.
 1. `POST ImagingStudy/_import` opens or resumes an import and returns the
    verified instance receipts. A different manifest for the same subject and
    Study Instance UID returns a conflict.
-2. `PUT ImagingStudy/_import/{id}/series/{seriesUid}/instances/{instanceUid}`
-   accepts one original `application/dicom` file. The Gateway compares its
-   Study, Series and SOP Instance UIDs with the manifest before sealing it.
-3. `POST ImagingStudy/_import/{id}/_complete` records the ImagingStudy only
-   after all declared receipts exist and the DICOM patient identifiers agree
-   where provided. Repeating an identical import reuses its committed receipts.
+2. `POST /{tenantId}/cds-{jurisdiction}/v1/{sector}/dicomWeb/studies/{studyUid}`
+   accepts one Part 10 DICOM instance as `multipart/related` or a single
+   `application/dicom` body. The Gateway verifies its Study, Series and SOP
+   Instance UIDs and returns a DICOM JSON Referenced SOP Sequence after the
+   receipt is committed. Repeat the same bytes to recover a lost response.
+3. Use the registered encrypted DIDComm `Communication/_batch` and its
+   correlated result to register one or more imports. The attachment is a
+   claims-first collection of ImagingStudy references. The Gateway checks
+   current authority, complete receipts and consistent patient identifiers
+   before atomically writing the index records for the batch.
 4. `GET ImagingStudy` lists registered studies for the exact subject.
-   `GET ImagingStudy/{id}` returns claims and the series and instance manifest.
-   `GET ImagingStudy/{id}/instances/{instanceUid}` returns one authorized
-   original as `application/dicom`.
+   `GET ImagingStudy/{id}` returns claims and the verified manifest, plus a
+   FHIR R4 projection when SOP Class and modality metadata are available.
+   The DICOMweb study/series/instance path returns an authorized original as a
+   multipart response or as `application/dicom` when explicitly requested.
 
 Each study key is protected by the selected Gateway vault. The blob adapter
 receives AES-256-GCM ciphertext bound to the vault, study and instance.

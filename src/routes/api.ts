@@ -2464,6 +2464,8 @@ export function createApiRouter(
    *       A Consent attachment shares an approved revision with one organization, role and jurisdiction,
    *       or withdraws that audience's permission. The draft-edit category instead grants or withdraws
    *       editing permission for one registered professional and the selected panel.
+   *       A registered controller with the exact ImagingStudy SMART grant can submit
+   *       a collection of confirmed imports as one protected Communication attachment.
    *     security:
    *       - BearerAuth: []
    *     parameters:
@@ -6144,6 +6146,10 @@ export function createApiRouter(
     try {
       enforceSmartScopeRouteCompatibility({
         section,
+        format,
+        resourceType: req.params.resourceType,
+        action: normalizedAction,
+        secureForm: parsedContentType === 'secure-form',
         bearerPayload: verifiedBearerPayload,
       });
     } catch (error: any) {
