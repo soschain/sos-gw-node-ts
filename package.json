@@ -151,7 +151,7 @@
     "pkijs": "^3.2.5",
     "redis": "^5.10.0",
     "sos-data-utils-ts": "0.8.19",
-    "sos-sdk-core-ts": "0.8.9",
+    "sos-sdk-core-ts": "0.8.10",
     "sos-sdk-node-ts": "0.11.1",
     "stripe": "^20.4.1",
     "swagger-jsdoc": "^6.2.8",
