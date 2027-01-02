@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Register completed personal imaging imports only through the authenticated, signed and encrypted Communication batch. Add subject-scoped DICOMweb STOW and WADO instance operations, a verified FHIR R4 series projection and resumable confidential receipts.
+
 - Accept subject-pinned personal ImagingStudy imports for current registered controllers. Verify DICOM instance identity, store each original under a protected study key, resume committed receipts, and publish searchable claims only once every declared instance is stored. Authorized controllers can reopen the study and retrieve one original instance at a time.
 
 - Document promotion of the locally verified container by digest without rebuilding.

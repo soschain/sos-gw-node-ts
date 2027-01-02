@@ -20,6 +20,7 @@ import type { RegisteredDidcommTransportEvidence } from '../utils/individual-reg
 import { readSubjectIndexRecord } from '../utils/subject-index-launch-authorization';
 import { BundleType } from '../utils/bundle';
 import { buildTransactionResponse } from '../utils/didcomm-response';
+import { isPersonalImagingStudyRegistration, parsePersonalImagingStudyScope } from 'sos-data-utils-ts/personal-imaging-study-contract';
 import { emergencyPanelBatchReference, type processEmergencyPanelCommunication } from './EmergencyPanelCommunication';
 import { isEmergencyResponseOnlySector } from '../utils/sector';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
@@ -292,6 +293,9 @@ interface CommunicationManagerOptions {
   readAppointmentNotices?: AppointmentNoticeReader;
   readRegisteredEhrSummary?: (input: RegisteredEhrPatientRequest, subject: string) => Promise<Record<string, unknown>>;
   processEmergencyPanel?: (job: JobRequest, claims: Readonly<Record<string, string>>) => ReturnType<typeof processEmergencyPanelCommunication>;
+  processImagingRegistration?: (job: JobRequest, claims: Record<string, unknown>) => Promise<Array<{
+    id: string; resourceType: 'ImagingStudy'; meta: { claims: Record<string, unknown> };
+  }>>;
 }
 
 const COMMUNICATION_RESOURCE_TYPE = 'Communication' as const;
@@ -350,8 +354,9 @@ export class CommunicationManager implements IJobProcessor {
 
   private readonly readRegisteredEhrSummary?: CommunicationManagerOptions['readRegisteredEhrSummary'];
   private readonly processEmergencyPanel?: CommunicationManagerOptions['processEmergencyPanel'];
+  private readonly processImagingRegistration?: CommunicationManagerOptions['processImagingRegistration'];
 
-  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary, processEmergencyPanel }: CommunicationManagerOptions) {
+  constructor({ tenantsCacheManager, vaultRepository, kmsService, compositionManager, individualManager, taskManager, blockchainAdapter, importDeviceCollection, readAppointmentNotices, readRegisteredEhrSummary, processEmergencyPanel, processImagingRegistration }: CommunicationManagerOptions) {
     this.tenantsCacheManager = tenantsCacheManager;
     this.vaultRepository = vaultRepository;
     this.kmsService = kmsService;
@@ -363,6 +368,7 @@ export class CommunicationManager implements IJobProcessor {
     this.readAppointmentNotices = readAppointmentNotices;
     this.readRegisteredEhrSummary = readRegisteredEhrSummary;
     this.processEmergencyPanel = processEmergencyPanel;
+    this.processImagingRegistration = processImagingRegistration;
   }
 
   /**
@@ -390,6 +396,33 @@ export class CommunicationManager implements IJobProcessor {
       (Array.isArray(body?.data) && body.data) ||
       (Array.isArray(body?.entry) && body.entry) ||
       [body];
+
+    const imagingScoped = parsePersonalImagingStudyScope(job.content.meta?.bearer?.jwt.payload?.scope);
+    const imagingEntries = entries.filter(entry => {
+      const claims = this.resolveCommunicationResource(entry)?.meta?.claims;
+      return claims && typeof claims === 'object' && !Array.isArray(claims)
+        && isPersonalImagingStudyRegistration(claims as Record<string, unknown>);
+    });
+    if (imagingScoped || imagingEntries.length) {
+      if (!imagingScoped || !this.processImagingRegistration || entries.length !== 1 || imagingEntries.length !== 1
+        || body.resourceType !== ResourceTypesFhirR4.Bundle || body.type !== 'batch') {
+        throw new ManagerError('A protected ImagingStudy registration Communication is required.', IssueType.Forbidden);
+      }
+      const entry = imagingEntries[0];
+      const resource = this.resolveCommunicationResource(entry);
+      requireClaimsOnlyResourceShape(resource, ResourceTypesFhirR4.Communication, 'ImagingStudy registration Communication');
+      const studies = await this.processImagingRegistration(job, resource.meta.claims);
+      const serverDid = await this.tenantsCacheManager.getTenantDid(getTenantVaultId(String(job.sector), String(job.tenantId)));
+      if (!serverDid) throw new ManagerError('ImagingStudy provider unavailable.', IssueType.NoStore);
+      await this.persistCommunicationChannelRecord(job, entry, resource,
+        this.convertCommunicationEntryToCommMsg(job.content.thid, serverDid, entry, resource));
+      const data = studies.map(study => ({
+        id: study.id, type: study.resourceType, response: { status: String(HttpStatusCodes.Ok) }, resource: study,
+      }));
+      return buildTransactionResponse(job, {
+        resourceType: ResourceTypesFhirR4.Bundle, type: BundleType.BatchResponse, data, total: data.length,
+      });
+    }
 
     const emergencyEntry = entries.find(entry => {
       const claims = this.resolveCommunicationResource(entry)?.meta?.claims;

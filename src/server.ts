@@ -316,6 +316,9 @@ async function startServer(options?: StartServerOptions) {
       reviewedWalletAuthority?.reviewedQualification ?? options?.reviewedEmployerQualification,
     ),
   });
+  const personalImaging = new ImagingStudyImportManager({
+    repository: vaultRepository, kms: asyncJobPayloadProtection, instances: new ImagingStudyInstanceVault(confidentialBlobStore),
+  });
 
   if (observedLedgerBindings) {
     await initializeRuntimeAfterLedgerProtection({
@@ -405,6 +408,7 @@ async function startServer(options?: StartServerOptions) {
     logger,
     cryptographyService,
     replayProtectionStore: infrastructureReplayProtectionStore,
+    personalImaging,
     async resolveEmergencyPatient(input) {
       const patient = await resolvePatient(input);
       if (patient) return patient.target.kind === 'person' ? 'human' : 'animal';
@@ -860,9 +864,7 @@ async function startServer(options?: StartServerOptions) {
   if (demoEmergencyPanels) app.use('/', demoEmergencyPanels);
   app.use('/', createPersonalImagingStudyRouter({
     authenticate: authenticatePersonalImaging,
-    manager: new ImagingStudyImportManager({
-      repository: vaultRepository, kms: asyncJobPayloadProtection, instances: new ImagingStudyInstanceVault(confidentialBlobStore),
-    }),
+    manager: personalImaging,
   }));
   registerCoreRouters({
     app,

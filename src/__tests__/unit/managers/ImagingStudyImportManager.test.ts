@@ -38,6 +38,7 @@ function dicomBytes(identity: typeof first, number: number, pixels = randomBytes
   return Buffer.concat([
     Buffer.alloc(128), Buffer.from('DICM'),
     element(0x0002, 0x0010, 'UI', text('1.2.840.10008.1.2.1')),
+    element(0x0008, 0x0016, 'UI', text('1.2.840.10008.5.1.4.1.1.4')),
     element(0x0008, 0x0018, 'UI', text(identity.instanceUid)),
     element(0x0008, 0x0020, 'DA', text('20260102')),
     element(0x0008, 0x0060, 'CS', Buffer.from('MR')),
@@ -73,9 +74,12 @@ describe('ImagingStudy import', () => {
     };
     const manifest = [first, second];
     const { id } = await service.start(scope, resource, manifest);
-    await expect(service.complete(scope, id)).rejects.toThrow();
+    await expect(service.register(scope, [{ id, studyUid }])).rejects.toThrow();
     await expect(service.readInstance(scope, id, first.instanceUid)).rejects.toThrow();
-    await service.storeInstance(scope, id, first, firstBytes);
+    await expect(service.storeDicom(scope, studyUid, firstBytes)).resolves.toEqual({
+      instanceUid: first.instanceUid, sopClassUid: '1.2.840.10008.5.1.4.1.1.4',
+    });
+    await expect(service.register(scope, [{ id, studyUid }])).rejects.toThrow(/missing instances/u);
 
     const restarted = new ImagingStudyImportManager(options);
     await expect(restarted.start(scope, resource, manifest)).resolves.toMatchObject({
@@ -86,7 +90,8 @@ describe('ImagingStudy import', () => {
     await expect(restarted.storeInstance(scope, id, second, firstBytes)).rejects.toThrow();
     await expect(restarted.storeInstance(scope, id, { ...second, seriesUid: first.instanceUid }, secondBytes)).rejects.toThrow();
     await restarted.storeInstance(scope, id, second, secondBytes);
-    const result = await restarted.complete(scope, id);
+    await expect(restarted.register(scope, [{ id, studyUid: `${studyUid}.9` }])).rejects.toThrow();
+    const [result] = await restarted.register(scope, [{ id, studyUid }]);
     expect(result.meta.claims).toMatchObject({
       [ImagingStudyClaim.Subject]: subjectDid,
       [ImagingStudyClaim.NumberOfSeries]: 1,
@@ -94,12 +99,19 @@ describe('ImagingStudy import', () => {
       [ImagingStudyClaim.Started]: '2026-01-02',
       [ImagingStudyClaim.Modality]: 'http://dicom.nema.org/resources/ontology/DCM|MR',
     });
-    await expect(restarted.complete(scope, id)).resolves.toEqual(result);
+    await expect(restarted.register(scope, [{ id, studyUid }])).resolves.toEqual([result]);
     await expect(restarted.readStudy(scope, id)).resolves.toMatchObject({
       resource: result, manifest: [{ ...first, instanceNumber: 2 }, { ...second, instanceNumber: 1 }],
+      fhirR4: {
+        id: Buffer.from(id, 'base64url').toString('hex'),
+        subject: { type: 'Patient', identifier: { system: 'urn:ietf:rfc:3986', value: subjectDid } },
+        series: [{ uid: seriesUid, instance: [{ uid: first.instanceUid }, { uid: second.instanceUid }] }],
+      },
     });
     await expect(restarted.list(scope)).resolves.toMatchObject({ resources: [result] });
     await expect(restarted.readInstance(scope, id, second.instanceUid)).resolves.toEqual(secondBytes);
+    await expect(restarted.readDicom(scope, studyUid, seriesUid, second.instanceUid)).resolves.toEqual(secondBytes);
+    await expect(restarted.readDicom(scope, studyUid, `${seriesUid}.9`, second.instanceUid)).rejects.toThrow();
     await expect(restarted.readInstance({ ...scope, subjectDid: alternateSubjectDid }, id, second.instanceUid)).rejects.toThrow();
   });
 });

@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { json, raw, Router, type NextFunction, type Request, type Response } from 'express';
 import { IssueType } from 'fhir-data-utils-ts';
 import { IssueLevel, type IssueTypeCode } from 'fhir-data-utils-ts/operation-outcome';
 import {
+  buildDicomStoreInstanceResponse,
+  dicomJsonMediaType,
   dicomMediaType,
+  dicomWebStudiesPath,
   isDicomUid,
   isPersonalImagingStudySubject,
   maxDicomInstanceBytes,
-  personalImagingStudyCompleteAction,
   personalImagingStudyImportAction,
   personalImagingStudyResourcePath,
 } from 'sos-data-utils-ts/personal-imaging-study-contract';
@@ -17,14 +20,41 @@ import { createOperationOutcome } from '../utils/outcome';
 type RequestAuthority = Readonly<{ bearer: string; tenantId: string; jurisdiction: string; sector: string; subjectDid: string }>;
 type Runtime = Readonly<{
   authenticate(input: RequestAuthority): Promise<ImagingStudyScope | undefined>;
-  manager: Pick<ImagingStudyImportManager, 'start' | 'status' | 'storeInstance' | 'complete' | 'readInstance' | 'list' | 'readStudy'>;
+  manager: Pick<ImagingStudyImportManager, 'start' | 'status' | 'storeInstance' | 'readInstance' | 'list' | 'readStudy' | 'storeDicom' | 'readDicom'>;
 }>;
 
 const base = `/:tenantId/cds-:jurisdiction/v1/:sector${personalImagingStudyResourcePath}`;
+const dicomWeb = `/:tenantId/cds-:jurisdiction/v1/:sector${dicomWebStudiesPath}`;
 const imports = `${base}/${personalImagingStudyImportAction}`;
 const pathInstance = '/series/:seriesUid/instances/:instanceUid';
 const importJson = json({ limit: '512kb', inflate: false });
 const dicomBytes = raw({ type: dicomMediaType, limit: maxDicomInstanceBytes, inflate: false });
+const stowBytes = raw({ type: [dicomMediaType, 'multipart/related'], limit: maxDicomInstanceBytes + 2048, inflate: false });
+
+/** This resumable STOW profile commits one instance and one receipt per request. */
+function readStowInstance(request: Request): Uint8Array {
+  const body = request.body;
+  if (!Buffer.isBuffer(body)) throw new ManagerError('A DICOM original is required.', IssueType.Invalid);
+  if (request.is(dicomMediaType)) return body;
+  const type = request.get('content-type') ?? '';
+  const boundary = /(?:^|;)\s*boundary=(?:"([A-Za-z0-9_.+-]{1,70})"|([A-Za-z0-9_.+-]{1,70}))(?:\s*;|$)/iu.exec(type);
+  const declaredType = /;\s*type=(?:"application\/dicom"|application\/dicom)(?:\s*;|$)/iu.test(type);
+  const marker = boundary?.[1] ?? boundary?.[2];
+  if (!marker || !declaredType) throw new ManagerError('Invalid DICOM multipart parameters.', IssueType.Invalid);
+  const prefix = Buffer.from(`--${marker}\r\n`);
+  const suffix = Buffer.from(`\r\n--${marker}--`);
+  const headersEnd = body.indexOf('\r\n\r\n');
+  const dataStart = headersEnd + 4;
+  const dataEnd = body.indexOf(suffix, dataStart);
+  const tail = dataEnd >= 0 ? body.subarray(dataEnd + suffix.length).toString('ascii') : '';
+  if (!body.subarray(0, prefix.length).equals(prefix) || headersEnd < prefix.length || headersEnd > 1024
+    || !/^Content-Type:\s*application\/dicom\s*$/imu.test(body.subarray(prefix.length, headersEnd).toString('ascii'))
+    || dataEnd <= dataStart || !['', '\r\n'].includes(tail)
+    || body.indexOf(`\r\n--${marker}\r\n`, dataStart) !== -1) {
+    throw new ManagerError('Expected one DICOM instance in the multipart request.', IssueType.Invalid);
+  }
+  return body.subarray(dataStart, dataEnd);
+}
 
 export function createPersonalImagingStudyRouter({ authenticate, manager }: Runtime) {
   const router = Router();
@@ -163,22 +193,75 @@ export function createPersonalImagingStudyRouter({ authenticate, manager }: Runt
 
   /**
    * @openapi
-   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/_import/{id}/_complete:
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/dicomWeb/studies/{studyUid}:
    *   parameters:
    *     - { name: tenantId, in: path, required: true, schema: { type: string } }
    *     - { name: jurisdiction, in: path, required: true, schema: { type: string } }
    *     - { name: sector, in: path, required: true, schema: { type: string } }
-   *     - { name: id, in: path, required: true, schema: { type: string } }
+   *     - { name: studyUid, in: path, required: true, schema: { type: string } }
    *     - { name: subject, in: query, required: true, schema: { type: string } }
    *   post:
-   *     summary: Register a personal ImagingStudy after all declared instances are stored
+   *     summary: STOW one DICOM instance against an existing protected import
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         multipart/related:
+   *           schema: { type: string, format: binary }
+   *         application/dicom:
+   *           schema: { type: string, format: binary }
    *     responses:
-   *       '200': { description: Registered claims-first ImagingStudy }
+   *       '200': { description: DICOM JSON Referenced SOP Sequence for the committed receipt }
+   *       '400': { description: Invalid DICOM bytes, manifest identity or multipart envelope }
    *       '403': { description: Subject controller access denied }
-   *       '409': { description: One or more declared instances are missing }
+   *       '409': { description: Instance UID already stored with different bytes }
    */
-  router.post(`${imports}/:id/${personalImagingStudyCompleteAction}`, authorize, serve(async (req, res, scope) =>
-    res.json(await manager.complete(scope, String(req.params.id)))));
+  router.post(`${dicomWeb}/:studyUid`, authorize, stowBytes, serve(async (req, res, scope) => {
+    if (!req.is([dicomMediaType, 'multipart/related'])) return error(res, 415, IssueType.Invalid, 'Unexpected DICOM request format.');
+    const receipt = await manager.storeDicom(scope, String(req.params.studyUid), readStowInstance(req));
+    return res.type(dicomJsonMediaType).json(buildDicomStoreInstanceResponse(receipt.instanceUid, receipt.sopClassUid));
+  }));
+
+  /**
+   * @openapi
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/dicomWeb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}:
+   *   parameters:
+   *     - { name: tenantId, in: path, required: true, schema: { type: string } }
+   *     - { name: jurisdiction, in: path, required: true, schema: { type: string } }
+   *     - { name: sector, in: path, required: true, schema: { type: string } }
+   *     - { name: studyUid, in: path, required: true, schema: { type: string } }
+   *     - { name: seriesUid, in: path, required: true, schema: { type: string } }
+   *     - { name: instanceUid, in: path, required: true, schema: { type: string } }
+   *     - { name: subject, in: query, required: true, schema: { type: string } }
+   *   get:
+   *     summary: Retrieve the original DICOM instance for a registered study
+   *     responses:
+   *       '200':
+   *         description: Original DICOM bytes in their stored transfer syntax
+   *         content:
+   *           multipart/related:
+   *             schema: { type: string, format: binary }
+   *           application/dicom:
+   *             schema: { type: string, format: binary }
+   *       '403': { description: Subject controller access denied }
+   *       '404': { description: Registered study, series or instance not found }
+   */
+  router.get(`${dicomWeb}/:studyUid${pathInstance}`, authorize, serve(async (req, res, scope) => {
+    const { studyUid, seriesUid, instanceUid } = req.params;
+    if (!isDicomUid(studyUid) || !isDicomUid(seriesUid) || !isDicomUid(instanceUid)) {
+      return error(res, 400, IssueType.Invalid, 'Invalid DICOM UIDs.');
+    }
+    const accepted = req.get('accept') ?? '*/*';
+    const direct = accepted.split(',').some(value => value.trim().split(';', 1)[0]?.toLowerCase() === dicomMediaType);
+    if (!direct && !req.accepts('multipart/related')) return error(res, 406, IssueType.NotSupported, 'DICOM retrieval returns original bytes.');
+    const bytes = await manager.readDicom(scope, studyUid, seriesUid, instanceUid);
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (direct) return res.type(dicomMediaType).send(bytes);
+    const boundary = randomUUID();
+    return res.type(`multipart/related; type="${dicomMediaType}"; boundary=${boundary}`).send(Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Type: ${dicomMediaType}\r\n\r\n`), bytes,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]));
+  }));
 
   /**
    * @openapi

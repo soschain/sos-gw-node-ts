@@ -46,6 +46,9 @@ import { CommunicationManager, type DeviceCollectionImport } from '../managers/C
 import { EmergencyPanelManager } from '../managers/EmergencyPanelManager';
 import { EmergencyPanelDisclosureManager } from '../managers/EmergencyPanelDisclosureManager';
 import { processEmergencyPanelCommunication } from '../managers/EmergencyPanelCommunication';
+import type { ImagingStudyImportManager } from '../managers/ImagingStudyImportManager';
+import { readPersonalImagingStudyRegistration, parsePersonalImagingStudyScope } from 'sos-data-utils-ts/personal-imaging-study-contract';
+import { supportsPersonalImagingStudySector } from '../services/personal-imaging-study-authorization';
 import { SubscriptionManager } from '../managers/SubscriptionManager';
 import { DeviceRegistrationManager } from '../managers/DeviceRegistrationManager';
 import { LicenseManager } from '../managers/LicenseManager';
@@ -167,6 +170,7 @@ export function buildManagers(options: {
   cryptographyService: CryptographyService;
   replayProtectionStore?: IReplayProtectionStore;
   importDeviceCollection?: DeviceCollectionImport;
+  personalImaging?: Pick<ImagingStudyImportManager, 'register'>;
   resolveEmergencyPatient: Parameters<typeof buildBreakGlassAuthorizer>[2];
   hasSummaryPatient?: (vaultId: string, subjectDid: string) => Promise<boolean>;
   resolveAppointmentRecipient?: AppointmentRecipientResolver;
@@ -332,6 +336,7 @@ export function buildManagers(options: {
   };
   const authorizeEmergencyResponder = emergencyAuthority && openEmergencyPanelResponderAuthority(emergencyAuthority);
   const authorizeEmergencyEditor = emergencyAuthority && openEmergencyPanelEditorAuthority(emergencyAuthority);
+  const personalImaging = options.personalImaging;
   const communicationManager = new CommunicationManager({
     tenantsCacheManager: tenantManager,
     vaultRepository,
@@ -341,6 +346,26 @@ export function buildManagers(options: {
     taskManager,
     blockchainAdapter,
     importDeviceCollection: options.importDeviceCollection,
+    ...(personalImaging && resolveSubject && {
+      async processImagingRegistration(job, claims) {
+        const forbiddenRegistration = () => new ManagerError('Current ImagingStudy controller authority is required.', IssueType.Forbidden);
+        if (job.section !== 'individual' || job.format !== 'org.hl7.fhir.api' || job.action !== '_batch'
+          || !supportsPersonalImagingStudySector(String(job.sector))) throw forbiddenRegistration();
+        let registration: ReturnType<typeof readPersonalImagingStudyRegistration>;
+        try { registration = readPersonalImagingStudyRegistration(claims); }
+        catch { throw new ManagerError('Invalid ImagingStudy registration attachment.', IssueType.Invalid); }
+        const { vaultId, subjectReference } = await requireRegisteredIndividualController({
+          job, resolveSubject, vaultRepository, kmsService, tenantManager,
+        });
+        if (subjectReference !== registration.subjectDid
+          || parsePersonalImagingStudyScope(job.content?.meta?.bearer?.jwt.payload?.scope) !== subjectReference) {
+          throw forbiddenRegistration();
+        }
+        const collection = await tenantManager.getCollectionName(vaultId);
+        if (!collection) throw forbiddenRegistration();
+        return personalImaging.register({ collection, vaultId, subjectDid: subjectReference }, registration.studies);
+      },
+    }),
     ...(resolveSubject && { processEmergencyPanel: (job, claims) => processEmergencyPanelCommunication(
       job, claims, emergencyPanels, async (job, panelCode) => {
         if (job.sector !== DataspaceSectors.HealthCare) return undefined;

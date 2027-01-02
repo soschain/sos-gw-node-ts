@@ -1,5 +1,6 @@
 import { IssueType } from 'fhir-data-utils-ts/operation-outcome';
 import { ManagerError } from 'sos-sdk-core-ts/manager-error';
+import { parsePersonalImagingStudyScope } from 'sos-data-utils-ts/personal-imaging-study-contract';
 
 function readScopeTokens(scope: unknown): string[] {
   return String(scope || '')
@@ -116,9 +117,19 @@ export function constrainSmartCompositionReadSections(input: {
 
 export function enforceSmartScopeRouteCompatibility(input: {
   section: string;
+  format?: string;
+  resourceType?: string;
+  action?: string;
+  secureForm?: boolean;
   bearerPayload?: Record<string, unknown>;
 }): void {
   const section = String(input.section || '').trim().toLowerCase();
+  if (parsePersonalImagingStudyScope(input.bearerPayload?.scope)) {
+    if (section === 'individual' && input.format === 'org.hl7.fhir.api'
+      && input.resourceType?.toLowerCase() === 'communication'
+      && (input.action === '_batch' || input.action === '_batch-response') && input.secureForm) return;
+    throw new ManagerError('ImagingStudy SMART grants require the protected Communication batch.', IssueType.Forbidden);
+  }
   if (section !== 'individual' && section !== 'digitaltwin') return;
 
   const scopeTokens = readScopeTokens(input.bearerPayload?.scope);

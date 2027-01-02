@@ -7326,7 +7326,7 @@
           "6. Communication"
         ],
         "summary": "Submit a claims-first Communication",
-        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\n",
+        "description": "A registered EHR may request the patient's authorized FHIR R4 summary with the shared SOS SDK\nCommunication summary profile. Submit registered encrypted DIDComm with signed EHR launch evidence\nand the linked chart identifier. The provider checks the source binding, current chart link,\norganization, role, jurisdiction and consent, then audits the decision before disclosure.\nA registered card controller can load or revise one emergency panel draft through the\nQuestionnaireResponse batch attachment. The Gateway binds the LOINC panel and card to\nthe current registered controller. A draft write requires the current weak ETag.\nA Consent attachment shares an approved revision with one organization, role and jurisdiction,\nor withdraws that audience's permission. The draft-edit category instead grants or withdraws\nediting permission for one registered professional and the selected panel.\nA registered controller with the exact ImagingStudy SMART grant can submit\na collection of confirmed imports as one protected Communication attachment.\n",
         "security": [
           {
             "BearerAuth": []
@@ -12131,65 +12131,6 @@
         "x-profile": "core"
       }
     },
-    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy/_import/{id}/_complete": {
-      "parameters": [
-        {
-          "name": "tenantId",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "jurisdiction",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "sector",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "subject",
-          "in": "query",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "post": {
-        "summary": "Register a personal ImagingStudy after all declared instances are stored",
-        "responses": {
-          "200": {
-            "description": "Registered claims-first ImagingStudy"
-          },
-          "403": {
-            "description": "Subject controller access denied"
-          },
-          "409": {
-            "description": "One or more declared instances are missing"
-          }
-        },
-        "x-profile": "core"
-      }
-    },
     "/{tenantId}/cds-{jurisdiction}/v1/{sector}/individual/org.hl7.fhir.api/ImagingStudy": {
       "parameters": [
         {
@@ -12367,6 +12308,176 @@
           },
           "404": {
             "description": "Registered instance not found"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/dicomWeb/studies/{studyUid}": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "studyUid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "STOW one DICOM instance against an existing protected import",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/related": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/dicom": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "DICOM JSON Referenced SOP Sequence for the committed receipt"
+          },
+          "400": {
+            "description": "Invalid DICOM bytes",
+            "manifest identity or multipart envelope": null
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "409": {
+            "description": "Instance UID already stored with different bytes"
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/dicomWeb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}": {
+      "parameters": [
+        {
+          "name": "tenantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "jurisdiction",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sector",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "studyUid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "seriesUid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "instanceUid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "subject",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Retrieve the original DICOM instance for a registered study",
+        "responses": {
+          "200": {
+            "description": "Original DICOM bytes in their stored transfer syntax",
+            "content": {
+              "multipart/related": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/dicom": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Subject controller access denied"
+          },
+          "404": {
+            "description": "Registered study",
+            "series or instance not found": null
           }
         },
         "x-profile": "core"
